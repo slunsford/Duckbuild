@@ -170,11 +170,26 @@ async def create_environment(ctx: Admin) -> Response:
 @router.get("/{slug}")
 def show_environment(slug: str, ctx: Viewer) -> Response:
     env = _load(ctx.conn, slug)
+    jobs = ctx.conn.execute(
+        "select j.*, j.command::text as command, d.name as defer_name,"
+        " (select status::text from runs r where r.job_id = j.id order by r.id desc limit 1) as last_status"
+        " from jobs j left join environments d on d.id = j.defer_environment_id"
+        " where j.environment_id = %s order by j.name",
+        (env["id"],),
+    ).fetchall()
+    recent = ctx.conn.execute(
+        "select r.id, r.status::text as status, r.command::text as command, r.queued_at, r.git_sha,"
+        " j.name as job_name from runs r left join jobs j on j.id = r.job_id"
+        " where r.environment_id = %s order by r.id desc limit 10",
+        (env["id"],),
+    ).fetchall()
     return ctx.render(
         "environments/detail.html",
         env=env,
         attachments=_attachments(ctx.conn, env["id"]),
         ref_kinds=REF_KINDS,
+        jobs=jobs,
+        recent_runs=recent,
     )
 
 

@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% from "_macros.html" import field %}
+{% block title %}Repository{% endblock %}
+{% block content %}
+<header class="page-header"><h1>Repository</h1></header>
+{% if request.query_params.get("saved") %}<p class="flash" role="status">Saved.</p>{% endif %}
+<p class="page-intro">The repository holds the dbt project, <code>flights/</code>, <code>guides/</code> and curated docs pages. Each environment chooses which branch, tag or release to follow.</p>
+<form class="form" method="post" action="/admin/repository">
+  {{ field("repo_url", "Repository URL", values, errors, required=True, hint="e.g. https://github.com/acme/analytics.git") }}
+  {{ field("dbt_project_dir", "dbt project directory", values, errors, required=True, hint="Where dbt_project.yml lives, relative to the repository root.") }}
+  <div class="form-actions"><button class="button button-primary">Save</button></div>
+</form>
+{% endblock %}

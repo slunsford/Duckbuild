@@ -1,0 +1,89 @@
+import re
+
+from tests.authenticator import Authenticator
+from tests.conftest import ORIGIN
+from tests.test_environments import ENV
+
+
+def make_viewer(app, admin_browser, role="viewer"):
+    page = admin_browser.post("/admin/users/invite", data={"email": f"{role}@example.com", "role": role})
+    match = re.search(r'value="http://testserver(/invite/[^"]+)"', page.text)
+    assert match, page.text
+    path = match.group(1)
+    browser = app.browser()
+    app.register(browser, f"{path}/options", {"display_name": role.title()}, Authenticator(ORIGIN))
+    return browser
+
+
+def test_jobs_and_runs_ui(app, admin, sql):
+    browser, _ = admin
+    browser.post("/environments", data=ENV)
+    response = browser.post(
+        "/environments/prod/jobs",
+        data={"name": "Nightly", "command": "build", "select_spec": "tag:daily  +orders", "enabled": "on"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    job = sql.execute("select id, select_spec from jobs").fetchone()
+    assert job["select_spec"] == "tag:daily +orders"
+    assert "Nightly" in browser.get("/environments/prod").text
+
+    response = browser.post(f"/jobs/{job['id']}/run", follow_redirects=False)
+    run_path = response.headers["location"]
+    run = sql.execute("select id, status::text as status, args, trigger from runs").fetchone()
+    assert run_path == f"/runs/{run['id']}"
+    assert run["args"] == ["--select", "tag:daily", "+orders"] and run["trigger"] == "manual"
+
+    page = browser.get(run_path).text
+    assert "Queued" in page and 'id="log-poller"' in page
+
+    sql.execute("insert into run_logs (run_id, seq, line) values (%s, 1, 'hello <b>')", (run["id"],))
+    update = browser.get(f"{run_path}/log?after=0", headers={"HX-Request": "true"})
+    assert "hello &lt;b&gt;" in update.text and "after=1" in update.text
+
+    browser.post(f"{run_path}/cancel")
+    assert sql.execute("select status::text as s from runs").fetchone()["s"] == "cancelled"
+    finished = browser.get(f"{run_path}/log?after=1", headers={"HX-Request": "true"})
+    assert finished.headers.get("HX-Refresh") == "true"
+    assert "Cancelled" in browser.get("/runs").text
+
+
+def test_job_validation(admin, sql):
+    browser, _ = admin
+    browser.post("/environments", data=ENV)
+    response = browser.post(
+        "/environments/prod/jobs", data={"name": "x", "command": "build", "select_spec": "a; rm -rf /"}
+    )
+    assert response.status_code == 422
+    assert sql.execute("select count(*) as n from jobs").fetchone()["n"] == 0
+
+
+def test_viewers_cannot_run_jobs_but_operators_can(app, admin, sql):
+    browser, _ = admin
+    browser.post("/environments", data=ENV)
+    browser.post("/environments/prod/jobs", data={"name": "Nightly", "command": "build", "enabled": "on"})
+    job_id = sql.execute("select id from jobs").fetchone()["id"]
+
+    assert make_viewer(app, browser).post(f"/jobs/{job_id}/run").status_code == 403
+    operator = make_viewer(app, browser, "operator")
+    assert operator.post(f"/jobs/{job_id}/run", follow_redirects=False).status_code == 303
+    assert operator.get(f"/jobs/{job_id}/edit").status_code == 403
+
+
+def test_repository_settings(admin, sql):
+    browser, _ = admin
+    assert (
+        browser.post(
+            "/admin/repository",
+            data={"repo_url": "https://github.com/acme/analytics.git", "dbt_project_dir": "../etc"},
+        ).status_code
+        == 422
+    )
+    browser.post(
+        "/admin/repository",
+        data={"repo_url": "https://github.com/acme/analytics.git", "dbt_project_dir": "transform/"},
+    )
+    assert sql.execute("select repo_url, dbt_project_dir from instance").fetchone() == {
+        "repo_url": "https://github.com/acme/analytics.git",
+        "dbt_project_dir": "transform",
+    }

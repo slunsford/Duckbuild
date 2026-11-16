@@ -14,6 +14,7 @@ def main() -> None:
     web.add_argument("--host", default="0.0.0.0")
     web.add_argument("--port", type=int, default=8000)
     web.add_argument("--reload", action="store_true", help="Restart on code changes (development)")
+    commands.add_parser("worker", help="Run queued dbt runs")
     commands.add_parser("migrate", help="Apply database migrations")
     commands.add_parser("keygen", help="Print a new key pair for sealing secrets")
     args = parser.parse_args()
@@ -32,6 +33,10 @@ def main() -> None:
                 reload=args.reload,
                 proxy_headers=True,
             )
+        case "worker":
+            from conducktor.worker.main import main as worker_main
+
+            worker_main(get_settings())
         case "migrate":
             applied = db.migrate(get_settings().database_url)
             print("\n".join(applied) if applied else "Nothing to apply.")

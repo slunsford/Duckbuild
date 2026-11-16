@@ -1,0 +1,32 @@
+.run-status {
+  vertical-align: middle;
+  font-size: 0.8rem;
+
+  &.run-status-queued, &.run-status-cancelled { color: var(--text-muted); background: var(--border); }
+  &.run-status-running { color: var(--accent-strong); background: var(--accent-soft); }
+  &.run-status-success { color: var(--ok); background: color-mix(in oklab, var(--ok), transparent 88%); }
+  &.run-status-failed, &.run-status-error { color: var(--danger); background: color-mix(in oklab, var(--danger), transparent 88%); }
+}
+
+.node-status {
+  font-weight: 500;
+  &.node-status-error, &.node-status-fail { color: var(--danger); }
+  &.node-status-warn { color: var(--warn); }
+  &.node-status-success, &.node-status-pass { color: var(--ok); }
+}
+
+.run-error { padding: 0.75rem 1rem; border: 1px solid currentColor; border-radius: var(--radius); }
+
+.run-log {
+  max-height: 32rem;
+  margin: 0 0 0.5rem;
+  padding: 1rem;
+  overflow: auto;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: #e6e6e1;
+  background: #1a1a18;
+  border-radius: var(--radius);
+}

@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% from "_macros.html" import datetime %}
+{% from "_status.html" import run_status %}
+{% block title %}Runs{% endblock %}
+{% block content %}
+<header class="page-header">
+  <h1>Runs{% if environment %} in <code>{{ environment }}</code>{% endif %}</h1>
+  {% if environment %}<a class="button" href="/runs">All environments</a>{% endif %}
+</header>
+<table class="data-table">
+  <thead><tr><th>Run</th><th>Status</th><th>Environment</th><th>Job</th><th>Commit</th><th>Queued</th><th>Duration</th></tr></thead>
+  <tbody>
+    {% for r in runs %}
+    <tr>
+      <td><a href="/runs/{{ r.id }}">#{{ r.id }}</a></td>
+      <td>{{ run_status(r.status) }}</td>
+      <td><a href="/runs?environment={{ r.slug }}">{{ r.environment_name }}</a></td>
+      <td>{{ r.job_name or ("dbt " ~ r.command) }} <span class="muted">· {{ r.trigger }}</span></td>
+      <td>{% if r.git_sha %}<code>{{ r.git_sha[:8] }}</code>{% endif %}</td>
+      <td>{{ datetime(r.queued_at) }}</td>
+      <td>{% if r.started_at and r.finished_at %}{{ (r.finished_at - r.started_at).total_seconds()|round|int }}s{% endif %}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="7" class="muted">No runs yet.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% if older %}<p><a class="button" href="/runs?before={{ older }}{% if environment %}&environment={{ environment }}{% endif %}">Older runs</a></p>{% endif %}
+{% endblock %}

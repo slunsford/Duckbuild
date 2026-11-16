@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% from "_macros.html" import datetime %}
+{% from "_status.html" import run_status %}
+{% block title %}Run #{{ run.id }}{% endblock %}
+{% block content %}
+<header class="page-header">
+  <div>
+    <h1>Run #{{ run.id }} {{ run_status(run.status) }}</h1>
+    <p class="page-subtitle">
+      <a href="/environments/{{ run.slug }}">{{ run.environment_name }}</a>
+      · {% if run.job_name %}{{ run.job_name }}{% else %}dbt {{ run.command }}{% endif %}
+      · {{ run.trigger }}{% if run.triggered_by_name %} by {{ run.triggered_by_name }}{% endif %}
+    </p>
+  </div>
+  {% if not finished and ctx.can("operator") %}
+  <form method="post" action="/runs/{{ run.id }}/cancel">
+    <button class="button button-danger" {% if run.cancel_requested %}disabled{% endif %}>{% if run.cancel_requested %}Cancelling…{% else %}Cancel run{% endif %}</button>
+  </form>
+  {% endif %}
+</header>
+
+{% if run.error %}<p class="form-error run-error" role="alert">{{ run.error }}</p>{% endif %}
+
+<section class="panel">
+  <dl class="details">
+    <dt>Command</dt><dd><code>dbt {{ run.command }}{% if run.args %} {{ run.args|join(" ") }}{% endif %}</code></dd>
+    <dt>Commit</dt><dd>{% if run.git_sha %}<code>{{ run.git_ref }}</code> at <code>{{ run.git_sha[:12] }}</code>{% else %}—{% endif %}</dd>
+    {% if run.defer_run_id %}<dt>Deferred to</dt><dd><a href="/runs/{{ run.defer_run_id }}">Run #{{ run.defer_run_id }}</a></dd>{% endif %}
+    <dt>Versions</dt><dd>{% if run.dbt_version %}dbt {{ run.dbt_version }}, DuckDB {{ run.duckdb_version }}{% else %}—{% endif %}</dd>
+    <dt>Queued</dt><dd>{{ datetime(run.queued_at) }}</dd>
+    <dt>Started</dt><dd>{{ datetime(run.started_at) }}</dd>
+    <dt>Finished</dt><dd>{{ datetime(run.finished_at) }}{% if run.exit_code is not none %} · exit code {{ run.exit_code }}{% endif %}</dd>
+  </dl>
+</section>
+
+{% if nodes %}
+<section class="panel">
+  <h2>Results</h2>
+  <table class="data-table">
+    <thead><tr><th>Node</th><th>Status</th><th>Time</th><th>Message</th></tr></thead>
+    <tbody>
+      {% for n in nodes %}
+      <tr>
+        <td><code>{{ n.unique_id }}</code></td>
+        <td><span class="node-status node-status-{{ n.status }}">{{ n.status }}</span></td>
+        <td>{% if n.execution_time is not none %}{{ "%.1f"|format(n.execution_time) }}s{% endif %}</td>
+        <td>{{ n.message or "" }}{% if n.failures %} ({{ n.failures }} failing){% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+<section class="panel">
+  <h2>Log</h2>
+  <pre class="run-log" id="log-lines">{% for l in lines %}{{ l.line }}
+{% endfor %}</pre>
+  {% if not finished %}{% include "runs/_log_poller.html" %}{% endif %}
+</section>
+{% endblock %}

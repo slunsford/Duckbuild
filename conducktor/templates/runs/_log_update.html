@@ -1,0 +1,3 @@
+{% if lines %}<span hx-swap-oob="beforeend:#log-lines">{% for l in lines %}{{ l.line }}
+{% endfor %}</span>{% endif %}
+{% include "runs/_log_poller.html" %}

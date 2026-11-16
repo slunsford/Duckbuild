@@ -1,0 +1,51 @@
+"""Stands in for the dbt binary in tests.
+
+Behaviour comes from fake_dbt.json in the project directory: exit code and
+how long to sleep. It writes artifacts the way dbt does and echoes what it
+was given, so tests can check the profile, environment and arguments.
+"""
+
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+args = sys.argv[1:]
+project_dir = Path(args[args.index("--project-dir") + 1])
+profiles_dir = Path(args[args.index("--profiles-dir") + 1])
+behaviour = (
+    json.loads((project_dir / "fake_dbt.json").read_text())
+    if (project_dir / "fake_dbt.json").exists()
+    else {}
+)
+
+print("fake dbt", " ".join(args), flush=True)
+print("token:", os.environ.get("MOTHERDUCK_TOKEN", "<none>"), flush=True)
+print("env keys:", ",".join(sorted(os.environ)), flush=True)
+print("profile:", json.dumps((profiles_dir / "profiles.yml").read_text()), flush=True)
+
+for _ in range(int(behaviour.get("sleep", 0) * 10)):
+    time.sleep(0.1)
+
+target = project_dir / "target"
+(target / "metadata").mkdir(parents=True, exist_ok=True)
+(target / "manifest.json").write_text(json.dumps({"nodes": {}}))
+(target / "metadata" / "nodes.parquet").write_bytes(b"PAR1")
+status = "error" if behaviour.get("exit", 0) else "success"
+(target / "run_results.json").write_text(
+    json.dumps(
+        {
+            "results": [
+                {
+                    "unique_id": "model.analytics.orders",
+                    "status": status,
+                    "execution_time": 1.5,
+                    "message": "OK",
+                },
+                {"unique_id": "test.analytics.not_null_orders_id", "status": "pass", "execution_time": 0.2},
+            ]
+        }
+    )
+)
+sys.exit(behaviour.get("exit", 0))

@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import datetime %}
+{% from "_status.html" import run_status %}
 {% block title %}{{ env.name }}{% endblock %}
 {% block content %}
 <header class="page-header">
@@ -40,6 +41,56 @@
   </form>
   {% endif %}
 </section>
+
+<section class="panel" id="jobs">
+  <header class="panel-header">
+    <h2>Jobs</h2>
+    {% if ctx.can("admin") %}<a class="button" href="/environments/{{ env.slug }}/jobs/new">New job</a>{% endif %}
+  </header>
+  {% if jobs %}
+  <table class="data-table">
+    <thead><tr><th>Job</th><th>Command</th><th>Defers to</th><th>Last run</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+    <tbody>
+      {% for j in jobs %}
+      <tr {% if not j.enabled %}class="is-disabled"{% endif %}>
+        <td>{{ j.name }}{% if not j.enabled %} <span class="status status-muted">Disabled</span>{% endif %}</td>
+        <td><code>dbt {{ j.command }}{% if j.select_spec %} -s {{ j.select_spec }}{% endif %}{% if j.exclude_spec %} --exclude {{ j.exclude_spec }}{% endif %}{% if j.full_refresh %} --full-refresh{% endif %}</code></td>
+        <td>{{ j.defer_name or "—" }}</td>
+        <td>{% if j.last_status %}{{ run_status(j.last_status) }}{% else %}<span class="muted">Never</span>{% endif %}</td>
+        <td class="row-actions">
+          {% if ctx.can("operator") %}<form method="post" action="/jobs/{{ j.id }}/run"><button class="link-button">Run now</button></form>{% endif %}
+          {% if ctx.can("admin") %}<a href="/jobs/{{ j.id }}/edit">Edit</a>{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">No jobs yet.</p>
+  {% endif %}
+</section>
+
+{% if recent_runs %}
+<section class="panel">
+  <header class="panel-header">
+    <h2>Recent runs</h2>
+    <a href="/runs?environment={{ env.slug }}">All runs</a>
+  </header>
+  <table class="data-table">
+    <tbody>
+      {% for r in recent_runs %}
+      <tr>
+        <td><a href="/runs/{{ r.id }}">#{{ r.id }}</a></td>
+        <td>{{ run_status(r.status) }}</td>
+        <td>{{ r.job_name or ("dbt " ~ r.command) }}</td>
+        <td>{% if r.git_sha %}<code>{{ r.git_sha[:8] }}</code>{% endif %}</td>
+        <td>{{ datetime(r.queued_at) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
 
 <section class="panel">
   <h2>Attached databases and shares</h2>

@@ -1,5 +1,8 @@
 # Conducktor on one host. Copy .env.example to .env and fill it in first.
-# The worker, scheduler and semantic layer services arrive in later milestones.
+# The scheduler and semantic layer services arrive in later milestones.
+
+x-database: &database
+  DATABASE_URL: postgresql://conducktor:${POSTGRES_PASSWORD:?set in .env}@postgres/conducktor
 
 services:
   web:
@@ -9,7 +12,7 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgresql://conducktor:${POSTGRES_PASSWORD:?set in .env}@postgres/conducktor
+      <<: *database
       CONDUCKTOR_BASE_URL: ${CONDUCKTOR_BASE_URL:?set in .env}
       # The web app seals secrets but can't open them: it gets the public key only.
       CONDUCKTOR_SECRETS_PUBLIC_KEY: ${CONDUCKTOR_SECRETS_PUBLIC_KEY:?run `conducktor keygen` and set in .env}
@@ -19,6 +22,25 @@ services:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')"]
       interval: 30s
       timeout: 5s
+
+  worker:
+    build: .
+    command: ["conducktor", "worker"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      <<: *database
+      CONDUCKTOR_BASE_URL: ${CONDUCKTOR_BASE_URL:?set in .env}
+      # Only the worker can open sealed tokens.
+      CONDUCKTOR_SECRETS_PUBLIC_KEY: ${CONDUCKTOR_SECRETS_PUBLIC_KEY:?set in .env}
+      CONDUCKTOR_SECRETS_PRIVATE_KEY: ${CONDUCKTOR_SECRETS_PRIVATE_KEY:?set in .env}
+    volumes:
+      - artifacts:/var/lib/conducktor/artifacts
+      - work:/var/lib/conducktor/work
+      # Pinned dbt v2 binaries, laid out as <version>/dbt.
+      - ${CONDUCKTOR_DBT_DIR:-./dbt}:/opt/dbt:ro
 
   postgres:
     image: postgres:18
@@ -38,3 +60,5 @@ services:
 
 volumes:
   postgres:
+  artifacts:
+  work:

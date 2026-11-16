@@ -13,7 +13,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 
 from conducktor import auth, db
 from conducktor.settings import Settings, get_settings
-from conducktor.web import routes_admin, routes_auth, routes_environments
+from conducktor.web import routes_admin, routes_auth, routes_environments, routes_runs
 from conducktor.web.context import Forbidden, LoginRequired, NotFound, login_url
 
 log = logging.getLogger(__name__)
@@ -78,6 +78,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(routes_auth.router)
     app.include_router(routes_environments.router)
+    app.include_router(routes_runs.router)
     app.include_router(routes_admin.router)
 
     @app.get("/")

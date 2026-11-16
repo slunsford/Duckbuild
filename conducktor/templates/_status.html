@@ -1,0 +1,3 @@
+{% macro run_status(status) -%}
+<span class="status run-status run-status-{{ status }}">{{ {"queued": "Queued", "running": "Running", "success": "Succeeded", "failed": "Failed", "error": "Error", "cancelled": "Cancelled"}.get(status, status) }}</span>
+{%- endmacro %}

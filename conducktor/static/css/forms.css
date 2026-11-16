@@ -112,3 +112,10 @@
   border: 1px solid var(--border);
   border-radius: var(--radius);
 }
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.6rem;
+}

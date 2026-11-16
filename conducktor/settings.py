@@ -7,6 +7,7 @@ environments, schedules) is instance config, kept in Postgres and set in the UI.
 import os
 from dataclasses import dataclass
 from functools import cache
+from pathlib import Path
 from urllib.parse import urlsplit
 
 
@@ -20,6 +21,13 @@ class Settings:
     secrets_public_key: str | None
     # Base64 X25519 private key. Only the worker gets it.
     secrets_private_key: str | None
+    # Where run artifacts are kept. Object storage can replace this later.
+    artifacts_dir: Path = Path("/var/lib/conducktor/artifacts")
+    # Scratch space for the git mirror and run checkouts.
+    work_dir: Path = Path("/var/lib/conducktor/work")
+    # Pinned dbt binaries, one per version: <dbt_dir>/<version>/dbt.
+    dbt_dir: Path = Path("/opt/dbt")
+    duckdb_version_url: str = "https://api.motherduck.com/latest_supported_duckdb_version.txt"
 
     @property
     def rp_id(self) -> str:
@@ -42,4 +50,7 @@ def get_settings() -> Settings:
         base_url=os.environ.get("CONDUCKTOR_BASE_URL", "http://localhost:8000").rstrip("/"),
         secrets_public_key=os.environ.get("CONDUCKTOR_SECRETS_PUBLIC_KEY") or None,
         secrets_private_key=os.environ.get("CONDUCKTOR_SECRETS_PRIVATE_KEY") or None,
+        artifacts_dir=Path(os.environ.get("CONDUCKTOR_ARTIFACTS_DIR", "/var/lib/conducktor/artifacts")),
+        work_dir=Path(os.environ.get("CONDUCKTOR_WORK_DIR", "/var/lib/conducktor/work")),
+        dbt_dir=Path(os.environ.get("CONDUCKTOR_DBT_DIR", "/opt/dbt")),
     )

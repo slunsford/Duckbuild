@@ -186,3 +186,37 @@ def audit_page(ctx: Admin, before: int | None = None) -> Response:
     ).fetchall()
     older = entries[-1]["id"] if len(entries) == 100 else None
     return ctx.render("admin/audit.html", entries=entries, older=older)
+
+
+# Repository
+
+REPO_URL = re.compile(r"^(https://[^\s]+|ssh://[^\s]+|git@[\w.-]+:[^\s]+|file:///[^\s]+)$")
+PROJECT_DIR = re.compile(r"^(\.|(?!/)(?!.*(^|/)\.\.(/|$))[\w./-]{1,200})$")
+
+
+@router.get("/repository")
+def repository_page(ctx: Admin) -> Response:
+    return ctx.render("admin/repository.html", values=ctx.instance, errors={})
+
+
+@router.post("/repository")
+def save_repository(
+    ctx: Admin, repo_url: Annotated[str, Form()], dbt_project_dir: Annotated[str, Form()] = "."
+) -> Response:
+    values = {"repo_url": repo_url.strip(), "dbt_project_dir": dbt_project_dir.strip().strip("/") or "."}
+    errs = {}
+    if not REPO_URL.match(values["repo_url"]):
+        errs["repo_url"] = "An https://, ssh:// or git@ URL."
+    if not PROJECT_DIR.match(values["dbt_project_dir"]):
+        errs["dbt_project_dir"] = "A path inside the repository, such as . or transform."
+    if errs:
+        return ctx.render("admin/repository.html", values=values, errors=errs, status_code=422)
+    changed = {k: {"from": ctx.instance[k], "to": v} for k, v in values.items() if ctx.instance[k] != v}
+    if changed:
+        ctx.conn.execute(
+            "update instance set repo_url = %s, dbt_project_dir = %s",
+            (values["repo_url"], values["dbt_project_dir"]),
+        )
+        assert ctx.user is not None
+        audit.record(ctx.conn, ctx.user["id"], "instance.repository", "instance", None, changed)
+    return RedirectResponse("/admin/repository?saved=1", status_code=303)

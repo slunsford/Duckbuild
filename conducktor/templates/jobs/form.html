@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% from "_macros.html" import field %}
+{% block title %}{% if job %}Edit {{ job.name }}{% else %}New job{% endif %}{% endblock %}
+{% block content %}
+<header class="page-header">
+  <div>
+    <h1>{% if job %}Edit {{ job.name }}{% else %}New job{% endif %}</h1>
+    <p class="page-subtitle">in <a href="/environments/{{ env.slug }}">{{ env.name }}</a></p>
+  </div>
+</header>
+
+<form class="form" method="post" action="{% if job %}/jobs/{{ job.id }}{% else %}/environments/{{ env.slug }}/jobs{% endif %}">
+  <fieldset>
+    <legend>Job</legend>
+    {{ field("name", "Name", values, errors, required=True, hint="e.g. Nightly build") }}
+    <div class="field {% if errors.get('command') %}has-error{% endif %}">
+      <label for="command">dbt command</label>
+      <select id="command" name="command">
+        {% for c in commands %}<option value="{{ c }}" {% if values.get('command') == c %}selected{% endif %}>dbt {{ c }}</option>{% endfor %}
+      </select>
+      {% if errors.get('command') %}<p class="field-error">{{ errors.command }}</p>{% endif %}
+    </div>
+    {{ field("select_spec", "Select", values, errors, hint="dbt selection syntax, e.g. state:modified+ or tag:hourly. Blank selects everything.") }}
+    {{ field("exclude_spec", "Exclude", values, errors) }}
+    <label class="check"><input type="checkbox" name="full_refresh" {% if values.get('full_refresh') %}checked{% endif %}> Full refresh</label>
+    <label class="check"><input type="checkbox" name="enabled" {% if values.get('enabled') %}checked{% endif %}> Enabled</label>
+  </fieldset>
+
+  <fieldset>
+    <legend>State and defer</legend>
+    <div class="field {% if errors.get('defer_environment_id') %}has-error{% endif %}">
+      <label for="defer_environment_id">Defer to</label>
+      <select id="defer_environment_id" name="defer_environment_id" aria-describedby="defer-help">
+        <option value="">Don't defer</option>
+        {% for e in environments %}<option value="{{ e.id }}" {% if values.get('defer_environment_id') == e.id %}selected{% endif %}>{{ e.name }}</option>{% endfor %}
+      </select>
+      <p class="field-hint" id="defer-help">Passes --state and --defer using that environment's latest successful run, so state:modified selectors and unbuilt references work.</p>
+      {% if errors.get('defer_environment_id') %}<p class="field-error">{{ errors.defer_environment_id }}</p>{% endif %}
+    </div>
+  </fieldset>
+
+  <div class="form-actions">
+    <button class="button button-primary">{% if job %}Save{% else %}Create job{% endif %}</button>
+    <a class="button" href="/environments/{{ env.slug }}#jobs">Cancel</a>
+  </div>
+</form>
+
+{% if job %}
+<section class="panel danger-zone">
+  <h2>Delete job</h2>
+  <p>Its past runs stay in the run history.</p>
+  <form method="post" action="/jobs/{{ job.id }}/delete"><button class="button button-danger">Delete job</button></form>
+</section>
+{% endif %}
+{% endblock %}

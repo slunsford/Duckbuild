@@ -119,6 +119,7 @@ dependencies = [
     { name = "psycopg", extra = ["binary", "pool"] },
     { name = "pynacl" },
     { name = "python-multipart" },
+    { name = "pyyaml" },
     { name = "uvicorn", extra = ["standard"] },
     { name = "webauthn" },
 ]
@@ -139,6 +140,7 @@ requires-dist = [
     { name = "psycopg", extras = ["binary", "pool"], specifier = ">=3.3" },
     { name = "pynacl", specifier = ">=1.6" },
     { name = "python-multipart", specifier = ">=0.0.34" },
+    { name = "pyyaml", specifier = ">=6.0.3" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.54" },
     { name = "webauthn", specifier = ">=3.0" },
 ]
