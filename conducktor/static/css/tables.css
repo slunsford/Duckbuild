@@ -1,0 +1,25 @@
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--surface);
+
+  th, td {
+    padding: 0.6rem 0.75rem;
+    text-align: left;
+    vertical-align: top;
+    border-bottom: 1px solid var(--border);
+  }
+
+  th { font-size: 0.85em; font-weight: 600; color: var(--text-muted); }
+  tr.is-disabled td { color: var(--text-muted); }
+
+  .row-actions {
+    text-align: right;
+    form { margin: 0; display: inline; }
+  }
+}
+
+/* Tables scroll sideways on narrow screens rather than widening the page. */
+@media (width < 40rem) {
+  .data-table { display: block; overflow-x: auto; }
+}

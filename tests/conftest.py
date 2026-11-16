@@ -1,0 +1,92 @@
+import logging
+import re
+from collections.abc import Iterator
+
+import pytest
+from fastapi.testclient import TestClient
+from psycopg.rows import dict_row
+from pytest_postgresql import factories
+
+from conducktor import db, sealing
+from conducktor.db import Conn
+from conducktor.settings import Settings
+from conducktor.web.app import create_app
+from tests.authenticator import Authenticator
+
+postgresql_proc = factories.postgresql_proc()
+postgresql = factories.postgresql("postgresql_proc")
+
+ORIGIN = "http://testserver"
+SETUP_CODE = re.compile(r"\b[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}\b")
+
+
+@pytest.fixture
+def database_url(postgresql) -> str:
+    info = postgresql.info
+    url = f"postgresql://{info.user}@{info.host}:{info.port}/{info.dbname}"
+    db.migrate(url)
+    return url
+
+
+@pytest.fixture
+def keys() -> sealing.KeyPair:
+    return sealing.generate_keypair()
+
+
+@pytest.fixture
+def settings(database_url, keys) -> Settings:
+    return Settings(
+        database_url=database_url,
+        base_url=ORIGIN,
+        secrets_public_key=keys.public,
+        secrets_private_key=None,
+    )
+
+
+@pytest.fixture
+def sql(database_url) -> Iterator[Conn]:
+    with Conn.connect(database_url, autocommit=True, row_factory=dict_row) as conn:
+        yield conn
+
+
+class App:
+    """A running app, its setup code, and a way to make browser-like clients."""
+
+    def __init__(self, client: TestClient, setup_code: str | None):
+        self.client = client
+        self.setup_code = setup_code
+
+    def browser(self) -> TestClient:
+        c = TestClient(self.client.app, base_url=ORIGIN, headers={"Origin": ORIGIN})
+        return c
+
+    def register(self, browser: TestClient, options_url: str, form: dict, authenticator: Authenticator):
+        options = browser.post(options_url, data=form)
+        assert options.status_code == 200, options.text
+        return browser.post("/passkeys/register", json=authenticator.create(options.json()))
+
+    def sign_in(self, browser: TestClient, authenticator: Authenticator):
+        options = browser.post("/passkeys/login/options")
+        return browser.post("/passkeys/login", json=authenticator.get(options.json()))
+
+
+@pytest.fixture
+def app(settings, caplog) -> Iterator[App]:
+    caplog.set_level(logging.WARNING, logger="conducktor.web.app")
+    with TestClient(create_app(settings), base_url=ORIGIN, headers={"Origin": ORIGIN}) as client:
+        match = SETUP_CODE.search(caplog.text)
+        yield App(client, match.group(0) if match else None)
+
+
+@pytest.fixture
+def admin(app) -> tuple[TestClient, Authenticator]:
+    """A browser signed in as the first admin, set up through the real setup flow."""
+    browser, authenticator = app.browser(), Authenticator(ORIGIN)
+    response = app.register(
+        browser,
+        "/setup/options",
+        {"code": app.setup_code, "email": "ada@example.com", "display_name": "Ada"},
+        authenticator,
+    )
+    assert response.status_code == 200, response.text
+    return browser, authenticator

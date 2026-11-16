@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% from "_macros.html" import datetime %}
+{% block title %}Your account{% endblock %}
+{% block content %}
+<header class="page-header">
+  <h1>{{ user.display_name }}</h1>
+  <p class="page-subtitle">{{ user.email }} · {{ user.role }}</p>
+</header>
+
+<section class="panel">
+  <h2>Passkeys</h2>
+  {% if request.query_params.get("error") == "last-passkey" %}
+  <p class="form-error" role="alert">You can't remove your only passkey.</p>
+  {% endif %}
+  <table class="data-table">
+    <thead><tr><th>Passkey</th><th>Added</th><th>Last used</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+    <tbody>
+      {% for key in passkeys %}
+      <tr>
+        <td>{{ key.label }}</td>
+        <td>{{ datetime(key.created_at) }}</td>
+        <td>{{ datetime(key.last_used_at) }}</td>
+        <td class="row-actions">
+          {% if passkeys|length > 1 %}
+          <form method="post" action="/account/passkeys/{{ key.id }}/delete">
+            <button class="link-button danger">Remove</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <form class="passkey-form" data-passkey="register" data-options-url="/account/passkeys/options" data-finish-url="/passkeys/register">
+    <p class="form-error" role="alert" hidden></p>
+    <button class="button">Add a passkey</button>
+  </form>
+</section>
+{% endblock %}

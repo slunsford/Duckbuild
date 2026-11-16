@@ -1,0 +1,7 @@
+.attachments .data-table { margin-bottom: 0.5rem; }
+
+.danger-zone {
+  max-width: 40rem;
+  border-color: color-mix(in oklab, var(--danger), transparent 60%);
+  h2 { color: var(--danger); }
+}

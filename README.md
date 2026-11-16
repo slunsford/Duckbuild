@@ -2,7 +2,7 @@
 
 Conducktor is a self-hosted, open-source replacement for dbt Cloud, built for teams that develop locally with dbt and DuckDB and deploy to MotherDuck.
 
-It's in design. There's no code yet; [docs/design.md](docs/design.md) is the plan.
+It's early. [docs/design.md](docs/design.md) is the plan; so far the web app has first-install setup, passkey sign-in, invites and roles, branding, environments with sealed tokens, and an audit log.
 
 ## What it does
 
@@ -19,6 +19,30 @@ It's in design. There's no code yet; [docs/design.md](docs/design.md) is the pla
 ## Stack
 
 Python, Postgres, server-rendered Jinja and htmx with plain CSS, and the dbt v2 binary, shipped as one Docker Compose file.
+
+## Running it
+
+Copy `.env.example` to `.env` and fill it in, then:
+
+```sh
+docker compose run --rm web conducktor keygen   # paste both keys into .env
+docker compose up -d
+docker compose logs web                         # shows the one-time setup code
+```
+
+Open `CONDUCKTOR_BASE_URL/setup`, enter the code and register the first admin's passkey.
+
+## Development
+
+Needs [uv](https://docs.astral.sh/uv/) and Postgres 18 (`brew install postgresql@18` on macOS; tests start their own throwaway server).
+
+```sh
+uv sync
+uv run pytest
+uv run ruff check . && uv run ruff format --check . && uv run ty check
+```
+
+To run the app locally, point `DATABASE_URL` at a Postgres database, set `CONDUCKTOR_BASE_URL=http://localhost:8000` and the keys from `uv run conducktor keygen`, then run `uv run conducktor web --reload`. Passkeys work on `localhost` without HTTPS.
 
 ## License
 

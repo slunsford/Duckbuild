@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Set up{% endblock %}
+{% block page_class %}page-narrow{% endblock %}
+{% block content %}
+<section class="auth-card">
+  <h1>Set up {{ instance.name }}</h1>
+  <p>Enter the one-time code printed in the container log, then create the first admin account with a passkey.</p>
+  <form class="passkey-form" data-passkey="register" data-options-url="/setup/options" data-finish-url="/passkeys/register">
+    <div class="field">
+      <label for="code">Setup code</label>
+      <input id="code" name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX">
+    </div>
+    <div class="field">
+      <label for="display_name">Your name</label>
+      <input id="display_name" name="display_name" required autocomplete="name">
+    </div>
+    <div class="field">
+      <label for="email">Email address</label>
+      <input id="email" name="email" type="email" required autocomplete="email">
+    </div>
+    <p class="form-error" role="alert" hidden></p>
+    <button class="button button-primary">Create passkey</button>
+  </form>
+</section>
+{% endblock %}

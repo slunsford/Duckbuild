@@ -1,0 +1,147 @@
+from conducktor import sealing
+
+ENV = {
+    "name": "Production",
+    "slug": "prod",
+    "ref_kind": "release",
+    "ref_name": "",
+    "service_account": "prod_sa",
+    "target_database": "analytics_prod",
+    "dbt_target": "prod",
+    "dbt_version": "2.0.0",
+    "duckdb_version": "1.4.2",
+}
+
+
+def test_create_environment_seals_token(admin, sql, keys):
+    browser, _ = admin
+    response = browser.post(
+        "/environments", data={**ENV, "token": "md_secret_token_abcd"}, follow_redirects=False
+    )
+    assert response.status_code == 303, response.text
+    assert response.headers["location"] == "/environments/prod"
+
+    env = sql.execute(
+        "select e.ref_name, s.sealed, s.hint from environments e join secrets s on s.id = e.token_secret_id"
+    ).fetchone()
+    assert env["ref_name"] is None
+    assert env["hint"] == "abcd"
+    assert sealing.open_sealed(keys.private, bytes(env["sealed"])) == "md_secret_token_abcd"
+
+    page = browser.get("/environments/prod").text
+    assert "abcd" in page and "md_secret_token" not in page
+
+    actions = [r["action"] for r in sql.execute("select action from audit_log order by id")]
+    assert actions[-2:] == ["environment.create", "environment.token.set"]
+
+
+def test_replacing_token_removes_old_secret(admin, sql):
+    browser, _ = admin
+    browser.post("/environments", data={**ENV, "token": "md_first_token_1111"})
+    browser.post("/environments/prod/token", data={"token": "md_second_token_2222"})
+    hints = [r["hint"] for r in sql.execute("select hint from secrets")]
+    assert hints == ["2222"]
+
+
+def test_invalid_environment_is_rejected(admin, sql):
+    browser, _ = admin
+    bad = {**ENV, "slug": "Prod!", "ref_kind": "branch", "ref_name": "", "duckdb_version": "latest"}
+    response = browser.post("/environments", data=bad)
+    assert response.status_code == 422
+    assert "Enter a branch or tag name." in response.text
+    assert "A version such as 1.4.2." in response.text
+    assert sql.execute("select count(*) as n from environments").fetchone()["n"] == 0
+
+
+def test_duplicate_slug(admin):
+    browser, _ = admin
+    browser.post("/environments", data=ENV)
+    response = browser.post("/environments", data=ENV)
+    assert response.status_code == 422
+    assert "Another environment uses this slug." in response.text
+
+
+def test_edit_records_changes(admin, sql):
+    browser, _ = admin
+    browser.post("/environments", data=ENV)
+    browser.post("/environments/prod", data={**ENV, "target_database": "analytics_main"})
+    entry = sql.execute("select detail from audit_log where action = 'environment.update'").fetchone()
+    assert entry["detail"] == {"target_database": {"from": "analytics_prod", "to": "analytics_main"}}
+
+
+def test_attachments_via_htmx(admin, sql):
+    browser, _ = admin
+    browser.post("/environments", data=ENV)
+    htmx = {"HX-Request": "true"}
+    share = "md:_share/ingest/0b8a3c9e-6f0f-4d4e-9a52-3f1d0c2b7a11"
+
+    response = browser.post(
+        "/environments/prod/attachments", data={"alias": "ingest", "source": share}, headers=htmx
+    )
+    assert response.status_code == 200
+    assert 'id="attachments"' in response.text and "<html" not in response.text
+
+    duplicate = browser.post(
+        "/environments/prod/attachments", data={"alias": "ingest", "source": "md:other"}, headers=htmx
+    )
+    assert duplicate.status_code == 422 and "already in use" in duplicate.text
+
+    bad = browser.post(
+        "/environments/prod/attachments", data={"alias": "x", "source": "s3://bucket"}, headers=htmx
+    )
+    assert bad.status_code == 422
+
+    attachment = sql.execute("select id from environment_attachments").fetchone()
+    browser.post(f"/environments/prod/attachments/{attachment['id']}/delete", headers=htmx)
+    assert sql.execute("select count(*) as n from environment_attachments").fetchone()["n"] == 0
+
+
+def test_delete_requires_typed_slug(admin, sql):
+    browser, _ = admin
+    browser.post("/environments", data={**ENV, "token": "md_secret_token_abcd"})
+    browser.post("/environments/prod/delete", data={"confirm": "nope"})
+    assert sql.execute("select count(*) as n from environments").fetchone()["n"] == 1
+    browser.post("/environments/prod/delete", data={"confirm": "prod"})
+    assert sql.execute("select count(*) as n from environments").fetchone()["n"] == 0
+    assert sql.execute("select count(*) as n from secrets").fetchone()["n"] == 0
+
+
+def test_signed_out_and_htmx_redirects(app):
+    browser = app.browser()
+    assert (
+        browser.get("/environments/prod", follow_redirects=False).headers["location"]
+        == "/login?next=/environments/prod"
+    )
+    response = browser.post(
+        "/environments/prod/attachments",
+        data={"alias": "a", "source": "md:b"},
+        headers={"HX-Request": "true"},
+    )
+    assert response.status_code == 401 and response.headers["HX-Redirect"].startswith("/login")
+
+
+def test_branding_sets_accent(admin):
+    browser, _ = admin
+    response = browser.post(
+        "/admin/branding",
+        data={
+            "name": "Acme Data",
+            "accent_color": "#ff6600",
+            "logo_url": "javascript:alert(1)",
+            "favicon_url": "",
+            "sender_address": "",
+        },
+    )
+    assert response.status_code == 422
+    browser.post(
+        "/admin/branding",
+        data={
+            "name": "Acme Data",
+            "accent_color": "#ff6600",
+            "logo_url": "",
+            "favicon_url": "",
+            "sender_address": "",
+        },
+    )
+    page = browser.get("/environments").text
+    assert "--accent: #ff6600" in page and "Acme Data" in page

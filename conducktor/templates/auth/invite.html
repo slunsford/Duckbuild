@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Accept invite{% endblock %}
+{% block page_class %}page-narrow{% endblock %}
+{% block content %}
+<section class="auth-card">
+  {% if invite %}
+  <h1>Join {{ instance.name }}</h1>
+  <p>You're invited as <strong>{{ invite.email }}</strong> with the {{ invite.role }} role. Create a passkey to finish.</p>
+  <form class="passkey-form" data-passkey="register" data-options-url="/invite/{{ token }}/options" data-finish-url="/passkeys/register">
+    <div class="field">
+      <label for="display_name">Your name</label>
+      <input id="display_name" name="display_name" required autocomplete="name">
+    </div>
+    <p class="form-error" role="alert" hidden></p>
+    <button class="button button-primary">Create passkey</button>
+  </form>
+  {% else %}
+  <h1>This invite can't be used</h1>
+  <p>It has expired or was already accepted. Ask an admin for a new one.</p>
+  {% endif %}
+</section>
+{% endblock %}

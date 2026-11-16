@@ -1,0 +1,38 @@
+:root {
+  color-scheme: light dark;
+
+  --accent: #3b6fd8;
+  --accent-strong: color-mix(in oklab, var(--accent), black 18%);
+  --accent-soft: color-mix(in oklab, var(--accent), transparent 88%);
+  --on-accent: white;
+
+  --bg: #f7f7f5;
+  --surface: #ffffff;
+  --text: #1d1d1b;
+  --text-muted: #67675f;
+  --border: #e2e1dc;
+  --ok: #1f7a46;
+  --warn: #9a6100;
+  --danger: #b42318;
+
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --radius: 8px;
+  --gap: 1rem;
+  --page-width: 72rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --accent-strong: color-mix(in oklab, var(--accent), white 22%);
+    --accent-soft: color-mix(in oklab, var(--accent), transparent 80%);
+    --bg: #161615;
+    --surface: #1f1f1d;
+    --text: #ecece8;
+    --text-muted: #a3a39b;
+    --border: #34342f;
+    --ok: #4cc17f;
+    --warn: #e0a640;
+    --danger: #f2756a;
+  }
+}

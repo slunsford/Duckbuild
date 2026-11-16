@@ -1,0 +1,14 @@
+{% macro field(name, label, values, errors, type="text", hint=None, required=False, attrs="") -%}
+<div class="field {% if errors.get(name) %}has-error{% endif %}">
+  <label for="{{ name }}">{{ label }}</label>
+  <input id="{{ name }}" name="{{ name }}" type="{{ type }}" value="{{ values.get(name) or '' }}"
+         {% if required %}required{% endif %} {{ attrs|safe }}
+         {% if errors.get(name) or hint %}aria-describedby="{{ name }}-help"{% endif %}>
+  {% if errors.get(name) %}<p class="field-error" id="{{ name }}-help">{{ errors[name] }}</p>
+  {% elif hint %}<p class="field-hint" id="{{ name }}-help">{{ hint }}</p>{% endif %}
+</div>
+{%- endmacro %}
+
+{% macro datetime(value) -%}
+{% if value %}<time datetime="{{ value.isoformat() }}">{{ value.strftime("%Y-%m-%d %H:%M") }} UTC</time>{% else %}—{% endif %}
+{%- endmacro %}

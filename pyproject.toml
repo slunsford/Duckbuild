@@ -1,0 +1,46 @@
+[project]
+name = "conducktor"
+version = "0.1.0"
+description = "A self-hosted replacement for dbt Cloud on MotherDuck"
+readme = "README.md"
+requires-python = ">=3.15"
+dependencies = [
+    "fastapi>=0.163",
+    "uvicorn[standard]>=0.54",
+    "jinja2>=3.1",
+    "psycopg[binary,pool]>=3.3",
+    "webauthn>=3.0",
+    "pynacl>=1.6",
+    "python-multipart>=0.0.34",
+]
+
+[project.scripts]
+conducktor = "conducktor.__main__:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2",
+    "pytest-postgresql>=10.0",
+    "httpx2>=2.16",
+    "ruff>=0.17.5",
+    "ty>=0.0.104",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["conducktor"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# Homebrew's postgresql@18 is keg-only, so pg_ctl isn't on PATH. Override with --postgresql-exec.
+postgresql_exec = "/opt/homebrew/opt/postgresql@18/bin/pg_ctl"
+
+[tool.ruff]
+line-length = 110
+target-version = "py315"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]

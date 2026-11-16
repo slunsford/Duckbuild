@@ -1,0 +1,41 @@
+<div id="attachments" class="attachments">
+  {% if attachments %}
+  <table class="data-table">
+    <thead><tr><th>Alias</th><th>Source</th>{% if ctx.can("admin") %}<th><span class="visually-hidden">Actions</span></th>{% endif %}</tr></thead>
+    <tbody>
+      {% for a in attachments %}
+      <tr>
+        <td><code>{{ a.alias }}</code></td>
+        <td><code>{{ a.source }}</code></td>
+        {% if ctx.can("admin") %}
+        <td class="row-actions">
+          <form method="post" action="/environments/{{ env.slug }}/attachments/{{ a.id }}/delete"
+                hx-post="/environments/{{ env.slug }}/attachments/{{ a.id }}/delete" hx-target="#attachments" hx-swap="outerHTML">
+            <button class="link-button danger">Remove</button>
+          </form>
+        </td>
+        {% endif %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">Nothing attached.</p>
+  {% endif %}
+
+  {% if ctx.can("admin") %}
+  <form class="inline-form" method="post" action="/environments/{{ env.slug }}/attachments"
+        hx-post="/environments/{{ env.slug }}/attachments" hx-target="#attachments" hx-swap="outerHTML">
+    <div class="field">
+      <label for="alias">Alias</label>
+      <input id="alias" name="alias" required value="{{ (form or {}).get('alias', '') }}" placeholder="ingest">
+    </div>
+    <div class="field field-wide">
+      <label for="source">Database or share</label>
+      <input id="source" name="source" required value="{{ (form or {}).get('source', '') }}" placeholder="md:_share/ingest/…">
+    </div>
+    <button class="button">Attach</button>
+  </form>
+  {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
+  {% endif %}
+</div>

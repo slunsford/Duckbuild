@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% from "_macros.html" import datetime %}
+{% block title %}{{ env.name }}{% endblock %}
+{% block content %}
+<header class="page-header">
+  <div>
+    <h1>{{ env.name }}</h1>
+    <p class="page-subtitle"><code>{{ env.slug }}</code></p>
+  </div>
+  {% if ctx.can("admin") %}<a class="button" href="/environments/{{ env.slug }}/edit">Edit</a>{% endif %}
+</header>
+
+<section class="panel">
+  <h2>Settings</h2>
+  <dl class="details">
+    <dt>Follows</dt><dd>{{ ref_kinds[env.ref_kind] }}{% if env.ref_name %} <code>{{ env.ref_name }}</code>{% endif %}</dd>
+    <dt>Service account</dt><dd><code>{{ env.service_account }}</code></dd>
+    <dt>Target database</dt><dd><code>{{ env.target_database }}</code></dd>
+    <dt>dbt target</dt><dd><code>{{ env.dbt_target }}</code></dd>
+    <dt>dbt version</dt><dd>{{ env.dbt_version or "Not pinned" }}</dd>
+    <dt>DuckDB version</dt><dd>{{ env.duckdb_version or "Not pinned" }}</dd>
+  </dl>
+</section>
+
+<section class="panel">
+  <h2>Service account token</h2>
+  {% if env.token_hint is not none %}
+  <p>Set {{ datetime(env.token_set_at) }}{% if env.token_hint %}, ending in <code>{{ env.token_hint }}</code>{% endif %}.</p>
+  {% else %}
+  <p class="status status-warn">No token yet. Runs can't start until one is set.</p>
+  {% endif %}
+  {% if token_error %}<p class="form-error" role="alert">{{ token_error }}</p>{% endif %}
+  {% if ctx.can("admin") %}
+  <form class="inline-form" method="post" action="/environments/{{ env.slug }}/token">
+    <div class="field">
+      <label for="token">{% if env.token_hint is not none %}Replace token{% else %}Token{% endif %}</label>
+      <input id="token" name="token" type="password" autocomplete="off" required>
+    </div>
+    <button class="button">Save token</button>
+  </form>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <h2>Attached databases and shares</h2>
+  <p class="panel-intro">Each is attached under its alias, so sources that declare a <code>database:</code> resolve the same way here as locally.</p>
+  {% include "environments/_attachments.html" %}
+</section>
+{% endblock %}

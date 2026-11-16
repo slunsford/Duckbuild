@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% from "_macros.html" import field %}
+{% block title %}Branding{% endblock %}
+{% block content %}
+<header class="page-header"><h1>Branding</h1></header>
+{% if request.query_params.get("saved") %}<p class="flash" role="status">Saved.</p>{% endif %}
+<form class="form" method="post" action="/admin/branding">
+  {{ field("name", "Instance name", values, errors, required=True, hint="Shown in the header, page titles and email.") }}
+  <div class="field {% if errors.get('accent_color') %}has-error{% endif %}">
+    <label for="accent_color">Accent color</label>
+    <div class="color-input">
+      <input id="accent_color" name="accent_color" type="color" value="{{ values.accent_color }}">
+      <code>{{ values.accent_color }}</code>
+    </div>
+    {% if errors.get('accent_color') %}<p class="field-error">{{ errors.accent_color }}</p>{% endif %}
+  </div>
+  {{ field("logo_url", "Logo URL", values, errors, hint="An https:// URL or a path on this site. Leave blank for the name only.") }}
+  {{ field("favicon_url", "Favicon URL", values, errors) }}
+  {{ field("sender_address", "Email sender address", values, errors, type="email", hint="Alerts are sent from this address through Resend.") }}
+  <div class="form-actions"><button class="button button-primary">Save</button></div>
+</form>
+{% endblock %}

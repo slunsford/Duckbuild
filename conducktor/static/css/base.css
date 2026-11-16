@@ -1,0 +1,49 @@
+*, *::before, *::after { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.5 var(--font-sans);
+}
+
+h1, h2, h3 { line-height: 1.25; margin: 0 0 0.5em; }
+h1 { font-size: 1.6rem; }
+h2 { font-size: 1.15rem; }
+p { margin: 0 0 1em; }
+
+a {
+  color: var(--accent-strong);
+  &:hover { text-decoration-thickness: 2px; }
+}
+
+code, pre { font-family: var(--font-mono); font-size: 0.9em; }
+code { overflow-wrap: anywhere; }
+
+.muted { color: var(--text-muted); }
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.status {
+  display: inline-block;
+  padding: 0.05em 0.55em;
+  border-radius: 999px;
+  font-size: 0.85em;
+  font-weight: 500;
+  &.status-ok { color: var(--ok); background: color-mix(in oklab, var(--ok), transparent 88%); }
+  &.status-warn { color: var(--warn); background: color-mix(in oklab, var(--warn), transparent 88%); }
+  &.status-muted { color: var(--text-muted); background: var(--border); }
+}
+
+.flash {
+  padding: 0.6rem 0.9rem;
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+}

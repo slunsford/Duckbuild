@@ -1,0 +1,42 @@
+{%- set brand = instance.name if instance else "Conducktor" -%}
+{%- set path = request.url.path -%}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{% endblock %} · {{ brand }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', path='css/main.css') }}">
+  {% if instance %}<style>:root { --accent: {{ instance.accent_color }}; }</style>{% endif %}
+  {% if instance and instance.favicon_url %}<link rel="icon" href="{{ instance.favicon_url }}">{% endif %}
+  {#- Swap 422 responses too, so htmx forms can show their validation errors. #}
+  <meta name="htmx-config" content='{"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},{"code":"422","swap":true},{"code":"[45]..","swap":false,"error":true}]}'>
+  <script src="{{ url_for('static', path='vendor/htmx.min.js') }}" defer></script>
+  <script src="{{ url_for('static', path='js/passkeys.js') }}" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="/">
+      {% if instance and instance.logo_url %}<img class="brand-logo" src="{{ instance.logo_url }}" alt="">{% endif %}
+      <span class="brand-name">{{ brand }}</span>
+    </a>
+    {% if user %}
+    <nav class="site-nav" aria-label="Main">
+      <a href="/environments" {% if path.startswith('/environments') %}aria-current="page"{% endif %}>Environments</a>
+      {% if user.role == "admin" %}
+      <a href="/admin/users" {% if path.startswith('/admin/users') %}aria-current="page"{% endif %}>People</a>
+      <a href="/admin/branding" {% if path.startswith('/admin/branding') %}aria-current="page"{% endif %}>Branding</a>
+      <a href="/admin/audit" {% if path.startswith('/admin/audit') %}aria-current="page"{% endif %}>Audit log</a>
+      {% endif %}
+    </nav>
+    <div class="account-menu">
+      <a href="/account">{{ user.display_name }}</a>
+      <form method="post" action="/logout"><button class="link-button">Sign out</button></form>
+    </div>
+    {% endif %}
+  </header>
+  <main class="page {% block page_class %}{% endblock %}">
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

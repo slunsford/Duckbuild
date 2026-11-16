@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% from "_macros.html" import datetime %}
+{% block title %}Audit log{% endblock %}
+{% block content %}
+<header class="page-header"><h1>Audit log</h1></header>
+<table class="data-table audit-table">
+  <thead><tr><th>When</th><th>Who</th><th>Action</th><th>Target</th><th>Detail</th></tr></thead>
+  <tbody>
+    {% for e in entries %}
+    <tr>
+      <td>{{ datetime(e.at) }}</td>
+      <td>{{ e.actor or "System" }}</td>
+      <td><code>{{ e.action }}</code></td>
+      <td>{% if e.target_type %}{{ e.target_type }} <code>{{ e.target_id or "" }}</code>{% endif %}</td>
+      <td>{% if e.detail %}<pre class="audit-detail">{{ e.detail|tojson(indent=2) }}</pre>{% endif %}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="5" class="muted">Nothing recorded yet.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% if older %}<p><a class="button" href="/admin/audit?before={{ older }}">Older entries</a></p>{% endif %}
+{% endblock %}

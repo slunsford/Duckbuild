@@ -1,0 +1,22 @@
+.role-help {
+  margin: 1rem 0 0;
+  padding-left: 1.2rem;
+  color: var(--text-muted);
+  font-size: 0.9em;
+}
+
+.role-form {
+  margin: 0;
+  select { padding: 0.25rem 0.4rem; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; }
+}
+
+.invite-link { border-color: var(--accent); }
+
+.audit-detail {
+  max-width: 32rem;
+  max-height: 12rem;
+  margin: 0;
+  overflow: auto;
+  font-size: 0.8em;
+  white-space: pre-wrap;
+}

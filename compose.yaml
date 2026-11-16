@@ -1,0 +1,40 @@
+# Conducktor on one host. Copy .env.example to .env and fill it in first.
+# The worker, scheduler and semantic layer services arrive in later milestones.
+
+services:
+  web:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://conducktor:${POSTGRES_PASSWORD:?set in .env}@postgres/conducktor
+      CONDUCKTOR_BASE_URL: ${CONDUCKTOR_BASE_URL:?set in .env}
+      # The web app seals secrets but can't open them: it gets the public key only.
+      CONDUCKTOR_SECRETS_PUBLIC_KEY: ${CONDUCKTOR_SECRETS_PUBLIC_KEY:?run `conducktor keygen` and set in .env}
+    ports:
+      - "${CONDUCKTOR_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')"]
+      interval: 30s
+      timeout: 5s
+
+  postgres:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: conducktor
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+      POSTGRES_DB: conducktor
+    volumes:
+      # Postgres 18 images keep data in a versioned directory under /var/lib/postgresql.
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U conducktor -d conducktor"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  postgres:
