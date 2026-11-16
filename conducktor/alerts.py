@@ -1,0 +1,294 @@
+"""Alerts: email on a new failure and on recovery, not on every failed run.
+
+When a run finishes, its job's alert state may change. A change creates an
+alert with one delivery per recipient. The worker delivers pending
+deliveries through Resend: one email per address, each with an idempotency
+key, so a retry never sends twice and one bad address doesn't stop the rest.
+"""
+
+import json
+import logging
+import re
+import urllib.error
+import urllib.request
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from conducktor import sealing
+from conducktor.db import Conn
+from conducktor.settings import Settings
+
+log = logging.getLogger(__name__)
+
+RESEND_URL = "https://api.resend.com/emails"
+EMAIL = re.compile(r"^[^@\s<>,;\"]+@[^@\s<>,;\"]+\.[^@\s<>,;\"]+$")
+# Minutes to wait after each failed attempt.
+BACKOFF_MINUTES = (1, 5, 15, 60, 240)
+# Resend keeps idempotency keys for 24 hours; an alert older than that is stale anyway.
+EXPIRE_AFTER = timedelta(hours=24)
+# A claimed delivery is retried after this if the worker dies mid-send.
+LEASE = timedelta(minutes=5)
+
+
+def valid_email(address: str) -> bool:
+    return bool(EMAIL.match(address))
+
+
+# Deciding when to alert
+
+
+def recipients(conn: Conn, job_id: int | None, environment_id: int | None) -> list[str]:
+    rows = conn.execute(
+        "select distinct lower(email) as email from alert_recipients"
+        " where job_id = %s or environment_id = %s order by 1",
+        (job_id, environment_id),
+    ).fetchall()
+    return [r["email"] for r in rows]
+
+
+def create_alert(
+    conn: Conn,
+    *,
+    kind: str,
+    subject: str,
+    body: str,
+    to: list[str],
+    job_id: int | None = None,
+    run_id: int | None = None,
+) -> int:
+    alert = conn.execute(
+        "insert into alerts (kind, job_id, run_id, subject, body) values (%s, %s, %s, %s, %s) returning id",
+        (kind, job_id, run_id, subject, body),
+    ).fetchone()
+    assert alert is not None
+    for email in dict.fromkeys(a.strip().lower() for a in to if a.strip()):
+        conn.execute("insert into alert_deliveries (alert_id, email) values (%s, %s)", (alert["id"], email))
+    return alert["id"]
+
+
+def on_run_finished(conn: Conn, run_id: int, base_url: str) -> int | None:
+    """Apply the state-change rule to a finished run. Returns the alert created, if any."""
+    run = conn.execute(
+        "select r.id, r.status::text as status, r.error, r.git_ref, r.git_sha, r.finished_at,"
+        " r.job_id, r.environment_id, j.name as job_name, e.name as environment_name"
+        " from runs r join jobs j on j.id = r.job_id join environments e on e.id = r.environment_id"
+        " where r.id = %s",
+        (run_id,),
+    ).fetchone()
+    if run is None or run["status"] not in ("success", "failed", "error"):
+        return None  # No job, still running, or cancelled: cancelling isn't a failure.
+    instance = conn.execute("select name from instance").fetchone()
+    assert instance is not None
+    where = f"{run['job_name']} in {run['environment_name']}"
+    link = f"{base_url}/runs/{run['id']}"
+
+    if run["status"] == "success":
+        changed = conn.execute(
+            "update jobs set alert_state = 'ok', failing_since_run_id = null"
+            " where id = %s and alert_state = 'failing'"
+            # Postgres 18: `old` is the row before this update, which still names the failing run.
+            " returning old.failing_since_run_id as since_id,"
+            " (select r.finished_at from runs r where r.id = old.failing_since_run_id) as since_at",
+            (run["job_id"],),
+        ).fetchone()
+        if changed is None:
+            return None
+        since = f"run #{changed['since_id']}" if changed["since_id"] else "an earlier run"
+        when = f" at {_fmt(changed['since_at'])}" if changed["since_at"] else ""
+        subject = f"[{instance['name']}] Recovered: {where}"
+        body = (
+            f"{where} has recovered.\n\n"
+            f"Run #{run['id']} succeeded: {link}\n"
+            f"It's the first success since {since} failed{when}.\n"
+        )
+        kind = "recovery"
+    else:
+        changed = conn.execute(
+            "update jobs set alert_state = 'failing', failing_since_run_id = %s"
+            " where id = %s and alert_state = 'ok' returning id",
+            (run["id"], run["job_id"]),
+        ).fetchone()
+        if changed is None:
+            return None  # Already failing: one email per failure, not one per failed run.
+        subject = f"[{instance['name']}] Failed: {where}"
+        body = _failure_body(conn, run, where, link)
+        kind = "failure"
+
+    to = recipients(conn, run["job_id"], run["environment_id"])
+    if not to:
+        log.info("%s alert for run %s has no recipients", kind, run["id"])
+        return None
+    return create_alert(
+        conn, kind=kind, subject=subject, body=body, to=to, job_id=run["job_id"], run_id=run["id"]
+    )
+
+
+def _failure_body(conn: Conn, run: dict[str, Any], where: str, link: str) -> str:
+    lines = [f"{where} failed.", "", f"Run #{run['id']}: {link}"]
+    if run["git_sha"]:
+        lines.append(f"Commit: {run['git_ref']} at {run['git_sha'][:12]}")
+    if run["error"]:
+        lines += ["", run["error"]]
+    failing = conn.execute(
+        "select unique_id, status, message from run_nodes where run_id = %s"
+        " and status in ('error', 'fail', 'runtime error') order by unique_id limit 11",
+        (run["id"],),
+    ).fetchall()
+    if failing:
+        lines += ["", "Failing:"]
+        lines += [
+            f"  {n['unique_id']}: {n['status']}" + (f" ({n['message']})" if n["message"] else "")
+            for n in failing[:10]
+        ]
+        if len(failing) > 10:
+            lines.append("  … and more on the run page")
+    lines += ["", "You won't get another email for this job until it succeeds again."]
+    return "\n".join(lines) + "\n"
+
+
+def _fmt(moment: datetime) -> str:
+    return moment.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+
+
+# Delivering
+
+
+@dataclass(frozen=True)
+class SendResult:
+    outcome: str  # sent, dropped (this address can't be mailed), retry
+    detail: str | None = None
+    provider_id: str | None = None
+
+
+type Sender = Callable[..., SendResult]
+
+
+def resend_send(
+    *, api_key: str, sender: str, to: str, subject: str, text: str, idempotency_key: str
+) -> SendResult:
+    payload = json.dumps({"from": sender, "to": [to], "subject": subject, "text": text}).encode()
+    request = urllib.request.Request(
+        RESEND_URL,
+        data=payload,
+        method="POST",
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "Idempotency-Key": idempotency_key,
+            "User-Agent": "Conducktor",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return SendResult("sent", provider_id=json.load(response).get("id"))
+    except urllib.error.HTTPError as e:
+        try:
+            error = json.load(e)
+        except ValueError:
+            error = {}
+        return classify(e.code, error)
+    except OSError as e:
+        return SendResult("retry", f"Couldn't reach Resend: {e}")
+
+
+def classify(status: int, error: dict[str, Any]) -> SendResult:
+    """Turn a Resend error into what to do about it."""
+    name = str(error.get("name", ""))
+    message = str(error.get("message", "")) or f"HTTP {status}"
+    if status == 400 and name == "validation_error" and re.search(r"`to`|\bto\b|recipient", message, re.I):
+        return SendResult("dropped", message)
+    # Everything else is retried: rate limits, server errors, and setup problems such as a
+    # bad key or an unverified domain, which an admin can fix before the alert expires.
+    return SendResult("retry", f"{name or 'error'} ({status}): {message}")
+
+
+def deliver_pending(conn: Conn, settings: Settings, send: Sender = resend_send, limit: int = 50) -> int:
+    """Send what's due. Returns how many deliveries were attempted."""
+    now = datetime.now(UTC)
+    claimed = conn.execute(
+        "update alert_deliveries d set next_attempt_at = %s, attempts = attempts + 1"
+        " where d.id in (select id from alert_deliveries where status = 'pending' and next_attempt_at <= %s"
+        "                order by next_attempt_at limit %s for update skip locked)"
+        " returning d.id, d.email, d.attempts, d.alert_id,"
+        " (select a.subject from alerts a where a.id = d.alert_id) as subject,"
+        " (select a.body from alerts a where a.id = d.alert_id) as body,"
+        " (select a.created_at from alerts a where a.id = d.alert_id) as created_at",
+        (now + LEASE, now, limit),
+    ).fetchall()
+    if not claimed:
+        return 0
+
+    config_error, api_key, sender = _resend_config(conn, settings)
+    for d in claimed:
+        if now - d["created_at"] > EXPIRE_AFTER:
+            _settle(conn, d["id"], "failed", "Not sent within 24 hours; dropped as stale.")
+            continue
+        if not valid_email(d["email"]):
+            log.warning("Dropping alert email to %r: not a valid address", d["email"])
+            _settle(conn, d["id"], "dropped", "Not a valid email address.")
+            continue
+        if config_error:
+            _retry(conn, d, config_error)
+            continue
+        assert api_key and sender
+        result = send(
+            api_key=api_key,
+            sender=sender,
+            to=d["email"],
+            subject=d["subject"],
+            text=d["body"],
+            idempotency_key=f"conducktor-alert-delivery-{d['id']}",
+        )
+        if result.outcome == "sent":
+            conn.execute(
+                "update alert_deliveries set status = 'sent', sent_at = now(), provider_id = %s, last_error = null"
+                " where id = %s",
+                (result.provider_id, d["id"]),
+            )
+        elif result.outcome == "dropped":
+            log.warning("Dropping alert email to %s: %s", d["email"], result.detail)
+            _settle(conn, d["id"], "dropped", result.detail)
+        else:
+            _retry(conn, d, result.detail or "Unknown error")
+    return len(claimed)
+
+
+def _resend_config(conn: Conn, settings: Settings) -> tuple[str | None, str | None, str | None]:
+    """(error, api key, sender). The error explains what's missing, if anything."""
+    row = conn.execute(
+        "select i.name, i.sender_address, s.sealed from instance i left join secrets s on s.id = i.resend_secret_id"
+    ).fetchone()
+    assert row is not None
+    if row["sealed"] is None:
+        return "Resend isn't set up: add an API key under Admin → Email.", None, None
+    if not row["sender_address"]:
+        return "No sender address: set one under Admin → Branding.", None, None
+    if not settings.secrets_private_key:
+        return (
+            "This process has no CONDUCKTOR_SECRETS_PRIVATE_KEY, so it can't open the Resend key.",
+            None,
+            None,
+        )
+    try:
+        api_key = sealing.open_sealed(settings.secrets_private_key, bytes(row["sealed"]))
+    except Exception:
+        return "The Resend key couldn't be opened. Was the key pair changed? Set it again.", None, None
+    name = row["name"].replace('"', "'")
+    return None, api_key, f'"{name}" <{row["sender_address"]}>'
+
+
+def _settle(conn: Conn, delivery_id: int, status: str, error: str | None) -> None:
+    conn.execute(
+        "update alert_deliveries set status = %s, last_error = %s where id = %s", (status, error, delivery_id)
+    )
+
+
+def _retry(conn: Conn, delivery: dict[str, Any], error: str) -> None:
+    wait = BACKOFF_MINUTES[min(delivery["attempts"], len(BACKOFF_MINUTES)) - 1]
+    conn.execute(
+        "update alert_deliveries set last_error = %s, next_attempt_at = now() + make_interval(mins => %s)"
+        " where id = %s",
+        (error, wait, delivery["id"]),
+    )

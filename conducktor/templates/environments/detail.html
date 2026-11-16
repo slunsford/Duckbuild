@@ -92,6 +92,9 @@
 </section>
 {% endif %}
 
+{% set alerts_intro = "Emailed when any job in this environment starts failing and when it recovers." %}
+{% include "_recipients.html" %}
+
 <section class="panel">
   <h2>Attached databases and shares</h2>
   <p class="panel-intro">Each is attached under its alias, so sources that declare a <code>database:</code> resolve the same way here as locally.</p>

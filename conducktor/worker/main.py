@@ -12,7 +12,7 @@ import psycopg
 from psycopg import errors
 from psycopg.rows import dict_row
 
-from conducktor import runs, sealing
+from conducktor import alerts, runs, sealing
 from conducktor.db import Conn
 from conducktor.settings import Settings
 from conducktor.worker import artifacts, git, process, profiles, versions
@@ -47,6 +47,7 @@ class Worker:
             f" where status = 'running' and heartbeat_at < now() - interval '{STALE_AFTER}' returning id"
         ):
             log.warning("Run %s marked as errored: its worker stopped responding", row["id"])
+            self._alert(conn, row["id"])
 
     def claim(self, conn: Conn) -> dict[str, Any] | None:
         try:
@@ -83,6 +84,7 @@ class Worker:
                 try:
                     while self.run_once():
                         pass
+                    self.deliver_alerts()
                 except Exception:
                     log.exception("Worker loop failed; retrying shortly")
                     time.sleep(5)
@@ -206,6 +208,18 @@ class Worker:
             heartbeat.stop()
             log_writer.flush()
             shutil.rmtree(run_dir, ignore_errors=True)
+        self._alert(conn, run["id"])
+
+    def _alert(self, conn: Conn, run_id: int) -> None:
+        try:
+            with conn.transaction():
+                alerts.on_run_finished(conn, run_id, self.settings.base_url)
+        except Exception:
+            log.exception("Couldn't evaluate alerts for run %s", run_id)
+
+    def deliver_alerts(self) -> int:
+        with self.connect() as conn:
+            return alerts.deliver_pending(conn, self.settings)
 
     def _open_token(self, env: dict[str, Any]) -> str:
         if env["sealed"] is None:

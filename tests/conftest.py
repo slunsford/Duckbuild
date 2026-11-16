@@ -1,6 +1,11 @@
 import logging
+import os
 import re
+import subprocess
+import sys
 from collections.abc import Iterator
+from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -11,6 +16,8 @@ from conducktor import db, sealing
 from conducktor.db import Conn
 from conducktor.settings import Settings
 from conducktor.web.app import create_app
+from conducktor.worker import versions
+from conducktor.worker.main import Worker
 from tests.authenticator import Authenticator
 
 postgresql_proc = factories.postgresql_proc()
@@ -90,3 +97,54 @@ def admin(app) -> tuple[TestClient, Authenticator]:
     )
     assert response.status_code == 200, response.text
     return browser, authenticator
+
+
+# The worker, against a local git repository and a fake dbt binary.
+
+GIT = {
+    "GIT_AUTHOR_NAME": "t",
+    "GIT_AUTHOR_EMAIL": "t@example.com",
+    "GIT_COMMITTER_NAME": "t",
+    "GIT_COMMITTER_EMAIL": "t@example.com",
+}
+
+
+def git(repo: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", *args], cwd=repo, env={**os.environ, **GIT}, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+@pytest.fixture
+def repo(tmp_path) -> Path:
+    repo = tmp_path / "repo"
+    (repo / "transform").mkdir(parents=True)
+    (repo / "transform" / "dbt_project.yml").write_text("name: analytics\nprofile: analytics\n")
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "init")
+    git(repo, "tag", "v1.0.0")
+    return repo
+
+
+@pytest.fixture
+def worker(settings, keys, tmp_path, repo, sql) -> Worker:
+    dbt = tmp_path / "dbt" / "2.0.0" / "dbt"
+    dbt.parent.mkdir(parents=True)
+    dbt.write_text(f"#!{sys.executable}\n" + (Path(__file__).parent / "fake_dbt.py").read_text())
+    dbt.chmod(0o755)
+    supported = tmp_path / "supported.txt"
+    supported.write_text("1.5.6\n")
+    versions._cache.clear()
+    worker_settings = replace(
+        settings,
+        secrets_private_key=keys.private,
+        artifacts_dir=tmp_path / "artifacts",
+        work_dir=tmp_path / "work",
+        dbt_dir=tmp_path / "dbt",
+        duckdb_version_url=supported.as_uri(),
+    )
+    sql.execute("update instance set repo_url = %s, dbt_project_dir = 'transform'", (repo.as_uri(),))
+    w = Worker(worker_settings, name="test-worker", release_lookup=lambda url, pre: "v1.0.0")
+    w.heartbeat_seconds = 0.2
+    return w

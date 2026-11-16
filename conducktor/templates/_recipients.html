@@ -1,0 +1,22 @@
+<section class="panel" id="alerts">
+  <h2>Alert recipients</h2>
+  <p class="panel-intro">{{ alerts_intro }} Later failures don't send more email until it succeeds again.</p>
+  {% if recipients %}
+  <ul class="plain-list">
+    {% for r in recipients %}
+    <li>{{ r.email }}
+      {% if ctx.can("operator") %}<form class="inline" method="post" action="/recipients/{{ r.id }}/delete"><button class="link-button danger">Remove</button></form>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">No recipients.</p>
+  {% endif %}
+  {% if ctx.can("operator") %}
+  <form class="inline-form" method="post" action="{{ recipients_url }}">
+    <div class="field field-wide"><label for="recipient-email">Email address</label><input id="recipient-email" name="email" type="email" required></div>
+    <button class="button">Add recipient</button>
+  </form>
+  {% if request.query_params.get("recipient_error") %}<p class="form-error" role="alert">That isn't a valid email address.</p>{% endif %}
+  {% endif %}
+</section>

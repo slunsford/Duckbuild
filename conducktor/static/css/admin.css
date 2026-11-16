@@ -20,3 +20,9 @@
   font-size: 0.8em;
   white-space: pre-wrap;
 }
+
+.status {
+  &.delivery-sent { color: var(--ok); background: color-mix(in oklab, var(--ok), transparent 88%); }
+  &.delivery-pending { color: var(--warn); background: color-mix(in oklab, var(--warn), transparent 88%); }
+  &.delivery-dropped, &.delivery-failed { color: var(--danger); background: color-mix(in oklab, var(--danger), transparent 88%); }
+}

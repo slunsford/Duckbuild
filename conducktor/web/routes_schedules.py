@@ -9,6 +9,7 @@ from fastapi.responses import RedirectResponse, Response
 from conducktor import audit, schedules
 from conducktor.schedules import DAY_SETS, ScheduleError
 from conducktor.web.context import Ctx, NotFound, Operator, Viewer
+from conducktor.web.routes_alerts import recipients_for
 from conducktor.web.routes_runs import _job
 
 router = APIRouter()
@@ -61,6 +62,8 @@ def _job_page(ctx: Ctx, job_id: int, *, errors: dict[str, str] | None = None, fo
         blackouts=blackouts,
         triggers=triggers,
         recent_runs=recent,
+        recipients=recipients_for(ctx.conn, job_id=job_id),
+        recipients_url=f"/jobs/{job_id}/recipients",
         day_sets=DAY_SETS,
         timezones=schedules.timezones(),
         errors=errors or {},

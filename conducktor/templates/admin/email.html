@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% from "_macros.html" import datetime %}
+{% block title %}Email{% endblock %}
+{% block content %}
+<header class="page-header"><h1>Email</h1></header>
+{% if notice %}<p class="flash" role="status">{{ notice }}</p>{% endif %}
+{% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
+
+<section class="panel">
+  <h2>Resend</h2>
+  <p class="panel-intro">Alerts are sent through <a href="https://resend.com">Resend</a>. The key is sealed so only the worker can read it.</p>
+  <dl class="details">
+    <dt>API key</dt>
+    <dd>{% if key %}Set {{ datetime(key.created_at) }}{% if key.hint %}, ending in <code>{{ key.hint }}</code>{% endif %}{% else %}<span class="status status-warn">Not set</span>{% endif %}</dd>
+    <dt>Sender</dt>
+    <dd>{% if instance.sender_address %}<code>{{ instance.sender_address }}</code>{% else %}<span class="status status-warn">Not set</span>{% endif %} · <a href="/admin/branding">Change</a>
+      <br><span class="muted">Its domain must be verified in Resend.</span></dd>
+  </dl>
+  <form class="inline-form" method="post" action="/admin/email/key">
+    <div class="field field-wide">
+      <label for="api_key">{% if key %}Replace API key{% else %}API key{% endif %}</label>
+      <input id="api_key" name="api_key" type="password" autocomplete="off" required placeholder="re_…">
+    </div>
+    <button class="button">Save key</button>
+  </form>
+  <form class="inline-form" method="post" action="/admin/email/test">
+    <button class="button">Send a test email to {{ user.email }}</button>
+  </form>
+</section>
+
+<section class="panel">
+  <h2>Recent deliveries</h2>
+  {% if deliveries %}
+  <table class="data-table">
+    <thead><tr><th>Alert</th><th>To</th><th>Status</th><th>Detail</th></tr></thead>
+    <tbody>
+      {% for d in deliveries %}
+      <tr>
+        <td>{{ d.subject }}<br><span class="muted">{{ datetime(d.created_at) }}{% if d.run_id %} · <a href="/runs/{{ d.run_id }}">run #{{ d.run_id }}</a>{% endif %}</span></td>
+        <td>{{ d.email }}</td>
+        <td><span class="status delivery-{{ d.status }}">{{ d.status|capitalize }}</span></td>
+        <td>
+          {% if d.status == "sent" %}{{ datetime(d.sent_at) }}
+          {% elif d.status == "pending" and d.attempts %}{{ d.last_error }}<br><span class="muted">Attempt {{ d.attempts }}; retrying at {{ datetime(d.next_attempt_at) }}</span>
+          {% else %}{{ d.last_error or "" }}{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">No alerts sent yet.</p>
+  {% endif %}
+</section>
+{% endblock %}

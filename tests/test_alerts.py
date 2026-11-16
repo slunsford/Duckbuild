@@ -1,0 +1,264 @@
+import json
+import threading
+from dataclasses import replace
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import pytest
+
+from conducktor import alerts, runs, sealing
+from conducktor.alerts import SendResult
+from tests.test_worker import make_env, make_job, set_behaviour
+
+RESEND_KEY = "re_test_key_abcdefgh"
+
+
+def deliveries(sql):
+    return sql.execute(
+        "select d.email, d.status::text as status, d.attempts, d.last_error, a.kind, a.subject, a.body"
+        " from alert_deliveries d join alerts a on a.id = d.alert_id order by d.id"
+    ).fetchall()
+
+
+def run_job(worker, sql, job):
+    run_id = runs.enqueue_job(sql, job, "manual")
+    worker.run_once()
+    return run_id
+
+
+@pytest.fixture
+def job(sql, keys):
+    env = make_env(sql, keys)
+    job = make_job(sql, env)
+    sql.execute(
+        "insert into alert_recipients (environment_id, email) values (%s, 'team@example.com'), (%s, 'Ops@Example.com')",
+        (env, env),
+    )
+    sql.execute("insert into alert_recipients (job_id, email) values (%s, 'ops@example.com')", (job,))
+    return job
+
+
+# The state-change rule
+
+
+def test_alerts_on_new_failure_and_recovery_only(worker, sql, repo, job):
+    run_job(worker, sql, job)
+    assert deliveries(sql) == []  # Succeeding while healthy sends nothing.
+
+    set_behaviour(repo, exit=1)
+    first_failure = run_job(worker, sql, job)
+    sent = deliveries(sql)
+    # Job and environment recipients, without duplicates.
+    assert sorted(d["email"] for d in sent) == ["ops@example.com", "team@example.com"]
+    assert sent[0]["kind"] == "failure"
+    assert sent[0]["subject"] == "[Conducktor] Failed: Nightly in Prod"
+    assert f"/runs/{first_failure}" in sent[0]["body"] and "model.analytics.orders: error" in sent[0]["body"]
+
+    run_job(worker, sql, job)
+    assert len(deliveries(sql)) == 2  # Still failing: no more email.
+
+    set_behaviour(repo, exit=0)
+    recovered = run_job(worker, sql, job)
+    recovery = [d for d in deliveries(sql) if d["kind"] == "recovery"]
+    assert len(recovery) == 2
+    assert f"Run #{recovered} succeeded" in recovery[0]["body"]
+    assert f"first success since run #{first_failure} failed" in recovery[0]["body"]
+
+
+def test_errors_alert_but_cancellations_do_not(worker, sql, keys, job):
+    sql.execute("update environments set duckdb_version = '1.0.0'")
+    run_job(worker, sql, job)
+    [first, _] = deliveries(sql)
+    assert first["kind"] == "failure" and "MotherDuck supports 1.5.6" in first["body"]
+
+    other = make_job(sql, make_env(sql, keys, slug="staging"), name="Other")
+    run_id = runs.enqueue_job(sql, other, "manual")
+    runs.request_cancel(sql, run_id)
+    assert alerts.on_run_finished(sql, run_id, "http://x") is None
+
+
+def test_no_recipients_still_tracks_state(worker, sql, keys, repo):
+    set_behaviour(repo, exit=1)
+    job_id = make_job(sql, make_env(sql, keys))
+    run_job(worker, sql, job_id)
+    assert deliveries(sql) == []
+    assert sql.execute("select alert_state::text as s from jobs").fetchone()["s"] == "failing"
+
+
+# Delivery
+
+
+class FakeSender:
+    def __init__(self, *results: SendResult):
+        self.results = list(results)
+        self.calls = []
+
+    def __call__(self, **kwargs):
+        self.calls.append(kwargs)
+        return self.results.pop(0) if self.results else SendResult("sent", provider_id="email_1")
+
+
+@pytest.fixture
+def configured(sql, keys, settings):
+    secret = sql.execute(
+        "insert into secrets (purpose, sealed, hint) values ('resend_api_key', %s, '') returning id",
+        (sealing.seal(keys.public, RESEND_KEY),),
+    ).fetchone()["id"]
+    sql.execute(
+        "update instance set resend_secret_id = %s, sender_address = 'alerts@example.com', name = 'Acme \"Data\"'",
+        (secret,),
+    )
+    return replace(settings, secrets_private_key=keys.private)
+
+
+def test_delivery_sends_one_email_per_address(sql, configured):
+    alerts.create_alert(
+        sql, kind="test", subject="Hi", body="Body", to=["a@example.com", "A@example.com ", "b@example.com"]
+    )
+    sender = FakeSender()
+    assert alerts.deliver_pending(sql, configured, send=sender) == 2
+    assert [c["to"] for c in sender.calls] == ["a@example.com", "b@example.com"]
+    call = sender.calls[0]
+    assert call["api_key"] == RESEND_KEY and call["sender"] == "\"Acme 'Data'\" <alerts@example.com>"
+    assert call["idempotency_key"].startswith("conducktor-alert-delivery-")
+    assert {d["status"] for d in deliveries(sql)} == {"sent"}
+    assert alerts.deliver_pending(sql, configured, send=sender) == 0
+
+
+def test_bad_addresses_are_dropped_without_stopping_the_rest(sql, configured):
+    alerts.create_alert(
+        sql,
+        kind="test",
+        subject="Hi",
+        body="Body",
+        to=["not-an-address", "rejected@example.com", "ok@example.com"],
+    )
+    sender = FakeSender(SendResult("dropped", "Invalid `to` field."))
+    alerts.deliver_pending(sql, configured, send=sender)
+    assert [(d["email"], d["status"]) for d in deliveries(sql)] == [
+        ("not-an-address", "dropped"),
+        ("rejected@example.com", "dropped"),
+        ("ok@example.com", "sent"),
+    ]
+    assert len(sender.calls) == 2  # The invalid address never reached Resend.
+
+
+def test_transient_failures_retry_with_backoff(sql, configured):
+    alerts.create_alert(sql, kind="test", subject="Hi", body="Body", to=["a@example.com"])
+    alerts.deliver_pending(
+        sql, configured, send=FakeSender(SendResult("retry", "rate_limit_exceeded (429): slow down"))
+    )
+    row = sql.execute(
+        "select status::text as s, attempts, next_attempt_at > now() + interval '50 seconds' as later, last_error from alert_deliveries"
+    ).fetchone()
+    assert row == {
+        "s": "pending",
+        "attempts": 1,
+        "later": True,
+        "last_error": "rate_limit_exceeded (429): slow down",
+    }
+    # Not due yet.
+    assert alerts.deliver_pending(sql, configured, send=FakeSender()) == 0
+    sql.execute("update alert_deliveries set next_attempt_at = now()")
+    alerts.deliver_pending(sql, configured, send=FakeSender())
+    assert deliveries(sql)[0]["status"] == "sent"
+
+
+def test_missing_setup_waits_and_stale_alerts_expire(sql, settings, keys):
+    alerts.create_alert(sql, kind="test", subject="Hi", body="Body", to=["a@example.com"])
+    alerts.deliver_pending(sql, replace(settings, secrets_private_key=keys.private), send=FakeSender())
+    assert "add an API key under Admin → Email" in deliveries(sql)[0]["last_error"]
+
+    sql.execute("update alerts set created_at = now() - interval '25 hours'")
+    sql.execute("update alert_deliveries set next_attempt_at = now()")
+    alerts.deliver_pending(sql, settings, send=FakeSender())
+    assert deliveries(sql)[0]["status"] == "failed"
+
+
+def test_classify():
+    assert (
+        alerts.classify(400, {"name": "validation_error", "message": "Invalid `to` field."}).outcome
+        == "dropped"
+    )
+    assert (
+        alerts.classify(
+            403, {"name": "validation_error", "message": "The example.com domain is not verified."}
+        ).outcome
+        == "retry"
+    )
+    assert (
+        alerts.classify(429, {"name": "rate_limit_exceeded", "message": "Too many requests"}).outcome
+        == "retry"
+    )
+    assert alerts.classify(500, {}).detail == "error (500): HTTP 500"
+
+
+def test_resend_http_client(monkeypatch):
+    received = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            received.append((dict(self.headers), body))
+            if body["to"] == ["bad@example.com"]:
+                self.send_response(400)
+                payload = {"statusCode": 400, "name": "validation_error", "message": "Invalid `to` field."}
+            else:
+                self.send_response(200)
+                payload = {"id": "49a3999c"}
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps(payload).encode())
+
+        def log_message(self, format, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(alerts, "RESEND_URL", f"http://127.0.0.1:{server.server_port}/emails")
+    try:
+        common = {"api_key": RESEND_KEY, "sender": "A <a@example.com>", "subject": "S", "text": "T"}
+        ok = alerts.resend_send(to="ok@example.com", idempotency_key="k1", **common)
+        bad = alerts.resend_send(to="bad@example.com", idempotency_key="k2", **common)
+    finally:
+        server.shutdown()
+    assert ok == SendResult("sent", provider_id="49a3999c")
+    assert bad.outcome == "dropped"
+    headers, body = received[0]
+    assert headers["Authorization"] == f"Bearer {RESEND_KEY}" and headers["Idempotency-Key"] == "k1"
+    assert body == {"from": "A <a@example.com>", "to": ["ok@example.com"], "subject": "S", "text": "T"}
+
+
+# Settings and recipients in the UI
+
+
+def test_email_settings_and_recipients(app, admin, sql, keys):
+    from tests.test_environments import ENV
+    from tests.test_runs_web import make_viewer
+
+    browser, _ = admin
+    browser.post("/admin/email/key", data={"api_key": RESEND_KEY})
+    row = sql.execute(
+        "select s.sealed, s.hint from instance i join secrets s on s.id = i.resend_secret_id"
+    ).fetchone()
+    assert sealing.open_sealed(keys.private, bytes(row["sealed"])) == RESEND_KEY and row["hint"] == "efgh"
+    page = browser.get("/admin/email").text
+    assert "efgh" in page and RESEND_KEY not in page
+
+    browser.post("/admin/email/test")
+    assert [(d["email"], d["kind"]) for d in deliveries(sql)] == [("ada@example.com", "test")]
+
+    browser.post("/environments", data=ENV)
+    browser.post("/environments/prod/recipients", data={"email": "Team@Example.com"})
+    browser.post("/environments/prod/recipients", data={"email": "team@example.com"})
+    bad = browser.post("/environments/prod/recipients", data={"email": "nope"}, follow_redirects=False)
+    assert "recipient_error=invalid" in bad.headers["location"]
+    assert [r["email"] for r in sql.execute("select email from alert_recipients")] == ["team@example.com"]
+    assert "team@example.com" in browser.get("/environments/prod").text
+
+    viewer = make_viewer(app, browser)
+    assert viewer.post("/environments/prod/recipients", data={"email": "x@example.com"}).status_code == 403
+    assert viewer.get("/admin/email").status_code == 403
+
+    recipient = sql.execute("select id from alert_recipients").fetchone()["id"]
+    browser.post(f"/recipients/{recipient}/delete")
+    assert sql.execute("select count(*) as n from alert_recipients").fetchone()["n"] == 0

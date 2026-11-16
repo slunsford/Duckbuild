@@ -111,6 +111,9 @@
 </section>
 {% endif %}
 
+{% set alerts_intro = "Emailed when this job starts failing and when it recovers, as well as the environment's recipients." %}
+{% include "_recipients.html" %}
+
 <section class="panel" id="triggers">
   <h2>Trigger log</h2>
   {% if triggers %}

@@ -10,6 +10,7 @@ from psycopg import errors
 from conducktor import audit, sealing
 from conducktor.db import Conn
 from conducktor.web.context import Admin, Ctx, NotFound, Viewer
+from conducktor.web.routes_alerts import recipients_for
 
 router = APIRouter(prefix="/environments")
 
@@ -190,6 +191,8 @@ def show_environment(slug: str, ctx: Viewer) -> Response:
         ref_kinds=REF_KINDS,
         jobs=jobs,
         recent_runs=recent,
+        recipients=recipients_for(ctx.conn, environment_id=env["id"]),
+        recipients_url=f"/environments/{slug}/recipients",
     )
 
 
