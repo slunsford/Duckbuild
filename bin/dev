@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# Run Conducktor locally: starts Postgres if needed, creates the database and
+# .env on first use, then runs the web app, worker and scheduler together.
+#
+#   bin/dev                  all three
+#   bin/dev web              only the named processes (web, worker, scheduler)
+#
+# Ctrl-C stops everything. Works with macOS's built-in bash 3.2.
+
+set -euo pipefail
+
+# Stopping uses the process group, so make sure this script leads its own. From a terminal it
+# already does; from an editor task or another script it may share its caller's group.
+if [ "$(ps -o pgid= $$ | tr -d ' ')" != "$$" ]; then
+  exec perl -e 'setpgrp(0, 0); exec @ARGV or die "exec: $!"' "$BASH" "$0" "$@"
+fi
+
+processes=("$@")
+[ ${#processes[@]} -eq 0 ] && processes=(web worker scheduler)
+for name in "${processes[@]}"; do
+  case "$name" in
+    web | worker | scheduler) ;;
+    *) printf 'Unknown process %s: use web, worker or scheduler\n' "$name" >&2; exit 2 ;;
+  esac
+done
+
+cd "$(dirname "$0")/.."
+ROOT="$PWD"
+DB_NAME="${CONDUCKTOR_DEV_DB:-conducktor}"
+PORT="${PORT:-8000}"
+
+if [ -t 1 ]; then
+  bold=$'\e[1m' dim=$'\e[2m' red=$'\e[31m' reset=$'\e[0m'
+else
+  bold='' dim='' red='' reset=''
+fi
+say() { printf '%s==>%s %s\n' "$bold" "$reset" "$*"; }
+fail() { printf '%serror:%s %s\n' "$red" "$reset" "$*" >&2; exit 1; }
+
+command -v uv >/dev/null || fail "uv isn't installed: https://docs.astral.sh/uv/"
+
+# Postgres 18 from Homebrew is keg-only, so its tools aren't on PATH.
+if PG_PREFIX="$(brew --prefix postgresql@18 2>/dev/null)" && [ -x "$PG_PREFIX/bin/pg_isready" ]; then
+  PG_BIN="$PG_PREFIX/bin"
+elif command -v pg_isready >/dev/null; then
+  PG_BIN="$(dirname "$(command -v pg_isready)")"
+else
+  fail "Postgres 18 isn't installed. Run: brew install postgresql@18"
+fi
+
+if ! "$PG_BIN/pg_isready" -q -h localhost; then
+  say "Starting Postgres"
+  brew services start postgresql@18 >/dev/null
+  for _ in $(seq 1 30); do
+    "$PG_BIN/pg_isready" -q -h localhost && break
+    sleep 0.5
+  done
+  "$PG_BIN/pg_isready" -q -h localhost || fail "Postgres didn't start. Check: brew services info postgresql@18"
+fi
+
+if ! "$PG_BIN/psql" -h localhost -d postgres -tAc "select 1 from pg_database where datname = '$DB_NAME'" | grep -q 1; then
+  say "Creating database $DB_NAME"
+  "$PG_BIN/createdb" -h localhost "$DB_NAME"
+fi
+
+if [ ! -f .env ]; then
+  say "Writing .env with a new key pair"
+  {
+    echo "DATABASE_URL=postgresql://$USER@localhost/$DB_NAME"
+    echo "CONDUCKTOR_BASE_URL=http://localhost:$PORT"
+    echo "CONDUCKTOR_ARTIFACTS_DIR=$ROOT/.dev/artifacts"
+    echo "CONDUCKTOR_WORK_DIR=$ROOT/.dev/work"
+    echo "CONDUCKTOR_DBT_DIR=$ROOT/.dev/dbt"
+    uv run --quiet conducktor keygen | grep '='
+  } > .env
+fi
+mkdir -p .dev/artifacts .dev/work .dev/dbt
+
+uv sync --quiet
+# Migrate once up front, so the worker and scheduler don't start before the schema exists.
+uv run --quiet --env-file .env conducktor migrate >/dev/null
+
+# On Ctrl-C, on exit, or when one process dies: stop everything in this process group and wait
+# until it has actually exited. The script ignores the TERM it sends its own group so it can wait.
+pgid=$$
+stop_all() {
+  trap - INT EXIT
+  trap '' TERM
+  kill -TERM -- "-$pgid" 2>/dev/null || true
+  for _ in $(seq 1 75); do
+    pgrep -g "$pgid" -f 'conducktor (web|worker|scheduler)' >/dev/null || return 0
+    sleep 0.2
+  done
+  printf 'Some processes were still running after 15 seconds; forcing them to stop.\n' >&2
+  pkill -KILL -g "$pgid" -f 'conducktor (web|worker|scheduler)' 2>/dev/null || true
+}
+trap stop_all INT TERM EXIT
+
+pids=()
+for name in "${processes[@]}"; do
+  case "$name" in
+    web) cmd=(conducktor web --host 127.0.0.1 --port "$PORT" --reload) ;;
+    worker) cmd=(conducktor worker) ;;
+    scheduler) cmd=(conducktor scheduler) ;;
+  esac
+  label="$(printf '%-9s' "$name")"
+  (PYTHONUNBUFFERED=1 uv run --quiet --env-file .env "${cmd[@]}" 2>&1 | sed -l "s/^/$dim$label|$reset /") &
+  pids+=($!)
+done
+
+say "Running ${processes[*]} · http://localhost:$PORT · Ctrl-C to stop"
+say "First run? Open http://localhost:$PORT/setup with the code printed below."
+
+# bash 3.2 has no `wait -n`, so poll for the first process to exit.
+while true; do
+  for pid in "${pids[@]}"; do
+    if ! kill -0 "$pid" 2>/dev/null; then
+      printf '%sA process exited; stopping the rest.%s\n' "$red" "$reset" >&2
+      exit 1
+    fi
+  done
+  sleep 1
+done

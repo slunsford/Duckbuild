@@ -5,3 +5,4 @@ __pycache__/
 .venv/
 CLAUDE.local.md
 !.env.example
+.dev/

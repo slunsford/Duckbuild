@@ -42,7 +42,13 @@ uv run pytest
 uv run ruff check . && uv run ruff format --check . && uv run ty check
 ```
 
-To run the app locally, point `DATABASE_URL` at a Postgres database, set `CONDUCKTOR_BASE_URL=http://localhost:8000` and the keys from `uv run conducktor keygen`, then run `uv run conducktor web --reload`. Passkeys work on `localhost` without HTTPS.
+To run the app locally:
+
+```sh
+bin/dev               # web, worker and scheduler; or name some, e.g. bin/dev web
+```
+
+On first use it starts Postgres 18 with Homebrew, creates the `conducktor` database and writes a `.env` with a new key pair. Open http://localhost:8000/setup and enter the code printed in the output; use `localhost`, not `127.0.0.1`, because passkeys are tied to the host name. Runs need a dbt binary at `.dev/dbt/<version>/dbt`. Ctrl-C stops everything.
 
 ## License
 
