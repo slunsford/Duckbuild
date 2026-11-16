@@ -125,7 +125,7 @@ async def create_job(slug: str, ctx: Admin) -> Response:
         return _job_form(ctx, env, None, values, errs, 422)
     assert job is not None and ctx.user is not None
     audit.record(ctx.conn, ctx.user["id"], "job.create", "job", job["id"], {"environment": slug, **values})
-    return RedirectResponse(f"/environments/{slug}#jobs", status_code=303)
+    return RedirectResponse(f"/jobs/{job['id']}", status_code=303)
 
 
 @router.get("/jobs/{job_id}/edit")
@@ -156,7 +156,7 @@ async def update_job(job_id: int, ctx: Admin) -> Response:
     if changed:
         assert ctx.user is not None
         audit.record(ctx.conn, ctx.user["id"], "job.update", "job", job_id, changed)
-    return RedirectResponse(f"/environments/{job['slug']}#jobs", status_code=303)
+    return RedirectResponse(f"/jobs/{job_id}", status_code=303)
 
 
 @router.post("/jobs/{job_id}/delete")

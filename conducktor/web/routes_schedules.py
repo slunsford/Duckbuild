@@ -1,0 +1,192 @@
+"""A job's page: its schedules, blackout windows and trigger log."""
+
+from datetime import UTC, datetime, time
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Form
+from fastapi.responses import RedirectResponse, Response
+
+from conducktor import audit, schedules
+from conducktor.schedules import DAY_SETS, ScheduleError
+from conducktor.web.context import Ctx, NotFound, Operator, Viewer
+from conducktor.web.routes_runs import _job
+
+router = APIRouter()
+
+
+def _local(moment: datetime | None, timezone: str) -> str:
+    if moment is None:
+        return "—"
+    return moment.astimezone(schedules.zone(timezone)).strftime("%a %Y-%m-%d %H:%M %Z")
+
+
+def _job_page(ctx: Ctx, job_id: int, *, errors: dict[str, str] | None = None, form=None, status: int = 200):
+    job = _job(ctx.conn, job_id)
+    rows = ctx.conn.execute(
+        "select *, days::text as days from job_schedules where job_id = %s order by id", (job_id,)
+    ).fetchall()
+    schedule_rows = [
+        {
+            **s,
+            "description": schedules.describe(s["cron"]),
+            "next_local": _local(s["next_run_at"], s["timezone"]) if s["enabled"] else "Paused",
+        }
+        for s in rows
+    ]
+    blackouts = [
+        {
+            "id": b["id"],
+            "label": schedules.Blackout(b["timezone"], b["days"], b["starts_at"], b["ends_at"]).label(),
+        }
+        for b in ctx.conn.execute(
+            "select id, timezone, days::text as days, starts_at, ends_at from job_blackouts"
+            " where job_id = %s order by starts_at",
+            (job_id,),
+        )
+    ]
+    triggers = ctx.conn.execute(
+        "select at, kind, due_at, outcome, reason, run_id from trigger_log"
+        " where job_id = %s order by id desc limit 50",
+        (job_id,),
+    ).fetchall()
+    recent = ctx.conn.execute(
+        "select id, status::text as status, trigger, queued_at, git_sha from runs where job_id = %s"
+        " order by id desc limit 10",
+        (job_id,),
+    ).fetchall()
+    return ctx.render(
+        "jobs/detail.html",
+        job=job,
+        schedules=schedule_rows,
+        blackouts=blackouts,
+        triggers=triggers,
+        recent_runs=recent,
+        day_sets=DAY_SETS,
+        timezones=schedules.timezones(),
+        errors=errors or {},
+        form=form or {},
+        status_code=status,
+    )
+
+
+@router.get("/jobs/{job_id}")
+def show_job(job_id: int, ctx: Viewer) -> Response:
+    return _job_page(ctx, job_id)
+
+
+def _days(value: str) -> str:
+    if value not in DAY_SETS:
+        raise ScheduleError("Choose which days.")
+    return value
+
+
+@router.post("/jobs/{job_id}/schedules")
+def add_schedule(
+    job_id: int,
+    ctx: Operator,
+    cron: Annotated[str, Form()],
+    timezone: Annotated[str, Form()],
+    days: Annotated[str, Form()],
+) -> Response:
+    _job(ctx.conn, job_id)
+    form = {"cron": cron, "timezone": timezone, "days": days}
+    try:
+        cron = schedules.validate_cron(cron)
+        timezone = timezone.strip()
+        schedules.zone(timezone)
+        days = _days(days)
+        next_at = schedules.next_run(cron, timezone, days, datetime.now(UTC))
+        if next_at is None:
+            raise ScheduleError("That schedule never runs on the chosen days.")
+    except ScheduleError as e:
+        return _job_page(ctx, job_id, errors={"schedule": str(e)}, form=form, status=422)
+    row = ctx.conn.execute(
+        "insert into job_schedules (job_id, cron, timezone, days, next_run_at) values (%s, %s, %s, %s, %s)"
+        " returning id",
+        (job_id, cron, timezone, days, next_at),
+    ).fetchone()
+    assert row is not None and ctx.user is not None
+    audit.record(ctx.conn, ctx.user["id"], "schedule.create", "job", job_id, {"schedule": row["id"], **form})
+    return RedirectResponse(f"/jobs/{job_id}#schedules", status_code=303)
+
+
+def _schedule(ctx: Ctx, schedule_id: int) -> dict[str, Any]:
+    s = ctx.conn.execute(
+        "select *, days::text as days from job_schedules where id = %s", (schedule_id,)
+    ).fetchone()
+    if s is None:
+        raise NotFound()
+    return s
+
+
+@router.post("/schedules/{schedule_id}/toggle")
+def toggle_schedule(schedule_id: int, ctx: Operator) -> Response:
+    s = _schedule(ctx, schedule_id)
+    enabled = not s["enabled"]
+    # Resuming starts from now, so a paused schedule doesn't fire for the time it was paused.
+    next_at = schedules.next_run(s["cron"], s["timezone"], s["days"], datetime.now(UTC)) if enabled else None
+    ctx.conn.execute(
+        "update job_schedules set enabled = %s, next_run_at = %s where id = %s",
+        (enabled, next_at, schedule_id),
+    )
+    assert ctx.user is not None
+    action = "schedule.resume" if enabled else "schedule.pause"
+    audit.record(ctx.conn, ctx.user["id"], action, "job", s["job_id"], {"schedule": schedule_id})
+    return RedirectResponse(f"/jobs/{s['job_id']}#schedules", status_code=303)
+
+
+@router.post("/schedules/{schedule_id}/delete")
+def delete_schedule(schedule_id: int, ctx: Operator) -> Response:
+    s = _schedule(ctx, schedule_id)
+    ctx.conn.execute("delete from job_schedules where id = %s", (schedule_id,))
+    assert ctx.user is not None
+    audit.record(
+        ctx.conn,
+        ctx.user["id"],
+        "schedule.delete",
+        "job",
+        s["job_id"],
+        {"schedule": schedule_id, "cron": s["cron"]},
+    )
+    return RedirectResponse(f"/jobs/{s['job_id']}#schedules", status_code=303)
+
+
+@router.post("/jobs/{job_id}/blackouts")
+def add_blackout(
+    job_id: int,
+    ctx: Operator,
+    starts_at: Annotated[str, Form()],
+    ends_at: Annotated[str, Form()],
+    timezone: Annotated[str, Form()],
+    days: Annotated[str, Form()],
+) -> Response:
+    _job(ctx.conn, job_id)
+    form = {"starts_at": starts_at, "ends_at": ends_at, "timezone": timezone, "days": days}
+    try:
+        start, end = time.fromisoformat(starts_at), time.fromisoformat(ends_at)
+        if start == end:
+            raise ScheduleError("The window needs different start and end times.")
+        schedules.zone(timezone.strip())
+        days = _days(days)
+    except ValueError as e:
+        message = str(e) if isinstance(e, ScheduleError) else "Times look like 22:00."
+        return _job_page(ctx, job_id, errors={"blackout": message}, form=form, status=422)
+    ctx.conn.execute(
+        "insert into job_blackouts (job_id, timezone, days, starts_at, ends_at) values (%s, %s, %s, %s, %s)",
+        (job_id, timezone.strip(), days, start, end),
+    )
+    assert ctx.user is not None
+    audit.record(ctx.conn, ctx.user["id"], "blackout.create", "job", job_id, form)
+    return RedirectResponse(f"/jobs/{job_id}#blackouts", status_code=303)
+
+
+@router.post("/blackouts/{blackout_id}/delete")
+def delete_blackout(blackout_id: int, ctx: Operator) -> Response:
+    row = ctx.conn.execute(
+        "delete from job_blackouts where id = %s returning job_id", (blackout_id,)
+    ).fetchone()
+    if row is None:
+        raise NotFound()
+    assert ctx.user is not None
+    audit.record(ctx.conn, ctx.user["id"], "blackout.delete", "job", row["job_id"], {"blackout": blackout_id})
+    return RedirectResponse(f"/jobs/{row['job_id']}#blackouts", status_code=303)

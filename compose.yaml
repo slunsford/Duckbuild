@@ -1,5 +1,5 @@
 # Conducktor on one host. Copy .env.example to .env and fill it in first.
-# The scheduler and semantic layer services arrive in later milestones.
+# The semantic layer service arrives in a later milestone.
 
 x-database: &database
   DATABASE_URL: postgresql://conducktor:${POSTGRES_PASSWORD:?set in .env}@postgres/conducktor
@@ -41,6 +41,17 @@ services:
       - work:/var/lib/conducktor/work
       # Pinned dbt v2 binaries, laid out as <version>/dbt.
       - ${CONDUCKTOR_DBT_DIR:-./dbt}:/opt/dbt:ro
+
+  scheduler:
+    build: .
+    command: ["conducktor", "scheduler"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      <<: *database
+      CONDUCKTOR_BASE_URL: ${CONDUCKTOR_BASE_URL:?set in .env}
 
   postgres:
     image: postgres:18

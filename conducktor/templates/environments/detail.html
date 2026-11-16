@@ -53,7 +53,7 @@
     <tbody>
       {% for j in jobs %}
       <tr {% if not j.enabled %}class="is-disabled"{% endif %}>
-        <td>{{ j.name }}{% if not j.enabled %} <span class="status status-muted">Disabled</span>{% endif %}</td>
+        <td><a href="/jobs/{{ j.id }}">{{ j.name }}</a>{% if not j.enabled %} <span class="status status-muted">Disabled</span>{% endif %}</td>
         <td><code>dbt {{ j.command }}{% if j.select_spec %} -s {{ j.select_spec }}{% endif %}{% if j.exclude_spec %} --exclude {{ j.exclude_spec }}{% endif %}{% if j.full_refresh %} --full-refresh{% endif %}</code></td>
         <td>{{ j.defer_name or "—" }}</td>
         <td>{% if j.last_status %}{{ run_status(j.last_status) }}{% else %}<span class="muted">Never</span>{% endif %}</td>

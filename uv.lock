@@ -114,12 +114,14 @@ name = "conducktor"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "cronsim" },
     { name = "fastapi" },
     { name = "jinja2" },
     { name = "psycopg", extra = ["binary", "pool"] },
     { name = "pynacl" },
     { name = "python-multipart" },
     { name = "pyyaml" },
+    { name = "tzdata" },
     { name = "uvicorn", extra = ["standard"] },
     { name = "webauthn" },
 ]
@@ -135,12 +137,14 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "cronsim", specifier = ">=2.8" },
     { name = "fastapi", specifier = ">=0.163" },
     { name = "jinja2", specifier = ">=3.1" },
     { name = "psycopg", extras = ["binary", "pool"], specifier = ">=3.3" },
     { name = "pynacl", specifier = ">=1.6" },
     { name = "python-multipart", specifier = ">=0.0.34" },
     { name = "pyyaml", specifier = ">=6.0.3" },
+    { name = "tzdata", specifier = ">=2026.6" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.54" },
     { name = "webauthn", specifier = ">=3.0" },
 ]
@@ -152,6 +156,14 @@ dev = [
     { name = "pytest-postgresql", specifier = ">=10.0" },
     { name = "ruff", specifier = ">=0.17.5" },
     { name = "ty", specifier = ">=0.0.104" },
+]
+
+[[package]]
+name = "cronsim"
+version = "2.8"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/21/44/8f64773169b6621b435f6045457250d51f775e495fa81766f7657a12539e/cronsim-2.8-py3-none-any.whl", hash = "sha256:62115cabaa121953ac4bbf2e66808b5229ca6e47372a74e752b42fcdf28324a5", size = 14526, upload-time = "2026-11-05T05:29:29.493Z" },
 ]
 
 [[package]]

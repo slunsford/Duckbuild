@@ -1,0 +1,138 @@
+{% extends "base.html" %}
+{% from "_macros.html" import datetime %}
+{% from "_status.html" import run_status %}
+{% block title %}{{ job.name }}{% endblock %}
+{% block content %}
+<header class="page-header">
+  <div>
+    <h1>{{ job.name }}{% if not job.enabled %} <span class="status status-muted">Disabled</span>{% endif %}</h1>
+    <p class="page-subtitle">in <a href="/environments/{{ job.slug }}">{{ job.environment_name }}</a> ·
+      <code>dbt {{ job.command }}{% if job.select_spec %} -s {{ job.select_spec }}{% endif %}{% if job.exclude_spec %} --exclude {{ job.exclude_spec }}{% endif %}{% if job.full_refresh %} --full-refresh{% endif %}</code></p>
+  </div>
+  <div class="header-actions">
+    {% if ctx.can("operator") %}<form method="post" action="/jobs/{{ job.id }}/run"><button class="button button-primary">Run now</button></form>{% endif %}
+    {% if ctx.can("admin") %}<a class="button" href="/jobs/{{ job.id }}/edit">Edit</a>{% endif %}
+  </div>
+</header>
+
+<section class="panel" id="schedules">
+  <h2>Schedules</h2>
+  {% if schedules %}
+  <table class="data-table">
+    <thead><tr><th>Schedule</th><th>Days</th><th>Next run</th>{% if ctx.can("operator") %}<th><span class="visually-hidden">Actions</span></th>{% endif %}</tr></thead>
+    <tbody>
+      {% for s in schedules %}
+      <tr {% if not s.enabled %}class="is-disabled"{% endif %}>
+        <td><code>{{ s.cron }}</code> <span class="muted">{{ s.timezone }}</span><br><span class="muted">{{ s.description }}</span></td>
+        <td>{{ day_sets[s.days] }}</td>
+        <td>{{ s.next_local }}</td>
+        {% if ctx.can("operator") %}
+        <td class="row-actions">
+          <form method="post" action="/schedules/{{ s.id }}/toggle"><button class="link-button">{{ "Pause" if s.enabled else "Resume" }}</button></form>
+          <form method="post" action="/schedules/{{ s.id }}/delete"><button class="link-button danger">Delete</button></form>
+        </td>
+        {% endif %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">No schedules. The job runs only when started by hand{% if ctx.can("operator") %} or added below{% endif %}.</p>
+  {% endif %}
+
+  {% if ctx.can("operator") %}
+  <form class="inline-form" method="post" action="/jobs/{{ job.id }}/schedules">
+    <div class="field">
+      <label for="cron">Cron</label>
+      <input id="cron" name="cron" required value="{{ form.get('cron', '') }}" placeholder="0 6 * * *" spellcheck="false">
+    </div>
+    <div class="field">
+      <label for="schedule-timezone">Time zone</label>
+      <input id="schedule-timezone" name="timezone" required list="timezones" value="{{ form.get('timezone', 'UTC') }}">
+    </div>
+    <div class="field">
+      <label for="schedule-days">Days</label>
+      <select id="schedule-days" name="days">
+        {% for key, label in day_sets.items() %}<option value="{{ key }}" {% if form.get('days') == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </div>
+    <button class="button">Add schedule</button>
+  </form>
+  {% if errors.schedule %}<p class="form-error" role="alert">{{ errors.schedule }}</p>{% endif %}
+  <p class="field-hint">Use separate schedules for weekdays and weekends, e.g. hourly on weekdays and once a day at weekends.</p>
+  {% endif %}
+</section>
+
+<section class="panel" id="blackouts">
+  <h2>Blackout windows</h2>
+  <p class="panel-intro">Schedules don't start this job inside these windows. Runs started by hand still go ahead.</p>
+  {% if blackouts %}
+  <ul class="plain-list">
+    {% for b in blackouts %}
+    <li>{{ b.label }}
+      {% if ctx.can("operator") %}<form class="inline" method="post" action="/blackouts/{{ b.id }}/delete"><button class="link-button danger">Remove</button></form>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  {% if ctx.can("operator") %}
+  <form class="inline-form" method="post" action="/jobs/{{ job.id }}/blackouts">
+    <div class="field"><label for="starts_at">From</label><input id="starts_at" name="starts_at" type="time" required value="{{ form.get('starts_at', '') }}"></div>
+    <div class="field"><label for="ends_at">Until</label><input id="ends_at" name="ends_at" type="time" required value="{{ form.get('ends_at', '') }}"></div>
+    <div class="field"><label for="blackout-timezone">Time zone</label><input id="blackout-timezone" name="timezone" required list="timezones" value="{{ form.get('timezone', 'UTC') }}"></div>
+    <div class="field">
+      <label for="blackout-days">Days</label>
+      <select id="blackout-days" name="days">
+        {% for key, label in day_sets.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+      </select>
+    </div>
+    <button class="button">Add window</button>
+  </form>
+  {% if errors.blackout %}<p class="form-error" role="alert">{{ errors.blackout }}</p>{% endif %}
+  {% endif %}
+</section>
+
+{% if recent_runs %}
+<section class="panel">
+  <h2>Recent runs</h2>
+  <table class="data-table">
+    <tbody>
+      {% for r in recent_runs %}
+      <tr>
+        <td><a href="/runs/{{ r.id }}">#{{ r.id }}</a></td>
+        <td>{{ run_status(r.status) }}</td>
+        <td>{{ r.trigger }}</td>
+        <td>{% if r.git_sha %}<code>{{ r.git_sha[:8] }}</code>{% endif %}</td>
+        <td>{{ datetime(r.queued_at) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+<section class="panel" id="triggers">
+  <h2>Trigger log</h2>
+  {% if triggers %}
+  <table class="data-table">
+    <thead><tr><th>When</th><th>Trigger</th><th>Outcome</th><th>Reason</th></tr></thead>
+    <tbody>
+      {% for t in triggers %}
+      <tr>
+        <td>{{ datetime(t.at) }}</td>
+        <td>{{ t.kind }}</td>
+        <td>{% if t.run_id %}<a href="/runs/{{ t.run_id }}">Queued #{{ t.run_id }}</a>{% else %}<span class="status status-warn">{{ t.outcome|capitalize }}</span>{% endif %}</td>
+        <td>{{ t.reason or "" }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">Nothing has triggered this job yet.</p>
+  {% endif %}
+</section>
+
+{% if ctx.can("operator") %}
+<datalist id="timezones">{% for tz in timezones %}<option value="{{ tz }}">{% endfor %}</datalist>
+{% endif %}
+{% endblock %}

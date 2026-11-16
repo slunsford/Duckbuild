@@ -109,3 +109,18 @@
 }
 
 .page-intro { max-width: 40rem; color: var(--text-muted); }
+
+.header-actions {
+  display: flex;
+  gap: 0.75rem;
+  form { margin: 0; }
+}
+
+.plain-list {
+  margin: 0 0 1rem;
+  padding: 0;
+  list-style: none;
+
+  li { padding: 0.4rem 0; border-bottom: 1px solid var(--border); }
+  form.inline { display: inline; margin-left: 0.75rem; }
+}

@@ -41,7 +41,7 @@
 
   <div class="form-actions">
     <button class="button button-primary">{% if job %}Save{% else %}Create job{% endif %}</button>
-    <a class="button" href="/environments/{{ env.slug }}#jobs">Cancel</a>
+    <a class="button" href="{% if job %}/jobs/{{ job.id }}{% else %}/environments/{{ env.slug }}#jobs{% endif %}">Cancel</a>
   </div>
 </form>
 
