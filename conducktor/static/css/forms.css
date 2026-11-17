@@ -35,6 +35,11 @@
   .field-error { margin: 0; color: var(--danger); font-size: 0.875em; }
 
   &.has-error input, &.has-error select { border-color: var(--danger); }
+
+  &.is-disabled {
+    label, .field-hint { color: var(--text-muted); }
+    input { opacity: 0.5; cursor: not-allowed; }
+  }
 }
 
 .inline-form {

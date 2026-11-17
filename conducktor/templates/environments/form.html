@@ -24,7 +24,7 @@
       </select>
       {% if errors.get('ref_kind') %}<p class="field-error">{{ errors.ref_kind }}</p>{% endif %}
     </div>
-    {{ field("ref_name", "Branch or tag", values, errors, hint="Only for a branch or tag, e.g. main.") }}
+    {{ field("ref_name", "Branch or tag", values, errors, hint="The branch or tag to follow, e.g. main.", attrs='data-enabled-when="ref_kind:branch tag"') }}
   </fieldset>
 
   <fieldset>
