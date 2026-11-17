@@ -17,9 +17,8 @@
   <dl class="details">
     <dt>Follows</dt><dd>{{ ref_kinds[env.ref_kind] }}{% if env.ref_name %} <code>{{ env.ref_name }}</code>{% endif %}</dd>
     <dt>Service account</dt><dd><code>{{ env.service_account }}</code></dd>
-    <dt>Target database</dt><dd><code>{{ env.target_database }}</code></dd>
+    <dt>Builds into</dt><dd><code>{{ env.target_database }}.{{ env.dbt_schema or "main" }}</code>{% if not env.dbt_schema %} <span class="muted">(dbt's default schema)</span>{% endif %}</dd>
     <dt>dbt target</dt><dd><code>{{ env.dbt_target }}</code></dd>
-    <dt>Schema</dt><dd>{% if env.dbt_schema %}<code>{{ env.dbt_schema }}</code>{% else %}<code>main</code> <span class="muted">(dbt's default)</span>{% endif %}</dd>
     <dt>dbt version</dt><dd>{{ env.dbt_version or "Newest that MotherDuck supports" }}</dd>
     <dt>Token</dt>
     <dd>{% if env.token_hint is not none %}Set {{ datetime(env.token_set_at) }}{% if env.token_hint %}, ending in <code>{{ env.token_hint }}</code>{% endif %}

@@ -34,8 +34,7 @@
 
   <fieldset>
     <legend>MotherDuck</legend>
-    {{ field("service_account", "Service account", values, errors, required=True) }}
-    {{ field("target_database", "Target database", values, errors, required=True, hint="The database dbt builds into, e.g. analytics_prod.") }}
+    {{ field("service_account", "Service account", values, errors, required=True, hint="The account runs act as. It owns the database dbt builds into.") }}
     {% if not env %}
     {{ field("token", "Service account token", {}, errors, type="password", hint="Optional now; you can set it later. It's sealed so only the worker can read it.", attrs='autocomplete="off"') }}
     {% endif %}
@@ -44,7 +43,8 @@
   <fieldset>
     <legend>dbt</legend>
     {{ field("dbt_target", "Target name", values, errors, required=True, hint="Passed to dbt as the target, so target-aware macros keep working.") }}
-    {{ field("dbt_schema", "Schema", values, errors, hint="Optional. Where dbt builds, e.g. prod; models with their own schema get it as a prefix, e.g. prod_stg. Leave empty for main.") }}
+    {{ field("target_database", "Database", values, errors, required=True, hint="The MotherDuck database dbt builds into, e.g. analytics_prod. Created for the service account if it doesn't exist.") }}
+    {{ field("dbt_schema", "Schema", values, errors, hint="Optional, e.g. prod; models with their own schema get it as a prefix, e.g. prod_stg. Leave empty for main.") }}
     {{ field("dbt_version", "dbt version", values, errors, hint="Leave empty to use the newest installed dbt whose DuckDB MotherDuck supports, or pin one, e.g. 2.0.11. DuckDB comes with dbt.") }}
   </fieldset>
 

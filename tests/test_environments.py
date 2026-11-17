@@ -184,7 +184,7 @@ def test_schema_is_optional_and_checked(admin, sql):
     browser, _ = admin
     browser.post("/environments", data=ENV)
     assert sql.execute("select dbt_schema from environments").fetchone()["dbt_schema"] is None
-    assert "(dbt's default)" in browser.get("/environments/prod").text
+    assert "(dbt's default schema)" in browser.get("/environments/prod").text
 
     browser.post("/environments/prod", data={**ENV, "dbt_schema": "prod"})
     assert sql.execute("select dbt_schema from environments").fetchone()["dbt_schema"] == "prod"
