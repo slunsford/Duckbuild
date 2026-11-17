@@ -28,6 +28,7 @@ FIELDS = (
     "ref_name",
     "target_database",
     "dbt_target",
+    "dbt_schema",
     "dbt_version",
 )
 
@@ -60,6 +61,10 @@ def validate(form: dict[str, str]) -> tuple[dict[str, Any], dict[str, str]]:
         errs["target_database"] = "A database name: letters, digits and _."
     if not TARGET.match(values["dbt_target"]):
         errs["dbt_target"] = "Lowercase letters, digits, - and _."
+    if not values["dbt_schema"]:
+        values["dbt_schema"] = None
+    elif not IDENTIFIER.match(values["dbt_schema"]):
+        errs["dbt_schema"] = "A schema name: letters, digits and _, or leave it empty."
     if not values["dbt_version"]:
         values["dbt_version"] = None
     elif not VERSION.match(values["dbt_version"]):

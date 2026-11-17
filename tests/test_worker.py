@@ -364,3 +364,19 @@ def test_deps_isnt_doubled_or_added_without_packages(worker, sql, keys, repo):
         for r in sql.execute("select args from run_steps where run_id = %s order by position", (explicit,))
     ]
     assert args == ["deps", "build"]
+
+
+def test_schema_reaches_the_profile_only_when_set(worker, sql, keys):
+    plain = runs.enqueue_job(sql, make_job(sql, make_env(sql, keys)), "manual")
+    worker.run_once()
+    assert "schema:" not in next(
+        line for line in log_text(sql, plain).splitlines() if line.startswith("profile:")
+    )
+
+    staged = runs.enqueue_job(
+        sql, make_job(sql, make_env(sql, keys, slug="staging", dbt_schema="staging")), "manual"
+    )
+    worker.run_once()
+    assert "schema: staging" in next(
+        line for line in log_text(sql, staged).splitlines() if line.startswith("profile:")
+    )

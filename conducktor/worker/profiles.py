@@ -32,6 +32,8 @@ def render(profile: str, env: dict[str, Any], attachments: list[dict[str, Any]],
         "path": f"md:{env['target_database']}",
         "threads": threads,
     }
+    if env.get("dbt_schema"):
+        output["schema"] = env["dbt_schema"]
     if attachments:
         output["attach"] = [
             {

@@ -44,6 +44,7 @@
   <fieldset>
     <legend>dbt</legend>
     {{ field("dbt_target", "Target name", values, errors, required=True, hint="Passed to dbt as the target, so target-aware macros keep working.") }}
+    {{ field("dbt_schema", "Schema", values, errors, hint="Optional. Where dbt builds, e.g. prod; models with their own schema get it as a prefix, e.g. prod_stg. Leave empty for main.") }}
     {{ field("dbt_version", "dbt version", values, errors, hint="Leave empty to use the newest installed dbt whose DuckDB MotherDuck supports, or pin one, e.g. 2.0.11. DuckDB comes with dbt.") }}
   </fieldset>
 
