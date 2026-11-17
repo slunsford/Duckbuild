@@ -22,7 +22,7 @@
     {% if active %}
     <ul class="plain-list run-feed">
       {% for r in active %}
-      <li>{{ run_status(r.status) }} <a href="/runs/{{ r.id }}">{{ r.job_name or ("dbt " ~ r.first_step) }}</a>
+      <li>{{ run_status(r.status) }} <a href="/runs/{{ r.id }}">{{ r|run_name }}</a>
         <span class="muted">in {{ r.environment_name }}</span>
         <span class="feed-meta">{% if r.started_at %}Started {{ datetime(r.started_at) }}{% else %}Waiting since {{ datetime(r.queued_at) }}{% endif %}</span></li>
       {% endfor %}
@@ -92,7 +92,7 @@
       <tr>
         <td><a href="/runs/{{ r.id }}">#{{ r.id }}</a></td>
         <td>{{ run_status(r.status) }}</td>
-        <td>{{ r.job_name or ("dbt " ~ r.first_step) }} <span class="muted">· {{ r.environment_name }} · {{ r.trigger }}</span></td>
+        <td>{{ r|run_name }} <span class="muted">· {{ r.environment_name }} · {{ r.trigger }}</span></td>
         <td>{{ datetime(r.finished_at or r.queued_at) }}</td>
       </tr>
       {% endfor %}

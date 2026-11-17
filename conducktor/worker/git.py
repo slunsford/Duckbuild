@@ -83,6 +83,17 @@ def resolve(
     return ref.removeprefix("refs/heads/").removeprefix("refs/"), sha
 
 
+def verify_commit(mirror: Path, sha: str) -> str:
+    """The full SHA of a commit the mirror has. A run for a pull request builds exactly the commit it was queued for."""
+    try:
+        return _git("rev-parse", "--verify", f"{sha}^{{commit}}", cwd=mirror)
+    except RunError:
+        raise RunError(
+            f"The commit {sha[:12]} isn't in the repository any more. "
+            "The branch was probably rewritten, and a newer run replaces this one."
+        ) from None
+
+
 def export(mirror: Path, sha: str, dest: Path) -> None:
     """Write the tree at `sha` into `dest`, without a .git directory."""
     dest.mkdir(parents=True, exist_ok=True)

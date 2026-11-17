@@ -28,6 +28,7 @@ class Settings:
     # Pinned dbt binaries, one per version: <dbt_dir>/<version>/dbt.
     dbt_dir: Path = Path("/opt/dbt")
     duckdb_version_url: str = "https://api.motherduck.com/latest_supported_duckdb_version.txt"
+    github_api_url: str = "https://api.github.com"
 
     @property
     def rp_id(self) -> str:
@@ -53,4 +54,6 @@ def get_settings() -> Settings:
         artifacts_dir=Path(os.environ.get("CONDUCKTOR_ARTIFACTS_DIR", "/var/lib/conducktor/artifacts")),
         work_dir=Path(os.environ.get("CONDUCKTOR_WORK_DIR", "/var/lib/conducktor/work")),
         dbt_dir=Path(os.environ.get("CONDUCKTOR_DBT_DIR", "/opt/dbt")),
+        # Only for GitHub Enterprise Server.
+        github_api_url=os.environ.get("CONDUCKTOR_GITHUB_API_URL", "https://api.github.com").rstrip("/"),
     )

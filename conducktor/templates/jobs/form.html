@@ -53,6 +53,20 @@
     </div>
   </fieldset>
 
+  <fieldset>
+    <legend>Pull requests</legend>
+    <label class="check"><input type="checkbox" name="on_pull_request" {% if values.get('on_pull_request') %}checked{% endif %} aria-describedby="pr-help"> Run on pull requests (CI)</label>
+    <p class="field-hint" id="pr-help">Builds each pull request's latest commit and reports the result on the pull request. Use an environment with its own service account and database, and defer to production above so only what changed is built, for example <code>build --select state:modified+</code>. Pull requests from forks don't run.</p>
+    <div class="field">
+      <label for="pr_isolation">Build each pull request into</label>
+      <select id="pr_isolation" name="pr_isolation" aria-describedby="isolation-help">
+        <option value="database" {% if values.get('pr_isolation') != 'schema' %}selected{% endif %}>Its own database</option>
+        <option value="schema" {% if values.get('pr_isolation') == 'schema' %}selected{% endif %}>Its own schemas</option>
+      </select>
+      <p class="field-hint" id="isolation-help">A database is <code>&lt;target database&gt;_pr_&lt;number&gt;</code>, and models keep the schemas they would have anywhere else. Schemas are <code>ci_pr_&lt;number&gt;</code> (and <code>ci_pr_&lt;number&gt;_&lt;custom schema&gt;</code>) in the target database. Closing the pull request drops what its runs made: a database only if Conducktor made it, and otherwise just those schemas.</p>
+    </div>
+  </fieldset>
+
   <div class="form-actions">
     <button class="button button-primary">{% if job %}Save{% else %}Create job{% endif %}</button>
     <a class="button" href="{% if job %}/jobs/{{ job.id }}{% else %}/environments/{{ env.slug }}#jobs{% endif %}">Cancel</a>

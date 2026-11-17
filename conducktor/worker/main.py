@@ -13,12 +13,12 @@ import psycopg
 from psycopg import errors
 from psycopg.rows import dict_row
 
-from conducktor import alerts, db, runs, sealing, steps
+from conducktor import alerts, ci, db, github, runs, sealing, steps, webhooks
 from conducktor.db import Conn
 from conducktor.settings import Settings
 from conducktor.worker import artifacts, git, process, profiles, versions
 from conducktor.worker.errors import RunError
-from conducktor.worker.motherduck import prepare_account
+from conducktor.worker.motherduck import CREATED, drop_pr_database, drop_pr_schemas, prepare_account
 
 log = logging.getLogger(__name__)
 
@@ -55,6 +55,10 @@ class Worker:
         self.heartbeat_seconds = 10.0
         # Swappable so tests don't reach MotherDuck.
         self.prepare_account = prepare_account
+        self.drop_pr_schemas = drop_pr_schemas
+        self.drop_pr_database = drop_pr_database
+        self.github_transport = github.urllib_transport
+        self._github_app: tuple[tuple[str, bytes], github.GitHubApp] | None = None
 
     def connect(self, autocommit: bool = True) -> Conn:
         return Conn.connect(self.settings.database_url, autocommit=autocommit, row_factory=dict_row)
@@ -105,7 +109,11 @@ class Worker:
             listener.execute(f"listen {runs.NOTIFY_CHANNEL}")
             while True:
                 db.check_schema(listener)
-                # Runs and alert email are handled separately, so a failure in one never holds up the other.
+                # Webhooks, runs and alert email are handled separately, so a failure in one never holds up the rest.
+                try:
+                    self.process_webhooks()
+                except Exception:
+                    log.exception("Handling GitHub webhooks failed; retrying shortly")
                 try:
                     while self.run_once():
                         pass
@@ -120,21 +128,81 @@ class Worker:
                 for _ in listener.notifies(timeout=5.0, stop_after=1):
                     pass
 
+    # GitHub
+
+    def github_config(self, conn: Conn) -> webhooks.GitHubConfig:
+        """Open the webhook secret and the app's key, and build the client that signs in as the app."""
+        row = conn.execute(
+            "select i.github_app_id, k.sealed as key_sealed, w.sealed as webhook_sealed from instance i"
+            " left join secrets k on k.id = i.github_key_secret_id"
+            " left join secrets w on w.id = i.github_webhook_secret_id"
+        ).fetchone()
+        assert row is not None
+        base_url = self.settings.base_url
+        private = self.settings.secrets_private_key
+        if not private:
+            log.warning("The worker has no CONDUCKTOR_SECRETS_PRIVATE_KEY, so it can't open GitHub secrets.")
+            return webhooks.GitHubConfig(None, None, base_url)
+        try:
+            secret = (
+                sealing.open_sealed(private, bytes(row["webhook_sealed"])) if row["webhook_sealed"] else None
+            )
+            if not (row["github_app_id"] and row["key_sealed"]):
+                return webhooks.GitHubConfig(secret, None, base_url)
+            identity = (row["github_app_id"], bytes(row["key_sealed"]))
+            if self._github_app is None or self._github_app[0] != identity:
+                # One client for as long as the settings stay the same, so installation tokens are reused.
+                pem = sealing.open_sealed(private, identity[1])
+                app = github.GitHubApp(
+                    self.settings.github_api_url, identity[0], pem, transport=self.github_transport
+                )
+                self._github_app = (identity, app)
+            return webhooks.GitHubConfig(secret, self._github_app[1], base_url)
+        except Exception:
+            log.warning("The GitHub secrets couldn't be opened. Was the key pair changed? Set them again.")
+            return webhooks.GitHubConfig(None, None, base_url)
+
+    def process_webhooks(self) -> int:
+        with self.connect() as conn:
+            webhooks.prune(conn)
+            return webhooks.process(conn, self.github_config)
+
+    def _report_ci(self, conn: Conn, run_id: int, event: str) -> None:
+        """Tell GitHub a pull request run started or finished. Never allowed to fail the run."""
+        try:
+            row = conn.execute("select repo_url from instance").fetchone()
+            repo = github.repo_full_name(row["repo_url"] if row else None)
+            app = self.github_config(conn).app
+            if app is not None and repo is not None:
+                getattr(ci.Reporter(conn, app, repo, self.settings.base_url), event)(run_id)
+        except Exception:
+            log.exception("Couldn't report run %s to GitHub", run_id)
+
     # A run
 
     def execute(self, conn: Conn, run: dict[str, Any]) -> None:
+        if run["kind"] == "cleanup":
+            self.execute_cleanup(conn, run)
+            return
         run_dir = self.settings.work_dir / "runs" / str(run["id"])
         token: str | None = None
         log_writer = process.RunLog(conn, run["id"])
         heartbeat = process.Heartbeat(self.connect, run["id"], self.heartbeat_seconds)
         heartbeat.start()
         try:
+            if run["pr_number"] is not None:
+                self._report_ci(conn, run["id"], "started")
             env = conn.execute(
                 "select e.*, e.ref_kind::text as ref_kind, s.sealed from environments e"
                 " left join secrets s on s.id = e.token_secret_id where e.id = %s",
                 (run["environment_id"],),
             ).fetchone()
             assert env is not None
+            # A pull request builds into a database or schemas of its own, never the environment's.
+            if run["database_override"]:
+                env = {**env, "target_database": run["database_override"]}
+            if run["schema_override"]:
+                env = {**env, "dbt_schema": run["schema_override"]}
             instance = conn.execute("select repo_url, dbt_project_dir from instance").fetchone()
             assert instance is not None
 
@@ -168,14 +236,24 @@ class Worker:
                     token, env["target_database"], attachments, self.settings.work_dir
                 ):
                     log_writer.write(f"{note} for {env['service_account']}")
+                    if run["database_override"] and note == f"{CREATED}{run['database_override']}":
+                        # Remember it, so cleanup drops this database and never one it didn't make.
+                        conn.execute(
+                            "insert into pull_request_databases (pr_number, environment_id, name)"
+                            " values (%s, %s, %s) on conflict do nothing",
+                            (run["pr_number"], env["id"], run["database_override"]),
+                        )
 
             if not instance["repo_url"]:
                 raise RunError("Set the repository in Admin → Repository first.")
             log_writer.write(f"Fetching {instance['repo_url']}")
             mirror = git.update_mirror(self.settings.work_dir, instance["repo_url"])
-            ref, sha = git.resolve(
-                mirror, instance["repo_url"], env["ref_kind"], env["ref_name"], self.release_lookup
-            )
+            if run["pr_sha"]:
+                ref, sha = f"pull/{run['pr_number']}", git.verify_commit(mirror, run["pr_sha"])
+            else:
+                ref, sha = git.resolve(
+                    mirror, instance["repo_url"], env["ref_kind"], env["ref_name"], self.release_lookup
+                )
             conn.execute(
                 "update runs set git_ref = %s, git_sha = %s, dbt_version = %s, duckdb_version = %s"
                 " where id = %s",
@@ -275,6 +353,8 @@ class Worker:
             self._finish(conn, run["id"], status, exit_code=exit_code)
             if (
                 status == "success"
+                # A pull request's build is a preview: it must never become what others defer to.
+                and run["pr_number"] is None
                 and kept_manifest
                 and any(step["args"][0] in steps.STATE for step in run_steps)
             ):
@@ -304,7 +384,65 @@ class Worker:
             shutil.rmtree(run_dir, ignore_errors=True)
         self._alert(conn, run["id"])
 
+    def execute_cleanup(self, conn: Conn, run: dict[str, Any]) -> None:
+        """Drop what a closed pull request's runs made: its database, or its schemas in the environment's."""
+        log_writer = process.RunLog(conn, run["id"])
+        heartbeat = process.Heartbeat(self.connect, run["id"], self.heartbeat_seconds)
+        heartbeat.start()
+        try:
+            env = conn.execute(
+                "select e.*, s.sealed from environments e"
+                " left join secrets s on s.id = e.token_secret_id where e.id = %s",
+                (run["environment_id"],),
+            ).fetchone()
+            assert env is not None
+            token = self._open_token(env)
+            log_writer.secrets.append(token)
+            number = run["pr_number"]
+            log_writer.write(f"Cleaning up pull request #{number} in {env['name']}")
+            name = run["database_override"]
+            if name:
+                made = conn.execute(
+                    "select 1 from pull_request_databases where pr_number = %s and environment_id = %s and name = %s",
+                    (number, env["id"], name),
+                ).fetchone()
+                if not made:
+                    # Never drop a database Conducktor didn't make, whatever its name.
+                    log_writer.write(f"Left {name} alone: Conducktor didn't make it.")
+                elif self.drop_pr_database(token, name, self.settings.work_dir):
+                    log_writer.write(f"Dropped database {name}")
+                else:
+                    log_writer.write(f"The database {name} was already gone.")
+                if made:
+                    conn.execute(
+                        "delete from pull_request_databases where pr_number = %s and environment_id = %s and name = %s",
+                        (number, env["id"], name),
+                    )
+            if run["schema_override"]:
+                dropped = self.drop_pr_schemas(token, env["target_database"], number, self.settings.work_dir)
+                for schema in dropped:
+                    log_writer.write(f"Dropped schema {schema}")
+                if not dropped:
+                    log_writer.write(f"There were no schemas starting with {run['schema_override']}.")
+            self._finish(conn, run["id"], "success")
+        except RunError as e:
+            log_writer.write(f"Run stopped: {e}")
+            self._finish(conn, run["id"], "error", error=str(e))
+        except Exception as e:
+            log.exception("Cleanup run %s failed unexpectedly", run["id"])
+            log_writer.write("Run stopped by an internal error; see the worker log.")
+            self._finish(conn, run["id"], "error", error=f"Internal error: {type(e).__name__}")
+        finally:
+            heartbeat.stop()
+            log_writer.flush()
+
     def _alert(self, conn: Conn, run_id: int) -> None:
+        pr = conn.execute("select pr_number from runs where id = %s", (run_id,)).fetchone()
+        if pr and pr["pr_number"] is not None:
+            # A pull request run answers on the pull request. Job alerts follow the job's own history,
+            # which a branch that's still being worked on would flip back and forth.
+            self._report_ci(conn, run_id, "finished")
+            return
         try:
             with conn.transaction():
                 alerts.on_run_finished(conn, run_id, self.settings.base_url)

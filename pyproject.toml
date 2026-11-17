@@ -16,6 +16,7 @@ dependencies = [
     "cronsim>=2.8",
     "tzdata>=2026.6",
     "duckdb==1.5.6",
+    "cryptography>=50.0.2",
 ]
 
 [project.scripts]

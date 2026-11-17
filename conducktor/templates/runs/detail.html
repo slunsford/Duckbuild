@@ -8,7 +8,7 @@
     <h1>Run #{{ run.id }} {{ run_status(run.status) }}</h1>
     <p class="page-subtitle">
       <a href="/environments/{{ run.slug }}">{{ run.environment_name }}</a>
-      · {% if run.job_name %}<a href="/jobs/{{ run.job_id }}">{{ run.job_name }}</a>{% else %}dbt {{ run.first_step }}{% endif %}
+      · {% if run.job_name %}<a href="/jobs/{{ run.job_id }}">{{ run.job_name }}</a>{% else %}{{ run|run_name }}{% endif %}
       · {{ run.trigger }}{% if run.triggered_by_name %} by {{ run.triggered_by_name }}{% endif %}
     </p>
   </div>
@@ -24,6 +24,7 @@
 <section class="panel">
   <dl class="details">
     <dt>Commit</dt><dd>{% if run.git_sha %}<code>{{ run.git_ref }}</code> at <code>{{ run.git_sha[:12] }}</code>{% else %}—{% endif %}</dd>
+    {% if run.pr_number %}<dt>Pull request</dt><dd>{% if run.pr_url %}<a href="{{ run.pr_url }}">#{{ run.pr_number }}</a>{% else %}#{{ run.pr_number }}{% endif %}{% if run.database_override %} · database <code>{{ run.database_override }}</code>{% elif run.schema_override %} · schema <code>{{ run.schema_override }}</code>{% endif %}</dd>{% endif %}
     {% if run.defer_run_id %}<dt>Deferred to</dt><dd><a href="/runs/{{ run.defer_run_id }}">Run #{{ run.defer_run_id }}</a></dd>{% endif %}
     <dt>Versions</dt><dd>{% if run.dbt_version %}dbt {{ run.dbt_version }}, DuckDB {{ run.duckdb_version }}{% else %}—{% endif %}</dd>
     <dt>Queued</dt><dd>{{ datetime(run.queued_at) }}</dd>

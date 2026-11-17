@@ -155,3 +155,12 @@ def duration(seconds: float | None) -> str:
     if s < 3600:
         return f"{s // 60}m {s % 60:02d}s"
     return f"{s // 3600}h {(s % 3600) // 60:02d}m"
+
+
+def run_name(run) -> str:
+    """What to call a run: its job, else the dbt command it ran, else (no steps) a pull request cleanup."""
+    if run["job_name"]:
+        return run["job_name"]
+    if run["first_step"]:
+        return f"dbt {run['first_step']}"
+    return "Pull request cleanup"

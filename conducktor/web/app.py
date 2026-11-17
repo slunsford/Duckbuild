@@ -22,6 +22,7 @@ from conducktor.web import (
     routes_auth,
     routes_dashboard,
     routes_environments,
+    routes_github,
     routes_runs,
     routes_schedules,
     trends,
@@ -115,6 +116,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.templates = Jinja2Templates(directory=PACKAGE / "templates")
     app.state.templates.env.filters["duration"] = trends.duration
     app.state.templates.env.filters["log_line"] = ansi.log_line
+    app.state.templates.env.filters["run_name"] = trends.run_name
     app.state.templates.env.globals["asset"] = lambda path: f"/static/{path}?v={asset_version()}"
     app.add_middleware(SameOriginMiddleware, origin=settings.origin)
 
@@ -135,6 +137,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(routes_schedules.router)
     app.include_router(routes_alerts.router)
     app.include_router(routes_admin.router)
+    app.include_router(routes_github.router)
 
     @app.get("/admin")
     def settings_home() -> Response:

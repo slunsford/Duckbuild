@@ -10,7 +10,11 @@ from typing import Any
 
 import duckdb
 
+from conducktor import ci
 from conducktor.worker.errors import RunError
+
+# What prepare_account says when it makes the target database; the worker records those made for pull requests.
+CREATED = "Created the database "
 
 
 def connect(token: str, work_dir: Path) -> duckdb.DuckDBPyConnection:
@@ -42,7 +46,7 @@ def prepare_account(
             have |= {r[0] for r in conn.execute("select database_name from duckdb_databases()").fetchall()}
             if target_database not in have:
                 conn.execute(f'create database if not exists "{target_database}"')
-                done.append(f"Created the database {target_database}")
+                done.append(f"{CREATED}{target_database}")
 
             # A source written md:<name> needs a database or attached share by that name in this account.
             # A share URL (md:_share/...) is attached by dbt itself, through the profile.
@@ -82,3 +86,40 @@ def prepare_account(
         except duckdb.Error as e:
             raise RunError(f"Couldn't prepare the service account's databases: {e}") from e
     return done
+
+
+def _quote(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+def drop_pr_schemas(token: str, database: str, number: int, work_dir: Path) -> list[str]:
+    """Drop the schemas a pull request's runs made in `database`. Returns their names.
+
+    Only schemas named for the pull request go: `ci_pr_<n>` and `ci_pr_<n>_<custom schema>`.
+    """
+    dropped: list[str] = []
+    with connect(token, work_dir) as conn:
+        try:
+            rows = conn.execute(
+                "select schema_name from information_schema.schemata where catalog_name = ?", [database]
+            ).fetchall()
+            for name in ci.owned_schemas((r[0] for r in rows), number):
+                conn.execute(f"drop schema {_quote(database)}.{_quote(name)} cascade")
+                dropped.append(name)
+        except duckdb.Error as e:
+            raise RunError(f"Couldn't drop the pull request's schemas: {e}") from e
+    return dropped
+
+
+def drop_pr_database(token: str, name: str, work_dir: Path) -> bool:
+    """Drop a pull request's database. Returns whether it existed. The caller has checked Conducktor made it."""
+    with connect(token, work_dir) as conn:
+        try:
+            exists = conn.execute(
+                "select 1 from md_information_schema.databases where name = ?", [name]
+            ).fetchone()
+            if exists:
+                conn.execute(f"drop database {_quote(name)}")
+            return exists is not None
+        except duckdb.Error as e:
+            raise RunError(f"Couldn't drop the database {name}: {e}") from e

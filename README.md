@@ -32,6 +32,10 @@ docker compose logs web                         # shows the one-time setup code
 
 Open `CONDUCKTOR_BASE_URL/setup`, enter the code and register the first admin's passkey.
 
+## Connecting GitHub
+
+CI runs as a GitHub App. In **Settings → GitHub**, make a webhook secret, then [create the app](https://github.com/settings/apps/new) with the page's webhook URL, that secret, read and write on Checks and Pull requests, read on Contents and Metadata, and the Pull request event. Install it on the repository, then enter the app ID and its private key on the same page. Mark a job *Run on pull requests* in an environment of its own, with its own service account and database.
+
 ## Development
 
 Needs [uv](https://docs.astral.sh/uv/) and Postgres 18 (`brew install postgresql@18` on macOS; tests start their own throwaway server).

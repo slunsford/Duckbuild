@@ -115,6 +115,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "cronsim" },
+    { name = "cryptography" },
     { name = "duckdb" },
     { name = "fastapi" },
     { name = "jinja2" },
@@ -139,6 +140,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "cronsim", specifier = ">=2.8" },
+    { name = "cryptography", specifier = ">=50.0.2" },
     { name = "duckdb", specifier = "==1.5.6" },
     { name = "fastapi", specifier = ">=0.163" },
     { name = "jinja2", specifier = ">=3.1" },

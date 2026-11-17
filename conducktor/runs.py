@@ -29,13 +29,37 @@ def enqueue(
     trigger: str,
     triggered_by: int | None = None,
     job_id: int | None = None,
+    kind: str = "dbt",
+    pr_number: int | None = None,
+    pr_sha: str | None = None,
+    schema_override: str | None = None,
+    database_override: str | None = None,
+    installation_id: int | None = None,
 ) -> int:
-    """Queue a run of the given steps, each the arguments after `dbt`."""
-    if not steps:
+    """Queue a run of the given steps, each the arguments after `dbt`.
+
+    A pull request run builds `pr_sha` into `database_override` or `schema_override` instead of what the
+    environment follows. A cleanup run has no steps: it drops what those name, which for a database is only
+    one Conducktor recorded making.
+    """
+    if not steps and kind == "dbt":
         raise ValueError("A run needs at least one step.")
     row = conn.execute(
-        "insert into runs (environment_id, job_id, trigger, triggered_by) values (%s, %s, %s, %s) returning id",
-        (environment_id, job_id, trigger, triggered_by),
+        "insert into runs (environment_id, job_id, trigger, triggered_by, kind, pr_number, pr_sha,"
+        " schema_override, database_override, installation_id) values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+        " returning id",
+        (
+            environment_id,
+            job_id,
+            trigger,
+            triggered_by,
+            kind,
+            pr_number,
+            pr_sha,
+            schema_override,
+            database_override,
+            installation_id,
+        ),
     ).fetchone()
     assert row is not None
     with conn.cursor() as cur:

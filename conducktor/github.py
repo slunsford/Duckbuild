@@ -1,0 +1,159 @@
+"""The GitHub App: checking webhook signatures, signing in as the app, and the few API calls CI makes.
+
+Only the worker uses the API client, because only it can open the app's private key.
+"""
+
+import base64
+import hashlib
+import hmac
+import json
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Callable
+from typing import Any
+
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
+
+from conducktor.worker.git import GITHUB_REPO
+
+
+class GitHubError(Exception):
+    """A GitHub call failed, with a reason a person can act on."""
+
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status
+
+
+# (method, url, headers, body) -> (status, parsed JSON or None)
+type Transport = Callable[[str, str, dict[str, str], bytes | None], tuple[int, Any]]
+
+
+def repo_full_name(repo_url: str | None) -> str | None:
+    """`owner/name` for a GitHub repository URL, lowercased for comparing; None for anything else."""
+    match = GITHUB_REPO.match(repo_url or "")
+    return "/".join(match.groups()).lower() if match else None
+
+
+def verify_signature(secret: str, body: bytes, header: str | None) -> bool:
+    """Whether `header` (X-Hub-Signature-256) is the HMAC-SHA256 of `body` under `secret`."""
+    if not header or not header.startswith("sha256="):
+        return False
+    expected = "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, header)
+
+
+def _b64(data: bytes) -> bytes:
+    return base64.urlsafe_b64encode(data).rstrip(b"=")
+
+
+def private_key(pem: str) -> rsa.RSAPrivateKey:
+    try:
+        key = serialization.load_pem_private_key(pem.encode(), password=None)
+    except ValueError, TypeError:
+        raise GitHubError("That isn't a PEM private key without a passphrase.") from None
+    if not isinstance(key, rsa.RSAPrivateKey):
+        raise GitHubError("GitHub Apps sign in with an RSA private key.")
+    return key
+
+
+def app_jwt(app_id: str, pem: str, now: float | None = None) -> str:
+    """A short-lived token that proves we're the app; it's only good for asking for installation tokens."""
+    issued = int(now if now is not None else time.time())
+    header = _b64(json.dumps({"alg": "RS256", "typ": "JWT"}).encode())
+    # Backdated a minute for clock drift; GitHub allows at most ten minutes.
+    claims = _b64(json.dumps({"iat": issued - 60, "exp": issued + 9 * 60, "iss": app_id}).encode())
+    signing_input = header + b"." + claims
+    signature = private_key(pem).sign(signing_input, padding.PKCS1v15(), hashes.SHA256())
+    return (signing_input + b"." + _b64(signature)).decode()
+
+
+def urllib_transport(method: str, url: str, headers: dict[str, str], body: bytes | None) -> tuple[int, Any]:
+    request = urllib.request.Request(url, data=body, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            raw = response.read()
+            return response.status, json.loads(raw) if raw else None
+    except urllib.error.HTTPError as e:
+        raw = e.read()
+        try:
+            return e.code, json.loads(raw) if raw else None
+        except ValueError:
+            return e.code, {"message": raw.decode(errors="replace")[:200]}
+    except OSError as e:
+        raise GitHubError(f"Couldn't reach GitHub: {e}") from e
+
+
+class GitHubApp:
+    def __init__(
+        self,
+        api_url: str,
+        app_id: str,
+        key_pem: str,
+        transport: Transport = urllib_transport,
+        clock: Callable[[], float] = time.time,
+    ):
+        self.api_url = api_url
+        self.app_id = app_id
+        self.key_pem = key_pem
+        self.transport = transport
+        self.clock = clock
+        self._tokens: dict[int, tuple[str, float]] = {}
+
+    def _request(self, method: str, path: str, token: str, payload: dict[str, Any] | None = None) -> Any:
+        headers = {
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {token}",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "conducktor",
+        }
+        body = None
+        if payload is not None:
+            body = json.dumps(payload).encode()
+            headers["Content-Type"] = "application/json"
+        status, data = self.transport(method, self.api_url + path, headers, body)
+        if status >= 400:
+            message = data.get("message") if isinstance(data, dict) else None
+            raise GitHubError(
+                f"GitHub answered {status} to {method} {path}: {message or 'no reason given'}", status
+            )
+        return data
+
+    def installation_token(self, installation_id: int) -> str:
+        cached = self._tokens.get(installation_id)
+        if cached and cached[1] > self.clock() + 60:
+            return cached[0]
+        data = self._request(
+            "POST",
+            f"/app/installations/{installation_id}/access_tokens",
+            app_jwt(self.app_id, self.key_pem, self.clock()),
+        )
+        token = data["token"]
+        # Tokens last an hour; reuse until a minute before they expire.
+        self._tokens[installation_id] = (token, self.clock() + 3600)
+        return token
+
+    def call(
+        self, installation_id: int, method: str, path: str, payload: dict[str, Any] | None = None
+    ) -> Any:
+        return self._request(method, path, self.installation_token(installation_id), payload)
+
+    # Check runs
+
+    def create_check_run(self, installation_id: int, repo: str, **fields: Any) -> int:
+        return self.call(installation_id, "POST", f"/repos/{repo}/check-runs", fields)["id"]
+
+    def update_check_run(self, installation_id: int, repo: str, check_run_id: int, **fields: Any) -> None:
+        self.call(installation_id, "PATCH", f"/repos/{repo}/check-runs/{check_run_id}", fields)
+
+    # The pull request comment
+
+    def create_comment(self, installation_id: int, repo: str, number: int, body: str) -> int:
+        return self.call(installation_id, "POST", f"/repos/{repo}/issues/{number}/comments", {"body": body})[
+            "id"
+        ]
+
+    def update_comment(self, installation_id: int, repo: str, comment_id: int, body: str) -> None:
+        self.call(installation_id, "PATCH", f"/repos/{repo}/issues/comments/{comment_id}", {"body": body})

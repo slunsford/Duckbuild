@@ -23,6 +23,7 @@
         {% for step in job.steps %}<li><code>dbt {{ step }}</code></li>{% endfor %}
       </ol>
     </dd>
+    <dt>Pull requests</dt><dd>{% if job.on_pull_request %}Runs on each pull request's latest commit, in its own {{ job.pr_isolation }}{% else %}Doesn't run{% endif %}</dd>
     <dt>Defers to</dt><dd>{{ job.defer_name or "Nothing" }}</dd>
     <dt>Schedule</dt>
     <dd>

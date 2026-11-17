@@ -15,7 +15,7 @@ from conducktor.web.context import Admin, Ctx, NotFound, Operator, Viewer
 
 router = APIRouter()
 
-JOB_FIELDS = ("name", "steps", "defer_environment_id", "enabled")
+JOB_FIELDS = ("name", "steps", "defer_environment_id", "enabled", "on_pull_request", "pr_isolation")
 STEP_EXAMPLES = (
     "build",
     "build --select tag:daily",
@@ -57,6 +57,8 @@ def validate_job(form) -> tuple[dict[str, Any], dict[str, str]]:
         "name": str(form.get("name", "")).strip(),
         "steps": job_steps,
         "enabled": form.get("enabled") == "on",
+        "on_pull_request": form.get("on_pull_request") == "on",
+        "pr_isolation": "schema" if form.get("pr_isolation") == "schema" else "database",
         "defer_environment_id": int(form["defer_environment_id"])
         if str(form.get("defer_environment_id", "")).isdigit()
         else None,
@@ -120,7 +122,7 @@ def choose_job_environment(ctx: Admin, environment: str | None = None) -> Respon
 @router.get("/environments/{slug}/jobs/new")
 def new_job(slug: str, ctx: Admin) -> Response:
     env = _environment(ctx.conn, slug)
-    return _job_form(ctx, env, None, {"steps": ["build"], "enabled": True}, {})
+    return _job_form(ctx, env, None, {"steps": ["build"], "enabled": True, "pr_isolation": "database"}, {})
 
 
 @router.post("/environments/{slug}/jobs")
@@ -132,8 +134,8 @@ async def create_job(slug: str, ctx: Admin) -> Response:
         try:
             with ctx.conn.transaction():
                 job = ctx.conn.execute(
-                    "insert into jobs (environment_id, name, steps, defer_environment_id, enabled)"
-                    " values (%s, %s, %s, %s, %s) returning id",
+                    "insert into jobs (environment_id, name, steps, defer_environment_id, enabled, on_pull_request,"
+                    " pr_isolation) values (%s, %s, %s, %s, %s, %s, %s) returning id",
                     (env["id"], *(values[k] for k in JOB_FIELDS)),
                 ).fetchone()
         except errors.UniqueViolation:
@@ -163,7 +165,7 @@ async def update_job(job_id: int, ctx: Admin) -> Response:
             with ctx.conn.transaction():
                 ctx.conn.execute(
                     "update jobs set name = %s, steps = %s, defer_environment_id = %s, enabled = %s,"
-                    " updated_at = now()"
+                    " on_pull_request = %s, pr_isolation = %s, updated_at = now()"
                     " where id = %s",
                     (*(values[k] for k in JOB_FIELDS), job_id),
                 )
@@ -204,6 +206,8 @@ RUN_COLUMNS = (
     " as first_step,"
     " (select count(*) from run_steps s where s.run_id = r.id) as step_count,"
     " r.queued_at, r.started_at, r.finished_at, r.exit_code, r.error, r.cancel_requested, r.defer_run_id,"
+    " r.kind, r.pr_number, r.schema_override, r.database_override,"
+    " (select p.url from pull_requests p where p.number = r.pr_number) as pr_url,"
     " r.dbt_version, r.duckdb_version, e.slug, e.name as environment_name,"
     " j.id as job_id, j.name as job_name,"
     " u.display_name as triggered_by_name"

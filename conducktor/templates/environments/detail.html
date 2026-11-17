@@ -69,7 +69,7 @@
       <tr>
         <td><a href="/runs/{{ r.id }}">#{{ r.id }}</a></td>
         <td>{{ run_status(r.status) }}</td>
-        <td>{{ r.job_name or ("dbt " ~ r.first_step) }}</td>
+        <td>{{ r|run_name }}</td>
         <td>{% if r.git_sha %}<code>{{ r.git_sha[:8] }}</code>{% endif %}</td>
         <td>{{ datetime(r.queued_at) }}</td>
       </tr>
