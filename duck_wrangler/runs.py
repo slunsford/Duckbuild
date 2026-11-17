@@ -1,0 +1,88 @@
+"""Queueing runs. The web app, the scheduler and webhooks all start runs through here."""
+
+from duck_wrangler import steps
+from duck_wrangler.db import Conn
+
+NOTIFY_CHANNEL = "duck_wrangler_runs"
+FINISHED = ("success", "failed", "error", "cancelled")
+
+
+def enqueue_job(conn: Conn, job_id: int, trigger: str, triggered_by: int | None = None) -> int:
+    job = conn.execute("select environment_id, steps from jobs where id = %s", (job_id,)).fetchone()
+    if job is None:
+        raise LookupError(f"No job {job_id}")
+    return enqueue(
+        conn,
+        environment_id=job["environment_id"],
+        steps=[steps.parse(line) for line in job["steps"]],
+        trigger=trigger,
+        triggered_by=triggered_by,
+        job_id=job_id,
+    )
+
+
+def enqueue(
+    conn: Conn,
+    *,
+    environment_id: int,
+    steps: list[list[str]],
+    trigger: str,
+    triggered_by: int | None = None,
+    job_id: int | None = None,
+    kind: str = "dbt",
+    pr_number: int | None = None,
+    pr_sha: str | None = None,
+    schema_override: str | None = None,
+    database_override: str | None = None,
+    installation_id: int | None = None,
+) -> int:
+    """Queue a run of the given steps, each the arguments after `dbt`.
+
+    A pull request run builds `pr_sha` into `database_override` or `schema_override` instead of what the
+    environment follows. A cleanup run has no steps: it drops what those name, which for a database is only
+    one Duck Wrangler recorded making.
+    """
+    if not steps and kind == "dbt":
+        raise ValueError("A run needs at least one step.")
+    row = conn.execute(
+        "insert into runs (environment_id, job_id, trigger, triggered_by, kind, pr_number, pr_sha,"
+        " schema_override, database_override, installation_id) values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+        " returning id",
+        (
+            environment_id,
+            job_id,
+            trigger,
+            triggered_by,
+            kind,
+            pr_number,
+            pr_sha,
+            schema_override,
+            database_override,
+            installation_id,
+        ),
+    ).fetchone()
+    assert row is not None
+    with conn.cursor() as cur:
+        cur.executemany(
+            "insert into run_steps (run_id, position, args) values (%s, %s, %s)",
+            [(row["id"], i, args) for i, args in enumerate(steps, start=1)],
+        )
+    # Wakes an idle worker; delivered when this transaction commits.
+    conn.execute(f"notify {NOTIFY_CHANNEL}")
+    return row["id"]
+
+
+def request_cancel(conn: Conn, run_id: int) -> str | None:
+    """Cancel a queued run now, or ask the worker to stop a running one. Returns the new status."""
+    row = conn.execute(
+        "update runs set status = case when status = 'queued' then 'cancelled'::run_status else status end,"
+        " finished_at = case when status = 'queued' then now() else finished_at end,"
+        " cancel_requested = true"
+        " where id = %s and status in ('queued', 'running') returning status::text as status",
+        (run_id,),
+    ).fetchone()
+    if row and row["status"] == "cancelled":
+        conn.execute(
+            "update run_steps set status = 'cancelled' where run_id = %s and status = 'pending'", (run_id,)
+        )
+    return row["status"] if row else None

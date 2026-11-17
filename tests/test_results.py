@@ -1,5 +1,5 @@
-from conducktor import runs
-from conducktor.web import results
+from duck_wrangler import runs
+from duck_wrangler.web import results
 from tests.test_worker import make_env, make_job
 
 
@@ -178,7 +178,7 @@ def test_a_failed_models_error_is_shown_whole():
 
 
 def test_node_detail_keeps_the_facts_and_drops_the_noise():
-    from conducktor.worker import artifacts
+    from duck_wrangler.worker import artifacts
 
     result = {
         "status": "warn",

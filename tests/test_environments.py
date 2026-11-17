@@ -1,4 +1,4 @@
-from conducktor import sealing
+from duck_wrangler import sealing
 
 ENV = {
     "name": "Production",
@@ -235,6 +235,6 @@ def test_token_is_set_and_rotated_from_the_environment_form(app, admin, sql, key
     assert (
         bad.status_code == 422
         and '<details class="rotate" open>' in bad.text
-        and "CONDUCKTOR_SECRETS_PUBLIC_KEY" in bad.text
+        and "DUCK_WRANGLER_SECRETS_PUBLIC_KEY" in bad.text
     )
     assert sql.execute("select name from environments").fetchone()["name"] == "Production"  # Not "Renamed".

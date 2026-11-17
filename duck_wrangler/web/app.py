@@ -1,0 +1,174 @@
+"""The FastAPI application: UI pages, sign-in and (later) webhooks and the API."""
+
+import hashlib
+import logging
+import re
+from contextlib import asynccontextmanager
+from importlib import resources
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from starlette.middleware.base import BaseHTTPMiddleware
+
+from duck_wrangler import auth, db
+from duck_wrangler.settings import Settings, get_settings
+from duck_wrangler.web import (
+    ansi,
+    routes_admin,
+    routes_alerts,
+    routes_auth,
+    routes_dashboard,
+    routes_environments,
+    routes_github,
+    routes_runs,
+    routes_schedules,
+    trends,
+)
+from duck_wrangler.web.context import Forbidden, LoginRequired, NotFound, login_url
+
+log = logging.getLogger(__name__)
+
+PACKAGE = Path(str(resources.files("duck_wrangler")))
+UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+class SameOriginMiddleware(BaseHTTPMiddleware):
+    """Reject state-changing requests that come from another site.
+
+    Session cookies are SameSite=Lax as well; this covers same-site subdomains
+    and browsers that don't honour SameSite.
+    """
+
+    def __init__(self, app, origin: str):
+        super().__init__(app)
+        self.origin = origin
+
+    async def dispatch(self, request: Request, call_next):
+        if request.method in UNSAFE_METHODS and not request.url.path.startswith("/webhooks/"):
+            origin = request.headers.get("origin")
+            fetch_site = request.headers.get("sec-fetch-site")
+            if origin != self.origin and not (origin is None and fetch_site == "same-origin"):
+                return PlainTextResponse("Cross-origin request refused.", status_code=403)
+        return await call_next(request)
+
+
+def asset_version() -> str:
+    """A short hash of every static file's size and modification time.
+
+    Asset URLs carry it, so a changed stylesheet or script is a new URL that no browser
+    has cached. Stat calls are cheap enough to do on every page, which keeps it right
+    under --reload, where editing CSS doesn't restart the server.
+    """
+    digest = hashlib.sha256()
+    for path in sorted((PACKAGE / "static").rglob("*")):
+        if path.is_file():
+            stat = path.stat()
+            digest.update(f"{path.name}:{stat.st_size}:{stat.st_mtime_ns};".encode())
+    return digest.hexdigest()[:10]
+
+
+class RevalidatedStaticFiles(StaticFiles):
+    """Static files the browser checks before reusing, so a new release's CSS and JS show at once.
+
+    The stylesheets @import each other, so a version in the URL wouldn't reach them; revalidating
+    costs a 304 per file.
+    """
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
+def announce_setup_code(code: str, settings: Settings) -> None:
+    bar = "=" * 64
+    log.warning(
+        "\n%s\n  Duck Wrangler isn't set up yet.\n  Open %s/setup and enter this one-time code:\n\n      %s\n\n"
+        "  A new code is issued each time the server starts.\n%s",
+        bar,
+        settings.base_url,
+        code,
+        bar,
+    )
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or get_settings()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        db.migrate(settings.database_url)
+        app.state.pool = db.open_pool(settings.database_url)
+        with app.state.pool.connection() as conn:
+            code = auth.ensure_setup_code(conn)
+        if code:
+            announce_setup_code(code, settings)
+        try:
+            yield
+        finally:
+            app.state.pool.close()
+
+    app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.settings = settings
+    app.state.templates = Jinja2Templates(directory=PACKAGE / "templates")
+    app.state.templates.env.filters["duration"] = trends.duration
+    app.state.templates.env.filters["log_line"] = ansi.log_line
+    app.state.templates.env.filters["run_name"] = trends.run_name
+    app.state.templates.env.globals["asset"] = lambda path: f"/static/{path}?v={asset_version()}"
+    app.add_middleware(SameOriginMiddleware, origin=settings.origin)
+
+    @app.get("/static/css/main.css", include_in_schema=False)
+    def main_stylesheet() -> Response:
+        """The main stylesheet, with each area's @import carrying the asset version too."""
+        version = asset_version()
+        css = (PACKAGE / "static" / "css" / "main.css").read_text()
+        css = re.sub(r'@import url\("([^"?]+)"\)', rf'@import url("\1?v={version}")', css)
+        return Response(css, media_type="text/css", headers={"Cache-Control": "no-cache"})
+
+    app.mount("/static", RevalidatedStaticFiles(directory=PACKAGE / "static"), name="static")
+
+    app.include_router(routes_auth.router)
+    app.include_router(routes_dashboard.router)
+    app.include_router(routes_environments.router)
+    app.include_router(routes_runs.router)
+    app.include_router(routes_schedules.router)
+    app.include_router(routes_alerts.router)
+    app.include_router(routes_admin.router)
+    app.include_router(routes_github.router)
+
+    @app.get("/admin")
+    def settings_home() -> Response:
+        return RedirectResponse("/admin/users", status_code=303)
+
+    @app.get("/healthz")
+    def healthz() -> PlainTextResponse:
+        return PlainTextResponse("ok")
+
+    @app.exception_handler(LoginRequired)
+    def on_login_required(request: Request, exc: LoginRequired) -> Response:
+        if request.headers.get("hx-request"):
+            return Response(status_code=401, headers={"HX-Redirect": login_url(exc.next_path)})
+        return RedirectResponse(login_url(exc.next_path), status_code=303)
+
+    @app.exception_handler(Forbidden)
+    def on_forbidden(request: Request, exc: Forbidden) -> Response:
+        return _error_page(request, 403, "You don't have access to this page.")
+
+    @app.exception_handler(NotFound)
+    def on_not_found(request: Request, exc: NotFound) -> Response:
+        return _error_page(request, 404, "That page doesn't exist.")
+
+    return app
+
+
+def _error_page(request: Request, status: int, message: str) -> HTMLResponse:
+    templates: Jinja2Templates = request.app.state.templates
+    return templates.TemplateResponse(
+        request,
+        "error.html",
+        {"status": status, "message": message, "instance": None, "user": None, "ctx": None},
+        status_code=status,
+    )

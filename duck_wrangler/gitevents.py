@@ -1,0 +1,81 @@
+"""Merge and release jobs: a job runs when the ref its environment follows moves.
+
+An environment follows a branch, a tag, or the latest release or prerelease. A push to that branch (which is
+what a merge is), a push of that tag, or a published release starts the environment's jobs that ask for it.
+The run builds whatever the environment follows when it starts, so a run that's still waiting already covers
+any newer commit, and another one isn't queued behind it.
+"""
+
+import logging
+from typing import Any, LiteralString
+
+from duck_wrangler import runs
+from duck_wrangler.db import Conn
+
+log = logging.getLogger(__name__)
+
+
+def push(conn: Conn, payload: dict[str, Any]) -> tuple[str, str]:
+    ref = payload.get("ref") or ""
+    if payload.get("deleted"):
+        return "ignored", f"{ref} was deleted."
+    if ref.startswith("refs/heads/"):
+        kind, name = "branch", ref.removeprefix("refs/heads/")
+    elif ref.startswith("refs/tags/"):
+        kind, name = "tag", ref.removeprefix("refs/tags/")
+    else:
+        return "ignored", f"Nothing follows {ref}."
+    why = f"{'Merge or push to' if kind == 'branch' else 'Tag'} {name} ({(payload.get('after') or '')[:7]})"
+    return _start(conn, "e.ref_kind = %s::ref_kind and e.ref_name = %s", (kind, name), why, f"{kind} {name}")
+
+
+def release(conn: Conn, payload: dict[str, Any]) -> tuple[str, str]:
+    action = payload.get("action")
+    rel = payload.get("release") or {}
+    if rel.get("draft"):
+        return "ignored", "A draft release isn't published."
+    tag = rel.get("tag_name") or "?"
+    # `released` fires when a full release is published or a prerelease is promoted, and `published` fires for
+    # any release. Each kind of environment listens to one of them, so a release starts its jobs once.
+    if action == "released":
+        kind = "release"
+    elif action == "published":
+        kind = "prerelease"
+    else:
+        return "ignored", f"Nothing to do for {action}."
+    return _start(
+        conn,
+        "e.ref_kind = %s::ref_kind",
+        (kind,),
+        f"Release {tag} published",
+        f"environments following {kind}s",
+    )
+
+
+def _start(conn: Conn, where: LiteralString, params: tuple, why: str, what: str) -> tuple[str, str]:
+    jobs = conn.execute(
+        "select j.id, j.name from jobs j join environments e on e.id = j.environment_id"
+        f" where j.on_ref_move and j.enabled and {where} order by j.id",
+        params,
+    ).fetchall()
+    if not jobs:
+        return "ignored", f"No enabled job runs when {what} moves."
+    started = 0
+    for job in jobs:
+        # A run that's still waiting will build the newest commit, so it covers this one. A run that's
+        # already going won't, so this one is queued behind it.
+        waiting = conn.execute(
+            "select id from runs where job_id = %s and status = 'queued' order by id limit 1", (job["id"],)
+        ).fetchone()
+        run_id = None if waiting else runs.enqueue_job(conn, job["id"], "git")
+        started += run_id is not None
+        conn.execute(
+            "insert into trigger_log (job_id, kind, outcome, reason, run_id) values (%s, 'git', %s, %s, %s)",
+            (
+                job["id"],
+                "skipped" if waiting else "queued",
+                f"{why}. A run is already queued and will build the newest commit." if waiting else why,
+                run_id,
+            ),
+        )
+    return "done", f"{why}: queued {started} of {len(jobs)} job{'s' if len(jobs) != 1 else ''}."

@@ -1,0 +1,390 @@
+"""CI: pull requests start runs, and their results go back to GitHub as a check run and one comment.
+
+A pull request run builds the PR's head commit into a database of its own, `<target database>_pr_<number>`
+(or, if the job asks, into schemas `ci_pr_<number>` and `ci_pr_<number>_<custom schema>` of the target
+database). Closing the PR queues a cleanup run in the same environment's queue, so it can never drop
+anything under a build.
+"""
+
+import logging
+from collections.abc import Iterable
+from typing import Any
+
+from duck_wrangler import runs, steps
+from duck_wrangler.db import Conn
+from duck_wrangler.github import GitHubApp, GitHubError
+
+log = logging.getLogger(__name__)
+
+COMMENT_MARKER = "<!-- duck-wrangler-ci -->"
+# What starts a run. Other actions (edited, labeled, assigned…) don't change the code.
+BUILD_ACTIONS = {"opened", "reopened", "synchronize", "ready_for_review"}
+FAILING = ("error", "fail", "runtime error")
+
+CONCLUSIONS = {"success": "success", "failed": "failure", "error": "failure", "cancelled": "cancelled"}
+LABELS = {
+    "queued": "⏸ Queued",
+    "running": "⏳ Running",
+    "success": "✅ Passed",
+    "failed": "❌ Failed",
+    "error": "⚠️ Couldn't finish",
+    "cancelled": "⚪ Cancelled",
+}
+
+
+def schema_prefix(number: int) -> str:
+    return f"ci_pr_{number}"
+
+
+def pr_database(target_database: str, number: int) -> str:
+    return f"{target_database}_pr_{number}"
+
+
+def owned_schemas(names: Iterable[str], number: int) -> list[str]:
+    """The schemas a pull request's runs made: its own, and one per custom schema a model builds into.
+
+    `ci_pr_1` must not claim `ci_pr_12`, so the prefix has to end at an underscore or at the name's end.
+    """
+    prefix = schema_prefix(number)
+    return sorted(n for n in names if n == prefix or n.startswith(prefix + "_"))
+
+
+def _built_into(run: dict[str, Any]) -> str:
+    if run["database_override"]:
+        return f"database `{run['database_override']}`"
+    return f"schema `{run['schema_override']}`"
+
+
+def check_name(job_name: str) -> str:
+    return f"Duck Wrangler: {job_name}"
+
+
+# Handling pull request events
+
+
+class Dispatcher:
+    """Turns verified pull request events into runs, and keeps GitHub told about them."""
+
+    def __init__(self, conn: Conn, app: GitHubApp | None, repo: str, base_url: str):
+        self.conn = conn
+        self.app = app
+        self.repo = repo
+        self.base_url = base_url
+
+    def pull_request(self, payload: dict[str, Any]) -> tuple[str, str]:
+        """Returns (status, note) for the delivery: 'done' if something happened, else 'ignored'."""
+        action = payload.get("action")
+        pr = payload["pull_request"]
+        if action != "closed" and action not in BUILD_ACTIONS:
+            return "ignored", f"Nothing to do for {action}."
+        installation = (payload.get("installation") or {}).get("id")
+        number = pr["number"]
+        self.conn.execute(
+            "insert into pull_requests (number, title, url, head_sha, state, installation_id)"
+            " values (%s, %s, %s, %s, %s, %s)"
+            " on conflict (number) do update set title = excluded.title, url = excluded.url,"
+            " head_sha = excluded.head_sha, state = excluded.state,"
+            " installation_id = coalesce(excluded.installation_id, pull_requests.installation_id),"
+            " updated_at = now()",
+            (
+                number,
+                pr["title"][:300],
+                pr["html_url"],
+                pr["head"]["sha"],
+                "closed" if action == "closed" else "open",
+                installation,
+            ),
+        )
+        if action == "closed":
+            return self._closed(number, installation)
+        return self._build(number, pr, installation)
+
+    def _build(self, number: int, pr: dict[str, Any], installation: int | None) -> tuple[str, str]:
+        jobs = self.conn.execute(
+            "select j.id, j.name, j.steps, j.environment_id, j.pr_isolation, e.target_database from jobs j"
+            " join environments e on e.id = j.environment_id"
+            " where j.on_pull_request and j.enabled order by j.id"
+        ).fetchall()
+        if not jobs:
+            return "ignored", "No enabled job runs on pull requests."
+        sha = pr["head"]["sha"]
+        head_repo = ((pr["head"].get("repo") or {}).get("full_name") or "").lower()
+        # Code from a fork would run with the CI environment's token. Only branches in this repository
+        # build; whoever can push one already has write access.
+        from_fork = head_repo != self.repo
+        started = 0
+        for job in jobs:
+            self._supersede(number, job["id"])
+            if from_fork:
+                self._skipped_check(installation, job["name"], sha)
+                continue
+            run_id = runs.enqueue(
+                self.conn,
+                environment_id=job["environment_id"],
+                steps=[steps.parse(line) for line in job["steps"]],
+                trigger="ci",
+                job_id=job["id"],
+                pr_number=number,
+                pr_sha=sha,
+                schema_override=schema_prefix(number) if job["pr_isolation"] == "schema" else None,
+                database_override=(
+                    pr_database(job["target_database"], number) if job["pr_isolation"] == "database" else None
+                ),
+                installation_id=installation,
+            )
+            self._report(run_id, lambda reporter, run_id=run_id: reporter.queued(run_id))
+            started += 1
+        if from_fork:
+            return "done", "Pull requests from forks don't run: they would use the CI environment's token."
+        return "done", f"Queued {started} run{'s' if started != 1 else ''} for #{number}."
+
+    def _supersede(self, number: int, job_id: int) -> None:
+        """A newer commit replaces older runs of the same job: queued ones are dropped, running ones stopped."""
+        for old in self.conn.execute(
+            "select id from runs where pr_number = %s and job_id = %s and kind = 'dbt'"
+            " and status in ('queued', 'running')",
+            (number, job_id),
+        ).fetchall():
+            if runs.request_cancel(self.conn, old["id"]) == "cancelled":
+                # A queued run never reaches the worker, so close its check here.
+                self._report(old["id"], lambda reporter, run_id=old["id"]: reporter.finished(run_id))
+
+    def _closed(self, number: int, installation: int | None) -> tuple[str, str]:
+        for active in self.conn.execute(
+            "select id from runs where pr_number = %s and kind = 'dbt' and status in ('queued', 'running')",
+            (number,),
+        ).fetchall():
+            if runs.request_cancel(self.conn, active["id"]) == "cancelled":
+                self._report(active["id"], lambda reporter, run_id=active["id"]: reporter.finished(run_id))
+        # What each environment's runs made, so cleanup touches exactly that and nothing else.
+        environments = self.conn.execute(
+            "select environment_id, bool_or(schema_override is not null) as schemas,"
+            " max(database_override) as database from runs where pr_number = %s and kind = 'dbt'"
+            " group by environment_id",
+            (number,),
+        ).fetchall()
+        queued = 0
+        for env in environments:
+            pending = self.conn.execute(
+                "select 1 from runs where pr_number = %s and environment_id = %s and kind = 'cleanup'"
+                " and status in ('queued', 'running')",
+                (number, env["environment_id"]),
+            ).fetchone()
+            if pending:
+                continue
+            runs.enqueue(
+                self.conn,
+                environment_id=env["environment_id"],
+                steps=[],
+                trigger="ci",
+                kind="cleanup",
+                pr_number=number,
+                schema_override=schema_prefix(number) if env["schemas"] else None,
+                database_override=env["database"],
+                installation_id=installation,
+            )
+            queued += 1
+        if not environments:
+            return "ignored", f"#{number} never ran here, so there's nothing to clean up."
+        return (
+            "done",
+            f"Queued cleanup of #{number} in {queued} environment{'s' if queued != 1 else ''}.",
+        )
+
+    def _skipped_check(self, installation: int | None, job_name: str, sha: str) -> None:
+        if self.app is None or installation is None:
+            return
+        try:
+            check = self.app.create_check_run(
+                installation,
+                self.repo,
+                name=check_name(job_name),
+                head_sha=sha,
+                status="completed",
+                conclusion="neutral",
+                output={
+                    "title": "Skipped: the pull request is from a fork",
+                    "summary": "Builds run with the CI environment's credentials, so Duck Wrangler only builds "
+                    "branches in this repository. Push the branch here to run CI.",
+                },
+            )
+            log.info("Check run %s: skipped a fork's pull request", check)
+        except GitHubError as e:
+            log.warning("Couldn't report a skipped check: %s", e)
+
+    def _report(self, run_id: int, action) -> None:
+        if self.app is not None:
+            action(Reporter(self.conn, self.app, self.repo, self.base_url))
+
+
+# Telling GitHub
+
+
+class Reporter:
+    """Check runs and the pull request comment. A failure here is logged, never allowed to fail a run."""
+
+    def __init__(self, conn: Conn, app: GitHubApp, repo: str, base_url: str):
+        self.conn = conn
+        self.app = app
+        self.repo = repo
+        self.base_url = base_url
+
+    def _run(self, run_id: int) -> dict[str, Any] | None:
+        run = self.conn.execute(
+            "select r.id, r.status::text as status, r.pr_number, r.pr_sha, r.installation_id, r.check_run_id,"
+            " r.error, r.started_at, r.finished_at, r.schema_override, r.database_override, j.name as job_name"
+            " from runs r join jobs j on j.id = r.job_id where r.id = %s and r.kind = 'dbt'",
+            (run_id,),
+        ).fetchone()
+        if run is None or run["pr_number"] is None or run["installation_id"] is None:
+            return None
+        return run
+
+    def queued(self, run_id: int) -> None:
+        run = self._run(run_id)
+        if run is None:
+            return
+        try:
+            check = self.app.create_check_run(
+                run["installation_id"],
+                self.repo,
+                name=check_name(run["job_name"]),
+                head_sha=run["pr_sha"],
+                status="queued",
+                details_url=f"{self.base_url}/runs/{run_id}",
+                external_id=str(run_id),
+            )
+        except GitHubError as e:
+            log.warning("Couldn't create the check run for run %s: %s", run_id, e)
+            return
+        self.conn.execute("update runs set check_run_id = %s where id = %s", (check, run_id))
+
+    def started(self, run_id: int) -> None:
+        run = self._run(run_id)
+        if run is None or run["check_run_id"] is None:
+            return
+        try:
+            self.app.update_check_run(
+                run["installation_id"], self.repo, run["check_run_id"], status="in_progress"
+            )
+        except GitHubError as e:
+            log.warning("Couldn't update the check run for run %s: %s", run_id, e)
+
+    def finished(self, run_id: int) -> None:
+        run = self._run(run_id)
+        if run is None:
+            return
+        title, summary, text = self.summarize(run)
+        output = {"title": title, "summary": summary, **({"text": text} if text else {})}
+        try:
+            if run["check_run_id"] is None:
+                # Creating it failed when the run was queued; make it now that the result is known.
+                check = self.app.create_check_run(
+                    run["installation_id"],
+                    self.repo,
+                    name=check_name(run["job_name"]),
+                    head_sha=run["pr_sha"],
+                    status="completed",
+                    conclusion=CONCLUSIONS.get(run["status"], "failure"),
+                    details_url=f"{self.base_url}/runs/{run_id}",
+                    external_id=str(run_id),
+                    output=output,
+                )
+                self.conn.execute("update runs set check_run_id = %s where id = %s", (check, run_id))
+            else:
+                self.app.update_check_run(
+                    run["installation_id"],
+                    self.repo,
+                    run["check_run_id"],
+                    status="completed",
+                    conclusion=CONCLUSIONS.get(run["status"], "failure"),
+                    output=output,
+                )
+        except GitHubError as e:
+            log.warning("Couldn't complete the check run for run %s: %s", run_id, e)
+        if run["status"] != "cancelled":
+            self.comment(run["pr_number"], run["installation_id"])
+
+    def summarize(self, run: dict[str, Any]) -> tuple[str, str, str]:
+        """The check's title, a markdown summary, and the failing nodes."""
+        counts = self.conn.execute(
+            "select resource_type, count(*) as n from run_nodes where run_id = %s"
+            " and resource_type in ('model', 'test', 'seed', 'snapshot') group by 1 order by 1",
+            (run["id"],),
+        ).fetchall()
+        failing = self.conn.execute(
+            "select unique_id, message from run_nodes where run_id = %s and status = any(%s)"
+            " order by step, unique_id limit 21",
+            (run["id"], list(FAILING)),
+        ).fetchall()
+        warned = self.conn.execute(
+            "select count(*) as n from run_nodes where run_id = %s and status = 'warn'", (run["id"],)
+        ).fetchone()
+        warnings = warned["n"] if warned else 0
+        built = ", ".join(f"{c['n']} {c['resource_type']}{'' if c['n'] == 1 else 's'}" for c in counts)
+        status = run["status"]
+        if status == "success":
+            title = "Passed" + (f" with {warnings} warning{'s' if warnings != 1 else ''}" if warnings else "")
+        elif status == "failed":
+            title = (
+                f"{min(len(failing), 20)}{'+' if len(failing) > 20 else ''} failing" if failing else "Failed"
+            )
+        elif status == "error":
+            title = "Couldn't finish"
+        else:
+            title = "Cancelled" if not run["error"] else run["error"][:100]
+        link = f"{self.base_url}/runs/{run['id']}"
+        lines = [f"**{LABELS.get(status, status)}**" + (f" · {built}" if built else "")]
+        if run["error"]:
+            lines.append(run["error"])
+        if run["pr_sha"]:
+            lines.append(f"[View the run]({link}) · commit `{run['pr_sha'][:7]}` · {_built_into(run)}")
+        text = "\n".join(f"- `{n['unique_id']}`: {(n['message'] or '').strip()[:300]}" for n in failing[:20])
+        if len(failing) > 20:
+            text += f"\n- …and more; see [the run]({link})."
+        return title, "\n\n".join(lines), text
+
+    def comment(self, number: int, installation: int) -> None:
+        """Create the pull request's comment, or update it in place."""
+        pr = self.conn.execute(
+            "select comment_id, head_sha from pull_requests where number = %s", (number,)
+        ).fetchone()
+        if pr is None:
+            return
+        body = self.comment_body(number)
+        try:
+            if pr["comment_id"]:
+                try:
+                    self.app.update_comment(installation, self.repo, pr["comment_id"], body)
+                    return
+                except GitHubError as e:
+                    if e.status != 404:
+                        raise
+                    # Someone deleted it; start a new one.
+            comment = self.app.create_comment(installation, self.repo, number, body)
+            self.conn.execute("update pull_requests set comment_id = %s where number = %s", (comment, number))
+        except GitHubError as e:
+            log.warning("Couldn't update the comment on #%s: %s", number, e)
+
+    def comment_body(self, number: int) -> str:
+        latest = self.conn.execute(
+            "select distinct on (r.job_id) r.id, r.status::text as status, r.pr_sha, j.name as job_name"
+            " from runs r join jobs j on j.id = r.job_id"
+            " where r.pr_number = %s and r.kind = 'dbt' order by r.job_id, r.id desc",
+            (number,),
+        ).fetchall()
+        rows = [
+            f"| {r['job_name']} | {LABELS.get(r['status'], r['status'])} | `{(r['pr_sha'] or '')[:7]}` |"
+            f" [Run #{r['id']}]({self.base_url}/runs/{r['id']}) |"
+            for r in sorted(latest, key=lambda r: r["job_name"])
+        ]
+        return "\n".join(
+            [
+                COMMENT_MARKER,
+                "### Duck Wrangler CI",
+                "",
+                "| Job | Result | Commit | |",
+                "| --- | --- | --- | --- |",
+                *rows,
+            ]
+        )

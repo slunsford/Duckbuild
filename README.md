@@ -1,6 +1,6 @@
-# Conducktor
+# Duck Wrangler
 
-Conducktor is a self-hosted, open-source replacement for dbt Cloud, built for teams that develop locally with dbt and DuckDB and deploy to MotherDuck.
+Duck Wrangler is a self-hosted, open-source replacement for dbt Cloud, built for teams that develop locally with dbt and DuckDB and deploy to MotherDuck.
 
 It's early. [docs/design.md](docs/design.md) is the plan; so far the web app has first-install setup, passkey sign-in, invites and roles, branding, environments with sealed tokens, and an audit log.
 
@@ -25,15 +25,15 @@ Python, Postgres, server-rendered Jinja and htmx with plain CSS, and the dbt v2 
 On a host with Docker, a DNS name pointing at it, and ports 80 and 443 open. Copy `.env.example` to `.env` and fill it in, then:
 
 ```sh
-docker compose run --rm web conducktor keygen   # paste both keys into .env
+docker compose run --rm web duck-wrangler keygen   # paste both keys into .env
 bin/install-dbt 2.0.11                          # a dbt v2 binary, into ./dbt
 docker compose up -d
 docker compose logs web                         # shows the one-time setup code
 ```
 
-Caddy serves the app over HTTPS at `DOMAIN` and gets its certificate on its own. Open `CONDUCKTOR_BASE_URL/setup`, enter the code and register the first admin's passkey. `CONDUCKTOR_BASE_URL` can't change afterward without losing every passkey, so choose the final host name first. Add more dbt versions with `bin/install-dbt <version>`.
+Caddy serves the app over HTTPS at `DOMAIN` and gets its certificate on its own. Open `DUCK_WRANGLER_BASE_URL/setup`, enter the code and register the first admin's passkey. `DUCK_WRANGLER_BASE_URL` can't change afterward without losing every passkey, so choose the final host name first. Add more dbt versions with `bin/install-dbt <version>`.
 
-Back up two things: the Postgres volume (`docker compose exec postgres pg_dump -U conducktor conducktor`), which holds all config and every sealed token, and the secrets key pair, which is the only way to open them.
+Back up two things: the Postgres volume (`docker compose exec postgres pg_dump -U duck_wrangler duck_wrangler`), which holds all config and every sealed token, and the secrets key pair, which is the only way to open them.
 
 ### Setting up a host
 
@@ -53,19 +53,19 @@ On a fresh Ubuntu 24.04 Droplet (2 GB of RAM or more, created with an SSH key):
 3. From a checkout on your own machine, copy the files the host needs. Later deploys keep `compose.yaml` and `Caddyfile` current.
 
    ```sh
-   scp compose.yaml Caddyfile bin/install-dbt .env.example deploy@<host>:conducktor/
+   scp compose.yaml Caddyfile bin/install-dbt .env.example deploy@<host>:duck-wrangler/
    ```
 
-4. As `deploy`, in `~/conducktor`: `cp .env.example .env` and set `CONDUCKTOR_BASE_URL`, `DOMAIN`, `POSTGRES_PASSWORD` and `CONDUCKTOR_IMAGE`, then `./install-dbt 2.0.11 ./dbt`.
-5. Set up the deploy workflow below and push to `main`, so the image exists. Then on the host, run `docker login ghcr.io` if the package is private, `docker compose pull`, and `docker compose run --rm web conducktor keygen`. Paste both keys into `.env` and keep a copy off the host. Run `docker compose up -d`.
+4. As `deploy`, in `~/duck-wrangler`: `cp .env.example .env` and set `DUCK_WRANGLER_BASE_URL`, `DOMAIN`, `POSTGRES_PASSWORD` and `DUCK_WRANGLER_IMAGE`, then `./install-dbt 2.0.11 ./dbt`.
+5. Set up the deploy workflow below and push to `main`, so the image exists. Then on the host, run `docker login ghcr.io` if the package is private, `docker compose pull`, and `docker compose run --rm web duck-wrangler keygen`. Paste both keys into `.env` and keep a copy off the host. Run `docker compose up -d`.
 
 ### Deploying on every push
 
 `.github/workflows/deploy.yml` builds the image on each push to `main`, publishes it to `ghcr.io/<owner>/<repo>`, copies `compose.yaml` and `Caddyfile` to the host, then runs `docker compose pull` and `up -d`. Set up once:
 
-1. Set `CONDUCKTOR_IMAGE=ghcr.io/<owner>/<repo>:latest` in the host's `.env`. If the package is private, the host needs `docker login ghcr.io` with a token that has `read:packages`.
+1. Set `DUCK_WRANGLER_IMAGE=ghcr.io/<owner>/<repo>:latest` in the host's `.env`. If the package is private, the host needs `docker login ghcr.io` with a token that has `read:packages`.
 2. Make an SSH key for deploys and add its public half to the deploy user's `authorized_keys`.
-3. In the repository's **Settings → Secrets and variables → Actions**, add `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY` (the private key), `DEPLOY_KNOWN_HOSTS` (the output of `ssh-keyscan <host>`) and, if it isn't `~/conducktor`, `DEPLOY_DIR`.
+3. In the repository's **Settings → Secrets and variables → Actions**, add `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY` (the private key), `DEPLOY_KNOWN_HOSTS` (the output of `ssh-keyscan <host>`) and, if it isn't `~/duck-wrangler`, `DEPLOY_DIR`.
 
 The first deploy fails at the restart step if the host has no `.env` yet, but the image is still published. The web app applies database migrations when it starts, so a deploy needs no other step.
 
@@ -89,9 +89,9 @@ To run the app locally:
 bin/dev               # web, worker and scheduler; or name some, e.g. bin/dev web
 ```
 
-On first use it starts Postgres 18 with Homebrew, creates the `conducktor` database and writes a `.env` with a new key pair. Open http://localhost:8000/setup and enter the code printed in the output; use `localhost`, not `127.0.0.1`, because passkeys are tied to the host name. Runs need a dbt binary at `.dev/dbt/<version>/dbt`. All three restart when the code changes, so they never run older code than the database's schema. Ctrl-C stops everything.
+On first use it starts Postgres 18 with Homebrew, creates the `duck_wrangler` database and writes a `.env` with a new key pair. Open http://localhost:8000/setup and enter the code printed in the output; use `localhost`, not `127.0.0.1`, because passkeys are tied to the host name. Runs need a dbt binary at `.dev/dbt/<version>/dbt`. All three restart when the code changes, so they never run older code than the database's schema. Ctrl-C stops everything.
 
-To reach it from your other devices over Tailscale, run `bin/dev --tailscale`. It uses `tailscale serve` to publish the app to your tailnet only, over HTTPS (which passkeys need anywhere but `localhost`), at `https://<machine>.<tailnet>.ts.net:8000`: the same port, on the tailnet address. The app itself still listens on `localhost` only. While it runs, use only that address, from every device; a passkey made there won't work at `localhost`, nor one made at `localhost` there. Set `CONDUCKTOR_DEV_TAILSCALE_PORT` to use another port. Ctrl-C removes the mapping again. Your tailnet needs MagicDNS and HTTPS certificates turned on.
+To reach it from your other devices over Tailscale, run `bin/dev --tailscale`. It uses `tailscale serve` to publish the app to your tailnet only, over HTTPS (which passkeys need anywhere but `localhost`), at `https://<machine>.<tailnet>.ts.net:8000`: the same port, on the tailnet address. The app itself still listens on `localhost` only. While it runs, use only that address, from every device; a passkey made there won't work at `localhost`, nor one made at `localhost` there. Set `DUCK_WRANGLER_DEV_TAILSCALE_PORT` to use another port. Ctrl-C removes the mapping again. Your tailnet needs MagicDNS and HTTPS certificates turned on.
 
 ## License
 

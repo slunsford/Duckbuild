@@ -2,7 +2,7 @@
 # Install a pinned dbt v2 binary where the worker looks for it: <dir>/<version>/dbt.
 #
 #   bin/install-dbt 2.0.11           into ./dbt, which compose.yaml mounts
-#   bin/install-dbt 2.0.11 /opt/dbt  into another directory (CONDUCKTOR_DBT_DIR)
+#   bin/install-dbt 2.0.11 /opt/dbt  into another directory (DUCK_WRANGLER_DBT_DIR)
 #
 # Downloads from dbt's CDN for this machine's platform. Run it on the host that runs the
 # worker, not on your laptop. Run it again with another version to add one; the worker
@@ -11,7 +11,7 @@
 set -euo pipefail
 
 version="${1:?usage: bin/install-dbt <version> [dir]}"
-dir="${2:-${CONDUCKTOR_DBT_DIR:-$(dirname "$0")/../dbt}}"
+dir="${2:-${DUCK_WRANGLER_DBT_DIR:-$(dirname "$0")/../dbt}}"
 mkdir -p "$dir"
 dir="$(cd "$dir" && pwd)"
 

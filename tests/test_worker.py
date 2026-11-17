@@ -3,7 +3,7 @@ import threading
 import time
 from pathlib import Path
 
-from conducktor import runs, sealing
+from duck_wrangler import runs, sealing
 from tests.conftest import git, install_dbt
 
 TOKEN = "md_service_token_9f8e7d6c"
@@ -83,7 +83,7 @@ def test_successful_build(worker, sql, keys, repo):
     assert "token: ****" in log and TOKEN not in log
     assert "md:analytics_prod" in log and "alias: ingest" in log and "read_only: true" in log
     env_keys = next(line for line in log.splitlines() if line.startswith("env keys:"))
-    assert "MOTHERDUCK_TOKEN" in env_keys and "CONDUCKTOR" not in env_keys
+    assert "MOTHERDUCK_TOKEN" in env_keys and "DUCK_WRANGLER" not in env_keys
 
     kept = worker.settings.artifacts_dir / "runs" / str(run_id)
     assert (kept / "manifest.json").is_file() and (kept / "metadata" / "nodes.parquet").is_file()
@@ -325,7 +325,7 @@ def test_offline_runs_dont_touch_motherduck(worker, sql, keys):
 
 
 def test_probe_works_with_a_relative_dbt_path(worker, tmp_path, monkeypatch):
-    from conducktor.worker import versions
+    from duck_wrangler.worker import versions
 
     monkeypatch.chdir(tmp_path)
     assert versions.bundled_duckdb(Path("dbt/2.0.0/dbt")) == "1.5.6"

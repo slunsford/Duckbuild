@@ -13,7 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends build-essential
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-dev --no-install-project
-COPY conducktor ./conducktor
+COPY duck_wrangler ./duck_wrangler
 COPY README.md ./
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-dev
 
@@ -25,14 +25,14 @@ ENV PYTHONUNBUFFERED=1
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-RUN useradd --system --uid 10001 conducktor \
-    && mkdir -p /var/lib/conducktor/artifacts /var/lib/conducktor/work \
-    && chown -R conducktor /var/lib/conducktor
+RUN useradd --system --uid 10001 duck-wrangler \
+    && mkdir -p /var/lib/duck-wrangler/artifacts /var/lib/duck-wrangler/work \
+    && chown -R duck-wrangler /var/lib/duck-wrangler
 
 # The virtualenv has absolute paths, so it goes to the same place it was built.
 COPY --from=build /app /app
 WORKDIR /app
-USER conducktor
+USER duck-wrangler
 ENV PATH="/app/.venv/bin:$PATH"
 EXPOSE 8000
-CMD ["conducktor", "web"]
+CMD ["duck-wrangler", "web"]

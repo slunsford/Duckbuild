@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% from "_macros.html" import copy_field, datetime, field %}
+{% block title %}GitHub{% endblock %}
+{% block content %}
+{% include "admin/_settings_header.html" %}
+{% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
+{% if new_secret %}
+<section class="panel invite-link" role="status">
+  <h2>Webhook secret</h2>
+  <p>Paste this into the GitHub App's <em>Webhook secret</em> field. It won't be shown again; if it's lost, make a new one.</p>
+  {{ copy_field(new_secret, "Webhook secret", "Copy webhook secret") }}
+</section>
+{% endif %}
+
+<section class="panel">
+  <h2>GitHub App</h2>
+  <p class="panel-intro">Duck Wrangler is a GitHub App. It receives pull request, push and release events, builds what changed, and reports pull requests back as a check run and one comment. <a href="https://github.com/settings/apps/new">Create the app</a> under your account or organization, then install it on the repository.</p>
+  <dl class="details">
+    <dt>Webhook URL</dt>
+    <dd>{{ copy_field(webhook_url, "Webhook URL", "Copy webhook URL") }}</dd>
+    <dt>Webhook secret</dt>
+    <dd>{% if state.secret_set_at %}Set {{ datetime(state.secret_set_at) }}{% else %}<span class="status status-warn">Not set</span>{% endif %}</dd>
+    <dt>Permissions</dt>
+    <dd>
+      <p class="muted permission-note">All under <em>Repository permissions</em>.</p>
+      <ul class="plain-list">
+        {% for name, access, why in permissions %}<li><strong>{{ name }}</strong>: {{ access }} <span class="muted">({{ why }})</span></li>{% endfor %}
+      </ul>
+    </dd>
+    <dt>Events</dt>
+    <dd>Pull request, Push and Release</dd>
+  </dl>
+  <form class="inline-form" method="post" action="/admin/github/webhook-secret">
+    <button class="button">{% if state.secret_set_at %}<i class="fa-solid fa-rotate" aria-hidden="true"></i>Make a new webhook secret{% else %}Make a webhook secret{% endif %}</button>
+  </form>
+</section>
+
+<section class="panel">
+  <h2>Sign in as the app</h2>
+  <p class="panel-intro">The app ID and the private key let Duck Wrangler post check runs and read the repository. The key is sealed so only the worker can read it.</p>
+  {% if state.github_app_id and state.key_set_at %}
+  <dl class="details">
+    <dt>App ID</dt><dd><code>{{ state.github_app_id }}</code></dd>
+    <dt>Private key</dt><dd>Set {{ datetime(state.key_set_at) }}</dd>
+  </dl>
+  <details class="rotate"{% if error %} open{% endif %}>
+    <summary class="button"><i class="fa-solid fa-rotate" aria-hidden="true"></i>Rotate key</summary>
+    {% include "admin/_github_app_form.html" %}
+  </details>
+  {% else %}
+  {% include "admin/_github_app_form.html" %}
+  {% endif %}
+</section>
+
+<section class="panel">
+  <h2>Recent deliveries</h2>
+  {% if deliveries %}
+  <table class="data-table">
+    <thead><tr><th>Event</th><th>Received</th><th>Result</th></tr></thead>
+    <tbody>
+      {% for d in deliveries %}
+      <tr>
+        <td><code>{{ d.event }}</code></td>
+        <td>{{ datetime(d.received_at) }}</td>
+        <td><span class="status delivery-{{ {'done': 'sent', 'ignored': 'sent', 'pending': 'pending'}.get(d.status, 'failed') }}">{{ d.status|capitalize }}</span>
+          {% if d.note %}<br><span class="muted">{{ d.note }}</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">Nothing yet. Once the webhook is set up, GitHub sends a ping; it appears here as <em>Done</em> when the secret matches.</p>
+  {% endif %}
+</section>
+{% endblock %}

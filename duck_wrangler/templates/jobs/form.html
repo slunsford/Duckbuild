@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% from "_macros.html" import field %}
+{% block title %}{% if job %}Edit {{ job.name }}{% else %}New job{% endif %}{% endblock %}
+{% block content %}
+{% if job %}
+{% include "jobs/_edit_header.html" %}
+{% else %}
+<header class="page-header">
+  <div>
+    <h1>New job</h1>
+    <p class="page-subtitle">in <a href="/environments/{{ env.slug }}">{{ env.name }}</a></p>
+  </div>
+</header>
+{% endif %}
+
+<form class="form" method="post" action="{% if job %}/jobs/{{ job.id }}{% else %}/environments/{{ env.slug }}/jobs{% endif %}">
+  <fieldset>
+    <legend>Job</legend>
+    {{ field("name", "Name", values, errors, required=True, hint="e.g. Nightly build") }}
+    <label class="check"><input type="checkbox" name="enabled" {% if values.get('enabled') %}checked{% endif %}> Enabled</label>
+  </fieldset>
+
+  <fieldset class="steps-editor {% if errors.get('steps') %}has-error{% endif %}" data-steps>
+    <legend>Steps</legend>
+    <p class="field-hint" id="steps-help">dbt commands, run in order. A failing step stops the run. Packages are installed first automatically, so there's no need for a <code>deps</code> step. For example <code>seed</code>, <code>build --select tag:daily</code> or <code>source freshness</code>. Duck Wrangler adds the project, profile and target, and --state and --defer when the job defers.</p>
+    {% if errors.get('steps') %}<p class="field-error">{{ errors.steps }}</p>{% endif %}
+    <ol class="step-rows" data-step-rows>
+      {% for step in (values.get('steps') or ['']) %}
+      {% set err = (errors.get('step_errors') or {}).get(loop.index0) %}
+      <li class="step-row {% if err %}has-error{% endif %}">
+        <button type="button" class="drag-handle" data-drag-step aria-label="Drag to reorder; or focus and use the arrow keys" title="Drag to reorder"></button>
+        <label class="step-prefix" for="step-{{ loop.index }}">dbt</label>
+        <input id="step-{{ loop.index }}" name="steps" value="{{ step }}" autocomplete="off" autocapitalize="off"
+               spellcheck="false" placeholder="build --select tag:daily" aria-describedby="steps-help">
+        <button type="button" class="button button-small" data-remove-step aria-label="Remove step">Remove</button>
+        {% if err %}<p class="field-error">{{ err }}</p>{% endif %}
+      </li>
+      {% endfor %}
+    </ol>
+    <button type="button" class="button" data-add-step>Add step</button>
+  </fieldset>
+
+  <fieldset>
+    <legend>State and defer</legend>
+    <div class="field {% if errors.get('defer_environment_id') %}has-error{% endif %}">
+      <label for="defer_environment_id">Defer to</label>
+      <select id="defer_environment_id" name="defer_environment_id" aria-describedby="defer-help">
+        <option value="">Don't defer</option>
+        {% for e in environments %}<option value="{{ e.id }}" {% if values.get('defer_environment_id') == e.id %}selected{% endif %}>{{ e.name }}</option>{% endfor %}
+      </select>
+      <p class="field-hint" id="defer-help">Passes --state and --defer using that environment's latest successful run, so state:modified selectors and unbuilt references work.</p>
+      {% if errors.get('defer_environment_id') %}<p class="field-error">{{ errors.defer_environment_id }}</p>{% endif %}
+    </div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Merges and releases</legend>
+    <label class="check"><input type="checkbox" name="on_ref_move" {% if values.get('on_ref_move') %}checked{% endif %} aria-describedby="ref-help"> Run when the environment's ref moves</label>
+    <p class="field-hint" id="ref-help">{{ env.name }} follows {% if env.ref_kind == 'branch' %}the branch <code>{{ env.ref_name }}</code>, so this runs after a merge or push to it{% elif env.ref_kind == 'tag' %}the tag <code>{{ env.ref_name }}</code>, so this runs when it's pushed{% elif env.ref_kind == 'release' %}the latest release, so this runs when a release is published{% else %}the latest release or prerelease, so this runs when either is published{% endif %}. It builds what the environment follows when it starts. If a run of this job is already waiting, that run covers the newer commit and another isn't queued.</p>
+  </fieldset>
+
+  <fieldset>
+    <legend>Pull requests</legend>
+    <label class="check"><input type="checkbox" name="on_pull_request" {% if values.get('on_pull_request') %}checked{% endif %} aria-describedby="pr-help"> Run on pull requests (CI)</label>
+    <p class="field-hint" id="pr-help">Builds each pull request's latest commit and reports the result on the pull request. Use an environment with its own service account and database, and defer to production above so only what changed is built, for example <code>build --select state:modified+</code>. Pull requests from forks don't run.</p>
+    <div class="field">
+      <label for="pr_isolation">Build each pull request into</label>
+      <select id="pr_isolation" name="pr_isolation" aria-describedby="isolation-help">
+        <option value="database" {% if values.get('pr_isolation') != 'schema' %}selected{% endif %}>Its own database</option>
+        <option value="schema" {% if values.get('pr_isolation') == 'schema' %}selected{% endif %}>Its own schemas</option>
+      </select>
+      <p class="field-hint" id="isolation-help">A database is <code>&lt;target database&gt;_pr_&lt;number&gt;</code>, and models keep the schemas they would have anywhere else. Schemas are <code>ci_pr_&lt;number&gt;</code> (and <code>ci_pr_&lt;number&gt;_&lt;custom schema&gt;</code>) in the target database. Closing the pull request drops what its runs made: a database only if Duck Wrangler made it, and otherwise just those schemas.</p>
+    </div>
+  </fieldset>
+
+  <div class="form-actions">
+    <button class="button button-primary">{% if job %}Save{% else %}Create job{% endif %}</button>
+    <a class="button" href="{% if job %}/jobs/{{ job.id }}{% else %}/environments/{{ env.slug }}#jobs{% endif %}">Cancel</a>
+  </div>
+</form>
+
+{% if job %}
+<section class="panel danger-zone">
+  <h2>Delete job</h2>
+  <p>Its past runs stay in the run history.</p>
+  <form method="post" action="/jobs/{{ job.id }}/delete"><button class="button button-danger">Delete job</button></form>
+</section>
+{% endif %}
+{% endblock %}

@@ -1,7 +1,7 @@
 from datetime import UTC, date, datetime, timedelta
 
-from conducktor import runs
-from conducktor.web import trends
+from duck_wrangler import runs
+from duck_wrangler.web import trends
 from tests.test_worker import make_env, make_job
 
 TODAY = date(2026, 11, 17)

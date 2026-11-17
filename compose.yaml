@@ -1,13 +1,13 @@
-# Conducktor on one host. Copy .env.example to .env and fill it in first.
+# Duck Wrangler on one host. Copy .env.example to .env and fill it in first.
 # The semantic layer service arrives in a later milestone.
 
 x-image: &image
   # Production sets this to the image the Deploy workflow publishes; the default builds locally.
-  image: ${CONDUCKTOR_IMAGE:-conducktor:local}
+  image: ${DUCK_WRANGLER_IMAGE:-duck-wrangler:local}
   build: .
 
 x-database: &database
-  DATABASE_URL: postgresql://conducktor:${POSTGRES_PASSWORD:?set in .env}@postgres/conducktor
+  DATABASE_URL: postgresql://duck_wrangler:${POSTGRES_PASSWORD:?set in .env}@postgres/duck_wrangler
 
 services:
   web:
@@ -18,9 +18,9 @@ services:
         condition: service_healthy
     environment:
       <<: *database
-      CONDUCKTOR_BASE_URL: ${CONDUCKTOR_BASE_URL:?set in .env}
+      DUCK_WRANGLER_BASE_URL: ${DUCK_WRANGLER_BASE_URL:?set in .env}
       # The web app seals secrets but can't open them: it gets the public key only.
-      CONDUCKTOR_SECRETS_PUBLIC_KEY: ${CONDUCKTOR_SECRETS_PUBLIC_KEY:?run `conducktor keygen` and set in .env}
+      DUCK_WRANGLER_SECRETS_PUBLIC_KEY: ${DUCK_WRANGLER_SECRETS_PUBLIC_KEY:?run `duck-wrangler keygen` and set in .env}
     expose:
       - "8000"
     healthcheck:
@@ -30,33 +30,33 @@ services:
 
   worker:
     <<: *image
-    command: ["conducktor", "worker"]
+    command: ["duck-wrangler", "worker"]
     restart: unless-stopped
     depends_on:
       postgres:
         condition: service_healthy
     environment:
       <<: *database
-      CONDUCKTOR_BASE_URL: ${CONDUCKTOR_BASE_URL:?set in .env}
+      DUCK_WRANGLER_BASE_URL: ${DUCK_WRANGLER_BASE_URL:?set in .env}
       # Only the worker can open sealed tokens.
-      CONDUCKTOR_SECRETS_PUBLIC_KEY: ${CONDUCKTOR_SECRETS_PUBLIC_KEY:?set in .env}
-      CONDUCKTOR_SECRETS_PRIVATE_KEY: ${CONDUCKTOR_SECRETS_PRIVATE_KEY:?set in .env}
+      DUCK_WRANGLER_SECRETS_PUBLIC_KEY: ${DUCK_WRANGLER_SECRETS_PUBLIC_KEY:?set in .env}
+      DUCK_WRANGLER_SECRETS_PRIVATE_KEY: ${DUCK_WRANGLER_SECRETS_PRIVATE_KEY:?set in .env}
     volumes:
-      - artifacts:/var/lib/conducktor/artifacts
-      - work:/var/lib/conducktor/work
+      - artifacts:/var/lib/duck-wrangler/artifacts
+      - work:/var/lib/duck-wrangler/work
       # Pinned dbt v2 binaries, laid out as <version>/dbt.
-      - ${CONDUCKTOR_DBT_DIR:-./dbt}:/opt/dbt:ro
+      - ${DUCK_WRANGLER_DBT_DIR:-./dbt}:/opt/dbt:ro
 
   scheduler:
     <<: *image
-    command: ["conducktor", "scheduler"]
+    command: ["duck-wrangler", "scheduler"]
     restart: unless-stopped
     depends_on:
       postgres:
         condition: service_healthy
     environment:
       <<: *database
-      CONDUCKTOR_BASE_URL: ${CONDUCKTOR_BASE_URL:?set in .env}
+      DUCK_WRANGLER_BASE_URL: ${DUCK_WRANGLER_BASE_URL:?set in .env}
 
   caddy:
     image: caddy:2.11
@@ -79,14 +79,14 @@ services:
     image: postgres:18
     restart: unless-stopped
     environment:
-      POSTGRES_USER: conducktor
+      POSTGRES_USER: duck_wrangler
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
-      POSTGRES_DB: conducktor
+      POSTGRES_DB: duck_wrangler
     volumes:
       # Postgres 18 images keep data in a versioned directory under /var/lib/postgresql.
       - postgres:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U conducktor -d conducktor"]
+      test: ["CMD-SHELL", "pg_isready -U duck_wrangler -d duck_wrangler"]
       interval: 5s
       timeout: 5s
       retries: 10

@@ -1,4 +1,4 @@
-from conducktor import runs
+from duck_wrangler import runs
 from tests.test_environments import ENV
 from tests.test_runs_web import make_viewer
 

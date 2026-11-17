@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run Conducktor locally: starts Postgres if needed, creates the database and
+# Run Duck Wrangler locally: starts Postgres if needed, creates the database and
 # .env on first use, then runs the web app, worker and scheduler together.
 #
 #   bin/dev                  all three
@@ -30,10 +30,10 @@ done
 
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
-DB_NAME="${CONDUCKTOR_DEV_DB:-conducktor}"
+DB_NAME="${DUCK_WRANGLER_DEV_DB:-duck-wrangler}"
 PORT="${PORT:-8000}"
 # Tailscale listens on the tailnet address and the app on localhost, so they can share a port.
-TS_PORT="${CONDUCKTOR_DEV_TAILSCALE_PORT:-$PORT}"
+TS_PORT="${DUCK_WRANGLER_DEV_TAILSCALE_PORT:-$PORT}"
 URL="http://localhost:$PORT"
 
 if [ -t 1 ]; then
@@ -74,18 +74,18 @@ if [ ! -f .env ]; then
   say "Writing .env with a new key pair"
   {
     echo "DATABASE_URL=postgresql://$USER@localhost/$DB_NAME"
-    echo "CONDUCKTOR_BASE_URL=http://localhost:$PORT"
-    echo "CONDUCKTOR_ARTIFACTS_DIR=$ROOT/.dev/artifacts"
-    echo "CONDUCKTOR_WORK_DIR=$ROOT/.dev/work"
-    echo "CONDUCKTOR_DBT_DIR=$ROOT/.dev/dbt"
-    uv run --quiet conducktor keygen | grep '='
+    echo "DUCK_WRANGLER_BASE_URL=http://localhost:$PORT"
+    echo "DUCK_WRANGLER_ARTIFACTS_DIR=$ROOT/.dev/artifacts"
+    echo "DUCK_WRANGLER_WORK_DIR=$ROOT/.dev/work"
+    echo "DUCK_WRANGLER_DBT_DIR=$ROOT/.dev/dbt"
+    uv run --quiet duck-wrangler keygen | grep '='
   } > .env
 fi
 mkdir -p .dev/artifacts .dev/work .dev/dbt
 
 uv sync --quiet
 # Migrate once up front, so the worker and scheduler don't start before the schema exists.
-uv run --quiet --env-file .env conducktor migrate >/dev/null
+uv run --quiet --env-file .env duck-wrangler migrate >/dev/null
 
 # Over Tailscale, `tailscale serve` terminates HTTPS with the machine's ts.net certificate (passkeys
 # need HTTPS anywhere but localhost) and proxies to the app, which still listens on localhost only.
@@ -99,12 +99,12 @@ if $tailscale; then
   [ -n "$TS_HOST" ] || fail "Tailscale isn't connected. Sign in to Tailscale and try again."
   if "$TS" serve status 2>/dev/null | grep -q "^https://$TS_HOST:$TS_PORT "; then
     "$TS" serve status 2>/dev/null | grep -A3 "^https://$TS_HOST:$TS_PORT " | grep -q "localhost:$PORT\$" \
-      || fail "Tailscale already serves something else on port $TS_PORT. Set CONDUCKTOR_DEV_TAILSCALE_PORT to another port."
+      || fail "Tailscale already serves something else on port $TS_PORT. Set DUCK_WRANGLER_DEV_TAILSCALE_PORT to another port."
   fi
   "$TS" serve --bg --yes --https="$TS_PORT" "http://localhost:$PORT" >/dev/null \
     || fail "tailscale serve failed. HTTPS certificates must be on for your tailnet: https://tailscale.com/kb/1153"
   URL="https://$TS_HOST:$TS_PORT"
-  export CONDUCKTOR_BASE_URL="$URL"
+  export DUCK_WRANGLER_BASE_URL="$URL"
 fi
 
 # On Ctrl-C, on exit, or when one process dies: stop everything in this process group and wait
@@ -115,11 +115,11 @@ stop_all() {
   trap '' TERM
   kill -TERM -- "-$pgid" 2>/dev/null || true
   for _ in $(seq 1 75); do
-    pgrep -g "$pgid" -f 'conducktor (web|worker|scheduler)' >/dev/null || return 0
+    pgrep -g "$pgid" -f 'duck-wrangler (web|worker|scheduler)' >/dev/null || return 0
     sleep 0.2
   done
   printf 'Some processes were still running after 15 seconds; forcing them to stop.\n' >&2
-  pkill -KILL -g "$pgid" -f 'conducktor (web|worker|scheduler)' 2>/dev/null || true
+  pkill -KILL -g "$pgid" -f 'duck-wrangler (web|worker|scheduler)' 2>/dev/null || true
 }
 stop() {
   stop_all
@@ -132,11 +132,11 @@ trap stop INT TERM EXIT
 pids=()
 for name in "${processes[@]}"; do
   case "$name" in
-    web) cmd=(conducktor web --host 127.0.0.1 --port "$PORT" --reload) ;;
+    web) cmd=(duck-wrangler web --host 127.0.0.1 --port "$PORT" --reload) ;;
     # Like the web app's --reload: restart on code changes, so they never run older code than the
     # database's schema, which the web app migrates when it reloads.
-    worker) cmd=(conducktor worker --reload) ;;
-    scheduler) cmd=(conducktor scheduler --reload) ;;
+    worker) cmd=(duck-wrangler worker --reload) ;;
+    scheduler) cmd=(duck-wrangler scheduler --reload) ;;
   esac
   label="$(printf '%-9s' "$name")"
   (PYTHONUNBUFFERED=1 uv run --quiet --env-file .env "${cmd[@]}" 2>&1 | sed -l "s/^/$dim$label|$reset /") &
