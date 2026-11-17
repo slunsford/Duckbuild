@@ -233,16 +233,24 @@ details.rotate {
 .field-title { font-weight: 500; }
 .token-status { margin: 0; color: var(--text-muted); }
 
-/* A code block with an icon-only copy button in its upper-right corner, where these always sit. */
+/* A code block with icon-only actions (copy, download) in its upper-right corner, where these always sit. */
 .code-block {
   position: relative;
 
   pre { padding-right: 3rem; }
+  &:has(.code-actions > :nth-child(2)) pre { padding-right: 5.5rem; }
+  /* A scrolling block keeps clear of its scrollbar. */
+  &:has(.run-log) .code-actions { right: 1.25rem; }
 
-  .copy-icon {
+  .code-actions {
     position: absolute;
     top: 0.5rem;
     right: 0.5rem;
+    display: flex;
+    gap: 0.35rem;
+  }
+
+  .code-action {
     display: grid;
     place-items: center;
     width: 1.9rem;
@@ -250,12 +258,14 @@ details.rotate {
     padding: 0;
     font-size: 0.85rem;
     color: #a3a39b;
+    text-decoration: none;
     cursor: pointer;
-    background: color-mix(in oklab, #ffffff, transparent 94%);
-    border: 1px solid color-mix(in oklab, #ffffff, transparent 85%);
+    /* Solid, so a long line scrolling underneath doesn't show through. */
+    background: color-mix(in oklab, var(--log-bg), #ffffff 10%);
+    border: 1px solid color-mix(in oklab, var(--log-bg), #ffffff 22%);
     border-radius: 6px;
 
-    &:hover { color: #ecece8; background: color-mix(in oklab, #ffffff, transparent 88%); }
+    &:hover { color: #ecece8; background: color-mix(in oklab, var(--log-bg), #ffffff 18%); }
     &:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   }
 }

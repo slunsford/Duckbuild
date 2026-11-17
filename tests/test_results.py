@@ -289,7 +289,7 @@ def test_the_sql_block_has_a_copy_button(app, admin, sql, keys):
     html = browser.get(f"/runs/{run_id}/results/detail", params=params).text
     assert "data-copy-scope" in html and 'data-copy-target="pre"' in html
     assert (
-        'class="copy-icon"' in html and 'aria-label="Copy SQL"' in html and ">Copy<" not in html
+        'class="code-action"' in html and 'aria-label="Copy SQL"' in html and ">Copy<" not in html
     )  # Icon only.
     assert (
         "/static/js/copy.js?v=" in browser.get("/").text
@@ -333,3 +333,33 @@ def test_the_opened_row_names_its_step_by_command_only_when_there_are_several(ap
         else:
             assert "<dt>Step</dt><dd><code>dbt build --select tag:daily</code></dd>" in html
             assert "of 2" not in html  # The command, not a number.
+
+
+def test_the_log_can_be_copied_or_downloaded(app, admin, sql, keys):
+    from tests.test_runs_web import make_viewer
+
+    browser, _ = admin
+    run_id = runs.enqueue_job(sql, make_job(sql, make_env(sql, keys), name="Deploy Prod!"), "manual")
+    lines = [
+        "Step 1 of 1",
+        "\x1b[32m\x1b[1m Passed\x1b[0m test  not_null_orders_id [1 of 2]",
+        "Finished <ok> & done",
+    ]
+    for seq, line in enumerate(lines, start=1):
+        sql.execute("insert into run_logs (run_id, seq, line) values (%s, %s, %s)", (run_id, seq, line))
+
+    page = browser.get(f"/runs/{run_id}").text
+    assert 'aria-label="Copy log"' in page and f'href="/runs/{run_id}/log.txt" download' in page
+    assert 'aria-label="Download log"' in page
+
+    download = browser.get(f"/runs/{run_id}/log.txt")
+    assert download.status_code == 200 and download.headers["content-type"].startswith("text/plain")
+    assert download.headers["content-disposition"] == f'attachment; filename="Deploy-Prod-run-{run_id}.log"'
+    # In order, one line each, no color codes, and the text exactly as logged (nothing escaped for HTML).
+    assert download.text == "Step 1 of 1\n Passed test  not_null_orders_id [1 of 2]\nFinished <ok> & done\n"
+    assert download.headers["x-content-type-options"] == "nosniff"
+
+    assert browser.get("/runs/999999/log.txt").status_code == 404
+    assert (
+        make_viewer(app, browser).get(f"/runs/{run_id}/log.txt").status_code == 200
+    )  # Anyone who can see the run.

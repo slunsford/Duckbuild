@@ -51,8 +51,14 @@
 
 <section class="panel">
   <h2>Log</h2>
-  <pre class="run-log" id="log-lines">{% for l in lines %}{{ l.line|log_line }}
+  <div class="code-block" data-copy-scope>
+    <div class="code-actions">
+      <button type="button" class="code-action" data-copy-target="pre" data-icon-only aria-label="Copy log" title="Copy log"><i class="fa-regular fa-copy" aria-hidden="true"></i></button>
+      <a class="code-action" href="/runs/{{ run.id }}/log.txt" download aria-label="Download log" title="Download log"><i class="fa-solid fa-download" aria-hidden="true"></i></a>
+    </div>
+    <pre class="run-log" id="log-lines">{% for l in lines %}{{ l.line|log_line }}
 {% endfor %}</pre>
+  </div>
   {% if not finished %}{% include "runs/_log_poller.html" %}{% endif %}
 </section>
 {% endblock %}

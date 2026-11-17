@@ -1,15 +1,16 @@
 """Jobs, and the runs they start."""
 
+import re
 import shlex
 from typing import Any
 
 from fastapi import APIRouter
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from psycopg import errors
 
 from conducktor import audit, runs, steps
 from conducktor.db import Conn
-from conducktor.web import results
+from conducktor.web import ansi, results
 from conducktor.web.context import Admin, Ctx, NotFound, Operator, Viewer
 
 router = APIRouter()
@@ -279,6 +280,23 @@ def result_detail(run_id: int, step: int, node: str, ctx: Viewer) -> Response:
     step_command = shlex.join(here["args"]) if here and len(run_steps) > 1 else None
     return ctx.render(
         "runs/_result_detail.html", n=row, step_command=step_command, **results.detail_view(row)
+    )
+
+
+@router.get("/runs/{run_id}/log.txt")
+def download_log(run_id: int, ctx: Viewer) -> Response:
+    """The whole log as a plain text file, in order and without color codes. Works while the run is going."""
+    run = _run(ctx.conn, run_id)
+    rows = ctx.conn.execute("select line from run_logs where run_id = %s order by seq", (run_id,)).fetchall()
+    text = "".join(f"{ansi.strip(row['line'])}\n" for row in rows)
+    name = re.sub(r"[^A-Za-z0-9._-]+", "-", run["job_name"] or "dbt").strip("-") or "dbt"
+    return PlainTextResponse(
+        text,
+        headers={
+            "Content-Disposition": f'attachment; filename="{name}-run-{run_id}.log"',
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "no-store",
+        },
     )
 
 

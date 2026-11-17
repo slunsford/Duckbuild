@@ -18,7 +18,9 @@
 <div class="result-sql" data-copy-scope>
   <p class="result-sql-title">{% if d.test %}The test's SQL. It returns the failing rows.{% else %}SQL{% endif %}</p>
   <div class="code-block">
-    <button type="button" class="copy-icon" data-copy-target="pre" data-icon-only aria-label="Copy SQL" title="Copy SQL"><i class="fa-regular fa-copy" aria-hidden="true"></i></button>
+    <div class="code-actions">
+      <button type="button" class="code-action" data-copy-target="pre" data-icon-only aria-label="Copy SQL" title="Copy SQL"><i class="fa-regular fa-copy" aria-hidden="true"></i></button>
+    </div>
     <pre><code>{{ d.sql }}</code></pre>
   </div>
 </div>
