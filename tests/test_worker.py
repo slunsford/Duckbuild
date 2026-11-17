@@ -288,3 +288,37 @@ def test_offline_steps_need_no_token(worker, sql, keys):
     run_id = runs.enqueue_job(sql, make_job(sql, env_id, steps=["deps", "parse"]), "git")
     worker.run_once()
     assert run_row(sql, run_id)["status"] == "success"
+
+
+def test_account_is_prepared_before_dbt_runs(worker, sql, keys):
+    calls = []
+
+    def prepare(token, target, attachments, work_dir):
+        calls.append((token, target, [a["alias"] for a in attachments]))
+        return ["Created the database analytics_prod", "Attached the share raw for raw"]
+
+    worker.prepare_account = prepare
+    run_id = runs.enqueue_job(sql, make_job(sql, make_env(sql, keys)), "manual")
+    worker.run_once()
+    assert calls == [(TOKEN, "analytics_prod", ["ingest"])]
+    log = log_text(sql, run_id)
+    assert (
+        "Created the database analytics_prod for prod_sa" in log
+        and "Attached the share raw for raw for prod_sa" in log
+    )
+    assert log.index("Created the database") < log.index("$ dbt build")
+
+
+def test_offline_runs_dont_touch_motherduck(worker, sql, keys):
+    calls = []
+    worker.prepare_account = lambda *args: calls.append(args) or []
+    runs.enqueue_job(sql, make_job(sql, make_env(sql, keys, token_secret_id=None), steps=["parse"]), "git")
+    worker.run_once()
+    assert calls == []
+
+
+def test_probe_works_with_a_relative_dbt_path(worker, tmp_path, monkeypatch):
+    from conducktor.worker import versions
+
+    monkeypatch.chdir(tmp_path)
+    assert versions.bundled_duckdb(Path("dbt/2.0.0/dbt")) == "1.5.6"

@@ -17,6 +17,7 @@ from conducktor.db import Conn
 from conducktor.settings import Settings
 from conducktor.worker import artifacts, git, process, profiles, versions
 from conducktor.worker.errors import RunError
+from conducktor.worker.motherduck import prepare_account
 
 log = logging.getLogger(__name__)
 
@@ -30,6 +31,8 @@ class Worker:
         self.name = name or f"{socket.gethostname()}:{os.getpid()}"
         self.release_lookup = release_lookup
         self.heartbeat_seconds = 10.0
+        # Swappable so tests don't reach MotherDuck.
+        self.prepare_account = prepare_account
 
     def connect(self, autocommit: bool = True) -> Conn:
         return Conn.connect(self.settings.database_url, autocommit=autocommit, row_factory=dict_row)
@@ -133,6 +136,16 @@ class Worker:
             if online:
                 token = self._open_token(env)
                 log_writer.secrets.append(token)
+                # dbt connects to the target and attaches everything at start-up, so they have to exist first.
+                # This only adds: an empty target database, or a share that was shared but not attached.
+                attachments = conn.execute(
+                    "select alias, source from environment_attachments where environment_id = %s order by alias",
+                    (env["id"],),
+                ).fetchall()
+                for note in self.prepare_account(
+                    token, env["target_database"], attachments, self.settings.work_dir
+                ):
+                    log_writer.write(f"{note} for {env['service_account']}")
 
             if not instance["repo_url"]:
                 raise RunError("Set the repository in Admin → Repository first.")

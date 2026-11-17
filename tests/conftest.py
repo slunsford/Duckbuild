@@ -155,4 +155,7 @@ def worker(settings, keys, tmp_path, repo, sql) -> Worker:
     sql.execute("update instance set repo_url = %s, dbt_project_dir = 'transform'", (repo.as_uri(),))
     w = Worker(worker_settings, name="test-worker", release_lookup=lambda url, pre: "v1.0.0")
     w.heartbeat_seconds = 0.2
+    w.prepare_account = (
+        lambda token, target_database, attachments, work_dir: []
+    )  # Never reach MotherDuck in tests.
     return w

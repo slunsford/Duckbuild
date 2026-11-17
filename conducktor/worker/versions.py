@@ -61,6 +61,7 @@ def installed_dbt(dbt_dir: Path) -> list[str]:
 
 def bundled_duckdb(binary: Path) -> str:
     """Ask a dbt binary which DuckDB it bundles, with an in-memory DuckDB and no credentials."""
+    binary = binary.resolve()  # The probe runs in a temporary directory, so a relative path wouldn't resolve.
     stat = binary.stat()
     key = (str(binary), stat.st_mtime_ns, stat.st_size)
     if key in _bundled:
