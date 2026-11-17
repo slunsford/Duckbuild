@@ -6,6 +6,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}{% endblock %} · {{ brand }}</title>
+  {%- for sheet in ("fontawesome", "solid", "regular", "brands") %}
+  <link rel="stylesheet" href="{{ asset('vendor/fontawesome/css/' ~ sheet ~ '.min.css') }}">
+  {%- endfor %}
   <link rel="stylesheet" href="{{ asset('css/main.css') }}">
   {% if instance %}<style>:root { --accent: {{ instance.accent_color }}; }</style>{% endif %}
   {% if instance and instance.favicon_url %}<link rel="icon" href="{{ instance.favicon_url }}">{% endif %}
@@ -24,17 +27,17 @@
     </a>
     {% if user %}
     <nav class="site-nav" aria-label="Main">
-      <a href="/" {% if path == '/' %}aria-current="page"{% endif %}>Dashboard</a>
-      <a href="/runs" {% if path.startswith('/runs') %}aria-current="page"{% endif %}>Runs</a>
-      <a href="/jobs" {% if path.startswith('/jobs') %}aria-current="page"{% endif %}>Jobs</a>
-      <a href="/environments" {% if path.startswith('/environments') %}aria-current="page"{% endif %}>Environments</a>
+      <a href="/" {% if path == '/' %}aria-current="page"{% endif %}><i class="fa-solid fa-gauge-high" aria-hidden="true"></i>Dashboard</a>
+      <a href="/runs" {% if path.startswith('/runs') %}aria-current="page"{% endif %}><i class="fa-solid fa-play" aria-hidden="true"></i>Runs</a>
+      <a href="/jobs" {% if path.startswith('/jobs') %}aria-current="page"{% endif %}><i class="fa-solid fa-list-check" aria-hidden="true"></i>Jobs</a>
+      <a href="/environments" {% if path.startswith('/environments') %}aria-current="page"{% endif %}><i class="fa-solid fa-layer-group" aria-hidden="true"></i>Environments</a>
       {% if user.role == "admin" %}
-      <a href="/admin/users" {% if path.startswith('/admin') %}aria-current="page"{% endif %}>Settings</a>
+      <a href="/admin/users" {% if path.startswith('/admin') %}aria-current="page"{% endif %}><i class="fa-solid fa-gear" aria-hidden="true"></i>Settings</a>
       {% endif %}
     </nav>
     <div class="account-menu">
-      <a href="/account">{{ user.display_name }}</a>
-      <form method="post" action="/logout"><button class="link-button">Sign out</button></form>
+      <a href="/account"><i class="fa-regular fa-user" aria-hidden="true"></i>{{ user.display_name }}</a>
+      <form method="post" action="/logout"><button class="link-button"><i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i>Sign out</button></form>
     </div>
     {% endif %}
   </header>

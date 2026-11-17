@@ -23,7 +23,7 @@
         <td class="row-actions">
           {% if passkeys|length > 1 %}
           <form method="post" action="/account/passkeys/{{ key.id }}/delete">
-            <button class="link-button danger">Remove</button>
+            <button class="link-button danger"><i class="fa-regular fa-trash-can" aria-hidden="true"></i>Remove</button>
           </form>
           {% endif %}
         </td>
@@ -33,7 +33,7 @@
   </table>
   <form class="passkey-form" data-passkey="register" data-options-url="/account/passkeys/options" data-finish-url="/passkeys/register">
     <p class="form-error" role="alert" hidden></p>
-    <button class="button">Add a passkey</button>
+    <button class="button"><i class="fa-solid fa-key" aria-hidden="true"></i>Add a passkey</button>
   </form>
 </section>
 {% endblock %}

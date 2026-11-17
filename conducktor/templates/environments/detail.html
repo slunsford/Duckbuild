@@ -8,8 +8,8 @@
     <h1>{{ env.name }}</h1>
     <p class="page-subtitle"><code>{{ env.slug }}</code></p>
   </div>
-  {% if ctx.can("admin") %}<a class="button" href="/environments/{{ env.slug }}/edit">Edit</a>
-  {% elif ctx.can("operator") %}<a class="button" href="/environments/{{ env.slug }}/edit/alerts">Edit alerts</a>{% endif %}
+  {% if ctx.can("admin") %}<a class="button" href="/environments/{{ env.slug }}/edit"><i class="fa-solid fa-pen" aria-hidden="true"></i>Edit</a>
+  {% elif ctx.can("operator") %}<a class="button" href="/environments/{{ env.slug }}/edit/alerts"><i class="fa-regular fa-bell" aria-hidden="true"></i>Edit alerts</a>{% endif %}
 </header>
 
 <section class="panel">
@@ -33,7 +33,7 @@
 <section class="panel" id="jobs">
   <header class="panel-header">
     <h2>Jobs</h2>
-    {% if ctx.can("admin") %}<a class="button" href="/environments/{{ env.slug }}/jobs/new">New job</a>{% endif %}
+    {% if ctx.can("admin") %}<a class="button" href="/environments/{{ env.slug }}/jobs/new"><i class="fa-solid fa-plus" aria-hidden="true"></i>New job</a>{% endif %}
   </header>
   {% if jobs %}
   <table class="data-table">
@@ -41,12 +41,12 @@
     <tbody>
       {% for j in jobs %}
       <tr {% if not j.enabled %}class="is-disabled"{% endif %}>
-        <td><a href="/jobs/{{ j.id }}">{{ j.name }}</a>{% if not j.enabled %} <span class="status status-muted">Disabled</span>{% endif %}</td>
+        <td><a href="/jobs/{{ j.id }}">{{ j.name }}</a>{% if not j.enabled %} <span class="status status-muted"><i class="fa-solid fa-pause" aria-hidden="true"></i>Disabled</span>{% endif %}</td>
         <td><code>dbt {{ j.steps[0] }}</code>{% if j.steps|length > 1 %} <span class="muted">+ {{ j.steps|length - 1 }} more</span>{% endif %}</td>
         <td>{{ j.defer_name or "—" }}</td>
         <td>{% if j.last_status %}{{ run_status(j.last_status) }}{% else %}<span class="muted">Never</span>{% endif %}</td>
         <td class="row-actions">
-          {% if ctx.can("operator") %}<form method="post" action="/jobs/{{ j.id }}/run"><button class="link-button">Run now</button></form>{% endif %}
+          {% if ctx.can("operator") %}<form method="post" action="/jobs/{{ j.id }}/run"><button class="link-button"><i class="fa-solid fa-play" aria-hidden="true"></i>Run now</button></form>{% endif %}
         </td>
       </tr>
       {% endfor %}

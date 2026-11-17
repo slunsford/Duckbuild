@@ -14,7 +14,7 @@
   </div>
   {% if not finished and ctx.can("operator") %}
   <form method="post" action="/runs/{{ run.id }}/cancel">
-    <button class="button button-danger" {% if run.cancel_requested %}disabled{% endif %}>{% if run.cancel_requested %}Cancelling…{% else %}Cancel run{% endif %}</button>
+    <button class="button button-danger" {% if run.cancel_requested %}disabled{% endif %}>{% if run.cancel_requested %}Cancelling…{% else %}<i class="fa-solid fa-stop" aria-hidden="true"></i>Cancel run{% endif %}</button>
   </form>
   {% endif %}
 </header>

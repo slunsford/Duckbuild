@@ -1,3 +1,11 @@
 {% macro run_status(status) -%}
-<span class="status run-status run-status-{{ status }}">{{ {"queued": "Queued", "running": "Running", "success": "Succeeded", "failed": "Failed", "error": "Error", "cancelled": "Cancelled"}.get(status, status) }}</span>
+{%- set label, glyph = {
+  "queued": ("Queued", "fa-regular fa-clock"),
+  "running": ("Running", "fa-solid fa-circle-notch fa-spin"),
+  "success": ("Succeeded", "fa-solid fa-circle-check"),
+  "failed": ("Failed", "fa-solid fa-circle-xmark"),
+  "error": ("Error", "fa-solid fa-triangle-exclamation"),
+  "cancelled": ("Cancelled", "fa-solid fa-ban"),
+}.get(status, (status, "fa-regular fa-circle")) -%}
+<span class="status run-status run-status-{{ status }}"><i class="{{ glyph }}" aria-hidden="true"></i>{{ label }}</span>
 {%- endmacro %}

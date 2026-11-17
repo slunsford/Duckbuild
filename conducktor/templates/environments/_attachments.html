@@ -11,7 +11,7 @@
         <td class="row-actions">
           <form method="post" action="/environments/{{ env.slug }}/attachments/{{ a.id }}/delete"
                 hx-post="/environments/{{ env.slug }}/attachments/{{ a.id }}/delete" hx-target="#attachments" hx-swap="outerHTML">
-            <button class="link-button danger">Remove</button>
+            <button class="link-button danger"><i class="fa-regular fa-trash-can" aria-hidden="true"></i>Remove</button>
           </form>
         </td>
         {% endif %}

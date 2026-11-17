@@ -26,6 +26,9 @@
   gap: 0.25rem;
 
   a {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45em;
     padding: 0.3rem 0.65rem;
     border-radius: var(--radius);
     color: var(--text-muted);
@@ -43,6 +46,7 @@
   margin-left: auto;
 
   form { margin: 0; }
+  a { display: inline-flex; align-items: center; gap: 0.4em; }
 }
 
 .page {
@@ -137,6 +141,9 @@
   a {
     position: relative;
     flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45em;
     padding: 0.6rem 0.85rem;
     font-weight: 500;
     color: var(--text-muted);

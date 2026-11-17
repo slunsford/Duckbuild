@@ -5,7 +5,7 @@
   <ul class="plain-list">
     {% for r in recipients %}
     <li>{{ r.email }}
-      {% if ctx.can("operator") %}<form class="inline" method="post" action="/recipients/{{ r.id }}/delete"><button class="link-button danger">Remove</button></form>{% endif %}
+      {% if ctx.can("operator") %}<form class="inline" method="post" action="/recipients/{{ r.id }}/delete"><button class="link-button danger"><i class="fa-regular fa-trash-can" aria-hidden="true"></i>Remove</button></form>{% endif %}
     </li>
     {% endfor %}
   </ul>

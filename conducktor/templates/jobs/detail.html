@@ -5,13 +5,13 @@
 {% block content %}
 <header class="page-header">
   <div>
-    <h1>{{ job.name }}{% if not job.enabled %} <span class="status status-muted">Disabled</span>{% endif %}</h1>
+    <h1>{{ job.name }}{% if not job.enabled %} <span class="status status-muted"><i class="fa-solid fa-pause" aria-hidden="true"></i>Disabled</span>{% endif %}</h1>
     <p class="page-subtitle">in <a href="/environments/{{ job.slug }}">{{ job.environment_name }}</a></p>
   </div>
   <div class="header-actions">
-    {% if ctx.can("operator") %}<form method="post" action="/jobs/{{ job.id }}/run"><button class="button button-primary">Run now</button></form>{% endif %}
-    {% if ctx.can("admin") %}<a class="button" href="/jobs/{{ job.id }}/edit">Edit</a>
-    {% elif ctx.can("operator") %}<a class="button" href="/jobs/{{ job.id }}/edit/schedule">Edit schedule</a>{% endif %}
+    {% if ctx.can("operator") %}<form method="post" action="/jobs/{{ job.id }}/run"><button class="button button-primary"><i class="fa-solid fa-play" aria-hidden="true"></i>Run now</button></form>{% endif %}
+    {% if ctx.can("admin") %}<a class="button" href="/jobs/{{ job.id }}/edit"><i class="fa-solid fa-pen" aria-hidden="true"></i>Edit</a>
+    {% elif ctx.can("operator") %}<a class="button" href="/jobs/{{ job.id }}/edit/schedule"><i class="fa-regular fa-clock" aria-hidden="true"></i>Edit schedule</a>{% endif %}
   </div>
 </header>
 

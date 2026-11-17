@@ -21,7 +21,6 @@ code, pre { font-family: var(--font-mono); font-size: 0.9em; }
 code { overflow-wrap: anywhere; }
 
 .muted { color: var(--text-muted); }
-
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -32,7 +31,9 @@ code { overflow-wrap: anywhere; }
 }
 
 .status {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
   padding: 0.05em 0.55em;
   border-radius: 999px;
   font-size: 0.85em;

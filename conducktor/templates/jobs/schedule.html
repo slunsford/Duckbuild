@@ -102,7 +102,7 @@
   <ul class="plain-list">
     {% for b in blackouts %}
     <li>{{ b.label }}
-      <form class="inline" method="post" action="/blackouts/{{ b.id }}/delete"><button class="link-button danger">Remove</button></form>
+      <form class="inline" method="post" action="/blackouts/{{ b.id }}/delete"><button class="link-button danger"><i class="fa-regular fa-trash-can" aria-hidden="true"></i>Remove</button></form>
     </li>
     {% endfor %}
   </ul>

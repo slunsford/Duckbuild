@@ -36,7 +36,7 @@
     {% if failing %}
     <ul class="plain-list run-feed">
       {% for j in failing %}
-      <li><span class="status status-danger">Failing</span> <a href="/jobs/{{ j.id }}">{{ j.name }}</a>
+      <li><span class="status status-danger"><i class="fa-solid fa-circle-xmark" aria-hidden="true"></i>Failing</span> <a href="/jobs/{{ j.id }}">{{ j.name }}</a>
         <span class="muted">in {{ j.environment_name }}{% if j.failing_since_run_id %} · since <a href="/runs/{{ j.failing_since_run_id }}">run #{{ j.failing_since_run_id }}</a>{% endif %}</span></li>
       {% endfor %}
     </ul>

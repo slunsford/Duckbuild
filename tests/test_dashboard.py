@@ -54,8 +54,9 @@ def test_settings_area_is_for_admins(app, admin):
             '<nav class="tabs" aria-label="Settings">' in page
             and f'href="{path}" aria-current="page"' in page
         )
-    assert 'href="/admin/users" aria-current="page">Settings' in " ".join(
-        browser.get("/admin/users").text.split()
+    assert (
+        'href="/admin/users" aria-current="page"><i class="fa-solid fa-gear" aria-hidden="true"></i>Settings'
+        in " ".join(browser.get("/admin/users").text.split())
     )
     viewer = make_viewer(app, browser)
     assert ">Settings<" not in viewer.get("/").text

@@ -42,7 +42,7 @@
     <tbody>
       {% for u in users %}
       <tr {% if u.disabled_at %}class="is-disabled"{% endif %}>
-        <td>{{ u.display_name }}{% if u.disabled_at %} <span class="status status-muted">Disabled</span>{% endif %}</td>
+        <td>{{ u.display_name }}{% if u.disabled_at %} <span class="status status-muted"><i class="fa-solid fa-pause" aria-hidden="true"></i>Disabled</span>{% endif %}</td>
         <td>{{ u.email }}</td>
         <td>
           <form class="role-form" method="post" action="/admin/users/{{ u.id }}/role">
