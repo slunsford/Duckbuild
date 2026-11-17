@@ -1,0 +1,28 @@
+{{ m.headline }}
+
+{{ m.intro }}
+
+{% for f in m.facts %}
+{{ f.label }}: {{ f.value }}
+{% endfor %}
+{% if m.error %}
+
+{{ m.error }}
+{% endif %}
+{% if m.nodes %}
+
+Failing:
+{% for n in m.nodes %}
+  {{ n.unique_id }}: {{ n.status }}{% if n.message %} ({{ n.message }}){% endif %}
+
+{% endfor %}
+{% if m.more_nodes %}
+  … and more on the run page
+{% endif %}
+{% endif %}
+
+{{ m.link_label }}: {{ m.link }}
+{% if m.note %}
+
+{{ m.note }}
+{% endif %}

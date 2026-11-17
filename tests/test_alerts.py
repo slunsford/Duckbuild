@@ -5,7 +5,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
-from conducktor import alerts, runs, sealing
+from conducktor import alerts, mail, runs, sealing
 from conducktor.alerts import SendResult
 from tests.test_worker import make_env, make_job, set_behaviour
 
@@ -14,9 +14,13 @@ RESEND_KEY = "re_test_key_abcdefgh"
 
 def deliveries(sql):
     return sql.execute(
-        "select d.email, d.status::text as status, d.attempts, d.last_error, a.kind, a.subject, a.body"
+        "select d.email, d.status::text as status, d.attempts, d.last_error, a.kind, a.subject, a.body, a.html"
         " from alert_deliveries d join alerts a on a.id = d.alert_id order by d.id"
     ).fetchall()
+
+
+def sample(sql):
+    return alerts.test_message(sql, "https://conducktor.example.com")
 
 
 def run_job(worker, sql, job):
@@ -52,6 +56,12 @@ def test_alerts_on_new_failure_and_recovery_only(worker, sql, repo, job):
     assert sent[0]["kind"] == "failure"
     assert sent[0]["subject"] == "[Conducktor] Failed: Nightly in Prod"
     assert f"/runs/{first_failure}" in sent[0]["body"] and "model.analytics.orders: error" in sent[0]["body"]
+    # Text and HTML say the same things: the failed step, the failing node, a link to the run.
+    assert "Step: 1 of 1: dbt build" in sent[0]["body"]
+    html = sent[0]["html"]
+    assert ">Failed</span>" in html and "Nightly in Prod failed" in html
+    assert "1 of 1: dbt build" in html and "model.analytics.orders" in html
+    assert f'href="http://testserver/runs/{first_failure}"' in html and ">View run</a>" in html
 
     run_job(worker, sql, job)
     assert len(deliveries(sql)) == 2  # Still failing: no more email.
@@ -62,6 +72,7 @@ def test_alerts_on_new_failure_and_recovery_only(worker, sql, repo, job):
     assert len(recovery) == 2
     assert f"Run #{recovered} succeeded" in recovery[0]["body"]
     assert f"first success since run #{first_failure} failed" in recovery[0]["body"]
+    assert ">Recovered</span>" in recovery[0]["html"]
 
 
 def test_errors_alert_but_cancellations_do_not(worker, sql, keys, job):
@@ -111,27 +122,20 @@ def configured(sql, keys, settings):
 
 
 def test_delivery_sends_one_email_per_address(sql, configured):
-    alerts.create_alert(
-        sql, kind="test", subject="Hi", body="Body", to=["a@example.com", "A@example.com ", "b@example.com"]
-    )
+    alerts.create_alert(sql, sample(sql), to=["a@example.com", "A@example.com ", "b@example.com"])
     sender = FakeSender()
     assert alerts.deliver_pending(sql, configured, send=sender) == 2
     assert [c["to"] for c in sender.calls] == ["a@example.com", "b@example.com"]
     call = sender.calls[0]
     assert call["api_key"] == RESEND_KEY and call["sender"] == "\"Acme 'Data'\" <alerts@example.com>"
     assert call["idempotency_key"].startswith("conducktor-alert-delivery-")
+    assert "Email is working" in call["text"] and call["html"].startswith("<!doctype html>")
     assert {d["status"] for d in deliveries(sql)} == {"sent"}
     assert alerts.deliver_pending(sql, configured, send=sender) == 0
 
 
 def test_bad_addresses_are_dropped_without_stopping_the_rest(sql, configured):
-    alerts.create_alert(
-        sql,
-        kind="test",
-        subject="Hi",
-        body="Body",
-        to=["not-an-address", "rejected@example.com", "ok@example.com"],
-    )
+    alerts.create_alert(sql, sample(sql), to=["not-an-address", "rejected@example.com", "ok@example.com"])
     sender = FakeSender(SendResult("dropped", "Invalid `to` field."))
     alerts.deliver_pending(sql, configured, send=sender)
     assert [(d["email"], d["status"]) for d in deliveries(sql)] == [
@@ -143,7 +147,7 @@ def test_bad_addresses_are_dropped_without_stopping_the_rest(sql, configured):
 
 
 def test_transient_failures_retry_with_backoff(sql, configured):
-    alerts.create_alert(sql, kind="test", subject="Hi", body="Body", to=["a@example.com"])
+    alerts.create_alert(sql, sample(sql), to=["a@example.com"])
     alerts.deliver_pending(
         sql, configured, send=FakeSender(SendResult("retry", "rate_limit_exceeded (429): slow down"))
     )
@@ -164,7 +168,7 @@ def test_transient_failures_retry_with_backoff(sql, configured):
 
 
 def test_missing_setup_waits_and_stale_alerts_expire(sql, settings, keys):
-    alerts.create_alert(sql, kind="test", subject="Hi", body="Body", to=["a@example.com"])
+    alerts.create_alert(sql, sample(sql), to=["a@example.com"])
     alerts.deliver_pending(sql, replace(settings, secrets_private_key=keys.private), send=FakeSender())
     assert "add an API key under Admin → Email" in deliveries(sql)[0]["last_error"]
 
@@ -270,3 +274,27 @@ def test_email_settings_and_recipients(app, admin, sql, keys):
     recipient = sql.execute("select id from alert_recipients").fetchone()["id"]
     browser.post(f"/recipients/{recipient}/delete")
     assert sql.execute("select count(*) as n from alert_recipients").fetchone()["n"] == 0
+
+
+def test_email_escapes_what_comes_from_a_run():
+    message = mail.Message(
+        kind="failure",
+        instance_name="Acme <Data>",
+        accent="#3b6fd8",
+        subject="s",
+        headline="<b>Nightly</b> failed",
+        intro="x",
+        link="https://example.com/runs/1",
+        link_label="View run",
+        error="<script>alert(1)</script>",
+        nodes=[mail.Node("model.a", "error", 'Binder Error: "<img src=x>"')],
+    )
+    text, html = mail.render(message)
+    assert "<script>" not in html and "&lt;script&gt;" in html and "<img src=x>" not in html
+    assert "Acme &lt;Data&gt;" in html and "<b>Nightly</b>" not in html
+    assert "<script>alert(1)</script>" in text  # Plain text needs no escaping.
+
+
+def test_button_text_reads_on_any_accent():
+    assert mail.on_color("#3b6fd8") == "#ffffff"
+    assert mail.on_color("#f5d90a") == "#1d1d1b"

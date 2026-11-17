@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light only">
+<meta name="supported-color-schemes" content="light">
+<title>{{ m.subject }}</title>
+<style>
+  @media (max-width: 480px) {
+    .wrap { padding: 16px 8px !important; }
+    .px { padding-left: 20px !important; padding-right: 20px !important; }
+    .fact-label { width: 76px !important; }
+  }
+</style>
+</head>
+<body style="margin:0; padding:0; background:#f4f4f2; -webkit-text-size-adjust:100%;">
+<span style="display:none; max-height:0; overflow:hidden; mso-hide:all;">{{ m.intro }}</span>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f4f4f2;">
+  <tr>
+    <td class="wrap" align="center" style="padding:32px 16px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px; background:#ffffff; border:1px solid #e2e1dc; border-radius:10px; border-collapse:separate;">
+        <tr>
+          <td style="height:4px; line-height:4px; font-size:0; background:{{ m.accent }}; border-radius:10px 10px 0 0;">&nbsp;</td>
+        </tr>
+        <tr>
+          <td class="px" style="padding:24px 32px 0; font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size:14px; font-weight:600; color:#67675f;">
+            {{ m.instance_name }}
+          </td>
+        </tr>
+        <tr>
+          <td class="px" style="padding:16px 32px 0; font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
+            <span style="display:inline-block; padding:3px 10px; border-radius:999px; background:{{ tone.bg }}; color:{{ tone.fg }}; font-size:13px; font-weight:600;">{{ tone.label }}</span>
+            <h1 style="margin:12px 0 0; font-size:22px; line-height:1.3; font-weight:700; color:#1d1d1b;">{{ m.headline }}</h1>
+            <p style="margin:8px 0 0; font-size:15px; line-height:1.5; color:#3d3d39;">{{ m.intro }}</p>
+          </td>
+        </tr>
+        {% if m.facts %}
+        <tr>
+          <td class="px" style="padding:20px 32px 0;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size:14px; line-height:1.5;">
+              {% for f in m.facts %}
+              <tr>
+                <td class="fact-label" valign="top" style="width:110px; padding:6px 12px 6px 0; color:#67675f; border-top:1px solid #ecebe6;">{{ f.label }}</td>
+                <td valign="top" style="padding:6px 0; color:#1d1d1b; border-top:1px solid #ecebe6; word-break:break-word;">
+                  {%- if f.href %}<a href="{{ f.href }}" style="color:#2b5fc4; text-decoration:none;">{% endif -%}
+                  {%- if f.code %}<span style="font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size:13px;">{{ f.value }}</span>{% else %}{{ f.value }}{% endif -%}
+                  {%- if f.href %}</a>{% endif -%}
+                </td>
+              </tr>
+              {% endfor %}
+            </table>
+          </td>
+        </tr>
+        {% endif %}
+        {% if m.error %}
+        <tr>
+          <td class="px" style="padding:20px 32px 0;">
+            <div style="padding:12px 14px; background:#fdecec; border-left:3px solid #c53030; border-radius:4px; font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size:13px; line-height:1.5; color:#5c1414; white-space:pre-wrap; word-break:break-word;">{{ m.error }}</div>
+          </td>
+        </tr>
+        {% endif %}
+        {% if m.nodes %}
+        <tr>
+          <td class="px" style="padding:20px 32px 0; font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
+            <p style="margin:0 0 8px; font-size:14px; font-weight:600; color:#1d1d1b;">Failing</p>
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="font-size:13px; line-height:1.45; border:1px solid #ecebe6; border-radius:6px; border-collapse:separate;">
+              {% for n in m.nodes %}
+              <tr>
+                <td valign="top" style="padding:8px 10px; {% if not loop.first %}border-top:1px solid #ecebe6;{% endif %} word-break:break-word;">
+                  <span style="font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color:#1d1d1b;">{{ n.unique_id }}</span>
+                  {% if n.message %}<br><span style="color:#67675f;">{{ n.message }}</span>{% endif %}
+                </td>
+                <td valign="top" align="right" style="padding:8px 10px; {% if not loop.first %}border-top:1px solid #ecebe6;{% endif %} white-space:nowrap; color:#9f1f1f; font-weight:600;">{{ n.status }}</td>
+              </tr>
+              {% endfor %}
+            </table>
+            {% if m.more_nodes %}<p style="margin:8px 0 0; font-size:13px; color:#67675f;">… and more on the run page.</p>{% endif %}
+          </td>
+        </tr>
+        {% endif %}
+        <tr>
+          <td class="px" style="padding:24px 32px 0;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+              <tr>
+                <td style="border-radius:8px; background:{{ m.accent }};">
+                  <a href="{{ m.link }}" style="display:inline-block; padding:11px 20px; font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size:15px; font-weight:600; color:{{ on_accent }}; text-decoration:none; border-radius:8px;">{{ m.link_label }}</a>
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+        <tr>
+          <td class="px" style="padding:24px 32px 28px; font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size:13px; line-height:1.5; color:#67675f;">
+            {% if m.note %}{{ m.note }}{% endif %}
+          </td>
+        </tr>
+      </table>
+      <p style="margin:16px 0 0; font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size:12px; color:#8a8a82;">{% if m.kind == "test" %}Sent from {{ m.instance_name }}'s email settings.{% else %}Sent by {{ m.instance_name }} because you're an alert recipient for this job.{% endif %}</p>
+    </td>
+  </tr>
+</table>
+</body>
+</html>

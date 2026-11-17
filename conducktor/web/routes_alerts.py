@@ -129,11 +129,7 @@ def set_resend_key(ctx: Admin, api_key: Annotated[str, Form()]) -> Response:
 def send_test(ctx: Admin) -> Response:
     assert ctx.user is not None
     alerts.create_alert(
-        ctx.conn,
-        kind="test",
-        subject=f"[{ctx.instance['name']}] Test email",
-        body=f"This is a test from {ctx.instance['name']} at {ctx.settings.base_url}. Alerts will arrive like this.\n",
-        to=[ctx.user["email"]],
+        ctx.conn, alerts.test_message(ctx.conn, ctx.settings.base_url), to=[ctx.user["email"]]
     )
     audit.record(ctx.conn, ctx.user["id"], "alert.test", "instance")
     return RedirectResponse("/admin/email?test=1", status_code=303)

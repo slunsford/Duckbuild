@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from conducktor import sealing
+from conducktor import mail, sealing
 from conducktor.db import Conn
 from conducktor.settings import Settings
 
@@ -50,17 +50,17 @@ def recipients(conn: Conn, job_id: int | None, environment_id: int | None) -> li
 
 def create_alert(
     conn: Conn,
+    message: mail.Message,
     *,
-    kind: str,
-    subject: str,
-    body: str,
     to: list[str],
     job_id: int | None = None,
     run_id: int | None = None,
 ) -> int:
+    body, html = mail.render(message)
     alert = conn.execute(
-        "insert into alerts (kind, job_id, run_id, subject, body) values (%s, %s, %s, %s, %s) returning id",
-        (kind, job_id, run_id, subject, body),
+        "insert into alerts (kind, job_id, run_id, subject, body, html) values (%s, %s, %s, %s, %s, %s)"
+        " returning id",
+        (message.kind, job_id, run_id, message.subject, body, html),
     ).fetchone()
     assert alert is not None
     for email in dict.fromkeys(a.strip().lower() for a in to if a.strip()):
@@ -68,21 +68,33 @@ def create_alert(
     return alert["id"]
 
 
+def test_message(conn: Conn, base_url: str) -> mail.Message:
+    """What Settings → Email sends: the same layout as a real alert."""
+    instance = _instance(conn)
+    return mail.Message(
+        kind="test",
+        instance_name=instance["name"],
+        accent=instance["accent_color"],
+        subject=f"[{instance['name']}] Test email",
+        headline="Email is working",
+        intro=f"This is a test from {instance['name']}. Failure and recovery alerts arrive in this format.",
+        facts=[mail.Fact("Instance", base_url, href=base_url)],
+        link=f"{base_url}/admin/email",
+        link_label="Open email settings",
+    )
+
+
 def on_run_finished(conn: Conn, run_id: int, base_url: str) -> int | None:
     """Apply the state-change rule to a finished run. Returns the alert created, if any."""
     run = conn.execute(
-        "select r.id, r.status::text as status, r.error, r.git_ref, r.git_sha, r.finished_at,"
-        " r.job_id, r.environment_id, j.name as job_name, e.name as environment_name"
+        "select r.id, r.status::text as status, r.error, r.git_ref, r.git_sha, r.started_at, r.finished_at,"
+        " r.dbt_version, r.job_id, r.environment_id, j.name as job_name, e.name as environment_name"
         " from runs r join jobs j on j.id = r.job_id join environments e on e.id = r.environment_id"
         " where r.id = %s",
         (run_id,),
     ).fetchone()
     if run is None or run["status"] not in ("success", "failed", "error"):
         return None  # No job, still running, or cancelled: cancelling isn't a failure.
-    instance = conn.execute("select name from instance").fetchone()
-    assert instance is not None
-    where = f"{run['job_name']} in {run['environment_name']}"
-    link = f"{base_url}/runs/{run['id']}"
 
     if run["status"] == "success":
         changed = conn.execute(
@@ -95,15 +107,7 @@ def on_run_finished(conn: Conn, run_id: int, base_url: str) -> int | None:
         ).fetchone()
         if changed is None:
             return None
-        since = f"run #{changed['since_id']}" if changed["since_id"] else "an earlier run"
-        when = f" at {_fmt(changed['since_at'])}" if changed["since_at"] else ""
-        subject = f"[{instance['name']}] Recovered: {where}"
-        body = (
-            f"{where} has recovered.\n\n"
-            f"Run #{run['id']} succeeded: {link}\n"
-            f"It's the first success since {since} failed{when}.\n"
-        )
-        kind = "recovery"
+        message = _recovery(conn, run, changed, base_url)
     else:
         changed = conn.execute(
             "update jobs set alert_state = 'failing', failing_since_run_id = %s"
@@ -112,40 +116,94 @@ def on_run_finished(conn: Conn, run_id: int, base_url: str) -> int | None:
         ).fetchone()
         if changed is None:
             return None  # Already failing: one email per failure, not one per failed run.
-        subject = f"[{instance['name']}] Failed: {where}"
-        body = _failure_body(conn, run, where, link)
-        kind = "failure"
+        message = _failure(conn, run, base_url)
 
     to = recipients(conn, run["job_id"], run["environment_id"])
     if not to:
-        log.info("%s alert for run %s has no recipients", kind, run["id"])
+        log.info("%s alert for run %s has no recipients", message.kind, run["id"])
         return None
-    return create_alert(
-        conn, kind=kind, subject=subject, body=body, to=to, job_id=run["job_id"], run_id=run["id"]
+    return create_alert(conn, message, to=to, job_id=run["job_id"], run_id=run["id"])
+
+
+def _instance(conn: Conn) -> dict[str, Any]:
+    instance = conn.execute("select name, accent_color from instance").fetchone()
+    assert instance is not None
+    return instance
+
+
+def _run_facts(run: dict[str, Any], link: str) -> list[mail.Fact]:
+    facts = [mail.Fact("Run", f"#{run['id']}", href=link)]
+    if run["git_sha"]:
+        facts.append(mail.Fact("Commit", f"{run['git_ref']} at {run['git_sha'][:12]}", code=True))
+    if run["started_at"] and run["finished_at"]:
+        facts.append(mail.Fact("Took", _duration((run["finished_at"] - run["started_at"]).total_seconds())))
+    if run["finished_at"]:
+        facts.append(mail.Fact("Finished", _fmt(run["finished_at"])))
+    return facts
+
+
+def _failure(conn: Conn, run: dict[str, Any], base_url: str) -> mail.Message:
+    instance = _instance(conn)
+    where = f"{run['job_name']} in {run['environment_name']}"
+    link = f"{base_url}/runs/{run['id']}"
+    facts = _run_facts(run, link)
+    step = conn.execute(
+        "select position, array_to_string(args, ' ') as command, (select count(*) from run_steps where run_id = %s)"
+        " as total from run_steps where run_id = %s and status in ('failed', 'error') order by position limit 1",
+        (run["id"], run["id"]),
+    ).fetchone()
+    if step:
+        facts.insert(
+            1, mail.Fact("Step", f"{step['position']} of {step['total']}: dbt {step['command']}", code=True)
+        )
+    failing = conn.execute(
+        "select unique_id, status, message from run_nodes where run_id = %s"
+        " and status in ('error', 'fail', 'runtime error') order by step, unique_id limit 11",
+        (run["id"],),
+    ).fetchall()
+    return mail.Message(
+        kind="failure",
+        instance_name=instance["name"],
+        accent=instance["accent_color"],
+        subject=f"[{instance['name']}] Failed: {where}",
+        headline=f"{where} failed",
+        intro=f"Run #{run['id']} failed. It's the first failure since the job last succeeded.",
+        facts=facts,
+        error=run["error"],
+        nodes=[mail.Node(n["unique_id"], n["status"], n["message"]) for n in failing[:10]],
+        more_nodes=len(failing) > 10,
+        link=link,
+        link_label="View run",
+        note="You won't get another email for this job until it succeeds again.",
     )
 
 
-def _failure_body(conn: Conn, run: dict[str, Any], where: str, link: str) -> str:
-    lines = [f"{where} failed.", "", f"Run #{run['id']}: {link}"]
-    if run["git_sha"]:
-        lines.append(f"Commit: {run['git_ref']} at {run['git_sha'][:12]}")
-    if run["error"]:
-        lines += ["", run["error"]]
-    failing = conn.execute(
-        "select unique_id, status, message from run_nodes where run_id = %s"
-        " and status in ('error', 'fail', 'runtime error') order by unique_id limit 11",
-        (run["id"],),
-    ).fetchall()
-    if failing:
-        lines += ["", "Failing:"]
-        lines += [
-            f"  {n['unique_id']}: {n['status']}" + (f" ({n['message']})" if n["message"] else "")
-            for n in failing[:10]
-        ]
-        if len(failing) > 10:
-            lines.append("  … and more on the run page")
-    lines += ["", "You won't get another email for this job until it succeeds again."]
-    return "\n".join(lines) + "\n"
+def _recovery(conn: Conn, run: dict[str, Any], changed: dict[str, Any], base_url: str) -> mail.Message:
+    instance = _instance(conn)
+    where = f"{run['job_name']} in {run['environment_name']}"
+    link = f"{base_url}/runs/{run['id']}"
+    since = f"run #{changed['since_id']}" if changed["since_id"] else "an earlier run"
+    when = f" at {_fmt(changed['since_at'])}" if changed["since_at"] else ""
+    return mail.Message(
+        kind="recovery",
+        instance_name=instance["name"],
+        accent=instance["accent_color"],
+        subject=f"[{instance['name']}] Recovered: {where}",
+        headline=f"{where} has recovered",
+        intro=f"Run #{run['id']} succeeded. It's the first success since {since} failed{when}.",
+        facts=_run_facts(run, link),
+        link=link,
+        link_label="View run",
+    )
+
+
+def _duration(seconds: float) -> str:
+    s = round(seconds)
+    if s < 60:
+        return f"{s}s"
+    if s < 3600:
+        return f"{s // 60}m {s % 60:02d}s"
+    return f"{s // 3600}h {(s % 3600) // 60:02d}m"
 
 
 def _fmt(moment: datetime) -> str:
@@ -166,9 +224,19 @@ type Sender = Callable[..., SendResult]
 
 
 def resend_send(
-    *, api_key: str, sender: str, to: str, subject: str, text: str, idempotency_key: str
+    *,
+    api_key: str,
+    sender: str,
+    to: str,
+    subject: str,
+    text: str,
+    idempotency_key: str,
+    html: str | None = None,
 ) -> SendResult:
-    payload = json.dumps({"from": sender, "to": [to], "subject": subject, "text": text}).encode()
+    email: dict[str, Any] = {"from": sender, "to": [to], "subject": subject, "text": text}
+    if html:
+        email["html"] = html
+    payload = json.dumps(email).encode()
     request = urllib.request.Request(
         RESEND_URL,
         data=payload,
@@ -214,6 +282,7 @@ def deliver_pending(conn: Conn, settings: Settings, send: Sender = resend_send, 
         " returning d.id, d.email, d.attempts, d.alert_id,"
         " (select a.subject from alerts a where a.id = d.alert_id) as subject,"
         " (select a.body from alerts a where a.id = d.alert_id) as body,"
+        " (select a.html from alerts a where a.id = d.alert_id) as html,"
         " (select a.created_at from alerts a where a.id = d.alert_id) as created_at",
         (now + LEASE, now, limit),
     ).fetchall()
@@ -239,6 +308,7 @@ def deliver_pending(conn: Conn, settings: Settings, send: Sender = resend_send, 
             to=d["email"],
             subject=d["subject"],
             text=d["body"],
+            html=d["html"],
             idempotency_key=f"conducktor-alert-delivery-{d['id']}",
         )
         if result.outcome == "sent":
