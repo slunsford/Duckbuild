@@ -4,6 +4,8 @@
 #
 #   bin/dev                  all three
 #   bin/dev web              only the named processes (web, worker, scheduler)
+#   bin/dev --tailscale      also serve it over HTTPS to your tailnet, at
+#                            https://<this machine>.<tailnet>.ts.net:8443
 #
 # Ctrl-C stops everything. Works with macOS's built-in bash 3.2.
 
@@ -15,19 +17,23 @@ if [ "$(ps -o pgid= $$ | tr -d ' ')" != "$$" ]; then
   exec perl -e 'setpgrp(0, 0); exec @ARGV or die "exec: $!"' "$BASH" "$0" "$@"
 fi
 
-processes=("$@")
-[ ${#processes[@]} -eq 0 ] && processes=(web worker scheduler)
-for name in "${processes[@]}"; do
-  case "$name" in
-    web | worker | scheduler) ;;
-    *) printf 'Unknown process %s: use web, worker or scheduler\n' "$name" >&2; exit 2 ;;
+tailscale=false
+processes=()
+for arg in "$@"; do
+  case "$arg" in
+    web | worker | scheduler) processes+=("$arg") ;;
+    --tailscale) tailscale=true ;;
+    *) printf 'Unknown argument %s: use web, worker, scheduler or --tailscale\n' "$arg" >&2; exit 2 ;;
   esac
 done
+[ ${#processes[@]} -eq 0 ] && processes=(web worker scheduler)
 
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
 DB_NAME="${CONDUCKTOR_DEV_DB:-conducktor}"
 PORT="${PORT:-8000}"
+TS_PORT="${CONDUCKTOR_DEV_TAILSCALE_PORT:-8443}"
+URL="http://localhost:$PORT"
 
 if [ -t 1 ]; then
   bold=$'\e[1m' dim=$'\e[2m' red=$'\e[31m' reset=$'\e[0m'
@@ -80,6 +86,26 @@ uv sync --quiet
 # Migrate once up front, so the worker and scheduler don't start before the schema exists.
 uv run --quiet --env-file .env conducktor migrate >/dev/null
 
+# Over Tailscale, `tailscale serve` terminates HTTPS with the machine's ts.net certificate (passkeys
+# need HTTPS anywhere but localhost) and proxies to the app, which still listens on localhost only.
+# Passkeys are tied to the host name, so the base URL becomes the ts.net one for this run.
+if $tailscale; then
+  TS="$(command -v tailscale || echo /Applications/Tailscale.app/Contents/MacOS/Tailscale)"
+  [ -x "$TS" ] || fail "Tailscale isn't installed: https://tailscale.com/download"
+  TS_HOST="$("$TS" status --json 2>/dev/null | uv run --quiet python -c \
+    'import json, sys; d = json.load(sys.stdin); print(d["Self"]["DNSName"].rstrip(".") if d["BackendState"] == "Running" else "")' \
+    2>/dev/null || true)"
+  [ -n "$TS_HOST" ] || fail "Tailscale isn't connected. Sign in to Tailscale and try again."
+  if "$TS" serve status 2>/dev/null | grep -q "^https://$TS_HOST:$TS_PORT "; then
+    "$TS" serve status 2>/dev/null | grep -A3 "^https://$TS_HOST:$TS_PORT " | grep -q "localhost:$PORT\$" \
+      || fail "Tailscale already serves something else on port $TS_PORT. Set CONDUCKTOR_DEV_TAILSCALE_PORT to 443 or 10000."
+  fi
+  "$TS" serve --bg --yes --https="$TS_PORT" "http://localhost:$PORT" >/dev/null \
+    || fail "tailscale serve failed. HTTPS certificates must be on for your tailnet: https://tailscale.com/kb/1153"
+  URL="https://$TS_HOST:$TS_PORT"
+  export CONDUCKTOR_BASE_URL="$URL"
+fi
+
 # On Ctrl-C, on exit, or when one process dies: stop everything in this process group and wait
 # until it has actually exited. The script ignores the TERM it sends its own group so it can wait.
 pgid=$$
@@ -94,7 +120,13 @@ stop_all() {
   printf 'Some processes were still running after 15 seconds; forcing them to stop.\n' >&2
   pkill -KILL -g "$pgid" -f 'conducktor (web|worker|scheduler)' 2>/dev/null || true
 }
-trap stop_all INT TERM EXIT
+stop() {
+  stop_all
+  if $tailscale; then
+    "$TS" serve --https="$TS_PORT" off >/dev/null 2>&1 || true
+  fi
+}
+trap stop INT TERM EXIT
 
 pids=()
 for name in "${processes[@]}"; do
@@ -108,8 +140,8 @@ for name in "${processes[@]}"; do
   pids+=($!)
 done
 
-say "Running ${processes[*]} · http://localhost:$PORT · Ctrl-C to stop"
-say "First run? Open http://localhost:$PORT/setup with the code printed below."
+say "Running ${processes[*]} · $URL · Ctrl-C to stop"
+say "First run? Open $URL/setup with the code printed below."
 
 # bash 3.2 has no `wait -n`, so poll for the first process to exit.
 while true; do
