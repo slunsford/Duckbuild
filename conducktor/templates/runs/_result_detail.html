@@ -15,11 +15,11 @@
 </dl>
 {% if d.sql %}
 <div class="result-sql" data-copy-scope>
-  <div class="result-sql-head">
-    <p class="result-sql-title">{% if d.test %}The test's SQL. It returns the failing rows.{% else %}SQL{% endif %}</p>
-    <button type="button" class="button button-small" data-copy-target="pre"><i class="fa-regular fa-copy" aria-hidden="true"></i>Copy</button>
+  <p class="result-sql-title">{% if d.test %}The test's SQL. It returns the failing rows.{% else %}SQL{% endif %}</p>
+  <div class="code-block">
+    <button type="button" class="copy-icon" data-copy-target="pre" data-icon-only aria-label="Copy SQL" title="Copy SQL"><i class="fa-regular fa-copy" aria-hidden="true"></i></button>
+    <pre><code>{{ d.sql }}</code></pre>
   </div>
-  <pre><code>{{ d.sql }}</code></pre>
 </div>
 {% endif %}
 {% if not d %}<p class="muted">Details weren't kept for this result.</p>{% endif %}

@@ -140,7 +140,9 @@
     --step: ;
     --kind: ;
     --status: ;
-    --cols: var(--step) var(--kind) minmax(0, 1.7fr) var(--status) 4.5rem minmax(0, 1.3fr);
+    /* The name takes what's left; the message gets a fixed share. Both end in an ellipsis if they run out. */
+    --msg: minmax(5rem, 11rem);
+    --cols: var(--step) var(--kind) minmax(0, 1fr) var(--status) 4rem var(--msg);
     margin-top: 0.25rem;
 
     &.with-step { --step: 3rem; }
@@ -160,7 +162,12 @@
   /* The arrow stays with the first line when a row's name or message wraps. */
   .result-row > summary::before { align-self: start; margin-top: 0.4em; }
   .result-row[open] { background: color-mix(in oklab, var(--text), transparent 97%); }
-  .result-row > summary > * { min-width: 0; overflow-wrap: anywhere; }
+  .result-head > *, .result-row > summary > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* Not enough width for the message too: drop it from the row; the opened row shows it whole. */
+  @media (width < 48rem) {
+    .result-rows { --msg: ; }
+    .result-note, .result-head > :last-child { display: none; }
+  }
   .result-kind { color: var(--text-muted); }
   .result-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
 
@@ -186,8 +193,7 @@
     dt { color: var(--text-muted); }
     dd { margin: 0; overflow-wrap: anywhere; }
   }
-  .result-sql-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 0.35rem; }
-  .result-sql-title { margin: 0; color: var(--text-muted); font-size: 0.85em; }
+  .result-sql-title { margin: 0 0 0.35rem; color: var(--text-muted); font-size: 0.85em; }
   .result-sql pre {
     margin: 0;
     padding: 0.75rem 1rem;

@@ -21,7 +21,7 @@
       <span class="result-name"><code title="{{ n.unique_id }}">{{ n.name }}</code></span>
       {% if show_status %}<span class="node-status node-status-{{ n.status|replace(' ', '-') }}">{{ n.status }}</span>{% endif %}
       <span class="result-time">{% if n.execution_time is not none %}{{ "%.1f"|format(n.execution_time) }}s{% endif %}</span>
-      <span class="result-note">{{ n.note }}</span>
+      <span class="result-note" title="{{ n.note }}">{{ n.note }}</span>
     </summary>
     <div class="result-detail" hx-get="/runs/{{ run_id }}/results/detail?step={{ n.step }}&amp;node={{ n.unique_id|urlencode }}"
          hx-trigger="toggle from:closest details once" hx-swap="innerHTML"><p class="muted">Loading…</p></div>

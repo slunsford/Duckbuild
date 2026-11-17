@@ -232,3 +232,30 @@ details.rotate {
 
 .field-title { font-weight: 500; }
 .token-status { margin: 0; color: var(--text-muted); }
+
+/* A code block with an icon-only copy button in its upper-right corner, where these always sit. */
+.code-block {
+  position: relative;
+
+  pre { padding-right: 3rem; }
+
+  .copy-icon {
+    position: absolute;
+    top: 0.5rem;
+    right: 0.5rem;
+    display: grid;
+    place-items: center;
+    width: 1.9rem;
+    height: 1.9rem;
+    padding: 0;
+    font-size: 0.85rem;
+    color: #a3a39b;
+    cursor: pointer;
+    background: color-mix(in oklab, #ffffff, transparent 94%);
+    border: 1px solid color-mix(in oklab, #ffffff, transparent 85%);
+    border-radius: 6px;
+
+    &:hover { color: #ecece8; background: color-mix(in oklab, #ffffff, transparent 88%); }
+    &:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  }
+}

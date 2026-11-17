@@ -38,13 +38,26 @@ async function copy({ node, text }) {
 }
 
 function say(button, icon, label) {
-  const original = button.dataset.original ?? button.innerHTML;
-  button.dataset.original = original;
-  button.innerHTML = `<i class="${icon}" aria-hidden="true"></i>${label}`;
+  // An icon-only button keeps its look and announces the change through its accessible name.
+  const iconOnly = button.dataset.iconOnly !== undefined;
+  if (button.dataset.original === undefined) {
+    button.dataset.original = button.innerHTML;
+    button.dataset.originalLabel = button.getAttribute("aria-label") ?? "";
+  }
+  button.innerHTML = `<i class="${icon}" aria-hidden="true"></i>${iconOnly ? "" : label}`;
+  if (iconOnly) {
+    button.setAttribute("aria-label", label);
+    button.title = label;
+  }
   clearTimeout(button.restore);
   button.restore = setTimeout(() => {
-    button.innerHTML = original;
+    button.innerHTML = button.dataset.original;
+    if (iconOnly) {
+      button.setAttribute("aria-label", button.dataset.originalLabel);
+      button.title = button.dataset.originalLabel;
+    }
     delete button.dataset.original;
+    delete button.dataset.originalLabel;
   }, LABEL_MS);
 }
 
@@ -57,6 +70,6 @@ document.addEventListener("click", async (event) => {
     say(button, "fa-solid fa-check", "Copied");
   } else {
     select(found.node);
-    say(button, "fa-regular fa-hand-pointer", "Selected. Press Ctrl+C");
+    say(button, "fa-regular fa-hand-pointer", "Selected. Press Ctrl+C to copy");
   }
 });

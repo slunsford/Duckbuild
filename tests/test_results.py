@@ -287,7 +287,10 @@ def test_the_sql_block_has_a_copy_button(app, admin, sql, keys):
     )
     params = {"step": 1, "node": "model.shop.a"}
     html = browser.get(f"/runs/{run_id}/results/detail", params=params).text
-    assert "data-copy-scope" in html and 'data-copy-target="pre"' in html and ">Copy</button>" in html
+    assert "data-copy-scope" in html and 'data-copy-target="pre"' in html
+    assert (
+        'class="copy-icon"' in html and 'aria-label="Copy SQL"' in html and ">Copy<" not in html
+    )  # Icon only.
     assert (
         "/static/js/copy.js?v=" in browser.get("/").text
     )  # Loaded on every page; the fragment arrives by htmx.
