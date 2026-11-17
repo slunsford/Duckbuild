@@ -37,7 +37,7 @@ def test_create_environment_seals_token(admin, sql, keys):
 def test_replacing_token_removes_old_secret(admin, sql):
     browser, _ = admin
     browser.post("/environments", data={**ENV, "token": "md_first_token_1111"})
-    browser.post("/environments/prod/token", data={"token": "md_second_token_2222"})
+    browser.post("/environments/prod", data={**ENV, "token": "md_second_token_2222"})
     hints = [r["hint"] for r in sql.execute("select hint from secrets")]
     assert hints == ["2222"]
 
@@ -157,12 +157,11 @@ def test_environment_page_only_shows_and_editing_has_tabs(app, admin, sql):
     page = browser.get("/environments/prod").text
     # Values are shown, but nothing on the page changes them.
     assert "ending in <code>abcd</code>" in page and "md:raw" in page and "team@example.com" in page
-    for action in ("/token", "/attachments", "/recipients"):
+    for action in ("/attachments", "/recipients"):
         assert f'action="/environments/prod{action}' not in page
 
     for tab, marker in [
         ("edit", 'action="/environments/prod"'),
-        ("edit/token", 'action="/environments/prod/token"'),
         ("edit/databases", 'action="/environments/prod/attachments"'),
         ("edit/alerts", 'action="/environments/prod/recipients"'),
     ]:
@@ -171,12 +170,9 @@ def test_environment_page_only_shows_and_editing_has_tabs(app, admin, sql):
             response.status_code == 200 and marker in response.text and 'aria-current="page"' in response.text
         )
 
-    bad = browser.post("/environments/prod/token", data={"token": " "})
-    assert bad.status_code == 422 and "Paste the service account" in bad.text
-
     operator = make_viewer(app, browser, "operator")
     assert operator.get("/environments/prod/edit/alerts").status_code == 200
-    assert operator.get("/environments/prod/edit/token").status_code == 403
+    assert operator.get("/environments/prod/edit").status_code == 403
     assert make_viewer(app, browser).get("/environments/prod/edit/alerts").status_code == 403
 
 
@@ -190,3 +186,55 @@ def test_schema_is_optional_and_checked(admin, sql):
     assert sql.execute("select dbt_schema from environments").fetchone()["dbt_schema"] == "prod"
     bad = browser.post("/environments/prod", data={**ENV, "dbt_schema": "prod; drop"})
     assert bad.status_code == 422 and "A schema name" in bad.text
+
+
+def test_token_is_set_and_rotated_from_the_environment_form(app, admin, sql, keys):
+    from dataclasses import replace
+
+    browser, _ = admin
+    browser.post("/environments", data=ENV)
+    form = browser.get("/environments/prod/edit").text
+    assert (
+        "Rotate token" not in form and 'for="token">Service account token</label>' in form
+    )  # Not set: field shown.
+    assert "/edit/token" not in form  # There's no separate Token tab any more.
+
+    # Saving with the field filled seals it; the other fields save in the same request.
+    browser.post("/environments/prod", data={**ENV, "name": "Production 2", "token": "md_secret_token_abcd"})
+    env = sql.execute("select name, token_secret_id from environments").fetchone()
+    assert env["name"] == "Production 2" and env["token_secret_id"] is not None
+    form = browser.get("/environments/prod/edit").text
+    assert (
+        '<details class="rotate">' in form
+        and "Rotate token" in form
+        and "ending in <code>abcd</code>" in form
+    )
+    assert "md_secret_token" not in form
+
+    # Leaving it blank keeps the token; filling it rotates it and drops the old secret.
+    first = env["token_secret_id"]
+    browser.post("/environments/prod", data={**ENV})
+    assert sql.execute("select token_secret_id from environments").fetchone()["token_secret_id"] == first
+    browser.post("/environments/prod", data={**ENV, "token": "md_rotated_token_wxyz"})
+    current = sql.execute("select token_secret_id from environments").fetchone()["token_secret_id"]
+    assert (
+        current != first
+        and sql.execute("select count(*) as n from secrets where id = %s", (first,)).fetchone()["n"] == 0
+    )
+    assert (
+        sealing.open_sealed(
+            keys.private,
+            bytes(sql.execute("select sealed from secrets where id = %s", (current,)).fetchone()["sealed"]),
+        )
+        == "md_rotated_token_wxyz"
+    )
+
+    # A token that can't be sealed saves nothing, and the field stays open beside its error.
+    app.client.app.state.settings = replace(app.client.app.state.settings, secrets_public_key=None)
+    bad = browser.post("/environments/prod", data={**ENV, "name": "Renamed", "token": "md_nope"})
+    assert (
+        bad.status_code == 422
+        and '<details class="rotate" open>' in bad.text
+        and "CONDUCKTOR_SECRETS_PUBLIC_KEY" in bad.text
+    )
+    assert sql.execute("select name from environments").fetchone()["name"] == "Production"  # Not "Renamed".

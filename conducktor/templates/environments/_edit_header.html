@@ -8,7 +8,6 @@
 <nav class="tabs" aria-label="Environment settings">
   {% if ctx.can("admin") %}
   <a href="/environments/{{ env.slug }}/edit" {% if tab == "environment" %}aria-current="page"{% endif %}>Environment</a>
-  <a href="/environments/{{ env.slug }}/edit/token" {% if tab == "token" %}aria-current="page"{% endif %}>Token</a>
   <a href="/environments/{{ env.slug }}/edit/databases" {% if tab == "databases" %}aria-current="page"{% endif %}>Databases</a>
   {% endif %}
   <a href="/environments/{{ env.slug }}/edit/alerts" {% if tab == "alerts" %}aria-current="page"{% endif %}>Alerts</a>

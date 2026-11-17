@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import field %}
+{% from "_macros.html" import field, datetime %}
 {% block title %}{% if env %}Edit {{ env.name }}{% else %}New environment{% endif %}{% endblock %}
 {% block content %}
 {% if env %}
@@ -35,8 +35,21 @@
   <fieldset>
     <legend>MotherDuck</legend>
     {{ field("service_account", "Service account", values, errors, required=True, hint="The account runs act as. It owns the database dbt builds into.") }}
-    {% if not env %}
-    {{ field("token", "Service account token", {}, errors, type="password", hint="Optional now; you can set it later. It's sealed so only the worker can read it.", attrs='autocomplete="off"') }}
+    {% if env and env.token_hint is not none %}
+    <div class="field {% if errors.get('token') %}has-error{% endif %}">
+      <span class="field-title">Service account token</span>
+      <p class="token-status">Set {{ datetime(env.token_set_at) }}{% if env.token_hint %}, ending in <code>{{ env.token_hint }}</code>{% endif %}</p>
+      <details class="rotate"{% if errors.get('token') %} open{% endif %}>
+        <summary class="button"><i class="fa-solid fa-rotate" aria-hidden="true"></i>Rotate token</summary>
+        <div class="field">
+          <label for="token">New token</label>
+          <input id="token" name="token" type="password" autocomplete="off" aria-describedby="token-help">
+          <p class="field-hint" id="token-help">{% if errors.get('token') %}<span class="field-error">{{ errors.token }}</span>{% else %}Replaces the current token when you save. Sealed so only the worker can read it.{% endif %}</p>
+        </div>
+      </details>
+    </div>
+    {% else %}
+    {{ field("token", "Service account token", {}, errors, type="password", hint=("Runs can't start until a token is set. It's sealed so only the worker can read it." if env else "Optional now; you can set it later. It's sealed so only the worker can read it."), attrs='autocomplete="off"') }}
     {% endif %}
   </fieldset>
 

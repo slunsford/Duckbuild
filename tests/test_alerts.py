@@ -298,3 +298,21 @@ def test_email_escapes_what_comes_from_a_run():
 def test_button_text_reads_on_any_accent():
     assert mail.on_color("#3b6fd8") == "#ffffff"
     assert mail.on_color("#f5d90a") == "#1d1d1b"
+
+
+def test_a_key_that_is_set_shows_only_a_rotate_button(app, admin, sql):
+    browser, _ = admin
+    before = browser.get("/admin/email").text
+    assert (
+        "Rotate key" not in before and 'for="api_key">API key</label>' in before
+    )  # Not set: the field is right there.
+
+    browser.post("/admin/email/key", data={"api_key": RESEND_KEY})
+    after = browser.get("/admin/email").text
+    assert '<details class="rotate">' in after and "Rotate key" in after and "New API key" in after
+    assert "Replace API key" not in after and RESEND_KEY not in after
+
+    failed = browser.post("/admin/email/key", data={"api_key": "   "})
+    assert (
+        '<details class="rotate" open>' in failed.text
+    )  # A failed save keeps the field open beside its error.

@@ -90,14 +90,19 @@ def _attachments(conn: Conn, env_id: int) -> list[dict[str, Any]]:
     ).fetchall()
 
 
-def _store_token(ctx: Ctx, env: dict[str, Any], token: str) -> str | None:
-    """Seal a token and point the environment at it. Returns an error message, or None."""
+def _token_problem(ctx: Ctx, form: dict[str, str]) -> str | None:
+    """Why a submitted token can't be saved, checked before anything else is. Blank means no change."""
+    if form.get("token", "").strip() and not ctx.settings.secrets_public_key:
+        return "Tokens can't be saved: CONDUCKTOR_SECRETS_PUBLIC_KEY isn't set on the web service."
+    return None
+
+
+def _store_token(ctx: Ctx, env: dict[str, Any], token: str) -> None:
+    """Seal a token and point the environment at it, replacing the old one. Blank leaves it alone."""
     token = token.strip()
     if not token:
-        return None
-    if not ctx.settings.secrets_public_key:
-        return "Tokens can't be saved: CONDUCKTOR_SECRETS_PUBLIC_KEY isn't set on the web service."
-    assert ctx.user is not None
+        return
+    assert ctx.user is not None and ctx.settings.secrets_public_key
     secret = ctx.conn.execute(
         "insert into secrets (purpose, sealed, hint, created_by) values (%s, %s, %s, %s) returning id",
         (
@@ -115,7 +120,6 @@ def _store_token(ctx: Ctx, env: dict[str, Any], token: str) -> str | None:
     if env.get("token_secret_id"):
         ctx.conn.execute("delete from secrets where id = %s", (env["token_secret_id"],))
     audit.record(ctx.conn, ctx.user["id"], "environment.token.set", "environment", env["slug"])
-    return None
 
 
 @router.get("")
@@ -137,6 +141,8 @@ def new_environment(ctx: Admin) -> Response:
 async def create_environment(ctx: Admin) -> Response:
     form = {k: str(v) for k, v in (await ctx.request.form()).items()}
     values, errs = validate(form)
+    if problem := _token_problem(ctx, form):
+        errs["token"] = problem
     if not errs:
         try:
             with ctx.conn.transaction():
@@ -158,16 +164,7 @@ async def create_environment(ctx: Admin) -> Response:
         )
     assert env is not None and ctx.user is not None
     audit.record(ctx.conn, ctx.user["id"], "environment.create", "environment", env["slug"], values)
-    if token_error := _store_token(ctx, env, form.get("token", "")):
-        # The environment is saved; show it with the token error so the token can be set again.
-        return ctx.render(
-            "environments/detail.html",
-            env=_load(ctx.conn, env["slug"]),
-            attachments=[],
-            ref_kinds=REF_KINDS,
-            token_error=token_error,
-            status_code=422,
-        )
+    _store_token(ctx, env, form.get("token", ""))
     return RedirectResponse(f"/environments/{env['slug']}", status_code=303)
 
 
@@ -208,11 +205,6 @@ def edit_environment(slug: str, ctx: Admin) -> Response:
     )
 
 
-@router.get("/{slug}/edit/token")
-def edit_token(slug: str, ctx: Admin) -> Response:
-    return ctx.render("environments/token.html", env=_load(ctx.conn, slug), tab="token")
-
-
 @router.get("/{slug}/edit/databases")
 def edit_databases(slug: str, ctx: Admin) -> Response:
     env = _load(ctx.conn, slug)
@@ -238,6 +230,8 @@ async def update_environment(slug: str, ctx: Admin) -> Response:
     env = _load(ctx.conn, slug)
     form = {k: str(v) for k, v in (await ctx.request.form()).items()}
     values, errs = validate(form)
+    if problem := _token_problem(ctx, form):
+        errs["token"] = problem
     if not errs:
         try:
             with ctx.conn.transaction():
@@ -259,21 +253,11 @@ async def update_environment(slug: str, ctx: Admin) -> Response:
             status_code=422,
         )
     assert ctx.user is not None
+    _store_token(ctx, env, form.get("token", ""))
     changed = {k: {"from": env[k], "to": values[k]} for k in FIELDS if env[k] != values[k]}
     if changed:
         audit.record(ctx.conn, ctx.user["id"], "environment.update", "environment", values["slug"], changed)
     return RedirectResponse(f"/environments/{values['slug']}", status_code=303)
-
-
-@router.post("/{slug}/token")
-def set_token(slug: str, token: Annotated[str, Form()], ctx: Admin) -> Response:
-    env = _load(ctx.conn, slug)
-    token_error = _store_token(ctx, env, token) if token.strip() else "Paste the service account's token."
-    if token_error:
-        return ctx.render(
-            "environments/token.html", env=env, tab="token", token_error=token_error, status_code=422
-        )
-    return RedirectResponse(f"/environments/{slug}/edit/token", status_code=303)
 
 
 @router.post("/{slug}/delete")

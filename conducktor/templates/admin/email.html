@@ -16,13 +16,26 @@
     <dd>{% if instance.sender_address %}<code>{{ instance.sender_address }}</code>{% else %}<span class="status status-warn">Not set</span>{% endif %} · <a href="/admin/branding">Change</a>
       <br><span class="muted">Its domain must be verified in Resend.</span></dd>
   </dl>
+  {% if key %}
+  <details class="rotate"{% if error %} open{% endif %}>
+    <summary class="button"><i class="fa-solid fa-rotate" aria-hidden="true"></i>Rotate key</summary>
+    <form class="inline-form" method="post" action="/admin/email/key">
+      <div class="field field-wide">
+        <label for="api_key">New API key</label>
+        <input id="api_key" name="api_key" type="password" autocomplete="off" required placeholder="re_…">
+      </div>
+      <button class="button">Save key</button>
+    </form>
+  </details>
+  {% else %}
   <form class="inline-form" method="post" action="/admin/email/key">
     <div class="field field-wide">
-      <label for="api_key">{% if key %}Replace API key{% else %}API key{% endif %}</label>
+      <label for="api_key">API key</label>
       <input id="api_key" name="api_key" type="password" autocomplete="off" required placeholder="re_…">
     </div>
     <button class="button">Save key</button>
   </form>
+  {% endif %}
   <form class="inline-form" method="post" action="/admin/email/test">
     <button class="button">Send a test email to {{ user.email }}</button>
   </form>
