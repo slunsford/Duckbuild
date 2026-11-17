@@ -34,7 +34,7 @@ Open `CONDUCKTOR_BASE_URL/setup`, enter the code and register the first admin's 
 
 ## Connecting GitHub
 
-CI runs as a GitHub App. In **Settings → GitHub**, make a webhook secret, then [create the app](https://github.com/settings/apps/new) with the page's webhook URL, that secret, read and write on Checks and Pull requests, read on Contents and Metadata, and the Pull request, Push and Release events. Install it on the repository, then enter the app ID and its private key on the same page. Mark a job *Run on pull requests* in an environment of its own, with its own service account and database. Mark a job *Run when the ref moves* to run it after a merge to the environment's branch, a pushed tag, or a published release.
+CI runs as a GitHub App. In **Settings → GitHub**, make a webhook secret, then [create the app](https://github.com/settings/apps/new) with the page's webhook URL, that secret, these repository permissions (Checks: read and write, Contents: read-only, Metadata: read-only, which is already set, Pull requests: read and write), and the Pull request, Push and Release events. Install it on the repository, then enter the app ID and its private key on the same page. Mark a job *Run on pull requests* in an environment of its own, with its own service account and database. Mark a job *Run when the ref moves* to run it after a merge to the environment's branch, a pushed tag, or a published release.
 
 ## Development
 

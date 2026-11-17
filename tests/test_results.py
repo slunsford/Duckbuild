@@ -289,7 +289,7 @@ def test_the_sql_block_has_a_copy_button(app, admin, sql, keys):
     html = browser.get(f"/runs/{run_id}/results/detail", params=params).text
     assert "data-copy-scope" in html and 'data-copy-target="pre"' in html
     assert (
-        'class="code-action"' in html and 'aria-label="Copy SQL"' in html and ">Copy<" not in html
+        'class="icon-button"' in html and 'aria-label="Copy SQL"' in html and ">Copy<" not in html
     )  # Icon only.
     assert (
         "/static/js/copy.js?v=" in browser.get("/").text

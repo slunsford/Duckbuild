@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import datetime %}
+{% from "_macros.html" import copy_button, datetime %}
 {% from "_status.html" import run_status %}
 {% block title %}Run #{{ run.id }}{% endblock %}
 {% block content %}
@@ -54,8 +54,8 @@
   <h2>Log</h2>
   <div class="code-block" data-copy-scope>
     <div class="code-actions">
-      <button type="button" class="code-action" data-copy-target="pre" data-icon-only aria-label="Copy log" title="Copy log"><i class="fa-regular fa-copy" aria-hidden="true"></i></button>
-      <a class="code-action" href="/runs/{{ run.id }}/log.txt" download aria-label="Download log" title="Download log"><i class="fa-solid fa-download" aria-hidden="true"></i></a>
+      {{ copy_button("Copy log", "pre") }}
+      <a class="icon-button" href="/runs/{{ run.id }}/log.txt" download aria-label="Download log" title="Download log"><i class="fa-solid fa-download" aria-hidden="true"></i></a>
     </div>
     <pre class="run-log" id="log-lines">{% for l in lines %}{{ l.line|log_line }}
 {% endfor %}</pre>

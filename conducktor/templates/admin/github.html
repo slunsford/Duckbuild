@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import datetime, field %}
+{% from "_macros.html" import copy_field, datetime, field %}
 {% block title %}GitHub{% endblock %}
 {% block content %}
 {% include "admin/_settings_header.html" %}
@@ -8,7 +8,7 @@
 <section class="panel invite-link" role="status">
   <h2>Webhook secret</h2>
   <p>Paste this into the GitHub App's <em>Webhook secret</em> field. It won't be shown again; if it's lost, make a new one.</p>
-  <input class="copy-field" readonly value="{{ new_secret }}" onclick="this.select()" aria-label="Webhook secret">
+  {{ copy_field(new_secret, "Webhook secret", "Copy webhook secret") }}
 </section>
 {% endif %}
 
@@ -17,11 +17,12 @@
   <p class="panel-intro">Conducktor is a GitHub App. It receives pull request, push and release events, builds what changed, and reports pull requests back as a check run and one comment. <a href="https://github.com/settings/apps/new">Create the app</a> under your account or organization, then install it on the repository.</p>
   <dl class="details">
     <dt>Webhook URL</dt>
-    <dd><input class="copy-field" readonly value="{{ webhook_url }}" onclick="this.select()" aria-label="Webhook URL"></dd>
+    <dd>{{ copy_field(webhook_url, "Webhook URL", "Copy webhook URL") }}</dd>
     <dt>Webhook secret</dt>
     <dd>{% if state.secret_set_at %}Set {{ datetime(state.secret_set_at) }}{% else %}<span class="status status-warn">Not set</span>{% endif %}</dd>
     <dt>Permissions</dt>
     <dd>
+      <p class="muted permission-note">All under <em>Repository permissions</em>.</p>
       <ul class="plain-list">
         {% for name, access, why in permissions %}<li><strong>{{ name }}</strong>: {{ access }} <span class="muted">({{ why }})</span></li>{% endfor %}
       </ul>
@@ -36,17 +37,19 @@
 
 <section class="panel">
   <h2>Sign in as the app</h2>
-  <p class="panel-intro">The app ID and the private key let Conducktor post check runs. The key is sealed so only the worker can read it.</p>
-  <form class="form" method="post" action="/admin/github/app">
-    {{ field("app_id", "App ID", values, {}, required=True, hint="The number at the top of the app's settings page.") }}
-    <div class="field">
-      <label for="private_key_pem">Private key</label>
-      <textarea id="private_key_pem" name="private_key_pem" rows="4" autocomplete="off" spellcheck="false"
-                placeholder="{% if state.key_set_at %}Set {{ state.key_set_at.strftime('%Y-%m-%d') }}. Paste a new key to replace it.{% else %}-----BEGIN RSA PRIVATE KEY-----{% endif %}"></textarea>
-      <p class="field-hint">Generate one on the app's settings page and paste the whole .pem file.</p>
-    </div>
-    <div class="form-actions"><button class="button button-primary">Save</button></div>
-  </form>
+  <p class="panel-intro">The app ID and the private key let Conducktor post check runs and read the repository. The key is sealed so only the worker can read it.</p>
+  {% if state.github_app_id and state.key_set_at %}
+  <dl class="details">
+    <dt>App ID</dt><dd><code>{{ state.github_app_id }}</code></dd>
+    <dt>Private key</dt><dd>Set {{ datetime(state.key_set_at) }}</dd>
+  </dl>
+  <details class="rotate"{% if error %} open{% endif %}>
+    <summary class="button"><i class="fa-solid fa-rotate" aria-hidden="true"></i>Rotate key</summary>
+    {% include "admin/_github_app_form.html" %}
+  </details>
+  {% else %}
+  {% include "admin/_github_app_form.html" %}
+  {% endif %}
 </section>
 
 <section class="panel">

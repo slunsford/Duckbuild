@@ -520,6 +520,7 @@ def test_the_webhook_secret_is_shown_once(admin, sql, keys):
     ).fetchone()
     secret = sealing.open_sealed(keys.private, bytes(stored["sealed"]))
     assert secret in made.text
+    assert 'aria-label="Copy webhook secret"' in made.text
     assert secret not in browser.get("/admin/github").text
 
 
@@ -750,3 +751,21 @@ def test_without_the_app_set_up_nothing_changes(sql, keys, worker, hub, monkeypa
     runs.enqueue_job(sql, make_job(sql, env_id), "manual")
     assert worker.run_once()
     assert seen == [None] and hub.calls == []
+
+
+def test_a_connected_app_shows_its_facts_and_a_rotate_button(admin, pem):
+    browser, _ = admin
+    before = browser.get("/admin/github").text
+    assert (
+        'class="rotate"' not in before and "data-dropzone" in before
+    )  # nothing set: the form is right there
+
+    browser.post("/admin/github/app", data={"app_id": "12345", "private_key_pem": pem})
+    after = browser.get("/admin/github").text
+    assert 'class="rotate"' in after and "Rotate key" in after
+    assert "<code>12345</code>" in after and "Set 20" in after
+    assert pem.strip() not in after
+
+    # A key that doesn't parse leaves the form open, so the error and the field are both in view.
+    bad = browser.post("/admin/github/app", data={"app_id": "12345", "private_key_pem": "nonsense"})
+    assert bad.status_code == 422 and 'class="rotate" open' in bad.text

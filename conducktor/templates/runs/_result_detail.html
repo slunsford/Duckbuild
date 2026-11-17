@@ -1,3 +1,4 @@
+{% from "_macros.html" import copy_button %}
 {% if explanation %}<p class="result-explain">{{ explanation }}</p>{% endif %}
 {% if message %}<pre class="result-message">{{ message }}</pre>{% endif %}
 <dl class="result-facts">
@@ -19,7 +20,7 @@
   <p class="result-sql-title">{% if d.test %}The test's SQL. It returns the failing rows.{% else %}SQL{% endif %}</p>
   <div class="code-block">
     <div class="code-actions">
-      <button type="button" class="code-action" data-copy-target="pre" data-icon-only aria-label="Copy SQL" title="Copy SQL"><i class="fa-regular fa-copy" aria-hidden="true"></i></button>
+      {{ copy_button("Copy SQL", "pre") }}
     </div>
     <pre><code>{{ d.sql }}</code></pre>
   </div>

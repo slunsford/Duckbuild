@@ -26,3 +26,5 @@
   &.delivery-pending { color: var(--warn); background: color-mix(in oklab, var(--warn), transparent 88%); }
   &.delivery-dropped, &.delivery-failed { color: var(--danger); background: color-mix(in oklab, var(--danger), transparent 88%); }
 }
+
+.permission-note { margin: 0 0 0.25rem; }

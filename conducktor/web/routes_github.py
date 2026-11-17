@@ -55,11 +55,16 @@ async def receive_webhook(request: Request, conn: Annotated[Conn, Depends(get_co
 
 # Settings
 
+# All of them are under "Repository permissions" in the app's settings, in the order GitHub lists them.
 PERMISSIONS = [
     ("Checks", "Read and write", "report a run as a check on the pull request"),
+    (
+        "Contents",
+        "Read-only",
+        "read the repository, including a private one, and receive push and release events",
+    ),
+    ("Metadata", "Read-only", "required, and already set"),
     ("Pull requests", "Read and write", "keep one summary comment up to date"),
-    ("Contents", "Read-only", "GitHub requires it to deliver pull request events"),
-    ("Metadata", "Read-only", "always included"),
 ]
 
 

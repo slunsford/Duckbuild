@@ -163,6 +163,15 @@ input[type="radio"] { width: 1rem; height: 1rem; margin: 0; accent-color: var(--
   border-radius: var(--radius);
 }
 
+.copy-row {
+  display: flex;
+  gap: 0.5rem;
+  align-items: stretch;
+  .copy-field { flex: 1; width: auto; min-width: 0; }
+  /* As tall as the field beside it. */
+  .icon-button { width: 2.5rem; height: auto; font-size: 1rem; border-radius: var(--radius); }
+}
+
 .check {
   display: flex;
   align-items: center;
@@ -220,6 +229,9 @@ input[type="radio"] { width: 1rem; height: 1rem; margin: 0; accent-color: var(--
 
 /* A secret that's already set: just a Rotate button, and the field comes up when it's pressed. */
 details.rotate {
+  /* A list of facts above it, as on the email and GitHub settings, doesn't run into the button. */
+  .details + & { margin-top: 0.75rem; }
+
   > summary {
     list-style: none;
     width: fit-content;
@@ -250,22 +262,75 @@ details.rotate {
     gap: 0.35rem;
   }
 
-  .code-action {
-    display: grid;
-    place-items: center;
-    width: 1.9rem;
-    height: 1.9rem;
-    padding: 0;
-    font-size: 0.85rem;
-    color: #a3a39b;
-    text-decoration: none;
-    cursor: pointer;
+  /* On the dark panel, the icon buttons are dark too. */
+  .icon-button {
+    --icon-button-fg: #a3a39b;
+    --icon-button-hover-fg: #ecece8;
     /* Solid, so a long line scrolling underneath doesn't show through. */
-    background: color-mix(in oklab, var(--log-bg), #ffffff 10%);
-    border: 1px solid color-mix(in oklab, var(--log-bg), #ffffff 22%);
-    border-radius: 6px;
-
-    &:hover { color: #ecece8; background: color-mix(in oklab, var(--log-bg), #ffffff 18%); }
-    &:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    --icon-button-bg: color-mix(in oklab, var(--log-bg), #ffffff 10%);
+    --icon-button-hover-bg: color-mix(in oklab, var(--log-bg), #ffffff 18%);
+    --icon-button-border: color-mix(in oklab, var(--log-bg), #ffffff 22%);
   }
+}
+
+/* A square control with just an icon: copy, download. Light by default; a code block darkens it. */
+.icon-button {
+  --icon-button-fg: var(--text-muted);
+  --icon-button-hover-fg: var(--text);
+  --icon-button-bg: var(--surface);
+  --icon-button-hover-bg: var(--bg);
+  --icon-button-border: var(--border);
+
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 1.9rem;
+  height: 1.9rem;
+  padding: 0;
+  font-size: 0.85rem;
+  color: var(--icon-button-fg);
+  text-decoration: none;
+  cursor: pointer;
+  background: var(--icon-button-bg);
+  border: 1px solid var(--icon-button-border);
+  border-radius: 6px;
+
+  &:hover { color: var(--icon-button-hover-fg); background: var(--icon-button-hover-bg); }
+  &:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+}
+
+/* A text area that also takes a dropped file. */
+.dropzone {
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.75rem;
+  background: var(--surface);
+  border: 2px dashed var(--border);
+  border-radius: var(--radius);
+  transition: border-color 120ms, background-color 120ms;
+
+  textarea { width: 100%; font-family: var(--font-mono); font-size: 0.85em; }
+}
+
+[data-dropzone].is-over .dropzone {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.dropzone-prompt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.dropzone-status {
+  margin: 0.35rem 0 0;
+  color: var(--ok);
+  font-size: 0.9em;
+
+  &.is-error { color: var(--danger); }
+  &:empty { margin: 0; }
 }

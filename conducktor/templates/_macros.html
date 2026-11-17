@@ -9,6 +9,20 @@
 </div>
 {%- endmacro %}
 
+{# The copy button, the only place its markup is written. `target` is a selector for the element whose text
+   it copies, looked up inside the nearest [data-copy-scope] (see js/copy.js). #}
+{% macro copy_button(label, target) -%}
+<button type="button" class="icon-button" data-copy-target="{{ target }}" data-icon-only aria-label="{{ label }}" title="{{ label }}"><i class="fa-regular fa-copy" aria-hidden="true"></i></button>
+{%- endmacro %}
+
+{# A read-only text the user will paste elsewhere, with a button that copies it. #}
+{% macro copy_field(value, label, copy_label) -%}
+<div class="copy-row" data-copy-scope>
+  <input class="copy-field" readonly value="{{ value }}" onclick="this.select()" aria-label="{{ label }}">
+  {{ copy_button(copy_label, ".copy-field") }}
+</div>
+{%- endmacro %}
+
 {% macro datetime(value) -%}
 {% if value %}<time datetime="{{ value.isoformat() }}">{{ value.strftime("%Y-%m-%d %H:%M") }} UTC</time>{% else %}—{% endif %}
 {%- endmacro %}

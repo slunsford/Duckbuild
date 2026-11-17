@@ -9,10 +9,17 @@ const LABEL_MS = 1800;
 function textOf(button) {
   const scope = button.closest("[data-copy-scope]") || document;
   const target = scope.querySelector(button.dataset.copyTarget);
-  return target ? { node: target, text: target.innerText.replace(/\s+$/, "") } : null;
+  if (!target) return null;
+  // A field holds its text in `value`; anything else has it as its visible text.
+  const text = "value" in target ? target.value : target.innerText;
+  return { node: target, text: text.replace(/\s+$/, "") };
 }
 
 function select(node) {
+  if (typeof node.select === "function") {
+    node.select();
+    return;
+  }
   const range = document.createRange();
   range.selectNodeContents(node);
   const selection = window.getSelection();

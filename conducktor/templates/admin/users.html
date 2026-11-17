@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import datetime %}
+{% from "_macros.html" import copy_field, datetime %}
 {% block title %}People{% endblock %}
 {% block content %}
 {% include "admin/_settings_header.html" %}
@@ -9,7 +9,7 @@
 <section class="panel invite-link" role="status">
   <h2>Invite created</h2>
   <p>Send this link to the person you invited. It works once, for 7 days, and won't be shown again.</p>
-  <input class="copy-field" readonly value="{{ invite_link }}" onclick="this.select()" aria-label="Invite link">
+  {{ copy_field(invite_link, "Invite link", "Copy invite link") }}
 </section>
 {% endif %}
 
