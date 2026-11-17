@@ -83,3 +83,59 @@
   .node-status-skipped, .node-status-pending, .node-status-cancelled { color: var(--text-muted); }
   .node-status-running { color: var(--accent); }
 }
+
+/* Results: sections by outcome, each collapsible, with its count and what it holds in the header. */
+.results {
+  .result-total { margin-left: 0.4rem; color: var(--text-muted); font-size: 0.85em; font-weight: 500; }
+  .result-groups { display: grid; gap: 0.5rem; }
+
+  .result-group, .result-type {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+  .result-type { margin-top: 0.5rem; }
+
+  summary {
+    display: flex;
+    align-items: baseline;
+    gap: 0.6rem;
+    padding: 0.6rem 0.9rem;
+    cursor: pointer;
+    list-style: none;
+
+    &::-webkit-details-marker { display: none; }
+    &::before {
+      content: "";
+      flex: none;
+      align-self: center;
+      width: 0.4rem;
+      height: 0.4rem;
+      margin-right: 0.1rem;
+      border-right: 2px solid var(--text-muted);
+      border-bottom: 2px solid var(--text-muted);
+      transform: rotate(-45deg);
+      transition: transform 120ms;
+    }
+    &:hover { background: color-mix(in oklab, var(--text), transparent 96%); }
+    &:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  }
+  details[open] > summary::before { transform: rotate(45deg); }
+
+  .result-label { font-weight: 600; }
+  .result-count { font-variant-numeric: tabular-nums; font-weight: 600; }
+  .result-types { color: var(--text-muted); font-size: 0.9em; }
+
+  .result-group-failed > summary { color: var(--danger); }
+  .result-group-warned > summary { color: var(--warn); }
+  .result-group-passed > summary { color: var(--ok); }
+  .result-group-skipped > summary, .result-group-other > summary { color: var(--text-muted); }
+  .result-group > summary .result-types { color: var(--text-muted); }
+
+  .result-body { padding: 0 0.9rem 0.75rem; overflow-x: auto; }
+  .result-type > summary { padding-left: 0.5rem; font-size: 0.95em; }
+  .result-type > summary .result-label { color: var(--text); }
+  .result-type > summary .result-count { color: var(--text-muted); }
+  .result-table { margin-top: 0.25rem; }
+  .result-time { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .result-kind { color: var(--text-muted); white-space: nowrap; }
+}

@@ -8,6 +8,7 @@ from psycopg import errors
 
 from conducktor import audit, runs, steps
 from conducktor.db import Conn
+from conducktor.web import results
 from conducktor.web.context import Admin, Ctx, NotFound, Operator, Viewer
 
 router = APIRouter()
@@ -239,7 +240,7 @@ def show_run(run_id: int, ctx: Viewer) -> Response:
     ).fetchall()
     nodes = ctx.conn.execute(
         "select step, unique_id, resource_type, status, execution_time, message, failures from run_nodes"
-        " where run_id = %s order by (status in ('success', 'pass', 'skipped')), step, unique_id",
+        " where run_id = %s order by step, unique_id",
         (run_id,),
     ).fetchall()
     run_steps = ctx.conn.execute(
@@ -252,7 +253,8 @@ def show_run(run_id: int, ctx: Viewer) -> Response:
         run=run,
         lines=lines,
         last_seq=lines[-1]["seq"] if lines else 0,
-        nodes=nodes,
+        buckets=results.group(nodes),
+        result_total=len(nodes),
         steps=run_steps,
         finished=run["status"] in runs.FINISHED,
     )

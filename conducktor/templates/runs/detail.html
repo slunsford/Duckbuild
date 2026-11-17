@@ -45,24 +45,8 @@
   </ol>
 </section>
 
-{% if nodes %}
-<section class="panel">
-  <h2>Results</h2>
-  <table class="data-table">
-    <thead><tr>{% if steps|length > 1 %}<th>Step</th>{% endif %}<th>Node</th><th>Status</th><th>Time</th><th>Message</th></tr></thead>
-    <tbody>
-      {% for n in nodes %}
-      <tr>
-        {% if steps|length > 1 %}<td>{{ n.step }}</td>{% endif %}
-        <td><code>{{ n.unique_id }}</code></td>
-        <td><span class="node-status node-status-{{ n.status }}">{{ n.status }}</span></td>
-        <td>{% if n.execution_time is not none %}{{ "%.1f"|format(n.execution_time) }}s{% endif %}</td>
-        <td>{{ n.message or "" }}{% if n.failures %} ({{ n.failures }} failing){% endif %}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-</section>
+{% if buckets %}
+{% include "runs/_results.html" %}
 {% endif %}
 
 <section class="panel">
