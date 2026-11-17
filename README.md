@@ -35,15 +35,39 @@ Caddy serves the app over HTTPS at `DOMAIN` and gets its certificate on its own.
 
 Back up two things: the Postgres volume (`docker compose exec postgres pg_dump -U conducktor conducktor`), which holds all config and every sealed token, and the secrets key pair, which is the only way to open them.
 
+### Setting up a host
+
+On a fresh Ubuntu 24.04 Droplet (2 GB of RAM or more, created with an SSH key):
+
+1. Point a DNS A record for your domain at it, and attach a firewall that allows inbound TCP 22, 80 and 443 only. DigitalOcean's Cloud Firewall (**Networking → Firewalls**) works; `ufw` doesn't, because Docker bypasses it.
+2. As root, make a user for deploys and install Docker:
+
+   ```sh
+   adduser --disabled-password --gecos "" deploy
+   mkdir -p /home/deploy/.ssh && cp ~/.ssh/authorized_keys /home/deploy/.ssh/
+   chown -R deploy:deploy /home/deploy/.ssh
+   curl -fsSL https://get.docker.com | sh
+   usermod -aG docker deploy
+   ```
+
+3. From a checkout on your own machine, copy the files the host needs. Later deploys keep `compose.yaml` and `Caddyfile` current.
+
+   ```sh
+   scp compose.yaml Caddyfile bin/install-dbt .env.example deploy@<host>:conducktor/
+   ```
+
+4. As `deploy`, in `~/conducktor`: `cp .env.example .env` and set `CONDUCKTOR_BASE_URL`, `DOMAIN`, `POSTGRES_PASSWORD` and `CONDUCKTOR_IMAGE`, then `./install-dbt 2.0.11 ./dbt`.
+5. Set up the deploy workflow below and push to `main`, so the image exists. Then on the host, run `docker login ghcr.io` if the package is private, `docker compose pull`, and `docker compose run --rm web conducktor keygen`. Paste both keys into `.env` and keep a copy off the host. Run `docker compose up -d`.
+
 ### Deploying on every push
 
 `.github/workflows/deploy.yml` builds the image on each push to `main`, publishes it to `ghcr.io/<owner>/<repo>`, copies `compose.yaml` and `Caddyfile` to the host, then runs `docker compose pull` and `up -d`. Set up once:
 
-1. On the host, put `compose.yaml`, `Caddyfile` and `.env` in one directory (default `~/conducktor`), and set `CONDUCKTOR_IMAGE=ghcr.io/<owner>/<repo>:latest` in `.env`. If the package is private, run `docker login ghcr.io` there with a token that has `read:packages`.
-2. Make an SSH key for deploys and add its public half to the deploy user's `authorized_keys`. The user must be able to run `docker`.
+1. Set `CONDUCKTOR_IMAGE=ghcr.io/<owner>/<repo>:latest` in the host's `.env`. If the package is private, the host needs `docker login ghcr.io` with a token that has `read:packages`.
+2. Make an SSH key for deploys and add its public half to the deploy user's `authorized_keys`.
 3. In the repository's **Settings → Secrets and variables → Actions**, add `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY` (the private key), `DEPLOY_KNOWN_HOSTS` (the output of `ssh-keyscan <host>`) and, if it isn't `~/conducktor`, `DEPLOY_DIR`.
 
-The web app applies database migrations when it starts, so a deploy needs no other step.
+The first deploy fails at the restart step if the host has no `.env` yet, but the image is still published. The web app applies database migrations when it starts, so a deploy needs no other step.
 
 ## Connecting GitHub
 
