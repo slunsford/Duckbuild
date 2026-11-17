@@ -11,6 +11,8 @@
   gap: 0.6rem;
 
   li { line-height: 1.5; }
+  /* When and since: always its own line, so nothing dangles when the first line wraps. */
+  .feed-meta { display: block; color: var(--text-muted); font-size: 0.9em; }
 }
 
 .setup-checklist {
