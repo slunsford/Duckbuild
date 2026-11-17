@@ -22,15 +22,28 @@ Python, Postgres, server-rendered Jinja and htmx with plain CSS, and the dbt v2 
 
 ## Running it
 
-Copy `.env.example` to `.env` and fill it in, then:
+On a host with Docker, a DNS name pointing at it, and ports 80 and 443 open. Copy `.env.example` to `.env` and fill it in, then:
 
 ```sh
 docker compose run --rm web conducktor keygen   # paste both keys into .env
+bin/install-dbt 2.0.11                          # a dbt v2 binary, into ./dbt
 docker compose up -d
 docker compose logs web                         # shows the one-time setup code
 ```
 
-Open `CONDUCKTOR_BASE_URL/setup`, enter the code and register the first admin's passkey.
+Caddy serves the app over HTTPS at `DOMAIN` and gets its certificate on its own. Open `CONDUCKTOR_BASE_URL/setup`, enter the code and register the first admin's passkey. `CONDUCKTOR_BASE_URL` can't change afterward without losing every passkey, so choose the final host name first. Add more dbt versions with `bin/install-dbt <version>`.
+
+Back up two things: the Postgres volume (`docker compose exec postgres pg_dump -U conducktor conducktor`), which holds all config and every sealed token, and the secrets key pair, which is the only way to open them.
+
+### Deploying on every push
+
+`.github/workflows/deploy.yml` builds the image on each push to `main`, publishes it to `ghcr.io/<owner>/<repo>`, copies `compose.yaml` and `Caddyfile` to the host, then runs `docker compose pull` and `up -d`. Set up once:
+
+1. On the host, put `compose.yaml`, `Caddyfile` and `.env` in one directory (default `~/conducktor`), and set `CONDUCKTOR_IMAGE=ghcr.io/<owner>/<repo>:latest` in `.env`. If the package is private, run `docker login ghcr.io` there with a token that has `read:packages`.
+2. Make an SSH key for deploys and add its public half to the deploy user's `authorized_keys`. The user must be able to run `docker`.
+3. In the repository's **Settings → Secrets and variables → Actions**, add `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY` (the private key), `DEPLOY_KNOWN_HOSTS` (the output of `ssh-keyscan <host>`) and, if it isn't `~/conducktor`, `DEPLOY_DIR`.
+
+The web app applies database migrations when it starts, so a deploy needs no other step.
 
 ## Connecting GitHub
 

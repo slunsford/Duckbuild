@@ -1,0 +1,6 @@
+# Terminates HTTPS for the web app. Caddy gets and renews the certificate on its own, so
+# DOMAIN must resolve to this host and ports 80 and 443 must be open.
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy web:8000
+}
