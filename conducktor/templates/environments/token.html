@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% from "_macros.html" import datetime %}
+{% block title %}Token · {{ env.name }}{% endblock %}
+{% block content %}
+{% include "environments/_edit_header.html" %}
+<section class="panel">
+  <h2>Service account token</h2>
+  <p class="panel-intro">Sealed so only the worker can read it; it's never shown again. Runs pass it to dbt as an environment variable.</p>
+  {% if env.token_hint is not none %}
+  <p>Set {{ datetime(env.token_set_at) }}{% if env.token_hint %}, ending in <code>{{ env.token_hint }}</code>{% endif %}.</p>
+  {% else %}
+  <p class="status status-warn">No token yet. Runs can't start until one is set.</p>
+  {% endif %}
+  <form class="inline-form" method="post" action="/environments/{{ env.slug }}/token">
+    <div class="field field-wide">
+      <label for="token">{% if env.token_hint is not none %}Replace token{% else %}Token{% endif %}</label>
+      <input id="token" name="token" type="password" autocomplete="off" required>
+    </div>
+    <button class="button button-primary">Save token</button>
+  </form>
+  {% if token_error %}<p class="form-error" role="alert">{{ token_error }}</p>{% endif %}
+</section>
+{% endblock %}

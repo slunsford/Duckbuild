@@ -144,3 +144,35 @@ def test_branding_sets_accent(admin):
     )
     page = browser.get("/environments").text
     assert "--accent: #ff6600" in page and "Acme Data" in page
+
+
+def test_environment_page_only_shows_and_editing_has_tabs(app, admin, sql):
+    from tests.test_runs_web import make_viewer
+
+    browser, _ = admin
+    browser.post("/environments", data={**ENV, "token": "md_secret_token_abcd"})
+    browser.post("/environments/prod/attachments", data={"alias": "ingest", "source": "md:raw"})
+    browser.post("/environments/prod/recipients", data={"email": "team@example.com"})
+
+    page = browser.get("/environments/prod").text
+    # Values are shown, but nothing on the page changes them.
+    assert "ending in <code>abcd</code>" in page and "md:raw" in page and "team@example.com" in page
+    for action in ("/token", "/attachments", "/recipients"):
+        assert f'action="/environments/prod{action}' not in page
+
+    for tab, marker in [
+        ("edit", 'action="/environments/prod"'),
+        ("edit/token", 'action="/environments/prod/token"'),
+        ("edit/databases", 'action="/environments/prod/attachments"'),
+        ("edit/alerts", 'action="/environments/prod/recipients"'),
+    ]:
+        response = browser.get(f"/environments/prod/{tab}")
+        assert response.status_code == 200 and marker in response.text and 'aria-current="page"' in response.text
+
+    bad = browser.post("/environments/prod/token", data={"token": " "})
+    assert bad.status_code == 422 and "Paste the service account" in bad.text
+
+    operator = make_viewer(app, browser, "operator")
+    assert operator.get("/environments/prod/edit/alerts").status_code == 200
+    assert operator.get("/environments/prod/edit/token").status_code == 403
+    assert make_viewer(app, browser).get("/environments/prod/edit/alerts").status_code == 403

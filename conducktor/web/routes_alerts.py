@@ -37,7 +37,7 @@ def _add(ctx: Ctx, email: str, *, environment_id: int | None, job_id: int | None
 @router.post("/environments/{slug}/recipients")
 def add_environment_recipient(slug: str, ctx: Operator, email: Annotated[str, Form()]) -> Response:
     env = _environment(ctx.conn, slug)
-    return _add(ctx, email, environment_id=env["id"], job_id=None, back=f"/environments/{slug}")
+    return _add(ctx, email, environment_id=env["id"], job_id=None, back=f"/environments/{slug}/edit/alerts")
 
 
 @router.post("/jobs/{job_id}/recipients")
@@ -71,7 +71,7 @@ def remove_recipient(recipient_id: int, ctx: Operator) -> Response:
     assert ctx.user is not None
     target = ("job", row["job_id"]) if row["job_id"] else ("environment", row["environment_id"])
     audit.record(ctx.conn, ctx.user["id"], "alert_recipient.remove", *target, {"email": row["email"]})
-    back = f"/jobs/{row['job_id']}/edit/alerts" if row["job_id"] else f"/environments/{row['slug']}"
+    back = f"/jobs/{row['job_id']}/edit/alerts" if row["job_id"] else f"/environments/{row['slug']}/edit/alerts"
     return RedirectResponse(f"{back}#alerts", status_code=303)
 
 

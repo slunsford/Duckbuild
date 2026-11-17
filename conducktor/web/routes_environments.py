@@ -9,7 +9,7 @@ from psycopg import errors
 
 from conducktor import audit, sealing
 from conducktor.db import Conn
-from conducktor.web.context import Admin, Ctx, NotFound, Viewer
+from conducktor.web.context import Admin, Ctx, NotFound, Operator, Viewer
 from conducktor.web.routes_alerts import recipients_for
 
 router = APIRouter(prefix="/environments")
@@ -192,14 +192,40 @@ def show_environment(slug: str, ctx: Viewer) -> Response:
         jobs=jobs,
         recent_runs=recent,
         recipients=recipients_for(ctx.conn, environment_id=env["id"]),
-        recipients_url=f"/environments/{slug}/recipients",
     )
 
 
 @router.get("/{slug}/edit")
 def edit_environment(slug: str, ctx: Admin) -> Response:
     env = _load(ctx.conn, slug)
-    return ctx.render("environments/form.html", env=env, values=env, errors={}, ref_kinds=REF_KINDS)
+    return ctx.render(
+        "environments/form.html", env=env, tab="environment", values=env, errors={}, ref_kinds=REF_KINDS
+    )
+
+
+@router.get("/{slug}/edit/token")
+def edit_token(slug: str, ctx: Admin) -> Response:
+    return ctx.render("environments/token.html", env=_load(ctx.conn, slug), tab="token")
+
+
+@router.get("/{slug}/edit/databases")
+def edit_databases(slug: str, ctx: Admin) -> Response:
+    env = _load(ctx.conn, slug)
+    return ctx.render(
+        "environments/databases.html", env=env, tab="databases", attachments=_attachments(ctx.conn, env["id"])
+    )
+
+
+@router.get("/{slug}/edit/alerts")
+def edit_alerts(slug: str, ctx: Operator) -> Response:
+    env = _load(ctx.conn, slug)
+    return ctx.render(
+        "environments/alerts.html",
+        env=env,
+        tab="alerts",
+        recipients=recipients_for(ctx.conn, environment_id=env["id"]),
+        recipients_url=f"/environments/{slug}/recipients",
+    )
 
 
 @router.post("/{slug}")
@@ -221,6 +247,7 @@ async def update_environment(slug: str, ctx: Admin) -> Response:
         return ctx.render(
             "environments/form.html",
             env=env,
+            tab="environment",
             values=values,
             errors=errs,
             ref_kinds=REF_KINDS,
@@ -239,14 +266,9 @@ def set_token(slug: str, token: Annotated[str, Form()], ctx: Admin) -> Response:
     token_error = _store_token(ctx, env, token) if token.strip() else "Paste the service account's token."
     if token_error:
         return ctx.render(
-            "environments/detail.html",
-            env=env,
-            attachments=_attachments(ctx.conn, env["id"]),
-            ref_kinds=REF_KINDS,
-            token_error=token_error,
-            status_code=422,
+            "environments/token.html", env=env, tab="token", token_error=token_error, status_code=422
         )
-    return RedirectResponse(f"/environments/{slug}", status_code=303)
+    return RedirectResponse(f"/environments/{slug}/edit/token", status_code=303)
 
 
 @router.post("/{slug}/delete")

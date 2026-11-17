@@ -8,7 +8,8 @@
     <h1>{{ env.name }}</h1>
     <p class="page-subtitle"><code>{{ env.slug }}</code></p>
   </div>
-  {% if ctx.can("admin") %}<a class="button" href="/environments/{{ env.slug }}/edit">Edit</a>{% endif %}
+  {% if ctx.can("admin") %}<a class="button" href="/environments/{{ env.slug }}/edit">Edit</a>
+  {% elif ctx.can("operator") %}<a class="button" href="/environments/{{ env.slug }}/edit/alerts">Edit alerts</a>{% endif %}
 </header>
 
 <section class="panel">
@@ -19,26 +20,14 @@
     <dt>Target database</dt><dd><code>{{ env.target_database }}</code></dd>
     <dt>dbt target</dt><dd><code>{{ env.dbt_target }}</code></dd>
     <dt>dbt version</dt><dd>{{ env.dbt_version or "Newest that MotherDuck supports" }}</dd>
+    <dt>Token</dt>
+    <dd>{% if env.token_hint is not none %}Set {{ datetime(env.token_set_at) }}{% if env.token_hint %}, ending in <code>{{ env.token_hint }}</code>{% endif %}
+      {% else %}<span class="status status-warn">Not set. Runs can't start until one is.</span>{% endif %}</dd>
+    <dt>Attached</dt>
+    <dd>{% if attachments %}<ul class="plain-list">{% for a in attachments %}<li><code>{{ a.alias }}</code> <span class="muted">from</span> <code>{{ a.source }}</code></li>{% endfor %}</ul>{% else %}Nothing{% endif %}</dd>
+    <dt>Alerts for every job</dt>
+    <dd>{{ recipients|map(attribute="email")|join(", ") or "No one" }}</dd>
   </dl>
-</section>
-
-<section class="panel">
-  <h2>Service account token</h2>
-  {% if env.token_hint is not none %}
-  <p>Set {{ datetime(env.token_set_at) }}{% if env.token_hint %}, ending in <code>{{ env.token_hint }}</code>{% endif %}.</p>
-  {% else %}
-  <p class="status status-warn">No token yet. Runs can't start until one is set.</p>
-  {% endif %}
-  {% if token_error %}<p class="form-error" role="alert">{{ token_error }}</p>{% endif %}
-  {% if ctx.can("admin") %}
-  <form class="inline-form" method="post" action="/environments/{{ env.slug }}/token">
-    <div class="field">
-      <label for="token">{% if env.token_hint is not none %}Replace token{% else %}Token{% endif %}</label>
-      <input id="token" name="token" type="password" autocomplete="off" required>
-    </div>
-    <button class="button">Save token</button>
-  </form>
-  {% endif %}
 </section>
 
 <section class="panel" id="jobs">
@@ -58,7 +47,6 @@
         <td>{% if j.last_status %}{{ run_status(j.last_status) }}{% else %}<span class="muted">Never</span>{% endif %}</td>
         <td class="row-actions">
           {% if ctx.can("operator") %}<form method="post" action="/jobs/{{ j.id }}/run"><button class="link-button">Run now</button></form>{% endif %}
-          {% if ctx.can("admin") %}<a href="/jobs/{{ j.id }}/edit">Edit</a>{% endif %}
         </td>
       </tr>
       {% endfor %}
@@ -91,13 +79,4 @@
 </section>
 {% endif %}
 
-{% set alerts_heading = "Alert recipients for every job" %}
-{% set alerts_intro = "Emailed about every job in this environment, in addition to each job's own recipients: once when a job starts failing and once when it recovers." %}
-{% include "_recipients.html" %}
-
-<section class="panel">
-  <h2>Attached databases and shares</h2>
-  <p class="panel-intro">Each is attached under its alias, so sources that declare a <code>database:</code> resolve the same way here as locally.</p>
-  {% include "environments/_attachments.html" %}
-</section>
 {% endblock %}
