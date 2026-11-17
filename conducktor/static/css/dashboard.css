@@ -52,3 +52,154 @@ form.header-actions {
     border-radius: var(--radius);
   }
 }
+
+/* Trends */
+
+.trends {
+  margin-top: 2.5rem;
+
+  > h2 { margin: 0 0 0.75rem; }
+}
+
+.filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+  margin-bottom: 1rem;
+
+  .filter-bar { margin: 0; }
+}
+
+.stat-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+}
+
+.stat-tile {
+  padding: 1rem 1.25rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+
+  p { margin: 0; }
+  .stat-label { color: var(--text-muted); font-size: 0.875rem; }
+  .stat-value { margin-top: 0.25rem; font-size: 1.75rem; font-weight: 600; }
+  .stat-note { margin-top: 0.15rem; color: var(--text-muted); font-size: 0.8rem; }
+}
+
+.chart-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr));
+  gap: 0 1.5rem;
+}
+
+.chart-card {
+  margin: 0 0 1.5rem;
+  min-width: 0;
+
+  figcaption {
+    h3 { margin: 0; font-size: 1rem; }
+    .chart-sub { margin: 0.2rem 0 0; color: var(--text-muted); font-size: 0.85rem; }
+  }
+}
+
+.chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1rem;
+  margin: 0.75rem 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+
+  li { display: flex; align-items: center; gap: 0.4rem; }
+}
+
+/* Series colors: each class sets --c, and marks and keys paint with it. */
+.series-1 { --c: var(--series-1); }
+.series-2 { --c: var(--series-2); }
+.series-3 { --c: var(--series-3); }
+.series-4 { --c: var(--series-4); }
+.series-5 { --c: var(--series-5); }
+.series-6 { --c: var(--series-6); }
+.series-7 { --c: var(--series-7); }
+.series-8 { --c: var(--series-8); }
+.series-other { --c: var(--series-other); }
+.series-success { --c: var(--series-success); }
+.series-failure { --c: var(--series-failure); }
+
+.key {
+  display: inline-block;
+  flex: none;
+  background: var(--c);
+
+  &.key-rect { width: 0.7rem; height: 0.7rem; border-radius: 2px; }
+  &.key-line { width: 0.9rem; height: 2px; border-radius: 1px; }
+}
+
+.chart {
+  margin-top: 0.75rem;
+  min-height: 1px;
+  outline-offset: 4px;
+
+  &:focus-visible { outline: 2px solid var(--accent); border-radius: var(--radius); }
+}
+
+.chart-svg {
+  display: block;
+  overflow: visible;
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+
+  .chart-gridline { stroke: var(--chart-grid); stroke-width: 1; shape-rendering: crispEdges; }
+  .chart-baseline { stroke: var(--chart-baseline); stroke-width: 1; shape-rendering: crispEdges; }
+  .chart-axis-label { fill: var(--text-muted); font-size: 11px; }
+  .chart-category-label { fill: var(--text); font-size: 12px; }
+  .chart-value-label { fill: var(--text-muted); font-size: 12px; }
+  .chart-direct-label { fill: var(--text); font-size: 12px; }
+  .chart-mark { fill: var(--c); }
+  .chart-line { fill: none; stroke: var(--c); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .chart-dot { fill: var(--c); stroke: var(--surface); stroke-width: 2; }
+  .chart-crosshair { stroke: var(--text-muted); stroke-width: 1; shape-rendering: crispEdges; }
+  .chart-hit { fill: transparent; }
+  .chart-mark-group.is-hover .chart-mark { filter: brightness(1.12); }
+}
+
+.chart-table {
+  margin-top: 0.75rem;
+  font-size: 0.875rem;
+
+  summary { color: var(--text-muted); cursor: pointer; }
+  .data-table { margin-top: 0.5rem; }
+}
+
+.chart-tooltip {
+  position: fixed;
+  z-index: 10;
+  min-width: 9rem;
+  padding: 0.5rem 0.65rem;
+  pointer-events: none;
+  font-size: 0.8rem;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.12);
+
+  &[hidden] { display: none; }
+  p { margin: 0; }
+  .chart-tooltip-title { margin-bottom: 0.3rem; color: var(--text-muted); }
+
+  .chart-tooltip-row {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-variant-numeric: tabular-nums;
+
+    strong { font-weight: 600; }
+    span:last-child { color: var(--text-muted); }
+  }
+}

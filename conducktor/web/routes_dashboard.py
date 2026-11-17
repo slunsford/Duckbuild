@@ -7,6 +7,7 @@ from fastapi.responses import Response
 
 from conducktor import schedules
 from conducktor.db import Conn
+from conducktor.web import trends
 from conducktor.web.context import Viewer
 from conducktor.web.routes_environments import REF_KINDS
 
@@ -38,8 +39,9 @@ def setup_steps(conn: Conn) -> list[dict[str, Any]]:
 
 
 @router.get("/")
-def dashboard(ctx: Viewer) -> Response:
+def dashboard(ctx: Viewer, range: int = 30, environment: str | None = None) -> Response:
     conn = ctx.conn
+    days = range if range in trends.RANGES else 30
     active = conn.execute(
         "select r.id, r.status::text as status, r.queued_at, r.started_at, e.name as environment_name,"
         " e.slug, j.name as job_name, r.job_id,"
@@ -92,6 +94,10 @@ def dashboard(ctx: Viewer) -> Response:
         environments=environments,
         recent_runs=recent,
         ref_kinds=REF_KINDS,
+        trends=trends.build(conn, days, environment or None),
+        trend_ranges=trends.RANGES,
+        trend_environment=environment or "",
+        environment_options=conn.execute("select slug, name from environments order by name").fetchall(),
         setup=setup if any(not s["done"] for s in setup) else [],
     )
 

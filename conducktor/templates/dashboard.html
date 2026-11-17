@@ -99,4 +99,95 @@
   <p class="muted">No runs yet.</p>
   {% endif %}
 </section>
+
+{% set t = trends %}
+{% macro trend_link(range, env) -%}/?range={{ range }}{% if env %}&environment={{ env }}{% endif %}#trends{%- endmacro %}
+<section class="trends" id="trends" aria-labelledby="trends-heading">
+  <h2 id="trends-heading">Trends</h2>
+  <div class="filter-row">
+    <nav class="filter-bar" aria-label="Range">
+      {% for r in trend_ranges %}<a href="{{ trend_link(r, trend_environment) }}" {% if r == t.days %}aria-current="page"{% endif %}>Last {{ r }} days</a>{% endfor %}
+    </nav>
+    {% if environment_options|length > 1 %}
+    <nav class="filter-bar" aria-label="Environment">
+      <a href="{{ trend_link(t.days, '') }}" {% if not trend_environment %}aria-current="page"{% endif %}>All environments</a>
+      {% for e in environment_options %}<a href="{{ trend_link(t.days, e.slug) }}" {% if e.slug == trend_environment %}aria-current="page"{% endif %}>{{ e.name }}</a>{% endfor %}
+    </nav>
+    {% endif %}
+  </div>
+
+  <div class="stat-row">
+    <div class="stat-tile"><p class="stat-label">Runs</p><p class="stat-value">{{ "{:,}".format(t.totals.runs) }}</p></div>
+    <div class="stat-tile"><p class="stat-label">Failed</p><p class="stat-value">{{ "{:,}".format(t.totals.failed) }}</p></div>
+    <div class="stat-tile"><p class="stat-label">Success rate</p><p class="stat-value">{% if t.totals.success_rate is not none %}{{ "%.0f"|format(t.totals.success_rate * 100) }}%{% else %}—{% endif %}</p></div>
+    <div class="stat-tile"><p class="stat-label">Median run time</p><p class="stat-value">{{ t.totals.median|duration }}</p><p class="stat-note">90th percentile {{ t.totals.p90|duration }}</p></div>
+  </div>
+
+  {% if not t.totals.runs %}
+  <p class="empty-state">No finished runs in the last {{ t.days }} days{% if trend_environment %} in this environment{% endif %}.</p>
+  {% else %}
+  <div class="chart-grid">
+    <figure class="panel chart-card">
+      <figcaption><h3>Runs per day</h3><p class="chart-sub">Finished runs, UTC days. Cancelled runs aren't counted.</p></figcaption>
+      <ul class="chart-legend">
+        <li><span class="key key-rect series-success"></span>Succeeded</li>
+        <li><span class="key key-rect series-failure"></span>Failed</li>
+      </ul>
+      <div class="chart" data-chart="stacked-days" role="img" aria-label="Runs per day, succeeded and failed">
+        <script type="application/json">{{ t.per_day|tojson }}</script>
+      </div>
+      <details class="chart-table"><summary>Show as a table</summary>
+        <table class="data-table"><thead><tr><th>Day</th><th>Succeeded</th><th>Failed</th></tr></thead><tbody>
+          {% for d in t.per_day|reverse %}{% if d.success or d.failed %}<tr><td>{{ d.day }}</td><td>{{ d.success }}</td><td>{{ d.failed }}</td></tr>{% endif %}{% endfor %}
+        </tbody></table>
+      </details>
+    </figure>
+
+    <figure class="panel chart-card">
+      <figcaption><h3>Run time</h3><p class="chart-sub">Median per day, by {{ t.run_time_by }}.</p></figcaption>
+      {% if t.run_time|length > 1 %}
+      <ul class="chart-legend">
+        {% for s in t.run_time %}<li><span class="key key-line series-{{ s.slot or 'other' }}"></span>{{ s.name }}</li>{% endfor %}
+      </ul>
+      {% endif %}
+      <div class="chart" data-chart="lines" data-start="{{ t.start }}" role="img" aria-label="Median run time per day by {{ t.run_time_by }}">
+        <script type="application/json">{{ t.run_time|tojson }}</script>
+      </div>
+      <details class="chart-table"><summary>Show as a table</summary>
+        <table class="data-table"><thead><tr><th>Day</th>{% for s in t.run_time %}<th>{{ s.name }}</th>{% endfor %}</tr></thead><tbody>
+          {% for row in t.run_time_rows %}<tr><td>{{ row.day }}</td>{% for v in row["values"] %}<td>{{ v|duration }}</td>{% endfor %}</tr>{% endfor %}
+        </tbody></table>
+      </details>
+    </figure>
+
+    <figure class="panel chart-card">
+      <figcaption><h3>Failures by job</h3><p class="chart-sub">Failed or errored runs, most first.</p></figcaption>
+      {% if t.failures %}
+      <div class="chart" data-chart="bars" data-series="failure" data-format="count" role="img" aria-label="Failures by job">
+        <script type="application/json">{{ t.failures|tojson }}</script>
+      </div>
+      <details class="chart-table"><summary>Show as a table</summary>
+        <table class="data-table"><thead><tr><th>Job</th><th>Failures</th><th>Runs</th></tr></thead><tbody>
+          {% for j in t.failures %}<tr><td><a href="/jobs/{{ j.id }}">{{ j.label }}</a></td><td>{{ j.value }}</td><td>{{ j.runs }}</td></tr>{% endfor %}
+        </tbody></table>
+      </details>
+      {% else %}
+      <p class="muted">No failures.</p>
+      {% endif %}
+    </figure>
+
+    <figure class="panel chart-card">
+      <figcaption><h3>Slowest jobs</h3><p class="chart-sub">Median run time; the 90th percentile is in the tooltip and table.</p></figcaption>
+      <div class="chart" data-chart="bars" data-series="1" data-format="duration" role="img" aria-label="Slowest jobs by median run time">
+        <script type="application/json">{{ t.slowest|tojson }}</script>
+      </div>
+      <details class="chart-table"><summary>Show as a table</summary>
+        <table class="data-table"><thead><tr><th>Job</th><th>Median</th><th>90th percentile</th><th>Runs</th></tr></thead><tbody>
+          {% for j in t.slowest %}<tr><td><a href="/jobs/{{ j.id }}">{{ j.label }}</a></td><td>{{ j.value|duration }}</td><td>{{ j.p90|duration }}</td><td>{{ j.runs }}</td></tr>{% endfor %}
+        </tbody></table>
+      </details>
+    </figure>
+  </div>
+  {% endif %}
+</section>
 {% endblock %}

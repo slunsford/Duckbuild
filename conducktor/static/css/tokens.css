@@ -20,6 +20,22 @@
   --radius: 8px;
   --gap: 1rem;
   --page-width: 72rem;
+
+  /* Chart series, in fixed order: validated for color vision deficiency on the light surface. */
+  --series-1: #2a78d6;
+  --series-2: #eb6834;
+  --series-3: #1baf7a;
+  --series-4: #eda100;
+  --series-5: #e87ba4;
+  --series-6: #008300;
+  --series-7: #6250d6;
+  --series-8: #e34948;
+  --series-other: #898781;
+  /* Succeeded and failed runs: blue and red, since green and red fail for deuteranopia. */
+  --series-success: #2a78d6;
+  --series-failure: #e34948;
+  --chart-grid: #ecebe6;
+  --chart-baseline: #c3c2b7;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -34,5 +50,19 @@
     --ok: #4cc17f;
     --warn: #e0a640;
     --danger: #f2756a;
+
+    /* The same hues stepped for the dark surface, validated against it. */
+    --series-1: #3987e5;
+    --series-2: #d95926;
+    --series-3: #199e70;
+    --series-4: #c98500;
+    --series-5: #d55181;
+    --series-6: #0ca30c;
+    --series-7: #9085e9;
+    --series-8: #e66767;
+    --series-success: #3987e5;
+    --series-failure: #e66767;
+    --chart-grid: #2c2c2a;
+    --chart-baseline: #45453f;
   }
 }

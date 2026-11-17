@@ -21,6 +21,7 @@ from conducktor.web import (
     routes_environments,
     routes_runs,
     routes_schedules,
+    trends,
 )
 from conducktor.web.context import Forbidden, LoginRequired, NotFound, login_url
 
@@ -94,6 +95,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.settings = settings
     app.state.templates = Jinja2Templates(directory=PACKAGE / "templates")
+    app.state.templates.env.filters["duration"] = trends.duration
     app.add_middleware(SameOriginMiddleware, origin=settings.origin)
     app.mount("/static", RevalidatedStaticFiles(directory=PACKAGE / "static"), name="static")
 

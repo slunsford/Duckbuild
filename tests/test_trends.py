@@ -1,0 +1,60 @@
+from datetime import UTC, date, datetime, timedelta
+
+from conducktor import runs
+from conducktor.web import trends
+from tests.test_worker import make_env, make_job
+
+TODAY = date(2026, 11, 17)
+
+
+def finished(sql, job_id, status, day_offset, seconds):
+    run_id = runs.enqueue_job(sql, job_id, "manual")
+    end = datetime.combine(TODAY - timedelta(days=day_offset), datetime.min.time(), UTC) + timedelta(hours=12)
+    sql.execute(
+        "update runs set status = %s, started_at = %s, finished_at = %s where id = %s",
+        (status, end - timedelta(seconds=seconds), end, run_id),
+    )
+    return run_id
+
+
+def test_trends(sql, keys):
+    prod, staging = make_env(sql, keys), make_env(sql, keys, slug="staging")
+    nightly, hourly = make_job(sql, prod), make_job(sql, prod, name="Hourly")
+    other = make_job(sql, staging, name="Staging build")
+    finished(sql, nightly, "success", 0, 600)
+    finished(sql, nightly, "failed", 0, 120)
+    finished(sql, hourly, "success", 1, 60)
+    finished(sql, hourly, "error", 2, 30)
+    finished(sql, other, "success", 1, 300)
+    finished(sql, other, "cancelled", 1, 999)  # Not counted.
+    finished(sql, other, "success", 40, 300)  # Outside the range.
+
+    t = trends.build(sql, 7, None, today=TODAY)
+    assert len(t["per_day"]) == 7 and t["per_day"][-1] == {"day": "2026-11-17", "success": 1, "failed": 1}
+    assert t["totals"]["runs"] == 5 and t["totals"]["failed"] == 2 and t["totals"]["success_rate"] == 0.6
+    assert t["totals"]["median"] == 120
+
+    # By environment, colored by id order so a filter never repaints them.
+    assert [(s["name"], s["slot"]) for s in t["run_time"]] == [("Prod", 1), ("Staging", 2)]
+    assert t["run_time"][0]["values"][-1] == 360  # median of 600 and 120
+    assert t["run_time_rows"][0]["day"] == "2026-11-17"
+
+    assert [(f["label"], f["value"]) for f in t["failures"]] == [("Hourly · Prod", 1), ("Nightly · Prod", 1)]
+    assert t["slowest"][0]["label"] == "Nightly · Prod" and t["slowest"][0]["value"] == 360
+
+    scoped = trends.build(sql, 7, "staging", today=TODAY)
+    assert scoped["run_time_by"] == "job" and [s["name"] for s in scoped["run_time"]] == ["Staging build"]
+    assert scoped["totals"]["runs"] == 1 and scoped["failures"] == []
+
+
+def test_duration_format():
+    assert [trends.duration(s) for s in (None, 38, 252, 3900)] == ["—", "38s", "4m 12s", "1h 05m"]
+
+
+def test_dashboard_renders_trends(app, admin, sql, keys):
+    browser, _ = admin
+    job = make_job(sql, make_env(sql, keys))
+    finished(sql, job, "success", 0, 90)
+    page = browser.get("/?range=7").text
+    assert 'data-chart="stacked-days"' in page and "Show as a table" in page
+    assert browser.get("/?range=999").status_code == 200  # Unknown ranges fall back to 30 days.
