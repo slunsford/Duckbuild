@@ -247,7 +247,11 @@ class Worker:
                     log_writer.write(kept_summary(kept))
                 kept_manifest = kept_manifest or "manifest.json" in kept
                 artifacts.load_results(
-                    conn, run["id"], dest / "steps" / str(position) / "run_results.json", position
+                    conn,
+                    run["id"],
+                    dest / "steps" / str(position) / "run_results.json",
+                    position,
+                    manifest=dest / "manifest.json",
                 )
 
                 if cancelled:

@@ -31,8 +31,6 @@
   border-radius: var(--radius);
 
   /* A terminal palette for dbt's colors. The log is dark in both themes, so one set serves both. */
-  --log-fg: #e6e6e1;
-  --log-bg: #1a1a18;
   --log-muted: #9a9a92;
   --ansi-black: #6e6e68;
   --ansi-red: #f2766b;
@@ -131,11 +129,75 @@
   .result-group-skipped > summary, .result-group-other > summary { color: var(--text-muted); }
   .result-group > summary .result-types { color: var(--text-muted); }
 
-  .result-body { padding: 0 0.9rem 0.75rem; overflow-x: auto; }
+  .result-body { padding: 0 0.9rem 0.75rem; }
   .result-type > summary { padding-left: 0.5rem; font-size: 0.95em; }
   .result-type > summary .result-label { color: var(--text); }
   .result-type > summary .result-count { color: var(--text-muted); }
-  .result-table { margin-top: 0.25rem; }
-  .result-time { white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .result-kind { color: var(--text-muted); white-space: nowrap; }
+
+  /* The rows: a grid whose columns depend on what the section needs (step, type, status). The empty
+     custom properties collapse the columns that aren't shown. */
+  .result-rows {
+    --step: ;
+    --kind: ;
+    --status: ;
+    --cols: var(--step) var(--kind) minmax(0, 1.7fr) var(--status) 4.5rem minmax(0, 1.3fr);
+    margin-top: 0.25rem;
+
+    &.with-step { --step: 3rem; }
+    &.with-type { --kind: 6rem; }
+    &.with-status { --status: 6rem; }
+  }
+  .result-head, .result-row > summary {
+    display: grid;
+    grid-template-columns: 1rem var(--cols);
+    gap: 0 1rem;
+    align-items: baseline;
+    padding: 0.5rem 0.25rem;
+  }
+  .result-head { color: var(--text-muted); font-size: 0.85em; font-weight: 600; border-bottom: 1px solid var(--border); }
+  .result-row { border-bottom: 1px solid var(--border); }
+  .result-row > summary { color: var(--text); &:hover { background: color-mix(in oklab, var(--text), transparent 96%); } }
+  /* The arrow stays with the first line when a row's name or message wraps. */
+  .result-row > summary::before { align-self: start; margin-top: 0.4em; }
+  .result-row[open] { background: color-mix(in oklab, var(--text), transparent 97%); }
+  .result-row > summary > * { min-width: 0; overflow-wrap: anywhere; }
+  .result-kind { color: var(--text-muted); }
+  .result-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+  /* An opened row: the sentence first, then the facts, then the SQL. */
+  .result-detail { padding: 0.25rem 0.5rem 1rem 2.25rem; }
+  .result-explain { margin: 0 0 0.75rem; font-weight: 600; }
+  .result-message {
+    margin: 0 0 0.75rem;
+    padding: 0.6rem 0.8rem;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: 0.85em;
+    color: var(--danger);
+    background: color-mix(in oklab, var(--danger), transparent 90%);
+    border-radius: var(--radius);
+  }
+  .result-facts {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 0.3rem 1.25rem;
+    margin: 0 0 0.75rem;
+
+    dt { color: var(--text-muted); }
+    dd { margin: 0; overflow-wrap: anywhere; }
+  }
+  .result-sql-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 0.35rem; }
+  .result-sql-title { margin: 0; color: var(--text-muted); font-size: 0.85em; }
+  .result-sql pre {
+    margin: 0;
+    padding: 0.75rem 1rem;
+    max-height: 22rem;
+    overflow: auto;
+    font-size: 0.8rem;
+    line-height: 1.5;
+    color: var(--log-fg);
+    background: var(--log-bg);
+    border-radius: var(--radius);
+  }
+}
 }

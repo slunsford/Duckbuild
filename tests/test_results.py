@@ -109,3 +109,188 @@ def test_notes_drop_a_message_that_only_repeats_the_status():
     assert results.note({"message": "Got 14 results", "failures": 14}) == "Got 14 results (14 failing)"
     assert results.note({"message": "pass", "failures": None}) == ""
     assert results.note({"message": "Binder Error", "failures": None}) == "Binder Error"
+
+
+# Opening a result
+
+WARNED_TEST = {
+    "status": "warn",
+    "message": "Warn",
+    "failures": 2,
+    "detail": {
+        "file": "models/marts/flavors.yml",
+        "sql": 'select flavor_categories\nfrom "coffee"."marts"."flavors"\nwhere flavor_categories is null',
+        "test": {
+            "kind": "not_null",
+            "column": "flavor_categories",
+            "on": "model.shop.flavors",
+            "severity": "WARN",
+            "warn_if": "!= 0",
+            "error_if": "!= 0",
+        },
+        "timing": {"compile": 4.76, "execute": 4.76},
+    },
+}
+
+
+def test_a_warning_is_explained_in_words():
+    view = results.detail_view(WARNED_TEST)
+    assert view["explanation"] == "2 rows in flavors have no value in flavor_categories."
+    assert view["check"] == "not_null on flavor_categories of flavors"
+    assert view["severity"] == "Warn. It warns when the number of failing rows is != 0."
+    assert view["message"] is None and view["timing"] is None  # "Warn" echoes the status; one timing window.
+
+
+def _explain(kind, count=3, **test):
+    node = {
+        "failures": count,
+        "status": "fail",
+        "detail": {"test": {"kind": kind, "on": "model.shop.orders", **test}},
+    }
+    return results.explain(node)
+
+
+def test_each_kind_of_test_reads_naturally():
+    assert _explain("not_null", 1, column="id") == "1 row in orders has no value in id."
+    assert _explain("unique", column="id") == "id in orders has 3 values that appear more than once."
+    assert _explain("accepted_values", column="size", values=["s", "m"]) == (
+        "3 rows in orders have a size outside the accepted values (s, m)."
+    )
+    assert _explain("relationships", column="user_id", to="ref('users')", field="id") == (
+        "3 rows in orders have a user_id with no match in users.id."
+    )
+    assert _explain("singular") == "The test's query returned 3 rows."
+    assert _explain("unique_combination_of_columns", namespace="dbt_utils") == (
+        "dbt_utils.unique_combination_of_columns on orders found 3 rows."
+    )
+    assert results.explain({"failures": 0, "status": "pass", "detail": {"test": {"kind": "unique"}}}) is None
+    assert results.explain({"failures": None, "status": "error", "detail": {}}) is None
+
+
+def test_a_failed_models_error_is_shown_whole():
+    node = {
+        "status": "error",
+        "message": "Binder Error: no column amount",
+        "failures": None,
+        "detail": {"sql": "select 1"},
+    }
+    assert results.detail_view(node)["message"] == "Binder Error: no column amount"
+
+
+def test_node_detail_keeps_the_facts_and_drops_the_noise():
+    from conducktor.worker import artifacts
+
+    result = {
+        "status": "warn",
+        "compiled_code": "\n    \n\n\nselect 1\n\n\n    from t\n",
+        "timing": [
+            {
+                "name": "execute",
+                "started_at": "2026-11-17T13:48:58.5Z",
+                "completed_at": "2026-11-17T13:49:03.5Z",
+            }
+        ],
+        "adapter_response": {"rows_affected": 1},
+    }
+    node = {
+        "resource_type": "test",
+        "original_file_path": "models/x.yml",
+        "column_name": "id",
+        "attached_node": "model.shop.t",
+        "test_metadata": {"name": "unique", "kwargs": {"column_name": "id"}},
+        "config": {"severity": "WARN", "warn_if": "!= 0", "error_if": "!= 0", "where": None},
+    }
+    detail = artifacts.node_detail(result, node)
+    assert detail["sql"] == "select 1\n\n    from t"  # Blank runs collapsed; the edges trimmed.
+    assert detail["test"] == {
+        "kind": "unique",
+        "column": "id",
+        "on": "model.shop.t",
+        "severity": "WARN",
+        "warn_if": "!= 0",
+        "error_if": "!= 0",
+    }
+    assert (
+        detail["timing"] == {"execute": 5.0} and "rows" not in detail
+    )  # A test's rows_affected isn't rows written.
+
+    model = {
+        "resource_type": "model",
+        "original_file_path": "models/a.sql",
+        "database": "shop",
+        "schema": "main",
+        "name": "a",
+        "config": {"materialized": "table"},
+        "depends_on": {"nodes": ["model.shop.b"]},
+    }
+    built = artifacts.node_detail(
+        {
+            "status": "success",
+            "adapter_response": {"rows_affected": 42},
+            "compiled_code": "select secret from t",
+        },
+        model,
+    )
+    assert built["rows"] == 42 and built["relation"] == "shop.main.a" and built["materialized"] == "table"
+    assert (
+        "sql" not in built
+    )  # A passing model's SQL is in the repo; only tests and non-passing results keep theirs.
+
+    failed = {"status": "error", "adapter_response": {"rows_affected": 0}, "compiled_code": "select bad"}
+    broken = artifacts.node_detail(failed, model)
+    assert "rows" not in broken and broken["sql"] == "select bad"  # A failed model wrote nothing.
+
+
+def test_opening_a_result_loads_its_detail(app, admin, sql, keys):
+    import json
+
+    browser, _ = admin
+    run_id = runs.enqueue_job(sql, make_job(sql, make_env(sql, keys)), "manual")
+    sql.execute(
+        "insert into run_nodes (run_id, step, unique_id, resource_type, status, failures, message, detail)"
+        " values (%s, 1, 'test.shop.not_null_flavors_flavor_categories.893bc46fa0', 'test', 'warn', 2, 'Warn', %s)",
+        (run_id, json.dumps(WARNED_TEST["detail"])),
+    )
+    sql.execute(
+        "insert into run_nodes (run_id, step, unique_id, resource_type, status, message)"
+        " values (%s, 1, 'model.shop.old', 'model', 'success', null)",
+        (run_id,),
+    )
+    page = browser.get(f"/runs/{run_id}").text
+    assert f'hx-get="/runs/{run_id}/results/detail?step=1&amp;node=model.shop.old"' in page
+    assert 'hx-trigger="toggle from:closest details once"' in page
+
+    node = "test.shop.not_null_flavors_flavor_categories.893bc46fa0"
+    html = browser.get(f"/runs/{run_id}/results/detail", params={"step": 1, "node": node}).text
+    assert "2 rows in flavors have no value in flavor_categories." in html
+    assert "models/marts/flavors.yml" in html and "where flavor_categories is null" in html
+    # A result from before details were kept still opens, and says so.
+    old = browser.get(f"/runs/{run_id}/results/detail", params={"step": 1, "node": "model.shop.old"}).text
+    assert "Details weren't kept for this result." in old
+    assert (
+        browser.get(
+            f"/runs/{run_id}/results/detail", params={"step": 1, "node": "model.shop.nope"}
+        ).status_code
+        == 404
+    )
+
+
+def test_the_sql_block_has_a_copy_button(app, admin, sql, keys):
+    import json
+
+    browser, _ = admin
+    run_id = runs.enqueue_job(sql, make_job(sql, make_env(sql, keys)), "manual")
+    sql.execute(
+        "insert into run_nodes (run_id, step, unique_id, resource_type, status, detail)"
+        " values (%s, 1, 'model.shop.a', 'model', 'error', %s)",
+        (run_id, json.dumps({"sql": "select 1"})),
+    )
+    params = {"step": 1, "node": "model.shop.a"}
+    html = browser.get(f"/runs/{run_id}/results/detail", params=params).text
+    assert "data-copy-scope" in html and 'data-copy-target="pre"' in html and ">Copy</button>" in html
+    assert (
+        "/static/js/copy.js?v=" in browser.get("/").text
+    )  # Loaded on every page; the fragment arrives by htmx.
+    # No SQL, no button.
+    sql.execute("update run_nodes set detail = '{}'::jsonb where run_id = %s", (run_id,))
+    assert "data-copy-target" not in browser.get(f"/runs/{run_id}/results/detail", params=params).text

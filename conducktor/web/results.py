@@ -147,3 +147,97 @@ def group(nodes: list[dict[str, Any]]) -> list[Bucket]:
 
 def _is_other(status: str) -> bool:
     return not any(status in statuses for _, _, _, statuses in BUCKETS)
+
+
+# What a result means, in words
+
+NOT_GOOD = {"error", "fail", "runtime error", "warn"}
+
+
+def _rows(n: int) -> str:
+    return f"{n} row" + ("" if n == 1 else "s")
+
+
+def _ref_name(expression: str | None) -> str | None:
+    """`ref('stg_orders')` is `stg_orders`; anything else is shown as written."""
+    if not expression:
+        return None
+    match = re.fullmatch(r"\s*ref\(\s*['\"]([^'\"]+)['\"]\s*\)\s*", expression)
+    return match[1] if match else expression
+
+
+def explain(node: dict[str, Any]) -> str | None:
+    """One sentence on what a failing or warning test found, from its kind, column and failing count."""
+    test = (node.get("detail") or {}).get("test")
+    count = node.get("failures")
+    if not test or not count:
+        return None
+    model = short_name(test["on"]) if test.get("on") else "the model"
+    column = test.get("column")
+    have = "has" if count == 1 else "have"
+    kind = test.get("kind")
+    if kind == "not_null" and column:
+        return f"{_rows(count)} in {model} {have} no value in {column}."
+    if kind == "unique" and column:
+        return f"{column} in {model} has {count} value{'' if count == 1 else 's'} that appear more than once."
+    if kind == "accepted_values" and column:
+        values = test.get("values") or []
+        allowed = (
+            f" ({', '.join(str(v) for v in values[:6])}{', …' if len(values) > 6 else ''})" if values else ""
+        )
+        return f"{_rows(count)} in {model} {have} a {column} outside the accepted values{allowed}."
+    if kind == "relationships" and column:
+        target = _ref_name(test.get("to")) or "the related model"
+        field = f".{test['field']}" if test.get("field") else ""
+        return f"{_rows(count)} in {model} {have} a {column} with no match in {target}{field}."
+    if kind == "singular":
+        return f"The test's query returned {_rows(count)}."
+    name = f"{test['namespace']}.{kind}" if test.get("namespace") else kind
+    where = f" on {model}.{column}" if column else f" on {model}"
+    return f"{name}{where} found {_rows(count)}."
+
+
+def _severity(test: dict[str, Any]) -> str | None:
+    severity = (test.get("severity") or "").lower()
+    if not severity:
+        return None
+    warn, error = test.get("warn_if"), test.get("error_if")
+    if severity == "warn":
+        return f"Warn. It warns when the number of failing rows is {warn}." if warn else "Warn."
+    parts = [
+        f"errors when failing rows are {error}" if error else None,
+        f"warns when {warn}" if warn else None,
+    ]
+    text = ", ".join(p for p in parts if p)
+    return f"Error. It {text}." if text else "Error."
+
+
+def detail_view(node: dict[str, Any]) -> dict[str, Any]:
+    """Everything the opened row shows, ready to print."""
+    detail = node.get("detail") or {}
+    test = detail.get("test") or {}
+    message = (node.get("message") or "").strip()
+    show_message = node["status"] in NOT_GOOD and message and message.lower() not in ECHOES
+    check = None
+    if test:
+        label = f"{test['namespace']}.{test['kind']}" if test.get("namespace") else test["kind"]
+        if test["kind"] == "singular":
+            check = "A singular test: a query in your project's tests folder."
+        else:
+            column = f" on {test['column']}" if test.get("column") else ""
+            model = f" of {short_name(test['on'])}" if test.get("on") else ""
+            check = f"{label}{column}{model}"
+    timing = detail.get("timing") or {}
+    return {
+        "d": detail,
+        "explanation": explain(node),
+        "message": message if show_message else None,
+        "check": check,
+        "severity": _severity(test) if test else None,
+        "where": test.get("where"),
+        "depends_on": [short_name(u) for u in detail.get("depends_on") or []],
+        # dbt v2 often reports compile and execute as one window; then the Time column already says it.
+        "timing": ", ".join(f"{name} {seconds:g}s" for name, seconds in timing.items())
+        if len(set(timing.values())) > 1
+        else None,
+    }

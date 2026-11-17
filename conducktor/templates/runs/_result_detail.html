@@ -1,0 +1,25 @@
+{% if explanation %}<p class="result-explain">{{ explanation }}</p>{% endif %}
+{% if message %}<pre class="result-message">{{ message }}</pre>{% endif %}
+<dl class="result-facts">
+  <dt>Result</dt><dd><code>{{ n.unique_id }}</code></dd>
+  {% if d.file %}<dt>Defined in</dt><dd><code>{{ d.file }}</code></dd>{% endif %}
+  {% if check %}<dt>Checks</dt><dd>{{ check }}</dd>{% endif %}
+  {% if severity %}<dt>Severity</dt><dd>{{ severity }}</dd>{% endif %}
+  {% if where %}<dt>Only rows where</dt><dd><code>{{ where }}</code></dd>{% endif %}
+  {% if d.materialized %}<dt>Built as</dt><dd>{{ d.materialized }}</dd>{% endif %}
+  {% if d.relation %}<dt>Relation</dt><dd><code>{{ d.relation }}</code></dd>{% endif %}
+  {% if d.rows is defined %}<dt>Rows written</dt><dd>{{ "{:,}".format(d.rows) }}</dd>{% endif %}
+  {% if d.description %}<dt>Description</dt><dd>{{ d.description }}</dd>{% endif %}
+  {% if depends_on %}<dt>Built from</dt><dd>{% for name in depends_on %}<code>{{ name }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
+  {% if timing %}<dt>Timing</dt><dd>{{ timing }}</dd>{% endif %}
+</dl>
+{% if d.sql %}
+<div class="result-sql" data-copy-scope>
+  <div class="result-sql-head">
+    <p class="result-sql-title">{% if d.test %}The test's SQL. It returns the failing rows.{% else %}SQL{% endif %}</p>
+    <button type="button" class="button button-small" data-copy-target="pre"><i class="fa-regular fa-copy" aria-hidden="true"></i>Copy</button>
+  </div>
+  <pre><code>{{ d.sql }}</code></pre>
+</div>
+{% endif %}
+{% if not d %}<p class="muted">Details weren't kept for this result.</p>{% endif %}

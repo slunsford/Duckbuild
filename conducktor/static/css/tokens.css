@@ -21,6 +21,10 @@
   --gap: 1rem;
   --page-width: 72rem;
 
+  /* Logs and SQL are shown on a dark panel in both themes, like a terminal. */
+  --log-fg: #e6e6e1;
+  --log-bg: #1a1a18;
+
   /* Chart series, in fixed order: validated for color vision deficiency on the light surface. */
   --series-1: #2a78d6;
   --series-2: #eb6834;

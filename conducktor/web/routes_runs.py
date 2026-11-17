@@ -260,6 +260,19 @@ def show_run(run_id: int, ctx: Viewer) -> Response:
     )
 
 
+@router.get("/runs/{run_id}/results/detail")
+def result_detail(run_id: int, step: int, node: str, ctx: Viewer) -> Response:
+    """One result's facts, loaded when its row is opened."""
+    row = ctx.conn.execute(
+        "select step, unique_id, resource_type, status, execution_time, message, failures, detail"
+        " from run_nodes where run_id = %s and step = %s and unique_id = %s",
+        (run_id, step, node),
+    ).fetchone()
+    if row is None:
+        raise NotFound()
+    return ctx.render("runs/_result_detail.html", n=row, **results.detail_view(row))
+
+
 @router.get("/runs/{run_id}/log")
 def run_log(run_id: int, ctx: Viewer, after: int = 0) -> Response:
     """New log lines since `after`, for the live log. Reloads the page once the run finishes."""

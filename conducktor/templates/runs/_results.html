@@ -1,23 +1,38 @@
-{% macro rows(items, show_status, show_step, show_type=false) %}
-<table class="data-table result-table">
-  <thead><tr>{% if show_step %}<th>Step</th>{% endif %}{% if show_type %}<th>Type</th>{% endif %}<th>Name</th>{% if show_status %}<th>Status</th>{% endif %}<th>Time</th><th>Message</th></tr></thead>
-  <tbody>
-    {% for n in items %}
-    <tr>
-      {% if show_step %}<td>{{ n.step }}</td>{% endif %}
-      {% if show_type %}<td class="result-kind">{{ n.resource_type|replace('_', ' ') }}</td>{% endif %}
-      <td><code title="{{ n.unique_id }}">{{ n.name }}</code></td>
-      {% if show_status %}<td><span class="node-status node-status-{{ n.status|replace(' ', '-') }}">{{ n.status }}</span></td>{% endif %}
-      <td class="result-time">{% if n.execution_time is not none %}{{ "%.1f"|format(n.execution_time) }}s{% endif %}</td>
-      <td>{{ n.note }}</td>
-    </tr>
-    {% endfor %}
-  </tbody>
-</table>
+{#
+  Each result is a row that opens to its details, fetched the first time it's opened (the same toggle event
+  that opens it triggers the request), so a run with hundreds of results stays light.
+#}
+{% macro rows(items, run_id, show_status, show_step, show_type=false) %}
+<div class="result-rows{% if show_step %} with-step{% endif %}{% if show_type %} with-type{% endif %}{% if show_status %} with-status{% endif %}">
+  <div class="result-head" aria-hidden="true">
+    <span></span>
+    {% if show_step %}<span>Step</span>{% endif %}
+    {% if show_type %}<span>Type</span>{% endif %}
+    <span>Name</span>
+    {% if show_status %}<span>Status</span>{% endif %}
+    <span>Time</span>
+    <span>Message</span>
+  </div>
+  {% for n in items %}
+  <details class="result-row">
+    <summary class="result-line">
+      {% if show_step %}<span class="result-step">{{ n.step }}</span>{% endif %}
+      {% if show_type %}<span class="result-kind">{{ n.resource_type|replace('_', ' ') }}</span>{% endif %}
+      <span class="result-name"><code title="{{ n.unique_id }}">{{ n.name }}</code></span>
+      {% if show_status %}<span class="node-status node-status-{{ n.status|replace(' ', '-') }}">{{ n.status }}</span>{% endif %}
+      <span class="result-time">{% if n.execution_time is not none %}{{ "%.1f"|format(n.execution_time) }}s{% endif %}</span>
+      <span class="result-note">{{ n.note }}</span>
+    </summary>
+    <div class="result-detail" hx-get="/runs/{{ run_id }}/results/detail?step={{ n.step }}&amp;node={{ n.unique_id|urlencode }}"
+         hx-trigger="toggle from:closest details once" hx-swap="innerHTML"><p class="muted">Loading…</p></div>
+  </details>
+  {% endfor %}
+</div>
 {% endmacro %}
 {% set show_step = steps|length > 1 %}
 <section class="panel results">
   <h2>Results <span class="result-total">{{ result_total }}</span></h2>
+  <p class="panel-intro">Open a result to see what it checked, its SQL and why it warned or failed.</p>
   <div class="result-groups">
     {% for b in buckets %}
     <details class="result-group result-group-{{ b.key }}"{% if b.open %} open{% endif %}>
@@ -32,11 +47,11 @@
         {% for t in b.types %}
         <details class="result-type"{% if t.open %} open{% endif %}>
           <summary><span class="result-label">{{ t.label|capitalize }}</span> <span class="result-count">{{ t.count }}</span></summary>
-          {{ rows(t.rows, b.show_status, show_step) }}
+          {{ rows(t.rows, run.id, b.show_status, show_step) }}
         </details>
         {% endfor %}
         {% else %}
-        {{ rows(b.rows, b.show_status, show_step, b.show_type) }}
+        {{ rows(b.rows, run.id, b.show_status, show_step, b.show_type) }}
         {% endif %}
       </div>
     </details>
