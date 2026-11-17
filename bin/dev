@@ -5,7 +5,7 @@
 #   bin/dev                  all three
 #   bin/dev web              only the named processes (web, worker, scheduler)
 #   bin/dev --tailscale      also serve it over HTTPS to your tailnet, at
-#                            https://<this machine>.<tailnet>.ts.net:8443
+#                            https://<this machine>.<tailnet>.ts.net:8000 (the same port)
 #
 # Ctrl-C stops everything. Works with macOS's built-in bash 3.2.
 
@@ -32,7 +32,8 @@ cd "$(dirname "$0")/.."
 ROOT="$PWD"
 DB_NAME="${CONDUCKTOR_DEV_DB:-conducktor}"
 PORT="${PORT:-8000}"
-TS_PORT="${CONDUCKTOR_DEV_TAILSCALE_PORT:-8443}"
+# Tailscale listens on the tailnet address and the app on localhost, so they can share a port.
+TS_PORT="${CONDUCKTOR_DEV_TAILSCALE_PORT:-$PORT}"
 URL="http://localhost:$PORT"
 
 if [ -t 1 ]; then
@@ -98,7 +99,7 @@ if $tailscale; then
   [ -n "$TS_HOST" ] || fail "Tailscale isn't connected. Sign in to Tailscale and try again."
   if "$TS" serve status 2>/dev/null | grep -q "^https://$TS_HOST:$TS_PORT "; then
     "$TS" serve status 2>/dev/null | grep -A3 "^https://$TS_HOST:$TS_PORT " | grep -q "localhost:$PORT\$" \
-      || fail "Tailscale already serves something else on port $TS_PORT. Set CONDUCKTOR_DEV_TAILSCALE_PORT to 443 or 10000."
+      || fail "Tailscale already serves something else on port $TS_PORT. Set CONDUCKTOR_DEV_TAILSCALE_PORT to another port."
   fi
   "$TS" serve --bg --yes --https="$TS_PORT" "http://localhost:$PORT" >/dev/null \
     || fail "tailscale serve failed. HTTPS certificates must be on for your tailnet: https://tailscale.com/kb/1153"
