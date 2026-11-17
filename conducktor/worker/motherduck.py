@@ -68,7 +68,7 @@ def prepare_account(
                             "Share it with the service account, or change the attachment."
                         )
                     conn.execute(f"attach '{shared[name]}' as \"{name}\"")
-                    done.append(f"Attached the share {name} for {a['alias']}")
+                    done.append(f"Attached the share {name} as {a['alias']}")
             # Names and types only, never values: so a failed read from cloud storage can be traced to a
             # missing secret. MotherDuck secrets belong to one account; a person's aren't the service account's.
             secrets = conn.execute(
