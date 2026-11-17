@@ -22,7 +22,7 @@
 
   <fieldset class="steps-editor {% if errors.get('steps') %}has-error{% endif %}" data-steps>
     <legend>Steps</legend>
-    <p class="field-hint" id="steps-help">dbt commands, run in order. A failing step stops the run. For example <code>seed</code>, <code>build --select tag:daily</code> or <code>source freshness</code>. Conducktor adds the project, profile and target, and --state and --defer when the job defers.</p>
+    <p class="field-hint" id="steps-help">dbt commands, run in order. A failing step stops the run. Packages are installed first automatically, so there's no need for a <code>deps</code> step. For example <code>seed</code>, <code>build --select tag:daily</code> or <code>source freshness</code>. Conducktor adds the project, profile and target, and --state and --defer when the job defers.</p>
     {% if errors.get('steps') %}<p class="field-error">{{ errors.steps }}</p>{% endif %}
     <ol class="step-rows" data-step-rows>
       {% for step in (values.get('steps') or ['']) %}

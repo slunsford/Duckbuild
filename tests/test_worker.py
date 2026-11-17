@@ -322,3 +322,45 @@ def test_probe_works_with_a_relative_dbt_path(worker, tmp_path, monkeypatch):
 
     monkeypatch.chdir(tmp_path)
     assert versions.bundled_duckdb(Path("dbt/2.0.0/dbt")) == "1.5.6"
+
+
+def test_deps_runs_first_when_the_project_declares_packages(worker, sql, keys, repo):
+    (repo / "transform" / "packages.yml").write_text("packages:\n  - package: dbt-labs/dbt_utils\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "packages")
+    run_id = runs.enqueue_job(sql, make_job(sql, make_env(sql, keys), steps=["seed", "build"]), "manual")
+    worker.run_once()
+
+    assert run_row(sql, run_id)["status"] == "success"
+    rows = sql.execute(
+        "select position, args, status::text as status from run_steps where run_id = %s order by position",
+        (run_id,),
+    ).fetchall()
+    assert [(r["position"], r["args"][0], r["status"]) for r in rows] == [
+        (1, "deps", "success"),
+        (2, "seed", "success"),
+        (3, "build", "success"),
+    ]
+    log = log_text(sql, run_id)
+    assert "Step 1 of 3 (installs the project's packages" in log
+    assert log.index("$ dbt deps") < log.index("$ dbt seed") < log.index("$ dbt build")
+
+
+def test_deps_isnt_doubled_or_added_without_packages(worker, sql, keys, repo):
+    env = make_env(sql, keys)
+    plain = runs.enqueue_job(sql, make_job(sql, env, name="Plain"), "manual")
+    worker.run_once()
+    assert [r["args"][0] for r in sql.execute("select args from run_steps where run_id = %s", (plain,))] == [
+        "build"
+    ]
+
+    (repo / "transform" / "packages.yml").write_text("packages: []\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "packages")
+    explicit = runs.enqueue_job(sql, make_job(sql, env, name="Explicit", steps=["deps", "build"]), "manual")
+    worker.run_once()
+    args = [
+        r["args"][0]
+        for r in sql.execute("select args from run_steps where run_id = %s order by position", (explicit,))
+    ]
+    assert args == ["deps", "build"]

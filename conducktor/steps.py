@@ -25,6 +25,8 @@ ALLOWED = {
     "source",
     "test",
 }
+# A project with one of these gets `dbt deps` as its first step automatically.
+PACKAGE_FILES = ("packages.yml", "dependencies.yml")
 # Steps that touch no database, so a run made only of these needs no token.
 OFFLINE = {"parse", "deps"}
 # Successful runs with one of these leave a manifest worth deferring to.

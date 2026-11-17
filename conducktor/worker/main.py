@@ -185,6 +185,7 @@ class Worker:
                 "--target",
                 env["dbt_target"],
             ]
+            run_steps = self._with_deps(conn, run["id"], run_steps, project_dir)
             state_args = self._state_args(conn, run, log_writer)
             child_env = self._child_env(run_dir, token)
             dest = artifacts.run_artifacts_dir(self.settings.artifacts_dir, run["id"])
@@ -197,7 +198,14 @@ class Worker:
                 )
                 # Our flags go last, so they work after nested commands like `source freshness`.
                 argv = [str(dbt), *args, *base, *(state_args if args[0] in steps.DEFERRABLE else [])]
-                log_writer.write(f"Step {position} of {len(run_steps)}")
+                log_writer.write(
+                    f"Step {position} of {len(run_steps)}"
+                    + (
+                        " (installs the project's packages; every run does this first)"
+                        if step.get("automatic")
+                        else ""
+                    )
+                )
                 log_writer.write("$ " + " ".join(["dbt", *argv[1:]]))
                 (project_dir / "target" / "run_results.json").unlink(missing_ok=True)
                 exit_code, cancelled = process.run(
@@ -321,6 +329,24 @@ class Worker:
         if token:
             env["MOTHERDUCK_TOKEN"] = token
         return env
+
+    def _with_deps(
+        self, conn: Conn, run_id: int, run_steps: list[dict[str, Any]], project_dir: Path
+    ) -> list[dict[str, Any]]:
+        """Put `dbt deps` first when the project declares packages, unless a step already runs it.
+
+        Each run starts from a clean checkout, so packages have to be installed every time. The step is
+        recorded like any other, so the run page shows its output and timing, and a failure stops the run.
+        """
+        declares = any((project_dir / name).is_file() for name in steps.PACKAGE_FILES)
+        if not declares or any(step["args"][0] == "deps" for step in run_steps):
+            return run_steps
+        # Make room at position 1: negate first so the shift never collides with the primary key.
+        conn.execute("update run_steps set position = -position where run_id = %s", (run_id,))
+        conn.execute("update run_steps set position = 1 - position where run_id = %s", (run_id,))
+        conn.execute("insert into run_steps (run_id, position, args) values (%s, 1, %s)", (run_id, ["deps"]))
+        shifted = [{**step, "position": step["position"] + 1} for step in run_steps]
+        return [{"position": 1, "args": ["deps"], "automatic": True}, *shifted]
 
     def _settle_steps(self, conn: Conn, run_id: int, status: str) -> None:
         """Close out steps a run won't finish: the one running takes the run's status, the rest are skipped."""
