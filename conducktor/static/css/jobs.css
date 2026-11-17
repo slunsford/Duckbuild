@@ -1,0 +1,88 @@
+/* Jobs: the read-only job page, the editor's tabs and the schedule builder. */
+
+.tabs {
+  display: flex;
+  gap: 0.25rem;
+  margin: 0 0 1.5rem;
+  border-bottom: 1px solid var(--border);
+
+  a {
+    padding: 0.5rem 0.9rem;
+    color: var(--text-muted);
+    text-decoration: none;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -1px;
+
+    &:hover { color: var(--text); }
+    &[aria-current="page"] { color: var(--text); font-weight: 600; border-bottom-color: var(--accent); }
+  }
+}
+
+.schedule-form {
+  max-width: none;
+  margin-top: 1.5rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--border);
+
+  h3 { margin: 0 0 1rem; font-size: 1rem; }
+
+  .schedule-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+
+    .field { margin: 0; flex: 0 1 auto; }
+    .field-grow { flex: 1 1 14rem; }
+    #minute, #day_of_month { width: 5.5rem; }
+  }
+
+  .day-picker {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin: 0 0 1rem;
+    padding: 0;
+    background: none;
+    border: 0;
+
+    legend { padding: 0; margin-bottom: 0.4rem; font-weight: 500; }
+
+    label {
+      display: flex;
+      align-items: center;
+      gap: 0.35rem;
+      padding: 0.35rem 0.7rem;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      cursor: pointer;
+
+      &:has(:checked) { border-color: var(--accent); background: var(--accent-soft); }
+    }
+  }
+
+  /* Each frequency shows only its own options. Hidden fields still submit; the server reads only the ones that apply. */
+  .when-minutes, .when-hourly, .when-daily, .when-weekdays, .when-weekly, .when-monthly, .when-cron { display: none; }
+  &:has(#every option[value="minutes"]:checked) .when-minutes,
+  &:has(#every option[value="hourly"]:checked) .when-hourly,
+  &:has(#every option[value="daily"]:checked) .when-daily,
+  &:has(#every option[value="weekdays"]:checked) .when-weekdays,
+  &:has(#every option[value="weekly"]:checked) .when-weekly,
+  &:has(#every option[value="monthly"]:checked) .when-monthly,
+  &:has(#every option[value="cron"]:checked) .when-cron { display: revert; }
+  &:has(#every option[value="minutes"]:checked) :is(.field, .day-picker).when-minutes,
+  &:has(#every option[value="hourly"]:checked) :is(.field, .day-picker).when-hourly,
+  &:has(#every option[value="daily"]:checked) .field.when-daily,
+  &:has(#every option[value="weekdays"]:checked) .field.when-weekdays,
+  &:has(#every option[value="weekly"]:checked) :is(.field, .day-picker).when-weekly,
+  &:has(#every option[value="monthly"]:checked) .field.when-monthly,
+  &:has(#every option[value="cron"]:checked) .field.when-cron { display: grid; }
+  &:has(#every option[value="minutes"]:checked) .day-picker.when-minutes,
+  &:has(#every option[value="hourly"]:checked) .day-picker.when-hourly,
+  &:has(#every option[value="weekly"]:checked) .day-picker.when-weekly { display: flex; }
+}
+
+.job-facts {
+  .step-list { margin-bottom: 0.75rem; }
+}

@@ -43,7 +43,7 @@ class Scheduler:
         handled = 0
         with conn.transaction():
             due = conn.execute(
-                "select s.*, s.days::text as days, j.enabled as job_enabled, j.name as job_name"
+                "select s.*, j.enabled as job_enabled, j.name as job_name"
                 " from job_schedules s join jobs j on j.id = s.job_id"
                 " where s.enabled and s.next_run_at <= %s"
                 " order by s.next_run_at for update of s skip locked",
@@ -56,12 +56,11 @@ class Scheduler:
 
     def fill_next_times(self, conn: Conn, now: datetime) -> None:
         for s in conn.execute(
-            "select id, cron, timezone, days::text as days from job_schedules"
-            " where enabled and next_run_at is null"
+            "select id, cron, timezone from job_schedules where enabled and next_run_at is null"
         ).fetchall():
             conn.execute(
                 "update job_schedules set next_run_at = %s where id = %s and next_run_at is null",
-                (schedules.next_run(s["cron"], s["timezone"], s["days"], now), s["id"]),
+                (schedules.next_run(s["cron"], s["timezone"], now), s["id"]),
             )
 
     def fire(self, conn: Conn, schedule: dict[str, Any], now: datetime) -> None:
@@ -99,7 +98,7 @@ class Scheduler:
         conn.execute(
             "update job_schedules set next_run_at = %s, last_fired_at = %s where id = %s",
             (
-                schedules.next_run(schedule["cron"], schedule["timezone"], schedule["days"], now),
+                schedules.next_run(schedule["cron"], schedule["timezone"], now),
                 now,
                 schedule["id"],
             ),
@@ -127,7 +126,7 @@ class Scheduler:
     ) -> int:
         count, moment = 0, due_at - timedelta(seconds=1)
         while count < limit:
-            moment = schedules.next_run(schedule["cron"], schedule["timezone"], schedule["days"], moment)
+            moment = schedules.next_run(schedule["cron"], schedule["timezone"], moment)
             if moment is None or moment >= now:
                 break
             count += 1

@@ -17,22 +17,47 @@ NY = ZoneInfo("America/New_York")
 
 def test_weekday_and_weekend_schedules():
     friday_night = datetime(2026, 11, 13, 23, 0, tzinfo=UTC)
-    assert schedules.next_run("0 6 * * *", "UTC", "weekdays", friday_night) == datetime(
-        2026, 11, 16, 6, tzinfo=UTC
+    assert schedules.next_run("0 6 * * 1-5", "UTC", friday_night) == datetime(2026, 11, 16, 6, tzinfo=UTC)
+    assert schedules.next_run("0 6 * * 6,0", "UTC", friday_night) == datetime(2026, 11, 14, 6, tzinfo=UTC)
+
+
+def test_schedule_builder():
+    every_day = [d for d, _ in schedules.WEEKDAYS]
+    build = schedules.build_cron
+    assert build({"every": "daily", "at": "06:30"}, []) == "30 6 * * *"
+    assert build({"every": "weekdays", "at": "07:00"}, []) == "0 7 * * 1-5"
+    assert build({"every": "weekly", "at": "09:15"}, ["0", "1", "6"]) == "15 9 * * 1,6,0"
+    assert build({"every": "monthly", "at": "02:00", "day_of_month": "1"}, []) == "0 2 1 * *"
+    assert build({"every": "hourly", "hour_step": "1", "minute": "5"}, every_day) == "5 * * * *"
+    assert (
+        build(
+            {"every": "hourly", "hour_step": "2", "minute": "0", "from_hour": "6", "to_hour": "18"},
+            ["1", "2", "3", "4", "5"],
+        )
+        == "0 6-18/2 * * 1,2,3,4,5"
     )
-    assert schedules.next_run("0 6 * * *", "UTC", "weekends", friday_night) == datetime(
-        2026, 11, 14, 6, tzinfo=UTC
-    )
+    assert build({"every": "minutes", "minute_step": "15"}, every_day) == "*/15 * * * *"
+    assert build({"every": "cron", "cron": " 0  6 * * 1-5 "}, []) == "0 6 * * 1-5"
+    for form, days, message in [
+        ({"every": "weekly", "at": "06:00"}, [], "at least one day"),
+        ({"every": "daily", "at": ""}, [], "Enter a time"),
+        ({"every": "hourly", "hour_step": "5"}, every_day, "hours apart"),
+        (
+            {"every": "hourly", "hour_step": "1", "from_hour": "20", "to_hour": "4"},
+            every_day,
+            "past midnight",
+        ),
+        ({"every": "monthly", "at": "06:00", "day_of_month": "31"}, [], "1 to 28"),
+        ({"every": "cron", "cron": "0 25 * * *"}, [], "Bad hour"),
+    ]:
+        with pytest.raises(schedules.ScheduleError, match=message):
+            build(form, days)
 
 
 def test_time_zone_and_daylight_saving():
     # 06:00 in New York is 11:00 UTC in winter and 10:00 UTC in summer.
-    winter = schedules.next_run(
-        "0 6 * * *", "America/New_York", "every_day", datetime(2026, 1, 10, tzinfo=UTC)
-    )
-    summer = schedules.next_run(
-        "0 6 * * *", "America/New_York", "every_day", datetime(2026, 7, 10, tzinfo=UTC)
-    )
+    winter = schedules.next_run("0 6 * * *", "America/New_York", datetime(2026, 1, 10, tzinfo=UTC))
+    summer = schedules.next_run("0 6 * * *", "America/New_York", datetime(2026, 7, 10, tzinfo=UTC))
     assert winter and summer
     assert winter.astimezone(UTC).hour == 11 and summer.astimezone(UTC).hour == 10
 
@@ -79,10 +104,10 @@ def scheduler(settings, clock):
     return Scheduler(settings, now=clock)
 
 
-def add_schedule(sql, job_id, cron="0 * * * *", next_run_at=None, timezone="UTC", days="every_day"):
+def add_schedule(sql, job_id, cron="0 * * * *", next_run_at=None, timezone="UTC"):
     return sql.execute(
-        "insert into job_schedules (job_id, cron, timezone, days, next_run_at) values (%s, %s, %s, %s, %s) returning id",
-        (job_id, cron, timezone, days, next_run_at),
+        "insert into job_schedules (job_id, cron, timezone, next_run_at) values (%s, %s, %s, %s) returning id",
+        (job_id, cron, timezone, next_run_at),
     ).fetchone()["id"]
 
 
@@ -172,20 +197,23 @@ def test_schedule_management(app, admin, sql):
     job = sql.execute("select id from jobs").fetchone()["id"]
 
     bad = browser.post(
-        f"/jobs/{job}/schedules", data={"cron": "0 25 * * *", "timezone": "UTC", "days": "every_day"}
+        f"/jobs/{job}/schedules", data={"every": "cron", "cron": "0 25 * * *", "timezone": "UTC"}
     )
     assert bad.status_code == 422 and "Bad hour" in bad.text
     bad_zone = browser.post(
-        f"/jobs/{job}/schedules", data={"cron": "0 6 * * *", "timezone": "Nowhere", "days": "every_day"}
+        f"/jobs/{job}/schedules", data={"every": "daily", "at": "06:00", "timezone": "Nowhere"}
     )
     assert "Unknown time zone" in bad_zone.text
 
     browser.post(
         f"/jobs/{job}/schedules",
-        data={"cron": "0 6 * * *", "timezone": "America/New_York", "days": "weekdays"},
+        data={"every": "weekdays", "at": "06:00", "timezone": "America/New_York"},
     )
+    assert sql.execute("select cron from job_schedules").fetchone()["cron"] == "0 6 * * 1-5"
     page = browser.get(f"/jobs/{job}").text
-    assert "At 06:00" in page and "EST" in page
+    # The job page only shows the schedule; editing it is on the Schedule tab.
+    assert "At 06:00" in page and "EST" in page and 'action="/schedules/' not in page
+    assert 'action="/schedules/' in browser.get(f"/jobs/{job}/edit/schedule").text
 
     schedule = sql.execute("select id, next_run_at from job_schedules").fetchone()
     assert schedule["next_run_at"].astimezone(NY).hour == 6
@@ -200,12 +228,14 @@ def test_schedule_management(app, admin, sql):
         data={"starts_at": "22:00", "ends_at": "02:00", "timezone": "UTC", "days": "every_day"},
     )
     assert "Every day 22:00–02:00 UTC" in browser.get(f"/jobs/{job}").text
+    assert "No recipients for this job alone." in browser.get(f"/jobs/{job}/edit/alerts").text
 
     viewer = make_viewer(app, browser)
     assert viewer.get(f"/jobs/{job}").status_code == 200
+    assert viewer.get(f"/jobs/{job}/edit/schedule").status_code == 403
     assert (
         viewer.post(
-            f"/jobs/{job}/schedules", data={"cron": "0 6 * * *", "timezone": "UTC", "days": "every_day"}
+            f"/jobs/{job}/schedules", data={"every": "daily", "at": "06:00", "timezone": "UTC"}
         ).status_code
         == 403
     )

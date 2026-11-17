@@ -2,12 +2,16 @@
 {% from "_macros.html" import field %}
 {% block title %}{% if job %}Edit {{ job.name }}{% else %}New job{% endif %}{% endblock %}
 {% block content %}
+{% if job %}
+{% include "jobs/_edit_header.html" %}
+{% else %}
 <header class="page-header">
   <div>
-    <h1>{% if job %}Edit {{ job.name }}{% else %}New job{% endif %}</h1>
+    <h1>New job</h1>
     <p class="page-subtitle">in <a href="/environments/{{ env.slug }}">{{ env.name }}</a></p>
   </div>
 </header>
+{% endif %}
 
 <form class="form" method="post" action="{% if job %}/jobs/{{ job.id }}{% else %}/environments/{{ env.slug }}/jobs{% endif %}">
   <fieldset>

@@ -1,0 +1,12 @@
+<header class="page-header">
+  <div>
+    <h1>Edit {{ job.name }}</h1>
+    <p class="page-subtitle">in <a href="/environments/{{ job.slug }}">{{ job.environment_name }}</a></p>
+  </div>
+  <div class="header-actions"><a class="button" href="/jobs/{{ job.id }}">Done</a></div>
+</header>
+<nav class="tabs" aria-label="Job settings">
+  {% if ctx.can("admin") %}<a href="/jobs/{{ job.id }}/edit" {% if tab == "job" %}aria-current="page"{% endif %}>Job</a>{% endif %}
+  <a href="/jobs/{{ job.id }}/edit/schedule" {% if tab == "schedule" %}aria-current="page"{% endif %}>Schedule</a>
+  <a href="/jobs/{{ job.id }}/edit/alerts" {% if tab == "alerts" %}aria-current="page"{% endif %}>Alerts</a>
+</nav>

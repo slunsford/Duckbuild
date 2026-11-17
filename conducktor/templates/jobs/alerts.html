@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Alerts · {{ job.name }}{% endblock %}
+{% block content %}
+{% include "jobs/_edit_header.html" %}
+{% set alerts_heading = "Alert recipients" %}
+{% set alerts_intro = "Emailed about this job only: once when it starts failing and once when it recovers." %}
+{% set inherited_from = job.environment_name %}
+{% set inherited_url = "/environments/" ~ job.slug ~ "#alerts" %}
+{% include "_recipients.html" %}
+{% endblock %}

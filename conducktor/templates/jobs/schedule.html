@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+{% block title %}Schedule · {{ job.name }}{% endblock %}
+{% block content %}
+{% include "jobs/_edit_header.html" %}
+
+<section class="panel" id="schedules">
+  <h2>Schedules</h2>
+  {% if schedules %}
+  <table class="data-table">
+    <thead><tr><th>When</th><th>Next run</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+    <tbody>
+      {% for s in schedules %}
+      <tr {% if not s.enabled %}class="is-disabled"{% endif %}>
+        <td>{{ s.description }} <span class="muted">({{ s.timezone }})</span><br><code class="muted">{{ s.cron }}</code></td>
+        <td>{{ s.next_local }}</td>
+        <td class="row-actions">
+          <form method="post" action="/schedules/{{ s.id }}/toggle"><button class="link-button">{{ "Pause" if s.enabled else "Resume" }}</button></form>
+          <form method="post" action="/schedules/{{ s.id }}/delete"><button class="link-button danger">Delete</button></form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">No schedules yet. The job runs only when started by hand.</p>
+  {% endif %}
+
+  {% set every = form.get("every", "daily") %}
+  {% set days = form.get("days") or weekdays|map("first")|list %}
+  <form class="form schedule-form" method="post" action="/jobs/{{ job.id }}/schedules">
+    <h3>Add a schedule</h3>
+    <div class="schedule-row">
+      <div class="field">
+        <label for="every">Runs</label>
+        <select id="every" name="every">
+          {% for key, label in frequencies.items() %}<option value="{{ key }}" {% if every == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="field when-minutes">
+        <label for="minute_step">Every</label>
+        <select id="minute_step" name="minute_step">
+          {% for n in minute_steps %}<option value="{{ n }}" {% if form.get('minute_step', '15') == n|string %}selected{% endif %}>{{ n }} minutes</option>{% endfor %}
+        </select>
+      </div>
+      <div class="field when-hourly">
+        <label for="hour_step">Every</label>
+        <select id="hour_step" name="hour_step">
+          {% for n in hour_steps %}<option value="{{ n }}" {% if form.get('hour_step', '1') == n|string %}selected{% endif %}>{% if n == 1 %}hour{% else %}{{ n }} hours{% endif %}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="field when-hourly">
+        <label for="minute">At minute</label>
+        <input id="minute" name="minute" type="number" min="0" max="59" value="{{ form.get('minute', '0') }}">
+      </div>
+      <div class="field when-monthly">
+        <label for="day_of_month">On day</label>
+        <input id="day_of_month" name="day_of_month" type="number" min="1" max="28" value="{{ form.get('day_of_month', '1') }}">
+      </div>
+      <div class="field when-daily when-weekdays when-weekly when-monthly">
+        <label for="at">At</label>
+        <input id="at" name="at" type="time" value="{{ form.get('at', '06:00') }}">
+      </div>
+      <div class="field when-minutes when-hourly">
+        <label for="from_hour">From</label>
+        <select id="from_hour" name="from_hour">
+          {% for h in range(24) %}<option value="{{ h }}" {% if form.get('from_hour', '0') == h|string %}selected{% endif %}>{{ "%02d:00"|format(h) }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="field when-minutes when-hourly">
+        <label for="to_hour">Until</label>
+        <select id="to_hour" name="to_hour">
+          {% for h in range(24) %}<option value="{{ h }}" {% if form.get('to_hour', '23') == h|string %}selected{% endif %}>{{ "%02d:59"|format(h) }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="field when-cron field-grow">
+        <label for="cron">Cron expression</label>
+        <input id="cron" name="cron" value="{{ form.get('cron', '') }}" placeholder="0 6 * * 1-5" spellcheck="false" autocapitalize="off">
+      </div>
+      <div class="field">
+        <label for="schedule-timezone">Time zone</label>
+        <select id="schedule-timezone" name="timezone">
+          {% for tz in timezones %}<option {% if form.get('timezone', 'UTC') == tz %}selected{% endif %}>{{ tz }}</option>{% endfor %}
+        </select>
+      </div>
+    </div>
+    <fieldset class="day-picker when-minutes when-hourly when-weekly">
+      <legend>On</legend>
+      {% for value, label in weekdays %}
+      <label><input type="checkbox" name="days" value="{{ value }}" {% if value in days %}checked{% endif %}> {{ label }}</label>
+      {% endfor %}
+    </fieldset>
+    <p class="field-hint when-cron">Five fields: minute, hour, day of month, month, day of week, e.g. <code>0 * * * 1-5</code> for hourly on weekdays.</p>
+    {% if errors.schedule %}<p class="form-error" role="alert">{{ errors.schedule }}</p>{% endif %}
+    <div class="form-actions"><button class="button button-primary">Add schedule</button></div>
+  </form>
+</section>
+
+<section class="panel" id="blackouts">
+  <h2>Blackout windows</h2>
+  <p class="panel-intro">Schedules don't start this job inside these windows. Runs started by hand still go ahead.</p>
+  {% if blackouts %}
+  <ul class="plain-list">
+    {% for b in blackouts %}
+    <li>{{ b.label }}
+      <form class="inline" method="post" action="/blackouts/{{ b.id }}/delete"><button class="link-button danger">Remove</button></form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  <form class="inline-form" method="post" action="/jobs/{{ job.id }}/blackouts">
+    <div class="field"><label for="starts_at">From</label><input id="starts_at" name="starts_at" type="time" required value="{{ form.get('starts_at', '') }}"></div>
+    <div class="field"><label for="ends_at">Until</label><input id="ends_at" name="ends_at" type="time" required value="{{ form.get('ends_at', '') }}"></div>
+    <div class="field"><label for="blackout-timezone">Time zone</label><select id="blackout-timezone" name="timezone">{% for tz in timezones %}<option {% if form.get('timezone', 'UTC') == tz %}selected{% endif %}>{{ tz }}</option>{% endfor %}</select></div>
+    <div class="field">
+      <label for="blackout-days">Days</label>
+      <select id="blackout-days" name="days">
+        {% for key, label in day_sets.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+      </select>
+    </div>
+    <button class="button">Add window</button>
+  </form>
+  {% if errors.blackout %}<p class="form-error" role="alert">{{ errors.blackout }}</p>{% endif %}
+</section>
+
+{% endblock %}

@@ -255,9 +255,13 @@ def test_email_settings_and_recipients(app, admin, sql, keys):
     assert [r["email"] for r in sql.execute("select email from alert_recipients")] == ["team@example.com"]
     assert "team@example.com" in browser.get("/environments/prod").text
     browser.post("/environments/prod/jobs", data={"name": "Nightly", "steps": ["build"], "enabled": "on"})
-    job_page = browser.get(f"/jobs/{sql.execute('select id from jobs').fetchone()['id']}").text
-    assert "No recipients for this job alone." in job_page
-    assert "Also emailed, for every job in" in job_page and "team@example.com" in job_page
+    job_id = sql.execute("select id from jobs").fetchone()["id"]
+    alerts_tab = browser.get(f"/jobs/{job_id}/edit/alerts").text
+    assert "No recipients for this job alone." in alerts_tab
+    assert "Also emailed, for every job in" in alerts_tab and "team@example.com" in alerts_tab
+    job_page = " ".join(browser.get(f"/jobs/{job_id}").text.split())
+    assert "No one for this job alone" in job_page
+    assert "Alerts for every job in Production</dt> <dd>team@example.com</dd>" in job_page
 
     viewer = make_viewer(app, browser)
     assert viewer.post("/environments/prod/recipients", data={"email": "x@example.com"}).status_code == 403

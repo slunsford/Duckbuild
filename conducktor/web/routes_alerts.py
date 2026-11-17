@@ -43,7 +43,20 @@ def add_environment_recipient(slug: str, ctx: Operator, email: Annotated[str, Fo
 @router.post("/jobs/{job_id}/recipients")
 def add_job_recipient(job_id: int, ctx: Operator, email: Annotated[str, Form()]) -> Response:
     _job(ctx.conn, job_id)
-    return _add(ctx, email, environment_id=None, job_id=job_id, back=f"/jobs/{job_id}")
+    return _add(ctx, email, environment_id=None, job_id=job_id, back=f"/jobs/{job_id}/edit/alerts")
+
+
+@router.get("/jobs/{job_id}/edit/alerts")
+def edit_job_alerts(job_id: int, ctx: Operator) -> Response:
+    job = _job(ctx.conn, job_id)
+    return ctx.render(
+        "jobs/alerts.html",
+        job=job,
+        tab="alerts",
+        recipients=recipients_for(ctx.conn, job_id=job_id),
+        inherited_recipients=recipients_for(ctx.conn, environment_id=job["environment_id"]),
+        recipients_url=f"/jobs/{job_id}/recipients",
+    )
 
 
 @router.post("/recipients/{recipient_id}/delete")
@@ -58,7 +71,7 @@ def remove_recipient(recipient_id: int, ctx: Operator) -> Response:
     assert ctx.user is not None
     target = ("job", row["job_id"]) if row["job_id"] else ("environment", row["environment_id"])
     audit.record(ctx.conn, ctx.user["id"], "alert_recipient.remove", *target, {"email": row["email"]})
-    back = f"/jobs/{row['job_id']}" if row["job_id"] else f"/environments/{row['slug']}"
+    back = f"/jobs/{row['job_id']}/edit/alerts" if row["job_id"] else f"/environments/{row['slug']}"
     return RedirectResponse(f"{back}#alerts", status_code=303)
 
 
