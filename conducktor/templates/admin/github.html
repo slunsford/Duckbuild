@@ -14,7 +14,7 @@
 
 <section class="panel">
   <h2>GitHub App</h2>
-  <p class="panel-intro">Conducktor is a GitHub App. It receives pull request events, builds the changes, and reports back as a check run and one comment. <a href="https://github.com/settings/apps/new">Create the app</a> under your account or organization, then install it on the repository.</p>
+  <p class="panel-intro">Conducktor is a GitHub App. It receives pull request, push and release events, builds what changed, and reports pull requests back as a check run and one comment. <a href="https://github.com/settings/apps/new">Create the app</a> under your account or organization, then install it on the repository.</p>
   <dl class="details">
     <dt>Webhook URL</dt>
     <dd><input class="copy-field" readonly value="{{ webhook_url }}" onclick="this.select()" aria-label="Webhook URL"></dd>
@@ -27,7 +27,7 @@
       </ul>
     </dd>
     <dt>Events</dt>
-    <dd>Pull request</dd>
+    <dd>Pull request, Push and Release</dd>
   </dl>
   <form class="inline-form" method="post" action="/admin/github/webhook-secret">
     <button class="button">{% if state.secret_set_at %}<i class="fa-solid fa-rotate" aria-hidden="true"></i>Make a new webhook secret{% else %}Make a webhook secret{% endif %}</button>

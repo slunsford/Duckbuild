@@ -9,7 +9,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any
 
-from conducktor import ci
+from conducktor import ci, gitevents
 from conducktor.db import Conn
 from conducktor.github import GitHubApp, repo_full_name, verify_signature
 
@@ -17,7 +17,7 @@ log = logging.getLogger(__name__)
 
 BATCH = 20
 # Events the receiver keeps; the rest are answered and forgotten.
-EVENTS = {"ping", "pull_request"}
+EVENTS = {"ping", "pull_request", "push", "release"}
 
 
 @dataclass
@@ -81,4 +81,8 @@ def handle(conn: Conn, config: GitHubConfig, repo_url: str | None, row: dict[str
         return "ignored", f"For {named or 'another repository'}, not {repo}."
     if row["event"] == "pull_request":
         return ci.Dispatcher(conn, config.app, repo, config.base_url).pull_request(payload)
-    return "ignored", f"Nothing uses {row['event']} events yet."
+    if row["event"] == "push":
+        return gitevents.push(conn, payload)
+    if row["event"] == "release":
+        return gitevents.release(conn, payload)
+    return "ignored", f"Nothing uses {row['event']} events."

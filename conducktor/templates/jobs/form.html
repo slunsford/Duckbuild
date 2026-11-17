@@ -54,6 +54,12 @@
   </fieldset>
 
   <fieldset>
+    <legend>Merges and releases</legend>
+    <label class="check"><input type="checkbox" name="on_ref_move" {% if values.get('on_ref_move') %}checked{% endif %} aria-describedby="ref-help"> Run when the environment's ref moves</label>
+    <p class="field-hint" id="ref-help">{{ env.name }} follows {% if env.ref_kind == 'branch' %}the branch <code>{{ env.ref_name }}</code>, so this runs after a merge or push to it{% elif env.ref_kind == 'tag' %}the tag <code>{{ env.ref_name }}</code>, so this runs when it's pushed{% elif env.ref_kind == 'release' %}the latest release, so this runs when a release is published{% else %}the latest release or prerelease, so this runs when either is published{% endif %}. It builds what the environment follows when it starts. If a run of this job is already waiting, that run covers the newer commit and another isn't queued.</p>
+  </fieldset>
+
+  <fieldset>
     <legend>Pull requests</legend>
     <label class="check"><input type="checkbox" name="on_pull_request" {% if values.get('on_pull_request') %}checked{% endif %} aria-describedby="pr-help"> Run on pull requests (CI)</label>
     <p class="field-hint" id="pr-help">Builds each pull request's latest commit and reports the result on the pull request. Use an environment with its own service account and database, and defer to production above so only what changed is built, for example <code>build --select state:modified+</code>. Pull requests from forks don't run.</p>

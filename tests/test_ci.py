@@ -540,3 +540,137 @@ def test_a_job_can_be_made_a_ci_job(admin, sql, keys):
     )
     assert response.status_code == 303, response.text
     assert sql.execute("select on_pull_request from jobs").fetchone()["on_pull_request"] is True
+
+
+# Merge and release jobs
+
+
+def push_event(ref: str, after: str = "a" * 40, **extra) -> dict:
+    return {"ref": ref, "after": after, "repository": {"full_name": REPO}, **extra}
+
+
+def release_event(action: str, tag: str = "v2.0.0", **release) -> dict:
+    return {"action": action, "release": {"tag_name": tag, **release}, "repository": {"full_name": REPO}}
+
+
+def follower(sql, keys, slug: str, ref_kind: str, ref_name: str | None = None, **job) -> int:
+    env_id = make_env(sql, keys, slug=slug, ref_kind=ref_kind, ref_name=ref_name)
+    return make_job(sql, env_id, name=f"{slug} build", on_ref_move=True, **job)
+
+
+def runs_of(sql) -> list[tuple[int, str, str]]:
+    return [
+        (r["job_id"], r["trigger"], r["status"])
+        for r in sql.execute("select job_id, trigger, status::text as status from runs order by id")
+    ]
+
+
+def test_a_merge_to_the_followed_branch_runs_the_jobs_that_ask(app, sql, keys, worker, github_setup):
+    staging = follower(sql, keys, "staging", "branch", "main")
+    follower(sql, keys, "other", "branch", "develop")  # follows another branch
+    quiet = make_env(sql, keys, slug="quiet", ref_kind="branch", ref_name="main")
+    make_job(sql, quiet)  # follows main, but doesn't ask
+    deliver(app, push_event("refs/heads/main"), event="push")
+    worker.process_webhooks()
+
+    assert runs_of(sql) == [(staging, "git", "queued")]
+    log = sql.execute("select kind, outcome, reason, run_id from trigger_log").fetchone()
+    assert (
+        (log["kind"], log["outcome"]) == ("git", "queued") and "main" in log["reason"] and log["run_id"] == 1
+    )
+    assert worker.run_once()
+    assert run_row(sql, 1)["status"] == "success"
+
+
+def test_a_push_while_a_run_is_waiting_does_not_queue_another(app, sql, keys, worker, github_setup):
+    job = follower(sql, keys, "staging", "branch", "main")
+    deliver(app, push_event("refs/heads/main", "a" * 40), event="push")
+    deliver(app, push_event("refs/heads/main", "b" * 40), event="push")
+    worker.process_webhooks()
+    assert runs_of(sql) == [(job, "git", "queued")]
+    outcomes = [r["outcome"] for r in sql.execute("select outcome from trigger_log order by id")]
+    assert outcomes == ["queued", "skipped"]
+
+
+def test_a_push_while_a_run_is_going_queues_the_next(app, sql, keys, worker, github_setup):
+    job = follower(sql, keys, "staging", "branch", "main")
+    env_id = sql.execute("select id from environments").fetchone()["id"]
+    sql.execute(
+        "insert into runs (environment_id, job_id, trigger, status) values (%s, %s, 'git', 'running')",
+        (env_id, job),
+    )
+    deliver(app, push_event("refs/heads/main"), event="push")
+    worker.process_webhooks()
+    assert runs_of(sql) == [(job, "git", "running"), (job, "git", "queued")]
+
+
+def test_pushes_to_other_refs_and_deleted_branches_do_nothing(app, sql, keys, worker, github_setup):
+    follower(sql, keys, "staging", "branch", "main")
+    deliver(app, push_event("refs/heads/feature"), event="push")
+    deliver(app, push_event("refs/heads/main", deleted=True), event="push")
+    deliver(app, push_event("refs/notes/commits"), event="push")
+    worker.process_webhooks()
+    assert runs_of(sql) == []
+    assert {r["status"] for r in sql.execute("select status from webhook_deliveries")} == {"ignored"}
+
+
+def test_a_pushed_tag_runs_the_jobs_following_it(app, sql, keys, worker, github_setup):
+    job = follower(sql, keys, "tagged", "tag", "v1.0.0")
+    follower(sql, keys, "other", "tag", "v9")
+    deliver(app, push_event("refs/tags/v1.0.0"), event="push")
+    worker.process_webhooks()
+    assert runs_of(sql) == [(job, "git", "queued")]
+
+
+def test_a_released_release_runs_release_jobs_once(app, sql, keys, worker, github_setup):
+    prod = follower(sql, keys, "prod", "release")
+    pre = follower(sql, keys, "beta", "prerelease")
+    # A full release fires both events. `released` starts release environments, `published` prerelease ones.
+    deliver(app, release_event("published"), event="release")
+    deliver(app, release_event("released"), event="release")
+    deliver(app, release_event("created"), event="release")
+    worker.process_webhooks()
+    assert sorted(runs_of(sql)) == sorted([(prod, "git", "queued"), (pre, "git", "queued")])
+
+
+def test_a_prerelease_starts_only_prerelease_jobs(app, sql, keys, worker, github_setup):
+    follower(sql, keys, "prod", "release")
+    pre = follower(sql, keys, "beta", "prerelease")
+    deliver(app, release_event("published", "v2.0.0-rc1", prerelease=True), event="release")
+    worker.process_webhooks()
+    assert runs_of(sql) == [(pre, "git", "queued")]
+
+
+def test_a_draft_release_does_not_run_anything(app, sql, keys, worker, github_setup):
+    follower(sql, keys, "prod", "release")
+    deliver(app, release_event("released", draft=True), event="release")
+    worker.process_webhooks()
+    assert runs_of(sql) == []
+
+
+def test_a_disabled_job_does_not_follow_the_ref(app, sql, keys, worker, github_setup):
+    follower(sql, keys, "staging", "branch", "main", enabled=False)
+    deliver(app, push_event("refs/heads/main"), event="push")
+    worker.process_webhooks()
+    assert runs_of(sql) == []
+
+
+def test_a_forged_push_starts_nothing(app, sql, keys, worker, github_setup):
+    follower(sql, keys, "staging", "branch", "main")
+    deliver(app, push_event("refs/heads/main"), event="push", secret="wrong")
+    worker.process_webhooks()
+    assert runs_of(sql) == []
+
+
+def test_a_job_can_be_set_to_run_when_the_ref_moves(admin, sql, keys):
+    browser, _ = admin
+    make_env(sql, keys, slug="staging")
+    response = browser.post(
+        "/environments/staging/jobs",
+        data={"name": "Merge", "steps": "build", "enabled": "on", "on_ref_move": "on"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303, response.text
+    assert sql.execute("select on_ref_move from jobs").fetchone()["on_ref_move"] is True
+    page = browser.get(response.headers["location"])
+    assert "the branch main" in page.text

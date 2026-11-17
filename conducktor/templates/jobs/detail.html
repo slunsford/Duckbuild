@@ -24,6 +24,7 @@
       </ol>
     </dd>
     <dt>Pull requests</dt><dd>{% if job.on_pull_request %}Runs on each pull request's latest commit, in its own {{ job.pr_isolation }}{% else %}Doesn't run{% endif %}</dd>
+    <dt>Git</dt><dd>{% if job.on_ref_move %}Runs when {{ {"branch": "the branch " ~ (job.ref_name or ""), "tag": "the tag " ~ (job.ref_name or ""), "release": "a release is published", "prerelease": "a release or prerelease is published"}[job.ref_kind] }} moves{% else %}Doesn't run on git events{% endif %}</dd>
     <dt>Defers to</dt><dd>{{ job.defer_name or "Nothing" }}</dd>
     <dt>Schedule</dt>
     <dd>

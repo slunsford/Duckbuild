@@ -15,7 +15,15 @@ from conducktor.web.context import Admin, Ctx, NotFound, Operator, Viewer
 
 router = APIRouter()
 
-JOB_FIELDS = ("name", "steps", "defer_environment_id", "enabled", "on_pull_request", "pr_isolation")
+JOB_FIELDS = (
+    "name",
+    "steps",
+    "defer_environment_id",
+    "enabled",
+    "on_pull_request",
+    "pr_isolation",
+    "on_ref_move",
+)
 STEP_EXAMPLES = (
     "build",
     "build --select tag:daily",
@@ -37,7 +45,8 @@ def _environment(conn: Conn, slug: str) -> dict[str, Any]:
 
 def _job(conn: Conn, job_id: int) -> dict[str, Any]:
     job = conn.execute(
-        "select j.*, e.slug, e.name as environment_name, d.name as defer_name"
+        "select j.*, e.slug, e.name as environment_name, e.ref_kind::text as ref_kind, e.ref_name,"
+        " d.name as defer_name"
         " from jobs j join environments e on e.id = j.environment_id"
         " left join environments d on d.id = j.defer_environment_id where j.id = %s",
         (job_id,),
@@ -58,6 +67,7 @@ def validate_job(form) -> tuple[dict[str, Any], dict[str, str]]:
         "steps": job_steps,
         "enabled": form.get("enabled") == "on",
         "on_pull_request": form.get("on_pull_request") == "on",
+        "on_ref_move": form.get("on_ref_move") == "on",
         "pr_isolation": "schema" if form.get("pr_isolation") == "schema" else "database",
         "defer_environment_id": int(form["defer_environment_id"])
         if str(form.get("defer_environment_id", "")).isdigit()
@@ -135,7 +145,7 @@ async def create_job(slug: str, ctx: Admin) -> Response:
             with ctx.conn.transaction():
                 job = ctx.conn.execute(
                     "insert into jobs (environment_id, name, steps, defer_environment_id, enabled, on_pull_request,"
-                    " pr_isolation) values (%s, %s, %s, %s, %s, %s, %s) returning id",
+                    " pr_isolation, on_ref_move) values (%s, %s, %s, %s, %s, %s, %s, %s) returning id",
                     (env["id"], *(values[k] for k in JOB_FIELDS)),
                 ).fetchone()
         except errors.UniqueViolation:
@@ -165,7 +175,7 @@ async def update_job(job_id: int, ctx: Admin) -> Response:
             with ctx.conn.transaction():
                 ctx.conn.execute(
                     "update jobs set name = %s, steps = %s, defer_environment_id = %s, enabled = %s,"
-                    " on_pull_request = %s, pr_isolation = %s, updated_at = now()"
+                    " on_pull_request = %s, pr_isolation = %s, on_ref_move = %s, updated_at = now()"
                     " where id = %s",
                     (*(values[k] for k in JOB_FIELDS), job_id),
                 )
