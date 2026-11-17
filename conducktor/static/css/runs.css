@@ -24,8 +24,8 @@
   overflow: auto;
   font-size: 0.8rem;
   line-height: 1.45;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  /* Lines keep their shape, like a terminal; long ones scroll sideways inside the panel. */
+  white-space: pre;
   color: var(--log-fg);
   background: var(--log-bg);
   border-radius: var(--radius);
