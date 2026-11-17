@@ -9,7 +9,6 @@ ENV = {
     "target_database": "analytics_prod",
     "dbt_target": "prod",
     "dbt_version": "2.0.0",
-    "duckdb_version": "1.4.2",
 }
 
 
@@ -45,11 +44,11 @@ def test_replacing_token_removes_old_secret(admin, sql):
 
 def test_invalid_environment_is_rejected(admin, sql):
     browser, _ = admin
-    bad = {**ENV, "slug": "Prod!", "ref_kind": "branch", "ref_name": "", "duckdb_version": "latest"}
+    bad = {**ENV, "slug": "Prod!", "ref_kind": "branch", "ref_name": "", "dbt_version": "latest"}
     response = browser.post("/environments", data=bad)
     assert response.status_code == 422
     assert "Enter a branch or tag name." in response.text
-    assert "A version such as 1.4.2." in response.text
+    assert "A version such as 2.0.11, or leave it empty." in response.text
     assert sql.execute("select count(*) as n from environments").fetchone()["n"] == 0
 
 

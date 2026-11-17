@@ -4,7 +4,7 @@ import time
 from pathlib import Path
 
 from conducktor import runs, sealing
-from tests.conftest import git
+from tests.conftest import git, install_dbt
 
 TOKEN = "md_service_token_9f8e7d6c"
 
@@ -30,7 +30,6 @@ def make_env(sql, keys, slug="prod", **overrides) -> int:
         "target_database": f"analytics_{slug}",
         "dbt_target": slug,
         "dbt_version": "2.0.0",
-        "duckdb_version": "1.5.6",
         **overrides,
     }
     env_id = sql.execute(
@@ -115,17 +114,51 @@ def test_defer_without_state_runs_without_it(worker, sql, keys):
     assert "has no successful run to defer to yet" in log_text(sql, run_id)
 
 
-def test_duckdb_version_mismatch_refuses_to_start(worker, sql, keys):
-    env_id = make_env(sql, keys, duckdb_version="1.4.0")
-    run_id = runs.enqueue_job(sql, make_job(sql, env_id), "manual")
+def test_pinned_dbt_with_newer_duckdb_refuses_to_start(worker, sql, keys):
+    install_dbt(worker.settings.dbt_dir, "2.1.0", "1.6.0")
+    run_id = runs.enqueue_job(sql, make_job(sql, make_env(sql, keys, dbt_version="2.1.0")), "manual")
     worker.run_once()
     run = run_row(sql, run_id)
-    assert run["status"] == "error" and "MotherDuck supports 1.5.6" in run["error"]
+    assert run["status"] == "error"
+    assert "bundles DuckDB 1.6.0, newer than MotherDuck supports (1.5.6)" in run["error"]
     assert "fake dbt" not in log_text(sql, run_id)
 
 
+def test_pinned_dbt_with_older_duckdb_runs(worker, sql, keys):
+    install_dbt(worker.settings.dbt_dir, "2.0.0-rc1", "1.4.2")
+    run_id = runs.enqueue_job(sql, make_job(sql, make_env(sql, keys, dbt_version="2.0.0-rc1")), "manual")
+    worker.run_once()
+    run = run_row(sql, run_id)
+    assert run["status"] == "success" and (run["dbt_version"], run["duckdb_version"]) == (
+        "2.0.0-rc1",
+        "1.4.2",
+    )
+
+
+def test_unpinned_dbt_uses_newest_that_motherduck_supports(worker, sql, keys):
+    dbt_dir = worker.settings.dbt_dir
+    install_dbt(dbt_dir, "2.0.10", "1.5.4")
+    install_dbt(dbt_dir, "2.0.9", "1.5.6")
+    install_dbt(dbt_dir, "2.1.0", "1.6.0")  # Newest, but MotherDuck doesn't support its DuckDB yet.
+    run_id = runs.enqueue_job(sql, make_job(sql, make_env(sql, keys, dbt_version=None)), "manual")
+    worker.run_once()
+    run = run_row(sql, run_id)
+    assert run["status"] == "success" and (run["dbt_version"], run["duckdb_version"]) == ("2.0.10", "1.5.4")
+    assert "Using dbt 2.0.10 (newest that works), which bundles DuckDB 1.5.4" in log_text(sql, run_id)
+
+
+def test_unpinned_dbt_when_every_install_is_too_new(worker, sql, keys):
+    import shutil
+
+    shutil.rmtree(worker.settings.dbt_dir / "2.0.0")
+    install_dbt(worker.settings.dbt_dir, "2.1.0", "1.6.0")
+    run_id = runs.enqueue_job(sql, make_job(sql, make_env(sql, keys, dbt_version=None)), "manual")
+    worker.run_once()
+    assert "Every installed dbt bundles a DuckDB newer" in run_row(sql, run_id)["error"]
+
+
 def test_parse_needs_no_token(worker, sql, keys):
-    env_id = make_env(sql, keys, token_secret_id=None, duckdb_version=None)
+    env_id = make_env(sql, keys, token_secret_id=None)
     run_id = runs.enqueue_job(sql, make_job(sql, env_id, command="parse"), "git")
     worker.run_once()
     assert run_row(sql, run_id)["status"] == "success"

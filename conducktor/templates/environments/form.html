@@ -39,8 +39,7 @@
   <fieldset>
     <legend>dbt</legend>
     {{ field("dbt_target", "Target name", values, errors, required=True, hint="Passed to dbt as the target, so target-aware macros keep working.") }}
-    {{ field("dbt_version", "dbt version", values, errors, hint="Pinned dbt v2 release, e.g. 2.0.0.") }}
-    {{ field("duckdb_version", "DuckDB version", values, errors, hint="Must match MotherDuck's supported version before a run starts.") }}
+    {{ field("dbt_version", "dbt version", values, errors, hint="Leave empty to use the newest installed dbt whose DuckDB MotherDuck supports, or pin one, e.g. 2.0.11. DuckDB comes with dbt.") }}
   </fieldset>
 
   <div class="form-actions">

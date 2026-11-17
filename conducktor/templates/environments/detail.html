@@ -18,8 +18,7 @@
     <dt>Service account</dt><dd><code>{{ env.service_account }}</code></dd>
     <dt>Target database</dt><dd><code>{{ env.target_database }}</code></dd>
     <dt>dbt target</dt><dd><code>{{ env.dbt_target }}</code></dd>
-    <dt>dbt version</dt><dd>{{ env.dbt_version or "Not pinned" }}</dd>
-    <dt>DuckDB version</dt><dd>{{ env.duckdb_version or "Not pinned" }}</dd>
+    <dt>dbt version</dt><dd>{{ env.dbt_version or "Newest that MotherDuck supports" }}</dd>
   </dl>
 </section>
 

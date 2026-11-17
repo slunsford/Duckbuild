@@ -29,7 +29,6 @@ FIELDS = (
     "target_database",
     "dbt_target",
     "dbt_version",
-    "duckdb_version",
 )
 
 SLUG = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
@@ -61,11 +60,10 @@ def validate(form: dict[str, str]) -> tuple[dict[str, Any], dict[str, str]]:
         errs["target_database"] = "A database name: letters, digits and _."
     if not TARGET.match(values["dbt_target"]):
         errs["dbt_target"] = "Lowercase letters, digits, - and _."
-    for key in ("dbt_version", "duckdb_version"):
-        if not values[key]:
-            values[key] = None
-        elif not VERSION.match(values[key]):
-            errs[key] = "A version such as 1.4.2."
+    if not values["dbt_version"]:
+        values["dbt_version"] = None
+    elif not VERSION.match(values["dbt_version"]):
+        errs["dbt_version"] = "A version such as 2.0.11, or leave it empty."
     return values, errs
 
 

@@ -12,6 +12,12 @@ import time
 from pathlib import Path
 
 args = sys.argv[1:]
+
+# The worker asks which DuckDB this binary bundles; a duckdb_version file beside it decides.
+if args[:2] == ["show", "--inline"]:
+    bundled = Path(sys.argv[0]).with_name("duckdb_version")
+    print(json.dumps([{"v": "v" + (bundled.read_text().strip() if bundled.exists() else "1.5.6")}]))
+    sys.exit(0)
 project_dir = Path(args[args.index("--project-dir") + 1])
 profiles_dir = Path(args[args.index("--profiles-dir") + 1])
 behaviour = (

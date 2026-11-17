@@ -111,13 +111,22 @@ class Worker:
             assert instance is not None
 
             online = run["command"] not in OFFLINE_COMMANDS
+            try:
+                supported = versions.supported_duckdb_version(self.settings.duckdb_version_url)
+            except RunError:
+                if online:
+                    raise
+                supported = None  # A parse doesn't connect, so it can run without knowing.
+            choice = versions.choose_dbt(self.settings.dbt_dir, env["dbt_version"], supported)
+            log_writer.write(
+                f"Using dbt {choice.dbt_version} ({'pinned' if choice.pinned else 'newest that works'}),"
+                f" which bundles DuckDB {choice.duckdb_version}"
+                + (f"; MotherDuck supports up to {supported}" if supported else "")
+            )
+            dbt = choice.binary
             if online:
-                versions.check_duckdb(
-                    env["duckdb_version"], versions.supported_duckdb_version(self.settings.duckdb_version_url)
-                )
                 token = self._open_token(env)
                 log_writer.secrets.append(token)
-            dbt = versions.dbt_binary(self.settings.dbt_dir, env["dbt_version"])
 
             if not instance["repo_url"]:
                 raise RunError("Set the repository in Admin → Repository first.")
@@ -129,7 +138,7 @@ class Worker:
             conn.execute(
                 "update runs set git_ref = %s, git_sha = %s, dbt_version = %s, duckdb_version = %s"
                 " where id = %s",
-                (ref, sha, env["dbt_version"], env["duckdb_version"], run["id"]),
+                (ref, sha, choice.dbt_version, choice.duckdb_version, run["id"]),
             )
             log_writer.write(f"Checking out {ref} at {sha[:12]}")
             shutil.rmtree(run_dir, ignore_errors=True)

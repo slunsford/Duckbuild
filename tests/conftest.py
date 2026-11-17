@@ -127,15 +127,23 @@ def repo(tmp_path) -> Path:
     return repo
 
 
-@pytest.fixture
-def worker(settings, keys, tmp_path, repo, sql) -> Worker:
-    dbt = tmp_path / "dbt" / "2.0.0" / "dbt"
-    dbt.parent.mkdir(parents=True)
+def install_dbt(dbt_dir: Path, version: str, duckdb: str) -> Path:
+    """Install the fake dbt as <dbt_dir>/<version>/dbt, bundling the given DuckDB version."""
+    dbt = dbt_dir / version / "dbt"
+    dbt.parent.mkdir(parents=True, exist_ok=True)
     dbt.write_text(f"#!{sys.executable}\n" + (Path(__file__).parent / "fake_dbt.py").read_text())
     dbt.chmod(0o755)
+    (dbt.parent / "duckdb_version").write_text(duckdb)
+    return dbt
+
+
+@pytest.fixture
+def worker(settings, keys, tmp_path, repo, sql) -> Worker:
+    install_dbt(tmp_path / "dbt", "2.0.0", "1.5.6")
     supported = tmp_path / "supported.txt"
     supported.write_text("1.5.6\n")
     versions._cache.clear()
+    versions._bundled.clear()
     worker_settings = replace(
         settings,
         secrets_private_key=keys.private,
