@@ -13,7 +13,7 @@ from typing import Any
 
 from psycopg.rows import dict_row
 
-from conducktor import runs, schedules
+from conducktor import db, runs, schedules
 from conducktor.db import Conn
 from conducktor.settings import Settings
 
@@ -138,8 +138,11 @@ class Scheduler:
             try:
                 with self.connect() as conn:
                     while True:
+                        db.check_schema(conn)
                         self.tick(conn)
                         time.sleep(TICK_SECONDS)
+            except db.SchemaChanged:
+                raise
             except Exception:
                 log.exception("Scheduler tick failed; retrying shortly")
                 time.sleep(TICK_SECONDS)

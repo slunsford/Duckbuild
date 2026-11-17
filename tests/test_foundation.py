@@ -27,6 +27,20 @@ def test_static_files_are_revalidated(app):
 
 def test_asset_urls_carry_a_version(app):
     page = app.client.get("/login").text
-    assert '/static/css/main.css?v=' in page and '/static/js/charts.js?v=' in page
+    assert "/static/css/main.css?v=" in page and "/static/js/charts.js?v=" in page
     css = app.client.get("/static/css/main.css").text
     assert '@import url("layout.css?v=' in css
+
+
+def test_processes_stop_when_the_database_is_newer_than_their_code(database_url):
+    import psycopg
+    import pytest
+
+    from conducktor import db
+
+    with psycopg.connect(database_url, autocommit=True) as conn:
+        db.check_schema(conn)  # Up to date: fine.
+        conn.execute("insert into schema_migrations (name) values ('9999_from_the_future.sql')")
+        with pytest.raises(db.SchemaChanged, match=r"9999_from_the_future\.sql"):
+            db.check_schema(conn)
+        conn.execute("delete from schema_migrations where name = '9999_from_the_future.sql'")

@@ -12,7 +12,7 @@ import psycopg
 from psycopg import errors
 from psycopg.rows import dict_row
 
-from conducktor import alerts, runs, sealing, steps
+from conducktor import alerts, db, runs, sealing, steps
 from conducktor.db import Conn
 from conducktor.settings import Settings
 from conducktor.worker import artifacts, git, process, profiles, versions
@@ -79,13 +79,18 @@ class Worker:
         with self.connect() as listener:
             listener.execute(f"listen {runs.NOTIFY_CHANNEL}")
             while True:
+                db.check_schema(listener)
+                # Runs and alert email are handled separately, so a failure in one never holds up the other.
                 try:
                     while self.run_once():
                         pass
+                except Exception:
+                    log.exception("Running queued runs failed; retrying shortly")
+                    time.sleep(5)
+                try:
                     self.deliver_alerts()
                 except Exception:
-                    log.exception("Worker loop failed; retrying shortly")
-                    time.sleep(5)
+                    log.exception("Delivering alert email failed; retrying shortly")
                 # Wake on a notification, or poll every few seconds in case one was missed.
                 for _ in listener.notifies(timeout=5.0, stop_after=1):
                     pass
@@ -227,6 +232,11 @@ class Worker:
                     " set run_id = excluded.run_id, git_sha = excluded.git_sha, updated_at = now()",
                     (env["id"], run["id"], sha),
                 )
+        except KeyboardInterrupt:
+            log_writer.write("Run stopped: the worker was shut down.")
+            self._settle_steps(conn, run["id"], "error")
+            self._finish(conn, run["id"], "error", error="The worker was shut down during this run.")
+            raise
         except RunError as e:
             log_writer.write(f"Run stopped: {e}")
             self._settle_steps(conn, run["id"], "error")

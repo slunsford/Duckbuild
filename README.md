@@ -48,7 +48,7 @@ To run the app locally:
 bin/dev               # web, worker and scheduler; or name some, e.g. bin/dev web
 ```
 
-On first use it starts Postgres 18 with Homebrew, creates the `conducktor` database and writes a `.env` with a new key pair. Open http://localhost:8000/setup and enter the code printed in the output; use `localhost`, not `127.0.0.1`, because passkeys are tied to the host name. Runs need a dbt binary at `.dev/dbt/<version>/dbt`. Ctrl-C stops everything.
+On first use it starts Postgres 18 with Homebrew, creates the `conducktor` database and writes a `.env` with a new key pair. Open http://localhost:8000/setup and enter the code printed in the output; use `localhost`, not `127.0.0.1`, because passkeys are tied to the host name. Runs need a dbt binary at `.dev/dbt/<version>/dbt`. All three restart when the code changes, so they never run older code than the database's schema. Ctrl-C stops everything.
 
 To reach it from your other devices over Tailscale, run `bin/dev --tailscale`. It uses `tailscale serve` to publish the app to your tailnet only, over HTTPS (which passkeys need anywhere but `localhost`), at `https://<machine>.<tailnet>.ts.net:8000`: the same port, on the tailnet address. The app itself still listens on `localhost` only. While it runs, use only that address, from every device; a passkey made there won't work at `localhost`, nor one made at `localhost` there. Set `CONDUCKTOR_DEV_TAILSCALE_PORT` to use another port. Ctrl-C removes the mapping again. Your tailnet needs MagicDNS and HTTPS certificates turned on.
 

@@ -133,8 +133,10 @@ pids=()
 for name in "${processes[@]}"; do
   case "$name" in
     web) cmd=(conducktor web --host 127.0.0.1 --port "$PORT" --reload) ;;
-    worker) cmd=(conducktor worker) ;;
-    scheduler) cmd=(conducktor scheduler) ;;
+    # Like the web app's --reload: restart on code changes, so they never run older code than the
+    # database's schema, which the web app migrates when it reloads.
+    worker) cmd=(conducktor worker --reload) ;;
+    scheduler) cmd=(conducktor scheduler --reload) ;;
   esac
   label="$(printf '%-9s' "$name")"
   (PYTHONUNBUFFERED=1 uv run --quiet --env-file .env "${cmd[@]}" 2>&1 | sed -l "s/^/$dim$label|$reset /") &

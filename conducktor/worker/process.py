@@ -117,6 +117,15 @@ def run(
     reader = threading.Thread(target=read, daemon=True)
     reader.start()
 
+    try:
+        return _follow(proc, lines, log, should_cancel)
+    except BaseException:
+        # The worker is stopping (Ctrl-C, SIGTERM): don't leave dbt running on its own.
+        _signal(proc, signal.SIGKILL)
+        raise
+
+
+def _follow(proc, lines, log: RunLog, should_cancel: Callable[[], bool]) -> tuple[int, bool]:
     cancelled = False
     terminate_at: float | None = None
     done = False

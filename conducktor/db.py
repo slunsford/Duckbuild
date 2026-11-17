@@ -2,9 +2,10 @@
 
 import logging
 from importlib import resources
+from typing import Any
 
 import psycopg
-from psycopg.rows import DictRow, dict_row
+from psycopg.rows import DictRow, dict_row, tuple_row
 from psycopg_pool import ConnectionPool
 
 log = logging.getLogger(__name__)
@@ -21,12 +22,36 @@ def open_pool(url: str) -> ConnectionPool[Conn]:
     return pool
 
 
-def migrate(url: str) -> list[str]:
-    """Apply pending migrations in order, each in its own transaction. Returns the names applied."""
-    files = sorted(
+def _migration_files():
+    return sorted(
         (f for f in resources.files("conducktor.migrations").iterdir() if f.name.endswith(".sql")),
         key=lambda f: f.name,
     )
+
+
+class SchemaChanged(RuntimeError):
+    """The database has migrations this process's code doesn't know: a newer version migrated it."""
+
+
+def check_schema(conn: psycopg.Connection[Any]) -> None:
+    """Stop a long-running process whose code is older than the database, with a clear message.
+
+    Without this, a worker started before an upgrade fails on every loop with confusing SQL errors.
+    """
+    known = {f.name for f in _migration_files()}
+    with conn.cursor(row_factory=tuple_row) as cur:
+        names = [r[0] for r in cur.execute("select name from schema_migrations").fetchall()]
+    unknown = [name for name in names if name not in known]
+    if unknown:
+        raise SchemaChanged(
+            f"The database has migrations this code doesn't know ({', '.join(sorted(unknown))}). "
+            "A newer version of Conducktor migrated it; restart this process on that version."
+        )
+
+
+def migrate(url: str) -> list[str]:
+    """Apply pending migrations in order, each in its own transaction. Returns the names applied."""
+    files = _migration_files()
     applied = []
     with psycopg.connect(url, autocommit=True) as conn:
         # Several processes may start at once; only one migrates.
