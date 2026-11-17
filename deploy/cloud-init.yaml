@@ -1,0 +1,24 @@
+#cloud-config
+# Paste into a DigitalOcean Droplet's "Startup scripts" box (Ubuntu 24.04). Nothing to edit.
+#
+# In the "SSH Key" section, select your own key and the deploy key (the public half of the
+# DEPLOY_SSH_KEY secret). DigitalOcean installs them for root; this copies them to `deploy`,
+# installs Docker and creates the directory the deploy workflow copies files into.
+#
+# Progress and errors: /var/log/cloud-init-output.log on the Droplet.
+
+users:
+  - name: deploy
+    gecos: Duck Wrangler deploys
+    shell: /bin/bash
+    lock_passwd: true
+
+package_update: true
+package_upgrade: true
+
+runcmd:
+  - install -d -m 700 -o deploy -g deploy /home/deploy/.ssh
+  - install -m 600 -o deploy -g deploy /root/.ssh/authorized_keys /home/deploy/.ssh/authorized_keys
+  - curl -fsSL https://get.docker.com | sh
+  - usermod -aG docker deploy
+  - install -d -o deploy -g deploy /home/deploy/duck-wrangler
