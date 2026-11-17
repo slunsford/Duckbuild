@@ -99,9 +99,18 @@ def _type_rank(resource_type: str) -> tuple[int, str]:
     )
 
 
-def group(nodes: list[dict[str, Any]]) -> list[Bucket]:
-    """Non-empty buckets in order, each split by resource type."""
+def group(nodes: list[dict[str, Any]], step_commands: dict[int, str] | None = None) -> list[Bucket]:
+    """Non-empty buckets in order, each split by resource type.
+
+    `step_commands` maps a step's position to its command, so a result that repeats across steps can say
+    which one it came from.
+    """
     compact = len(nodes) <= COMPACT
+    # The same result in two steps would look the same in the list; only those get a step tag.
+    steps_seen: dict[str, set[int]] = {}
+    for node in nodes:
+        steps_seen.setdefault(node["unique_id"], set()).add(node["step"])
+    repeated = {unique_id for unique_id, seen in steps_seen.items() if len(seen) > 1}
     buckets: list[Bucket] = []
     for key, label, icon, statuses in (*BUCKETS, OTHER):
         mine = [n for n in nodes if (n["status"] in statuses if statuses else _is_other(n["status"]))]
@@ -111,7 +120,13 @@ def group(nodes: list[dict[str, Any]]) -> list[Bucket]:
         by_type: dict[str, list[dict[str, Any]]] = {}
         for node in sorted(mine, key=lambda n: (_type_rank(n["resource_type"]), n["step"], n["unique_id"])):
             by_type.setdefault(node["resource_type"], []).append(
-                {**node, "name": short_name(node["unique_id"]), "note": note(node)}
+                {
+                    **node,
+                    "name": short_name(node["unique_id"]),
+                    "note": note(node),
+                    "repeated": node["unique_id"] in repeated,
+                    "step_command": (step_commands or {}).get(node["step"]),
+                }
             )
         types = [
             TypeGroup(

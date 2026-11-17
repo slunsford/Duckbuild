@@ -1,5 +1,6 @@
 """Jobs, and the runs they start."""
 
+import shlex
 from typing import Any
 
 from fastapi import APIRouter
@@ -253,7 +254,7 @@ def show_run(run_id: int, ctx: Viewer) -> Response:
         run=run,
         lines=lines,
         last_seq=lines[-1]["seq"] if lines else 0,
-        buckets=results.group(nodes),
+        buckets=results.group(nodes, {s["position"]: shlex.join(s["args"]) for s in run_steps}),
         result_total=len(nodes),
         steps=run_steps,
         finished=run["status"] in runs.FINISHED,
@@ -270,7 +271,15 @@ def result_detail(run_id: int, step: int, node: str, ctx: Viewer) -> Response:
     ).fetchone()
     if row is None:
         raise NotFound()
-    return ctx.render("runs/_result_detail.html", n=row, **results.detail_view(row))
+    run_steps = ctx.conn.execute(
+        "select position, args from run_steps where run_id = %s order by position", (run_id,)
+    ).fetchall()
+    here = next((s for s in run_steps if s["position"] == step), None)
+    # Only worth saying when there's more than one step to tell apart, and as the command, not a number.
+    step_command = shlex.join(here["args"]) if here and len(run_steps) > 1 else None
+    return ctx.render(
+        "runs/_result_detail.html", n=row, step_command=step_command, **results.detail_view(row)
+    )
 
 
 @router.get("/runs/{run_id}/log")

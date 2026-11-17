@@ -2,6 +2,7 @@
 {% if message %}<pre class="result-message">{{ message }}</pre>{% endif %}
 <dl class="result-facts">
   <dt>Result</dt><dd><code>{{ n.unique_id }}</code></dd>
+  {% if step_command %}<dt>Step</dt><dd><code>dbt {{ step_command }}</code></dd>{% endif %}
   {% if d.file %}<dt>Defined in</dt><dd><code>{{ d.file }}</code></dd>{% endif %}
   {% if check %}<dt>Checks</dt><dd>{{ check }}</dd>{% endif %}
   {% if severity %}<dt>Severity</dt><dd>{{ severity }}</dd>{% endif %}

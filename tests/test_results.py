@@ -297,3 +297,39 @@ def test_the_sql_block_has_a_copy_button(app, admin, sql, keys):
     # No SQL, no button.
     sql.execute("update run_nodes set detail = '{}'::jsonb where run_id = %s", (run_id,))
     assert "data-copy-target" not in browser.get(f"/runs/{run_id}/results/detail", params=params).text
+
+
+def test_a_result_in_two_steps_says_which_by_its_command():
+    nodes = [
+        node("model.shop.orders", "success", step=1),
+        node("model.shop.orders", "success", step=2),
+        node("model.shop.once", "success", step=2),
+    ]
+    commands = {1: "seed", 2: "build --select tag:daily"}
+    rows = {(r["unique_id"], r["step"]): r for b in results.group(nodes, commands) for r in b.rows}
+    assert (
+        rows[("model.shop.orders", 1)]["repeated"]
+        and rows[("model.shop.orders", 1)]["step_command"] == "seed"
+    )
+    assert rows[("model.shop.orders", 2)]["step_command"] == "build --select tag:daily"
+    assert not rows[("model.shop.once", 2)]["repeated"]  # Appears once: nothing to tell apart.
+
+
+def test_the_opened_row_names_its_step_by_command_only_when_there_are_several(app, admin, sql, keys):
+    browser, _ = admin
+    env = make_env(sql, keys)
+    for name, steps in (("Single", ["build"]), ("Multi", ["seed", "build --select tag:daily"])):
+        run_id = runs.enqueue_job(sql, make_job(sql, env, name=name, steps=steps), "manual")
+        sql.execute(
+            "insert into run_nodes (run_id, step, unique_id, resource_type, status, detail)"
+            " values (%s, %s, 'model.shop.a', 'model', 'success', '{}')",
+            (run_id, len(steps)),
+        )
+        html = browser.get(
+            f"/runs/{run_id}/results/detail", params={"step": len(steps), "node": "model.shop.a"}
+        ).text
+        if name == "Single":
+            assert "<dt>Step</dt>" not in html
+        else:
+            assert "<dt>Step</dt><dd><code>dbt build --select tag:daily</code></dd>" in html
+            assert "of 2" not in html  # The command, not a number.

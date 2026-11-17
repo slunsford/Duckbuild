@@ -137,15 +137,13 @@
   /* The rows: a grid whose columns depend on what the section needs (step, type, status). The empty
      custom properties collapse the columns that aren't shown. */
   .result-rows {
-    --step: ;
     --kind: ;
     --status: ;
     /* The name takes what's left; the message gets a fixed share. Both end in an ellipsis if they run out. */
     --msg: minmax(5rem, 11rem);
-    --cols: var(--step) var(--kind) minmax(0, 1fr) var(--status) 4rem var(--msg);
+    --cols: var(--kind) minmax(0, 1fr) var(--status) 4rem var(--msg);
     margin-top: 0.25rem;
 
-    &.with-step { --step: 3rem; }
     &.with-type { --kind: 6rem; }
     &.with-status { --status: 6rem; }
   }
@@ -169,6 +167,7 @@
     .result-note, .result-head > :last-child { display: none; }
   }
   .result-kind { color: var(--text-muted); }
+  .result-repeat { margin-left: 0.6rem; color: var(--text-muted); font-size: 0.85em; }
   .result-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
 
   /* An opened row: the sentence first, then the facts, then the SQL. */

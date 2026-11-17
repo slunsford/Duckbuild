@@ -2,11 +2,10 @@
   Each result is a row that opens to its details, fetched the first time it's opened (the same toggle event
   that opens it triggers the request), so a run with hundreds of results stays light.
 #}
-{% macro rows(items, run_id, show_status, show_step, show_type=false) %}
-<div class="result-rows{% if show_step %} with-step{% endif %}{% if show_type %} with-type{% endif %}{% if show_status %} with-status{% endif %}">
+{% macro rows(items, run_id, show_status, show_type=false) %}
+<div class="result-rows{% if show_type %} with-type{% endif %}{% if show_status %} with-status{% endif %}">
   <div class="result-head" aria-hidden="true">
     <span></span>
-    {% if show_step %}<span>Step</span>{% endif %}
     {% if show_type %}<span>Type</span>{% endif %}
     <span>Name</span>
     {% if show_status %}<span>Status</span>{% endif %}
@@ -16,9 +15,8 @@
   {% for n in items %}
   <details class="result-row">
     <summary class="result-line">
-      {% if show_step %}<span class="result-step">{{ n.step }}</span>{% endif %}
       {% if show_type %}<span class="result-kind">{{ n.resource_type|replace('_', ' ') }}</span>{% endif %}
-      <span class="result-name"><code title="{{ n.unique_id }}">{{ n.name }}</code></span>
+      <span class="result-name"><code title="{{ n.unique_id }}">{{ n.name }}</code>{% if n.repeated %}<span class="result-repeat">{% if n.step_command %}dbt {{ n.step_command }}{% else %}step {{ n.step }}{% endif %}</span>{% endif %}</span>
       {% if show_status %}<span class="node-status node-status-{{ n.status|replace(' ', '-') }}">{{ n.status }}</span>{% endif %}
       <span class="result-time">{% if n.execution_time is not none %}{{ "%.1f"|format(n.execution_time) }}s{% endif %}</span>
       <span class="result-note" title="{{ n.note }}">{{ n.note }}</span>
@@ -29,7 +27,6 @@
   {% endfor %}
 </div>
 {% endmacro %}
-{% set show_step = steps|length > 1 %}
 <section class="panel results">
   <h2>Results <span class="result-total">{{ result_total }}</span></h2>
   <p class="panel-intro">Open a result to see what it checked, its SQL and why it warned or failed.</p>
@@ -47,11 +44,11 @@
         {% for t in b.types %}
         <details class="result-type"{% if t.open %} open{% endif %}>
           <summary><span class="result-label">{{ t.label|capitalize }}</span> <span class="result-count">{{ t.count }}</span></summary>
-          {{ rows(t.rows, run.id, b.show_status, show_step) }}
+          {{ rows(t.rows, run.id, b.show_status) }}
         </details>
         {% endfor %}
         {% else %}
-        {{ rows(b.rows, run.id, b.show_status, show_step, b.show_type) }}
+        {{ rows(b.rows, run.id, b.show_status, b.show_type) }}
         {% endif %}
       </div>
     </details>
