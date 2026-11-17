@@ -118,7 +118,10 @@
 </section>
 {% endif %}
 
-{% set alerts_intro = "Emailed when this job starts failing and when it recovers, as well as the environment's recipients." %}
+{% set alerts_heading = "Alert recipients" %}
+{% set alerts_intro = "Emailed about this job only: once when it starts failing and once when it recovers." %}
+{% set inherited_from = job.environment_name %}
+{% set inherited_url = "/environments/" ~ job.slug ~ "#alerts" %}
 {% include "_recipients.html" %}
 
 <section class="panel" id="triggers">

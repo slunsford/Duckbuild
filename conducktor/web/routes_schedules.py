@@ -63,6 +63,7 @@ def _job_page(ctx: Ctx, job_id: int, *, errors: dict[str, str] | None = None, fo
         triggers=triggers,
         recent_runs=recent,
         recipients=recipients_for(ctx.conn, job_id=job_id),
+        inherited_recipients=recipients_for(ctx.conn, environment_id=job["environment_id"]),
         recipients_url=f"/jobs/{job_id}/recipients",
         day_sets=DAY_SETS,
         timezones=schedules.timezones(),

@@ -1,6 +1,6 @@
 <section class="panel" id="alerts">
-  <h2>Alert recipients</h2>
-  <p class="panel-intro">{{ alerts_intro }} Later failures don't send more email until it succeeds again.</p>
+  <h2>{{ alerts_heading }}</h2>
+  <p class="panel-intro">{{ alerts_intro }} Repeated failures don't send more email until a success.</p>
   {% if recipients %}
   <ul class="plain-list">
     {% for r in recipients %}
@@ -10,7 +10,14 @@
     {% endfor %}
   </ul>
   {% else %}
-  <p class="muted">No recipients.</p>
+  <p class="muted">{% if inherited_from %}No recipients for this job alone.{% else %}No recipients.{% endif %}</p>
+  {% endif %}
+  {% if inherited_from %}
+  <p class="muted">
+    {% if inherited_recipients %}Also emailed, for every job in <a href="{{ inherited_url }}">{{ inherited_from }}</a>:
+    {{ inherited_recipients|map(attribute="email")|join(", ") }}.
+    {% else %}<a href="{{ inherited_url }}">{{ inherited_from }}</a> has no recipients for all its jobs.{% endif %}
+  </p>
   {% endif %}
   {% if ctx.can("operator") %}
   <form class="inline-form" method="post" action="{{ recipients_url }}">

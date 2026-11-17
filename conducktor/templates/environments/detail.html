@@ -91,7 +91,8 @@
 </section>
 {% endif %}
 
-{% set alerts_intro = "Emailed when any job in this environment starts failing and when it recovers." %}
+{% set alerts_heading = "Alert recipients for every job" %}
+{% set alerts_intro = "Emailed about every job in this environment, in addition to each job's own recipients: once when a job starts failing and once when it recovers." %}
 {% include "_recipients.html" %}
 
 <section class="panel">
