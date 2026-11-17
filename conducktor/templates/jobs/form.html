@@ -13,17 +13,27 @@
   <fieldset>
     <legend>Job</legend>
     {{ field("name", "Name", values, errors, required=True, hint="e.g. Nightly build") }}
-    <div class="field {% if errors.get('command') %}has-error{% endif %}">
-      <label for="command">dbt command</label>
-      <select id="command" name="command">
-        {% for c in commands %}<option value="{{ c }}" {% if values.get('command') == c %}selected{% endif %}>dbt {{ c }}</option>{% endfor %}
-      </select>
-      {% if errors.get('command') %}<p class="field-error">{{ errors.command }}</p>{% endif %}
-    </div>
-    {{ field("select_spec", "Select", values, errors, hint="dbt selection syntax, e.g. state:modified+ or tag:hourly. Blank selects everything.") }}
-    {{ field("exclude_spec", "Exclude", values, errors) }}
-    <label class="check"><input type="checkbox" name="full_refresh" {% if values.get('full_refresh') %}checked{% endif %}> Full refresh</label>
     <label class="check"><input type="checkbox" name="enabled" {% if values.get('enabled') %}checked{% endif %}> Enabled</label>
+  </fieldset>
+
+  <fieldset class="steps-editor {% if errors.get('steps') %}has-error{% endif %}" data-steps>
+    <legend>Steps</legend>
+    <p class="field-hint" id="steps-help">dbt commands, run in order. A failing step stops the run. For example <code>seed</code>, <code>build --select tag:daily</code> or <code>source freshness</code>. Conducktor adds the project, profile and target, and --state and --defer when the job defers.</p>
+    {% if errors.get('steps') %}<p class="field-error">{{ errors.steps }}</p>{% endif %}
+    <ol class="step-rows" data-step-rows>
+      {% for step in (values.get('steps') or ['']) %}
+      {% set err = (errors.get('step_errors') or {}).get(loop.index0) %}
+      <li class="step-row {% if err %}has-error{% endif %}">
+        <button type="button" class="drag-handle" data-drag-step aria-label="Drag to reorder; or focus and use the arrow keys" title="Drag to reorder"></button>
+        <label class="step-prefix" for="step-{{ loop.index }}">dbt</label>
+        <input id="step-{{ loop.index }}" name="steps" value="{{ step }}" autocomplete="off" autocapitalize="off"
+               spellcheck="false" placeholder="build --select tag:daily" aria-describedby="steps-help">
+        <button type="button" class="button button-small" data-remove-step aria-label="Remove step">Remove</button>
+        {% if err %}<p class="field-error">{{ err }}</p>{% endif %}
+      </li>
+      {% endfor %}
+    </ol>
+    <button type="button" class="button" data-add-step>Add step</button>
   </fieldset>
 
   <fieldset>

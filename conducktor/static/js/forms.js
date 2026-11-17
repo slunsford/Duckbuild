@@ -31,3 +31,81 @@ function init(root) {
 
 init(document);
 document.addEventListener("htmx:load", (event) => init(event.target));
+
+// Step editors: a list of text inputs that can grow, shrink and be dragged into order.
+// <fieldset data-steps> holds <ol data-step-rows> of rows and a [data-add-step] button.
+
+function renumber(rows) {
+  rows.querySelectorAll("li").forEach((row, i) => {
+    const input = row.querySelector("input");
+    input.id = `step-${i + 1}`;
+    row.querySelector("label").htmlFor = input.id;
+  });
+}
+
+document.addEventListener("click", (event) => {
+  const editor = event.target.closest("[data-steps]");
+  if (!editor) return;
+  const rows = editor.querySelector("[data-step-rows]");
+  if (event.target.closest("[data-add-step]")) {
+    const row = rows.lastElementChild.cloneNode(true);
+    row.classList.remove("has-error");
+    row.querySelector(".field-error")?.remove();
+    row.querySelector("input").value = "";
+    rows.append(row);
+    renumber(rows);
+    row.querySelector("input").focus();
+  } else if (event.target.closest("[data-remove-step]")) {
+    const row = event.target.closest("li");
+    if (rows.children.length === 1) {
+      row.querySelector("input").value = "";
+    } else {
+      (row.nextElementSibling || row.previousElementSibling).querySelector("input").focus();
+      row.remove();
+    }
+    renumber(rows);
+  }
+});
+
+// Dragging a row by its handle. Pointer events, so mouse, pen and touch all work.
+document.addEventListener("pointerdown", (event) => {
+  const handle = event.target.closest("[data-drag-step]");
+  if (!handle || event.button !== 0) return;
+  const row = handle.closest("li");
+  const rows = row.parentElement;
+  event.preventDefault();
+  handle.setPointerCapture(event.pointerId);
+  row.classList.add("is-dragging");
+
+  const move = (e) => {
+    const over = [...rows.children].find((other) => {
+      if (other === row) return false;
+      const box = other.getBoundingClientRect();
+      return e.clientY >= box.top && e.clientY <= box.bottom;
+    });
+    if (!over) return;
+    const box = over.getBoundingClientRect();
+    if (e.clientY < box.top + box.height / 2) over.before(row);
+    else over.after(row);
+  };
+  const end = () => {
+    row.classList.remove("is-dragging");
+    handle.removeEventListener("pointermove", move);
+    renumber(rows);
+  };
+  handle.addEventListener("pointermove", move);
+  handle.addEventListener("pointerup", end, { once: true });
+  handle.addEventListener("pointercancel", end, { once: true });
+});
+
+// From the keyboard, the focused handle moves its row with the arrow keys.
+document.addEventListener("keydown", (event) => {
+  const handle = event.target.closest?.("[data-drag-step]");
+  if (!handle || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
+  event.preventDefault();
+  const row = handle.closest("li");
+  if (event.key === "ArrowUp" && row.previousElementSibling) row.previousElementSibling.before(row);
+  if (event.key === "ArrowDown" && row.nextElementSibling) row.nextElementSibling.after(row);
+  renumber(row.parentElement);
+  handle.focus();
+});

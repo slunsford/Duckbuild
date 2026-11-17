@@ -1,29 +1,27 @@
 """Jobs, and the runs they start."""
 
-import re
 from typing import Any
 
 from fastapi import APIRouter
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from psycopg import errors
 
-from conducktor import audit, runs
+from conducktor import audit, runs, steps
 from conducktor.db import Conn
 from conducktor.web.context import Admin, Ctx, NotFound, Operator, Viewer
 
 router = APIRouter()
 
-COMMANDS = ("build", "run", "test", "seed", "snapshot", "parse")
-# Node selection syntax: names, paths, tags, methods, graph operators. No shell metacharacters.
-SELECTOR = re.compile(r"^[\w.:/*+@,\- ]{0,500}$")
-JOB_FIELDS = (
-    "name",
-    "command",
-    "select_spec",
-    "exclude_spec",
-    "full_refresh",
-    "defer_environment_id",
-    "enabled",
+JOB_FIELDS = ("name", "steps", "defer_environment_id", "enabled")
+STEP_EXAMPLES = (
+    "build",
+    "build --select tag:daily",
+    "build --select state:modified+",
+    "seed",
+    "source freshness",
+    "test --select tag:critical",
+    "run-operation grant_select",
+    "docs generate",
 )
 
 
@@ -36,8 +34,9 @@ def _environment(conn: Conn, slug: str) -> dict[str, Any]:
 
 def _job(conn: Conn, job_id: int) -> dict[str, Any]:
     job = conn.execute(
-        "select j.*, j.command::text as command, e.slug, e.name as environment_name"
-        " from jobs j join environments e on e.id = j.environment_id where j.id = %s",
+        "select j.*, e.slug, e.name as environment_name, d.name as defer_name"
+        " from jobs j join environments e on e.id = j.environment_id"
+        " left join environments d on d.id = j.defer_environment_id where j.id = %s",
         (job_id,),
     ).fetchone()
     if job is None:
@@ -49,26 +48,24 @@ def _other_environments(conn: Conn) -> list[dict[str, Any]]:
     return conn.execute("select id, name from environments order by name").fetchall()
 
 
-def validate_job(form: dict[str, str]) -> tuple[dict[str, Any], dict[str, str]]:
+def validate_job(form) -> tuple[dict[str, Any], dict[str, str]]:
+    job_steps, step_errors = steps.parse_all([str(v) for v in form.getlist("steps")])
     values: dict[str, Any] = {
-        "name": form.get("name", "").strip(),
-        "command": form.get("command", ""),
-        "select_spec": " ".join(form.get("select_spec", "").split()) or None,
-        "exclude_spec": " ".join(form.get("exclude_spec", "").split()) or None,
-        "full_refresh": form.get("full_refresh") == "on",
+        "name": str(form.get("name", "")).strip(),
+        "steps": job_steps,
         "enabled": form.get("enabled") == "on",
         "defer_environment_id": int(form["defer_environment_id"])
-        if form.get("defer_environment_id", "").isdigit()
+        if str(form.get("defer_environment_id", "")).isdigit()
         else None,
     }
-    errs = {}
+    errs: dict[str, Any] = {}
     if not 1 <= len(values["name"]) <= 80:
         errs["name"] = "Between 1 and 80 characters."
-    if values["command"] not in COMMANDS:
-        errs["command"] = "Choose a dbt command."
-    for key in ("select_spec", "exclude_spec"):
-        if values[key] and not SELECTOR.match(values[key]):
-            errs[key] = "dbt selection syntax only: names, paths, tags, methods and + @ * operators."
+    if not job_steps:
+        errs["steps"] = "Add at least one step."
+    elif step_errors:
+        errs["steps"] = "Fix the steps marked below."
+        errs["step_errors"] = step_errors
     return values, errs
 
 
@@ -79,7 +76,7 @@ def _job_form(ctx: Ctx, env: dict[str, Any], job: dict[str, Any] | None, values,
         job=job,
         values=values,
         errors=errs,
-        commands=COMMANDS,
+        examples=STEP_EXAMPLES,
         environments=_other_environments(ctx.conn),
         status_code=status,
     )
@@ -91,31 +88,21 @@ def _job_form(ctx: Ctx, env: dict[str, Any], job: dict[str, Any] | None, values,
 @router.get("/environments/{slug}/jobs/new")
 def new_job(slug: str, ctx: Admin) -> Response:
     env = _environment(ctx.conn, slug)
-    return _job_form(ctx, env, None, {"command": "build", "enabled": True}, {})
+    return _job_form(ctx, env, None, {"steps": ["build"], "enabled": True}, {})
 
 
 @router.post("/environments/{slug}/jobs")
 async def create_job(slug: str, ctx: Admin) -> Response:
     env = _environment(ctx.conn, slug)
-    values, errs = validate_job({k: str(v) for k, v in (await ctx.request.form()).items()})
+    values, errs = validate_job(await ctx.request.form())
     job = None
     if not errs:
         try:
             with ctx.conn.transaction():
                 job = ctx.conn.execute(
-                    "insert into jobs (environment_id, name, command, select_spec, exclude_spec,"
-                    " full_refresh,"
-                    " defer_environment_id, enabled) values (%s, %s, %s, %s, %s, %s, %s, %s) returning id",
-                    (
-                        env["id"],
-                        values["name"],
-                        values["command"],
-                        values["select_spec"],
-                        values["exclude_spec"],
-                        values["full_refresh"],
-                        values["defer_environment_id"],
-                        values["enabled"],
-                    ),
+                    "insert into jobs (environment_id, name, steps, defer_environment_id, enabled)"
+                    " values (%s, %s, %s, %s, %s) returning id",
+                    (env["id"], *(values[k] for k in JOB_FIELDS)),
                 ).fetchone()
         except errors.UniqueViolation:
             errs["name"] = "This environment already has a job with that name."
@@ -138,13 +125,13 @@ def edit_job(job_id: int, ctx: Admin) -> Response:
 async def update_job(job_id: int, ctx: Admin) -> Response:
     job = _job(ctx.conn, job_id)
     env = _environment(ctx.conn, job["slug"])
-    values, errs = validate_job({k: str(v) for k, v in (await ctx.request.form()).items()})
+    values, errs = validate_job(await ctx.request.form())
     if not errs:
         try:
             with ctx.conn.transaction():
                 ctx.conn.execute(
-                    "update jobs set name = %s, command = %s, select_spec = %s, exclude_spec = %s,"
-                    " full_refresh = %s, defer_environment_id = %s, enabled = %s, updated_at = now()"
+                    "update jobs set name = %s, steps = %s, defer_environment_id = %s, enabled = %s,"
+                    " updated_at = now()"
                     " where id = %s",
                     (*(values[k] for k in JOB_FIELDS), job_id),
                 )
@@ -180,7 +167,10 @@ def run_job(job_id: int, ctx: Operator) -> Response:
 # Runs
 
 RUN_COLUMNS = (
-    "r.id, r.status::text as status, r.trigger, r.command::text as command, r.args, r.git_ref, r.git_sha,"
+    "r.id, r.status::text as status, r.trigger, r.git_ref, r.git_sha,"
+    " (select array_to_string(s.args, ' ') from run_steps s where s.run_id = r.id and s.position = 1)"
+    " as first_step,"
+    " (select count(*) from run_steps s where s.run_id = r.id) as step_count,"
     " r.queued_at, r.started_at, r.finished_at, r.exit_code, r.error, r.cancel_requested, r.defer_run_id,"
     " r.dbt_version, r.duckdb_version, e.slug, e.name as environment_name,"
     " j.id as job_id, j.name as job_name,"
@@ -219,8 +209,13 @@ def show_run(run_id: int, ctx: Viewer) -> Response:
         "select seq, line from run_logs where run_id = %s order by seq", (run_id,)
     ).fetchall()
     nodes = ctx.conn.execute(
-        "select unique_id, resource_type, status, execution_time, message, failures from run_nodes"
-        " where run_id = %s order by (status in ('success', 'pass', 'skipped')), unique_id",
+        "select step, unique_id, resource_type, status, execution_time, message, failures from run_nodes"
+        " where run_id = %s order by (status in ('success', 'pass', 'skipped')), step, unique_id",
+        (run_id,),
+    ).fetchall()
+    run_steps = ctx.conn.execute(
+        "select position, args, status::text as status, exit_code, started_at, finished_at from run_steps"
+        " where run_id = %s order by position",
         (run_id,),
     ).fetchall()
     return ctx.render(
@@ -229,6 +224,7 @@ def show_run(run_id: int, ctx: Viewer) -> Response:
         lines=lines,
         last_seq=lines[-1]["seq"] if lines else 0,
         nodes=nodes,
+        steps=run_steps,
         finished=run["status"] in runs.FINISHED,
     )
 

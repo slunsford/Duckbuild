@@ -15,7 +15,7 @@
       <td><a href="/runs/{{ r.id }}">#{{ r.id }}</a></td>
       <td>{{ run_status(r.status) }}</td>
       <td><a href="/runs?environment={{ r.slug }}">{{ r.environment_name }}</a></td>
-      <td>{{ r.job_name or ("dbt " ~ r.command) }} <span class="muted">· {{ r.trigger }}</span></td>
+      <td>{{ r.job_name or ("dbt " ~ r.first_step) }} <span class="muted">· {{ r.trigger }}</span></td>
       <td>{% if r.git_sha %}<code>{{ r.git_sha[:8] }}</code>{% endif %}</td>
       <td>{{ datetime(r.queued_at) }}</td>
       <td>{% if r.started_at and r.finished_at %}{{ (r.finished_at - r.started_at).total_seconds()|round|int }}s{% endif %}</td>

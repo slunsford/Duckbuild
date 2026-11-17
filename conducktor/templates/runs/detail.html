@@ -8,7 +8,7 @@
     <h1>Run #{{ run.id }} {{ run_status(run.status) }}</h1>
     <p class="page-subtitle">
       <a href="/environments/{{ run.slug }}">{{ run.environment_name }}</a>
-      · {% if run.job_name %}<a href="/jobs/{{ run.job_id }}">{{ run.job_name }}</a>{% else %}dbt {{ run.command }}{% endif %}
+      · {% if run.job_name %}<a href="/jobs/{{ run.job_id }}">{{ run.job_name }}</a>{% else %}dbt {{ run.first_step }}{% endif %}
       · {{ run.trigger }}{% if run.triggered_by_name %} by {{ run.triggered_by_name }}{% endif %}
     </p>
   </div>
@@ -23,7 +23,6 @@
 
 <section class="panel">
   <dl class="details">
-    <dt>Command</dt><dd><code>dbt {{ run.command }}{% if run.args %} {{ run.args|join(" ") }}{% endif %}</code></dd>
     <dt>Commit</dt><dd>{% if run.git_sha %}<code>{{ run.git_ref }}</code> at <code>{{ run.git_sha[:12] }}</code>{% else %}—{% endif %}</dd>
     {% if run.defer_run_id %}<dt>Deferred to</dt><dd><a href="/runs/{{ run.defer_run_id }}">Run #{{ run.defer_run_id }}</a></dd>{% endif %}
     <dt>Versions</dt><dd>{% if run.dbt_version %}dbt {{ run.dbt_version }}, DuckDB {{ run.duckdb_version }}{% else %}—{% endif %}</dd>
@@ -33,14 +32,28 @@
   </dl>
 </section>
 
+<section class="panel">
+  <h2>Steps</h2>
+  <ol class="step-list">
+    {% for s in steps %}
+    <li class="step step-{{ s.status }}">
+      <code>dbt {{ s.args|join(" ") }}</code>
+      <span class="node-status node-status-{{ s.status }}">{{ s.status }}</span>
+      {% if s.started_at and s.finished_at %}<span class="muted">{{ "%.0f"|format((s.finished_at - s.started_at).total_seconds()) }}s</span>{% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+</section>
+
 {% if nodes %}
 <section class="panel">
   <h2>Results</h2>
   <table class="data-table">
-    <thead><tr><th>Node</th><th>Status</th><th>Time</th><th>Message</th></tr></thead>
+    <thead><tr>{% if steps|length > 1 %}<th>Step</th>{% endif %}<th>Node</th><th>Status</th><th>Time</th><th>Message</th></tr></thead>
     <tbody>
       {% for n in nodes %}
       <tr>
+        {% if steps|length > 1 %}<td>{{ n.step }}</td>{% endif %}
         <td><code>{{ n.unique_id }}</code></td>
         <td><span class="node-status node-status-{{ n.status }}">{{ n.status }}</span></td>
         <td>{% if n.execution_time is not none %}{{ "%.1f"|format(n.execution_time) }}s{% endif %}</td>

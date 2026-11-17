@@ -38,7 +38,10 @@ target = project_dir / "target"
 (target / "metadata").mkdir(parents=True, exist_ok=True)
 (target / "manifest.json").write_text(json.dumps({"nodes": {}}))
 (target / "metadata" / "nodes.parquet").write_bytes(b"PAR1")
-status = "error" if behaviour.get("exit", 0) else "success"
+exit_code = behaviour.get("exit", 0)
+if behaviour.get("fail_on") == args[0]:
+    exit_code = 1
+status = "error" if exit_code else "success"
 (target / "run_results.json").write_text(
     json.dumps(
         {
@@ -54,4 +57,4 @@ status = "error" if behaviour.get("exit", 0) else "success"
         }
     )
 )
-sys.exit(behaviour.get("exit", 0))
+sys.exit(exit_code)

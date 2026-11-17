@@ -46,7 +46,7 @@ def make_env(sql, keys, slug="prod", **overrides) -> int:
 
 
 def make_job(sql, env_id, **overrides) -> int:
-    values = {"environment_id": env_id, "name": "Nightly", "command": "build", **overrides}
+    values = {"environment_id": env_id, "name": "Nightly", "steps": ["build"], **overrides}
     return sql.execute(
         f"insert into jobs ({', '.join(values)}) values ({', '.join(['%s'] * len(values))}) returning id",
         list(values.values()),
@@ -65,7 +65,7 @@ def log_text(sql, run_id) -> str:
 
 def test_successful_build(worker, sql, keys, repo):
     env_id = make_env(sql, keys)
-    run_id = runs.enqueue_job(sql, make_job(sql, env_id, select_spec="tag:daily"), "manual")
+    run_id = runs.enqueue_job(sql, make_job(sql, env_id, steps=["build --select tag:daily"]), "manual")
     assert worker.run_once()
 
     run = run_row(sql, run_id)
@@ -73,7 +73,7 @@ def test_successful_build(worker, sql, keys, repo):
     assert run["git_sha"] == git(repo, "rev-parse", "HEAD") and run["git_ref"] == "main"
 
     log = log_text(sql, run_id)
-    assert "build --project-dir" in log and "--target prod --select tag:daily" in log
+    assert "$ dbt build --select tag:daily --project-dir" in log and "--target prod" in log
     # The token reaches dbt as an environment variable but is masked in the log and absent from the profile.
     assert "token: ****" in log and TOKEN not in log
     assert "md:analytics_prod" in log and "alias: ingest" in log and "read_only: true" in log
@@ -96,7 +96,11 @@ def test_defer_uses_latest_successful_run(worker, sql, keys):
     first = runs.enqueue_job(sql, make_job(sql, env_id), "manual")
     worker.run_once()
     second = runs.enqueue_job(
-        sql, make_job(sql, ci_id, name="CI", select_spec="state:modified+", defer_environment_id=env_id), "ci"
+        sql,
+        make_job(
+            sql, ci_id, name="CI", steps=["build --select state:modified+"], defer_environment_id=env_id
+        ),
+        "ci",
     )
     worker.run_once()
 
@@ -159,7 +163,7 @@ def test_unpinned_dbt_when_every_install_is_too_new(worker, sql, keys):
 
 def test_parse_needs_no_token(worker, sql, keys):
     env_id = make_env(sql, keys, token_secret_id=None)
-    run_id = runs.enqueue_job(sql, make_job(sql, env_id, command="parse"), "git")
+    run_id = runs.enqueue_job(sql, make_job(sql, env_id, steps=["parse"]), "git")
     worker.run_once()
     assert run_row(sql, run_id)["status"] == "success"
     assert "token: <none>" in log_text(sql, run_id)
@@ -237,3 +241,50 @@ def test_stale_runs_are_reaped(worker, sql, keys):
     )
     worker.reap_stale(sql)
     assert run_row(sql, run_id)["status"] == "error"
+
+
+def test_steps_run_in_order_and_stop_at_the_first_failure(worker, sql, keys, repo):
+    env_id = make_env(sql, keys)
+    ci_id = make_env(sql, keys, slug="ci")
+    runs.enqueue_job(sql, make_job(sql, env_id), "manual")
+    worker.run_once()  # Gives ci something to defer to.
+
+    job = make_job(
+        sql, ci_id, steps=["deps", "source freshness", "build", "test"], defer_environment_id=env_id
+    )
+    run_id = runs.enqueue_job(sql, job, "manual")
+    set_behaviour(repo, fail_on="build")
+    worker.run_once()
+
+    run = run_row(sql, run_id)
+    assert run["status"] == "failed"
+    rows = sql.execute(
+        "select args, status::text as status from run_steps where run_id = %s order by position", (run_id,)
+    ).fetchall()
+    assert [(r["args"][0], r["status"]) for r in rows] == [
+        ("deps", "success"),
+        ("source", "success"),
+        ("build", "failed"),
+        ("test", "skipped"),
+    ]
+    log = log_text(sql, run_id)
+    # Our flags go after nested commands, and only deferrable steps get --state and --defer.
+    assert "$ dbt source freshness --project-dir" in log
+    assert "$ dbt deps --project-dir" in log and "dbt deps" not in log.split("--defer")[0].splitlines()[-1]
+    defer_lines = [line for line in log.splitlines() if line.startswith("$ ") and "--defer" in line]
+    assert len(defer_lines) == 1 and defer_lines[0].startswith("$ dbt build")
+    # Results from each step are kept apart, so a model in two steps doesn't collide.
+    steps_with_nodes = sql.execute(
+        "select distinct step from run_nodes where run_id = %s order by step", (run_id,)
+    ).fetchall()
+    assert [r["step"] for r in steps_with_nodes] == [1, 2, 3]
+    assert (
+        worker.settings.artifacts_dir / "runs" / str(run_id) / "steps" / "3" / "run_results.json"
+    ).is_file()
+
+
+def test_offline_steps_need_no_token(worker, sql, keys):
+    env_id = make_env(sql, keys, token_secret_id=None)
+    run_id = runs.enqueue_job(sql, make_job(sql, env_id, steps=["deps", "parse"]), "git")
+    worker.run_once()
+    assert run_row(sql, run_id)["status"] == "success"

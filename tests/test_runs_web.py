@@ -20,19 +20,25 @@ def test_jobs_and_runs_ui(app, admin, sql):
     browser.post("/environments", data=ENV)
     response = browser.post(
         "/environments/prod/jobs",
-        data={"name": "Nightly", "command": "build", "select_spec": "tag:daily  +orders", "enabled": "on"},
+        data={
+            "name": "Nightly",
+            "steps": ["dbt seed", "", "build  --select 'tag:daily' +orders"],
+            "enabled": "on",
+        },
         follow_redirects=False,
     )
     assert response.status_code == 303
-    job = sql.execute("select id, select_spec from jobs").fetchone()
-    assert job["select_spec"] == "tag:daily +orders"
+    job = sql.execute("select id, steps from jobs").fetchone()
+    # Blank rows are dropped, a leading `dbt` is optional, and spacing and quoting are normalized.
+    assert job["steps"] == ["seed", "build --select tag:daily +orders"]
     assert "Nightly" in browser.get("/environments/prod").text
 
     response = browser.post(f"/jobs/{job['id']}/run", follow_redirects=False)
     run_path = response.headers["location"]
-    run = sql.execute("select id, status::text as status, args, trigger from runs").fetchone()
-    assert run_path == f"/runs/{run['id']}"
-    assert run["args"] == ["--select", "tag:daily", "+orders"] and run["trigger"] == "manual"
+    run = sql.execute("select id, status::text as status, trigger from runs").fetchone()
+    assert run_path == f"/runs/{run['id']}" and run["trigger"] == "manual"
+    run_steps = sql.execute("select args from run_steps where run_id = %s order by position", (run["id"],))
+    assert [s["args"] for s in run_steps] == [["seed"], ["build", "--select", "tag:daily", "+orders"]]
 
     page = browser.get(run_path).text
     assert "Queued" in page and 'id="log-poller"' in page
@@ -43,6 +49,7 @@ def test_jobs_and_runs_ui(app, admin, sql):
 
     browser.post(f"{run_path}/cancel")
     assert sql.execute("select status::text as s from runs").fetchone()["s"] == "cancelled"
+    assert {s["status"] for s in sql.execute("select status::text as status from run_steps")} == {"cancelled"}
     finished = browser.get(f"{run_path}/log?after=1", headers={"HX-Request": "true"})
     assert finished.headers.get("HX-Refresh") == "true"
     assert "Cancelled" in browser.get("/runs").text
@@ -52,16 +59,24 @@ def test_job_validation(admin, sql):
     browser, _ = admin
     browser.post("/environments", data=ENV)
     response = browser.post(
-        "/environments/prod/jobs", data={"name": "x", "command": "build", "select_spec": "a; rm -rf /"}
+        "/environments/prod/jobs",
+        data={
+            "name": "x",
+            "steps": ["build", "build --target dev", "system update", "run --select 'unclosed"],
+        },
     )
     assert response.status_code == 422
+    assert "Remove --target: The environment sets the target." in response.text
+    assert "dbt system can&#39;t run in a job" in response.text
+    assert "Couldn&#39;t read this step" in response.text
     assert sql.execute("select count(*) as n from jobs").fetchone()["n"] == 0
+    assert browser.post("/environments/prod/jobs", data={"name": "x", "steps": [""]}).status_code == 422
 
 
 def test_viewers_cannot_run_jobs_but_operators_can(app, admin, sql):
     browser, _ = admin
     browser.post("/environments", data=ENV)
-    browser.post("/environments/prod/jobs", data={"name": "Nightly", "command": "build", "enabled": "on"})
+    browser.post("/environments/prod/jobs", data={"name": "Nightly", "steps": ["build"], "enabled": "on"})
     job_id = sql.execute("select id from jobs").fetchone()["id"]
 
     assert make_viewer(app, browser).post(f"/jobs/{job_id}/run").status_code == 403

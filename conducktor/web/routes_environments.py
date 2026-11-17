@@ -170,14 +170,16 @@ async def create_environment(ctx: Admin) -> Response:
 def show_environment(slug: str, ctx: Viewer) -> Response:
     env = _load(ctx.conn, slug)
     jobs = ctx.conn.execute(
-        "select j.*, j.command::text as command, d.name as defer_name,"
+        "select j.*, d.name as defer_name,"
         " (select status::text from runs r where r.job_id = j.id order by r.id desc limit 1) as last_status"
         " from jobs j left join environments d on d.id = j.defer_environment_id"
         " where j.environment_id = %s order by j.name",
         (env["id"],),
     ).fetchall()
     recent = ctx.conn.execute(
-        "select r.id, r.status::text as status, r.command::text as command, r.queued_at, r.git_sha,"
+        "select r.id, r.status::text as status, r.queued_at, r.git_sha,"
+        " (select array_to_string(s.args, ' ') from run_steps s where s.run_id = r.id and s.position = 1)"
+        " as first_step,"
         " j.name as job_name from runs r left join jobs j on j.id = r.job_id"
         " where r.environment_id = %s order by r.id desc limit 10",
         (env["id"],),

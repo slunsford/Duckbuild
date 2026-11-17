@@ -1,34 +1,20 @@
 """Queueing runs. The web app, the scheduler and webhooks all start runs through here."""
 
-from typing import Any
-
+from conducktor import steps
 from conducktor.db import Conn
 
 NOTIFY_CHANNEL = "conducktor_runs"
 FINISHED = ("success", "failed", "error", "cancelled")
 
 
-def job_args(job: dict[str, Any]) -> list[str]:
-    """The selection arguments a job adds after its dbt command."""
-    args: list[str] = []
-    if job.get("select_spec"):
-        args += ["--select", *job["select_spec"].split()]
-    if job.get("exclude_spec"):
-        args += ["--exclude", *job["exclude_spec"].split()]
-    if job.get("full_refresh"):
-        args.append("--full-refresh")
-    return args
-
-
 def enqueue_job(conn: Conn, job_id: int, trigger: str, triggered_by: int | None = None) -> int:
-    job = conn.execute("select *, command::text as command from jobs where id = %s", (job_id,)).fetchone()
+    job = conn.execute("select environment_id, steps from jobs where id = %s", (job_id,)).fetchone()
     if job is None:
         raise LookupError(f"No job {job_id}")
     return enqueue(
         conn,
         environment_id=job["environment_id"],
-        command=job["command"],
-        args=job_args(job),
+        steps=[steps.parse(line) for line in job["steps"]],
         trigger=trigger,
         triggered_by=triggered_by,
         job_id=job_id,
@@ -39,18 +25,24 @@ def enqueue(
     conn: Conn,
     *,
     environment_id: int,
-    command: str,
-    args: list[str],
+    steps: list[list[str]],
     trigger: str,
     triggered_by: int | None = None,
     job_id: int | None = None,
 ) -> int:
+    """Queue a run of the given steps, each the arguments after `dbt`."""
+    if not steps:
+        raise ValueError("A run needs at least one step.")
     row = conn.execute(
-        "insert into runs (environment_id, job_id, command, args, trigger, triggered_by)"
-        " values (%s, %s, %s, %s, %s, %s) returning id",
-        (environment_id, job_id, command, args, trigger, triggered_by),
+        "insert into runs (environment_id, job_id, trigger, triggered_by) values (%s, %s, %s, %s) returning id",
+        (environment_id, job_id, trigger, triggered_by),
     ).fetchone()
     assert row is not None
+    with conn.cursor() as cur:
+        cur.executemany(
+            "insert into run_steps (run_id, position, args) values (%s, %s, %s)",
+            [(row["id"], i, args) for i, args in enumerate(steps, start=1)],
+        )
     # Wakes an idle worker; delivered when this transaction commits.
     conn.execute(f"notify {NOTIFY_CHANNEL}")
     return row["id"]
@@ -65,4 +57,8 @@ def request_cancel(conn: Conn, run_id: int) -> str | None:
         " where id = %s and status in ('queued', 'running') returning status::text as status",
         (run_id,),
     ).fetchone()
+    if row and row["status"] == "cancelled":
+        conn.execute(
+            "update run_steps set status = 'cancelled' where run_id = %s and status = 'pending'", (run_id,)
+        )
     return row["status"] if row else None

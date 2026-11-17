@@ -168,7 +168,7 @@ def test_schedule_management(app, admin, sql):
             "dbt_target": "prod",
         },
     )
-    browser.post("/environments/prod/jobs", data={"name": "Nightly", "command": "build", "enabled": "on"})
+    browser.post("/environments/prod/jobs", data={"name": "Nightly", "steps": ["build"], "enabled": "on"})
     job = sql.execute("select id from jobs").fetchone()["id"]
 
     bad = browser.post(

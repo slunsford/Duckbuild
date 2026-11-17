@@ -18,3 +18,8 @@ def test_sealed_secret_opens_only_with_private_key():
     assert b"md_token" not in sealed
     assert sealing.open_sealed(keys.private, sealed) == "md_token_abcdef123456"
     assert sealing.hint("md_token_abcdef123456") == "3456"
+
+
+def test_static_files_are_revalidated(app):
+    response = app.client.get("/static/css/main.css")
+    assert response.status_code == 200 and response.headers["cache-control"] == "no-cache"

@@ -6,14 +6,21 @@
 <header class="page-header">
   <div>
     <h1>{{ job.name }}{% if not job.enabled %} <span class="status status-muted">Disabled</span>{% endif %}</h1>
-    <p class="page-subtitle">in <a href="/environments/{{ job.slug }}">{{ job.environment_name }}</a> ·
-      <code>dbt {{ job.command }}{% if job.select_spec %} -s {{ job.select_spec }}{% endif %}{% if job.exclude_spec %} --exclude {{ job.exclude_spec }}{% endif %}{% if job.full_refresh %} --full-refresh{% endif %}</code></p>
+    <p class="page-subtitle">in <a href="/environments/{{ job.slug }}">{{ job.environment_name }}</a></p>
   </div>
   <div class="header-actions">
     {% if ctx.can("operator") %}<form method="post" action="/jobs/{{ job.id }}/run"><button class="button button-primary">Run now</button></form>{% endif %}
     {% if ctx.can("admin") %}<a class="button" href="/jobs/{{ job.id }}/edit">Edit</a>{% endif %}
   </div>
 </header>
+
+<section class="panel">
+  <h2>Steps</h2>
+  <ol class="step-list">
+    {% for step in job.steps %}<li class="step"><code>dbt {{ step }}</code></li>{% endfor %}
+  </ol>
+  {% if job.defer_environment_id %}<p class="muted">Defers to {{ job.defer_name or "another environment" }}.</p>{% endif %}
+</section>
 
 <section class="panel" id="schedules">
   <h2>Schedules</h2>

@@ -49,6 +49,19 @@ class SameOriginMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
 
+class RevalidatedStaticFiles(StaticFiles):
+    """Static files the browser checks before reusing, so a new release's CSS and JS show at once.
+
+    The stylesheets @import each other, so a version in the URL wouldn't reach them; revalidating
+    costs a 304 per file.
+    """
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 def announce_setup_code(code: str, settings: Settings) -> None:
     bar = "=" * 64
     log.warning(
@@ -81,7 +94,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.templates = Jinja2Templates(directory=PACKAGE / "templates")
     app.add_middleware(SameOriginMiddleware, origin=settings.origin)
-    app.mount("/static", StaticFiles(directory=PACKAGE / "static"), name="static")
+    app.mount("/static", RevalidatedStaticFiles(directory=PACKAGE / "static"), name="static")
 
     app.include_router(routes_auth.router)
     app.include_router(routes_environments.router)

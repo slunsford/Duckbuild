@@ -12,7 +12,7 @@ import psycopg
 from psycopg import errors
 from psycopg.rows import dict_row
 
-from conducktor import alerts, runs, sealing
+from conducktor import alerts, runs, sealing, steps
 from conducktor.db import Conn
 from conducktor.settings import Settings
 from conducktor.worker import artifacts, git, process, profiles, versions
@@ -22,9 +22,6 @@ log = logging.getLogger(__name__)
 
 STALE_AFTER = "2 minutes"
 # Commands that write to MotherDuck and so need a token and a matching DuckDB version.
-OFFLINE_COMMANDS = {"parse"}
-# Successful runs of these leave a manifest worth deferring to.
-STATE_COMMANDS = {"build", "run", "seed", "snapshot"}
 
 
 class Worker:
@@ -45,8 +42,9 @@ class Worker:
             "update runs set status = 'error', finished_at = now(),"
             " error = 'The worker running this stopped responding.'"
             f" where status = 'running' and heartbeat_at < now() - interval '{STALE_AFTER}' returning id"
-        ):
+        ).fetchall():
             log.warning("Run %s marked as errored: its worker stopped responding", row["id"])
+            self._settle_steps(conn, row["id"], "error")
             self._alert(conn, row["id"])
 
     def claim(self, conn: Conn) -> dict[str, Any] | None:
@@ -58,7 +56,7 @@ class Worker:
                 "   and not exists (select 1 from runs x where x.environment_id = r.environment_id"
                 "                   and x.status = 'running')"
                 "   order by r.queued_at, r.id limit 1 for update skip locked"
-                " ) returning *, command::text as command",
+                " ) returning *",
                 (self.name,),
             ).fetchone()
         except errors.UniqueViolation:
@@ -72,7 +70,7 @@ class Worker:
             run = self.claim(conn)
             if run is None:
                 return False
-            log.info("Run %s: dbt %s in environment %s", run["id"], run["command"], run["environment_id"])
+            log.info("Run %s in environment %s", run["id"], run["environment_id"])
             self.execute(conn, run)
             return True
 
@@ -110,13 +108,16 @@ class Worker:
             instance = conn.execute("select repo_url, dbt_project_dir from instance").fetchone()
             assert instance is not None
 
-            online = run["command"] not in OFFLINE_COMMANDS
+            run_steps = conn.execute(
+                "select position, args from run_steps where run_id = %s order by position", (run["id"],)
+            ).fetchall()
+            online = any(step["args"][0] not in steps.OFFLINE for step in run_steps)
             try:
                 supported = versions.supported_duckdb_version(self.settings.duckdb_version_url)
             except RunError:
                 if online:
                     raise
-                supported = None  # A parse doesn't connect, so it can run without knowing.
+                supported = None  # Offline steps don't connect, so they can run without knowing.
             choice = versions.choose_dbt(self.settings.dbt_dir, env["dbt_version"], supported)
             log_writer.write(
                 f"Using dbt {choice.dbt_version} ({'pinned' if choice.pinned else 'newest that works'}),"
@@ -158,48 +159,68 @@ class Worker:
                 profiles.render(profiles.profile_name(project_dir), env, attachments)
             )
 
-            argv = [
-                str(dbt),
-                run["command"],
+            base = [
                 "--project-dir",
                 str(project_dir),
                 "--profiles-dir",
                 str(profiles_dir),
                 "--target",
                 env["dbt_target"],
-                *run["args"],
-                *self._state_args(conn, run, log_writer),
             ]
-            log_writer.write("$ " + " ".join(["dbt", *argv[1:]]))
-            exit_code, cancelled = process.run(
-                argv,
-                cwd=project_dir,
-                env=self._child_env(run_dir, token),
-                log=log_writer,
-                should_cancel=heartbeat.cancel_requested.is_set,
-            )
+            state_args = self._state_args(conn, run, log_writer)
+            child_env = self._child_env(run_dir, token)
+            dest = artifacts.run_artifacts_dir(self.settings.artifacts_dir, run["id"])
+            status, exit_code, kept_manifest = "success", 0, False
+            for step in run_steps:
+                position, args = step["position"], step["args"]
+                conn.execute(
+                    "update run_steps set status = 'running', started_at = now() where run_id = %s and position = %s",
+                    (run["id"], position),
+                )
+                # Our flags go last, so they work after nested commands like `source freshness`.
+                argv = [str(dbt), *args, *base, *(state_args if args[0] in steps.DEFERRABLE else [])]
+                log_writer.write(f"Step {position} of {len(run_steps)}")
+                log_writer.write("$ " + " ".join(["dbt", *argv[1:]]))
+                (project_dir / "target" / "run_results.json").unlink(missing_ok=True)
+                exit_code, cancelled = process.run(
+                    argv,
+                    cwd=project_dir,
+                    env=child_env,
+                    log=log_writer,
+                    should_cancel=heartbeat.cancel_requested.is_set,
+                )
+                kept = artifacts.collect(project_dir / "target", dest, step=position)
+                if kept:
+                    log_writer.write(f"Kept artifacts: {', '.join(kept)}")
+                kept_manifest = kept_manifest or "manifest.json" in kept
+                artifacts.load_results(
+                    conn, run["id"], dest / "steps" / str(position) / "run_results.json", position
+                )
 
-            kept = artifacts.collect(
-                project_dir / "target", artifacts.run_artifacts_dir(self.settings.artifacts_dir, run["id"])
-            )
-            if kept:
-                log_writer.write(f"Kept artifacts: {', '.join(kept)}")
-            artifacts.load_results(
-                conn,
-                run["id"],
-                artifacts.run_artifacts_dir(self.settings.artifacts_dir, run["id"]) / "run_results.json",
-            )
+                if cancelled:
+                    step_status = "cancelled"
+                elif exit_code == 0:
+                    step_status = "success"
+                elif exit_code == 1:
+                    step_status = "failed"
+                else:
+                    step_status = "error"
+                conn.execute(
+                    "update run_steps set status = %s, exit_code = %s, finished_at = now()"
+                    " where run_id = %s and position = %s",
+                    (step_status, exit_code, run["id"], position),
+                )
+                if step_status != "success":
+                    status = step_status
+                    break
 
-            if cancelled:
-                status = "cancelled"
-            elif exit_code == 0:
-                status = "success"
-            elif exit_code == 1:
-                status = "failed"
-            else:
-                status = "error"
+            self._settle_steps(conn, run["id"], status)
             self._finish(conn, run["id"], status, exit_code=exit_code)
-            if status == "success" and run["command"] in STATE_COMMANDS and "manifest.json" in kept:
+            if (
+                status == "success"
+                and kept_manifest
+                and any(step["args"][0] in steps.STATE for step in run_steps)
+            ):
                 conn.execute(
                     "insert into environment_state (environment_id, run_id, git_sha) values (%s, %s, %s)"
                     " on conflict (environment_id) do update"
@@ -208,10 +229,12 @@ class Worker:
                 )
         except RunError as e:
             log_writer.write(f"Run stopped: {e}")
+            self._settle_steps(conn, run["id"], "error")
             self._finish(conn, run["id"], "error", error=str(e))
         except Exception as e:
             log.exception("Run %s failed unexpectedly", run["id"])
             log_writer.write("Run stopped by an internal error; see the worker log.")
+            self._settle_steps(conn, run["id"], "error")
             self._finish(conn, run["id"], "error", error=f"Internal error: {type(e).__name__}")
         finally:
             heartbeat.stop()
@@ -275,6 +298,16 @@ class Worker:
         if token:
             env["MOTHERDUCK_TOKEN"] = token
         return env
+
+    def _settle_steps(self, conn: Conn, run_id: int, status: str) -> None:
+        """Close out steps a run won't finish: the one running takes the run's status, the rest are skipped."""
+        conn.execute(
+            "update run_steps set status = case when status = 'running' then %s::step_status"
+            " when %s = 'cancelled' then 'cancelled' else 'skipped' end,"
+            " finished_at = case when status = 'running' then now() else finished_at end"
+            " where run_id = %s and status in ('pending', 'running')",
+            (status if status != "success" else "error", status, run_id),
+        )
 
     def _finish(
         self, conn: Conn, run_id: int, status: str, *, exit_code: int | None = None, error: str | None = None
