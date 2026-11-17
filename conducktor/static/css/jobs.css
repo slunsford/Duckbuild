@@ -1,22 +1,4 @@
-/* Jobs: the read-only job page, the editor's tabs and the schedule builder. */
-
-.tabs {
-  display: flex;
-  gap: 0.25rem;
-  margin: 0 0 1.5rem;
-  border-bottom: 1px solid var(--border);
-
-  a {
-    padding: 0.5rem 0.9rem;
-    color: var(--text-muted);
-    text-decoration: none;
-    border-bottom: 2px solid transparent;
-    margin-bottom: -1px;
-
-    &:hover { color: var(--text); }
-    &[aria-current="page"] { color: var(--text); font-weight: 600; border-bottom-color: var(--accent); }
-  }
-}
+/* Jobs: the read-only job page and the schedule builder. */
 
 .schedule-form {
   max-width: none;

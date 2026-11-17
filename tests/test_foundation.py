@@ -23,3 +23,10 @@ def test_sealed_secret_opens_only_with_private_key():
 def test_static_files_are_revalidated(app):
     response = app.client.get("/static/css/main.css")
     assert response.status_code == 200 and response.headers["cache-control"] == "no-cache"
+
+
+def test_asset_urls_carry_a_version(app):
+    page = app.client.get("/login").text
+    assert '/static/css/main.css?v=' in page and '/static/js/charts.js?v=' in page
+    css = app.client.get("/static/css/main.css").text
+    assert '@import url("layout.css?v=' in css

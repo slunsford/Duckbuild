@@ -1,6 +1,8 @@
 """The FastAPI application: UI pages, sign-in and (later) webhooks and the API."""
 
+import hashlib
 import logging
+import re
 from contextlib import asynccontextmanager
 from importlib import resources
 from pathlib import Path
@@ -51,6 +53,21 @@ class SameOriginMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
 
+def asset_version() -> str:
+    """A short hash of every static file's size and modification time.
+
+    Asset URLs carry it, so a changed stylesheet or script is a new URL that no browser
+    has cached. Stat calls are cheap enough to do on every page, which keeps it right
+    under --reload, where editing CSS doesn't restart the server.
+    """
+    digest = hashlib.sha256()
+    for path in sorted((PACKAGE / "static").rglob("*")):
+        if path.is_file():
+            stat = path.stat()
+            digest.update(f"{path.name}:{stat.st_size}:{stat.st_mtime_ns};".encode())
+    return digest.hexdigest()[:10]
+
+
 class RevalidatedStaticFiles(StaticFiles):
     """Static files the browser checks before reusing, so a new release's CSS and JS show at once.
 
@@ -96,7 +113,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.templates = Jinja2Templates(directory=PACKAGE / "templates")
     app.state.templates.env.filters["duration"] = trends.duration
+    app.state.templates.env.globals["asset"] = lambda path: f"/static/{path}?v={asset_version()}"
     app.add_middleware(SameOriginMiddleware, origin=settings.origin)
+
+    @app.get("/static/css/main.css", include_in_schema=False)
+    def main_stylesheet() -> Response:
+        """The main stylesheet, with each area's @import carrying the asset version too."""
+        version = asset_version()
+        css = (PACKAGE / "static" / "css" / "main.css").read_text()
+        css = re.sub(r'@import url\("([^"?]+)"\)', rf'@import url("\1?v={version}")', css)
+        return Response(css, media_type="text/css", headers={"Cache-Control": "no-cache"})
+
     app.mount("/static", RevalidatedStaticFiles(directory=PACKAGE / "static"), name="static")
 
     app.include_router(routes_auth.router)
