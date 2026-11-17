@@ -265,7 +265,7 @@ def test_email_settings_and_recipients(app, admin, sql, keys):
     assert "Also emailed, for every job in" in alerts_tab and "team@example.com" in alerts_tab
     job_page = " ".join(browser.get(f"/jobs/{job_id}").text.split())
     assert "No one for this job alone" in job_page
-    assert "Alerts for every job in Production</dt> <dd>team@example.com</dd>" in job_page
+    assert "Also team@example.com, for every job in Production." in job_page
 
     viewer = make_viewer(app, browser)
     assert viewer.post("/environments/prod/recipients", data={"email": "x@example.com"}).status_code == 403

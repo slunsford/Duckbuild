@@ -19,8 +19,8 @@
   <dl class="details">
     <dt>Steps</dt>
     <dd>
-      <ol class="step-list">
-        {% for step in job.steps %}<li class="step"><code>dbt {{ step }}</code></li>{% endfor %}
+      <ol class="fact-steps {{ 'is-numbered' if job.steps|length > 1 }}">
+        {% for step in job.steps %}<li><code>dbt {{ step }}</code></li>{% endfor %}
       </ol>
     </dd>
     <dt>Defers to</dt><dd>{{ job.defer_name or "Nothing" }}</dd>
@@ -40,9 +40,10 @@
     <dd><ul class="plain-list">{% for b in blackouts %}<li>{{ b.label }}</li>{% endfor %}</ul></dd>
     {% endif %}
     <dt>Alerts</dt>
-    <dd>{{ recipients|map(attribute="email")|join(", ") or "No one for this job alone" }}</dd>
-    <dt>Alerts for every job in {{ job.environment_name }}</dt>
-    <dd>{{ inherited_recipients|map(attribute="email")|join(", ") or "No one" }}</dd>
+    <dd>
+      {{ recipients|map(attribute="email")|join(", ") or "No one for this job alone" }}
+      <span class="fact-note">{% if inherited_recipients %}Also {{ inherited_recipients|map(attribute="email")|join(", ") }}, for every job in {{ job.environment_name }}.{% else %}{{ job.environment_name }} has no recipients for all its jobs.{% endif %}</span>
+    </dd>
   </dl>
 </section>
 

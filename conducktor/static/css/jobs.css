@@ -66,5 +66,33 @@
 }
 
 .job-facts {
-  .step-list { margin-bottom: 0.75rem; }
+  .fact-note { display: block; margin-top: 0.15rem; color: var(--text-muted); font-size: 0.9em; }
+
+  /* Lists inside a fact are values, not rows: no dividers or spacing below. */
+  .plain-list {
+    margin: 0;
+    display: grid;
+    gap: 0.3rem;
+
+    li { padding: 0; border: 0; }
+  }
+
+  /* Steps line up with the other values; numbers only when there's more than one. */
+  .fact-steps {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    gap: 0.3rem;
+    counter-reset: step;
+
+    &.is-numbered li::before {
+      counter-increment: step;
+      content: counter(step);
+      display: inline-block;
+      min-width: 1.4em;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+    }
+  }
 }
