@@ -1,3 +1,57 @@
+/* Every text field, time field and dropdown shares one look and one height, so a row of mixed controls lines up. */
+:is(input:not([type="checkbox"], [type="radio"], [type="color"], [type="hidden"]), select, textarea) {
+  box-sizing: border-box;
+  min-height: 2.5rem;
+  padding: 0.5rem 0.65rem;
+  font: inherit;
+  color: var(--text);
+  background-color: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+
+  &:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  &::placeholder { color: var(--text-muted); opacity: 0.8; }
+}
+:is(input:not([type="checkbox"], [type="radio"], [type="color"], [type="hidden"]), select) { height: 2.5rem; }
+
+/* Dropdowns drop the native chrome, which ignores padding, and draw their own chevron. */
+select {
+  appearance: none;
+  padding-right: 2rem;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--text-muted) 50%),
+    linear-gradient(135deg, var(--text-muted) 50%, transparent 50%);
+  background-position: calc(100% - 1.1rem) 52%, calc(100% - 0.8rem) 52%;
+  background-size: 0.3rem 0.3rem;
+  background-repeat: no-repeat;
+  cursor: pointer;
+}
+
+/* Checkboxes draw their own box, so they're as visible in dark mode as in light. */
+input[type="checkbox"] {
+  appearance: none;
+  flex: none;
+  width: 1.1rem;
+  height: 1.1rem;
+  margin: 0;
+  background: var(--bg) no-repeat center / 0.75rem;
+  border: 1px solid color-mix(in oklab, var(--text-muted), transparent 30%);
+  border-radius: 4px;
+  cursor: pointer;
+
+  &:checked {
+    background-color: var(--accent);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.2 5 8.6 9.6 3.6' fill='none' stroke='white' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    border-color: var(--accent);
+  }
+  &:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+}
+
+input[type="radio"] { width: 1rem; height: 1rem; margin: 0; accent-color: var(--accent); }
+
+.field-hint { margin: 0; color: var(--text-muted); font-size: 0.875em; }
+.field-error { margin: 0; color: var(--danger); font-size: 0.875em; }
+
 .form {
   max-width: 40rem;
 
@@ -19,20 +73,7 @@
 
   label { font-weight: 500; }
 
-  input, select {
-    width: 100%;
-    padding: 0.5rem 0.65rem;
-    font: inherit;
-    color: var(--text);
-    background: var(--bg);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-
-    &:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-  }
-
-  .field-hint { margin: 0; color: var(--text-muted); font-size: 0.875em; }
-  .field-error { margin: 0; color: var(--danger); font-size: 0.875em; }
+  input, select { width: 100%; }
 
   &.has-error input, &.has-error select { border-color: var(--danger); }
 

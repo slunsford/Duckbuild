@@ -320,7 +320,7 @@ function bars(container, items) {
   const rowHeight = 28;
   const barHeight = 16;
   const width = Math.max(240, container.clientWidth);
-  const labelWidth = Math.min(width * 0.42, Math.max(...items.map((it) => textWidth(it.label, container))) + 8);
+  const labelWidth = Math.min(width * 0.42, Math.max(...items.map((it) => textWidth(it.label, container))) + 14);
   const valueWidth = Math.max(...items.map((it) => textWidth(format(it.value), container))) + 10;
   const height = items.length * rowHeight + 4;
   const svg = svgEl("svg", { width, height, viewBox: `0 0 ${width} ${height}`, class: "chart-svg" });
@@ -333,7 +333,7 @@ function bars(container, items) {
     const group = svgEl("g", { class: "chart-mark-group" }, svg);
     const cy = i * rowHeight + rowHeight / 2 + 2;
     const name = svgEl("text", { x: 0, y: cy, class: "chart-category-label", "dominant-baseline": "middle" }, group);
-    name.textContent = truncate(item.label, labelWidth - 10, container);
+    name.textContent = truncate(item.label, labelWidth - 12, container);
     const w = Math.max(2, ((item.value || 0) / max) * span);
     svgEl("path", { d: rowPath(left, cy - barHeight / 2, w, barHeight, RADIUS), class: `chart-mark ${seriesClass}` }, group);
     const value = svgEl("text", { x: left + w + 6, y: cy, class: "chart-value-label", "dominant-baseline": "middle" }, group);

@@ -7,7 +7,7 @@
 
 .role-form {
   margin: 0;
-  select { padding: 0.25rem 0.4rem; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; }
+  select { min-height: 2rem; padding-block: 0.25rem; }
 }
 
 .invite-link { border-color: var(--accent); }

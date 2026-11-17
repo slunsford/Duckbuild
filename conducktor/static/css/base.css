@@ -44,6 +44,7 @@ code { overflow-wrap: anywhere; }
 }
 
 .flash {
+  margin: 0 0 1.5rem;
   padding: 0.6rem 0.9rem;
   border-radius: var(--radius);
   background: var(--accent-soft);

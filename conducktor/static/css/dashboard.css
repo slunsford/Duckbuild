@@ -43,14 +43,7 @@ form.header-actions {
   gap: 0.5rem;
   align-items: center;
 
-  select {
-    padding: 0.5rem 0.65rem;
-    font: inherit;
-    color: var(--text);
-    background: var(--bg);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-  }
+  select { width: auto; }
 }
 
 /* Trends */

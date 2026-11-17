@@ -15,7 +15,9 @@
 
   .row-actions {
     text-align: right;
-    form { margin: 0; display: inline; }
+    white-space: nowrap;
+    form { margin-block: 0; display: inline; }
+    > * + * { margin-left: 1rem; }
   }
 }
 
