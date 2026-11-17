@@ -2,6 +2,7 @@
 
 import logging
 import os
+import shlex
 import shutil
 import socket
 import time
@@ -23,6 +24,27 @@ log = logging.getLogger(__name__)
 
 STALE_AFTER = "2 minutes"
 # Commands that write to MotherDuck and so need a token and a matching DuckDB version.
+
+
+def shown_command(args: list[str], target: str, state_args: list[str]) -> str:
+    """The command as a person would type it: the step, the target and any defer, without internal paths.
+
+    dbt still gets --project-dir and --profiles-dir; they point into the run's scratch directory and only
+    make the log hard to read.
+    """
+    shown = ["dbt", *args, "--target", target]
+    if state_args:
+        run_dir = Path(state_args[1])
+        shown += ["--state", f"<run {run_dir.name}>", "--defer"]
+    return shlex.join(shown).replace("'<run ", "<run ").replace(">'", ">")
+
+
+def kept_summary(kept: list[str]) -> str:
+    """One short line for what was kept: the JSON artifacts by name, the rest as a count."""
+    named = [k for k in kept if "/" not in k]
+    others = len(kept) - len(named)
+    parts = named + ([f"{others} metadata files"] if others else [])
+    return f"Kept {len(kept)} artifacts: {', '.join(parts)}"
 
 
 class Worker:
@@ -206,7 +228,12 @@ class Worker:
                         else ""
                     )
                 )
-                log_writer.write("$ " + " ".join(["dbt", *argv[1:]]))
+                log_writer.write(
+                    "$ "
+                    + shown_command(
+                        args, env["dbt_target"], state_args if args[0] in steps.DEFERRABLE else []
+                    )
+                )
                 (project_dir / "target" / "run_results.json").unlink(missing_ok=True)
                 exit_code, cancelled = process.run(
                     argv,
@@ -217,7 +244,7 @@ class Worker:
                 )
                 kept = artifacts.collect(project_dir / "target", dest, step=position)
                 if kept:
-                    log_writer.write(f"Kept artifacts: {', '.join(kept)}")
+                    log_writer.write(kept_summary(kept))
                 kept_manifest = kept_manifest or "manifest.json" in kept
                 artifacts.load_results(
                     conn, run["id"], dest / "steps" / str(position) / "run_results.json", position

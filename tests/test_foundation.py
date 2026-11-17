@@ -59,3 +59,13 @@ def test_log_colors_become_spans_and_text_stays_escaped():
     assert str(ansi.to_html("\x1b[38;5;208morange\x1b[0m\x1b[2K")) == "orange"
     assert '<span class="log-step">' in str(ansi.log_line("Step 1 of 2"))
     assert '<span class="log-command">' in str(ansi.log_line("$ dbt build --select x"))
+
+
+def test_dbt_result_lines_are_marked_for_wrapping():
+    from conducktor.web import ansi
+
+    assert '<span class="log-result">' in str(
+        ansi.log_line("    \x1b[32mPassed\x1b[0m test  not_null_orders_id [3 of 9 in 0.2s]")
+    )
+    assert '<span class="log-result">' in str(ansi.log_line(" Succeeded model main.orders (table) [1 of 9]"))
+    assert "log-result" not in str(ansi.log_line("Updated version available for dbt_utils@1.3.3: 1.4.1"))

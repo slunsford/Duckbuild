@@ -14,6 +14,12 @@ SGR = re.compile(r"\x1b\[([0-9;]*)m")
 # Any other escape sequence (cursor movement and the like) is removed.
 OTHER_ESCAPES = re.compile(r"\x1b\[[0-9;?]*[A-Za-ln-z]|\x1b[()][0-9A-Za-z]|\r")
 
+# dbt's per-node result lines: a right-aligned status, then the node type, then its name.
+RESULT = re.compile(
+    r"^\s*(Succeeded|Passed|Warned|Failed|Skipped|Errored|Error|Started|Running)\s+"
+    r"(model|test|seed|snapshot|source|unit_test|function|operation|analysis)\b"
+)
+
 COLORS = ("black", "red", "green", "yellow", "blue", "magenta", "cyan", "white")
 
 
@@ -93,6 +99,8 @@ def log_line(line: str) -> Markup:
         return Markup('<span class="log-command">') + to_html(line) + Markup("</span>")
     if re.match(r"Step \d+ of \d+", plain):
         return Markup('<span class="log-step">') + to_html(line) + Markup("</span>")
+    if RESULT.match(plain):
+        return Markup('<span class="log-result">') + to_html(line) + Markup("</span>")
     if plain.startswith("Run stopped"):
         return Markup('<span class="log-stopped">') + to_html(line) + Markup("</span>")
     return to_html(line)

@@ -73,7 +73,12 @@ def test_successful_build(worker, sql, keys, repo):
     assert run["git_sha"] == git(repo, "rev-parse", "HEAD") and run["git_ref"] == "main"
 
     log = log_text(sql, run_id)
-    assert "$ dbt build --select tag:daily --project-dir" in log and "--target prod" in log
+    assert "$ dbt build --select tag:daily --target prod\n" in log + "\n"
+    shown = [line for line in log.splitlines() if line.startswith("$ ")]
+    assert shown == [
+        "$ dbt build --select tag:daily --target prod"
+    ]  # dbt still gets the paths; the log doesn't show them
+    assert "Kept 3 artifacts: manifest.json, run_results.json, 1 metadata files" in log
     # The token reaches dbt as an environment variable but is masked in the log and absent from the profile.
     assert "token: ****" in log and TOKEN not in log
     assert "md:analytics_prod" in log and "alias: ingest" in log and "read_only: true" in log
@@ -106,7 +111,9 @@ def test_defer_uses_latest_successful_run(worker, sql, keys):
 
     run = run_row(sql, second)
     assert run["status"] == "success" and run["defer_run_id"] == first
-    assert f"--state {worker.settings.artifacts_dir / 'runs' / str(first)} --defer" in log_text(sql, second)
+    assert f"$ dbt build --select state:modified+ --target ci --state <run {first}> --defer" in log_text(
+        sql, second
+    )
 
 
 def test_defer_without_state_runs_without_it(worker, sql, keys):
@@ -269,8 +276,8 @@ def test_steps_run_in_order_and_stop_at_the_first_failure(worker, sql, keys, rep
     ]
     log = log_text(sql, run_id)
     # Our flags go after nested commands, and only deferrable steps get --state and --defer.
-    assert "$ dbt source freshness --project-dir" in log
-    assert "$ dbt deps --project-dir" in log and "dbt deps" not in log.split("--defer")[0].splitlines()[-1]
+    assert "$ dbt source freshness --target ci\n" in log + "\n"
+    assert "$ dbt deps --target ci\n" in log + "\n"
     defer_lines = [line for line in log.splitlines() if line.startswith("$ ") and "--defer" in line]
     assert len(defer_lines) == 1 and defer_lines[0].startswith("$ dbt build")
     # Results from each step are kept apart, so a model in two steps doesn't collide.

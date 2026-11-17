@@ -58,6 +58,18 @@
   /* Lines Conducktor writes: step headings stand apart, commands read as commands. */
   .log-step { display: inline-block; margin-top: 0.75rem; font-weight: 700; color: var(--log-fg); }
   .log-command { color: var(--log-muted); }
+  /* dbt's result lines wrap inside the panel, with continuations under the node's name (column 18),
+     so a long test name stays readable without scrolling. Everything else keeps its shape and scrolls. */
+  .log-result {
+    display: inline-block;
+    max-width: 100%;
+    vertical-align: top;
+    white-space: pre-wrap;
+    /* Break inside long names rather than moving them whole, so a name never leaves its status alone. */
+    word-break: break-all;
+    padding-left: 17ch;
+    text-indent: -17ch;
+  }
   .log-stopped { color: var(--ansi-red); font-weight: 700; }
 }
 
