@@ -17,6 +17,7 @@ from conducktor.web import (
     routes_admin,
     routes_alerts,
     routes_auth,
+    routes_dashboard,
     routes_environments,
     routes_runs,
     routes_schedules,
@@ -97,15 +98,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.mount("/static", RevalidatedStaticFiles(directory=PACKAGE / "static"), name="static")
 
     app.include_router(routes_auth.router)
+    app.include_router(routes_dashboard.router)
     app.include_router(routes_environments.router)
     app.include_router(routes_runs.router)
     app.include_router(routes_schedules.router)
     app.include_router(routes_alerts.router)
     app.include_router(routes_admin.router)
 
-    @app.get("/")
-    def home() -> Response:
-        return RedirectResponse("/environments", status_code=303)
+    @app.get("/admin")
+    def settings_home() -> Response:
+        return RedirectResponse("/admin/users", status_code=303)
 
     @app.get("/healthz")
     def healthz() -> PlainTextResponse:

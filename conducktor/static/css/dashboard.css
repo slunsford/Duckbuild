@@ -1,0 +1,54 @@
+/* The dashboard and the list pages' filters. */
+
+.dashboard-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
+  gap: 0 1.5rem;
+}
+
+.run-feed {
+  display: grid;
+  gap: 0.6rem;
+
+  li { line-height: 1.5; }
+}
+
+.setup-checklist {
+  border-color: color-mix(in oklab, var(--accent), transparent 50%);
+
+  .checklist { margin: 0; padding-left: 1.5rem; display: grid; gap: 0.4rem; }
+  .is-done { color: var(--text-muted); text-decoration: line-through; }
+}
+
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 1rem;
+
+  a {
+    padding: 0.3rem 0.75rem;
+    color: var(--text-muted);
+    text-decoration: none;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+
+    &:hover { color: var(--text); }
+    &[aria-current="page"] { color: var(--text); border-color: var(--accent); background: var(--accent-soft); }
+  }
+}
+
+form.header-actions {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+
+  select {
+    padding: 0.5rem 0.65rem;
+    font: inherit;
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+}

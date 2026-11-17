@@ -86,6 +86,34 @@ def _job_form(ctx: Ctx, env: dict[str, Any], job: dict[str, Any] | None, values,
 # Jobs
 
 
+@router.get("/jobs")
+def list_jobs(ctx: Viewer, environment: str | None = None) -> Response:
+    """Every job across environments, with when it runs next and how it last went."""
+    rows = ctx.conn.execute(
+        "select j.id, j.name, j.steps, j.enabled, j.alert_state, e.slug, e.name as environment_name,"
+        " (select min(s.next_run_at) from job_schedules s where s.job_id = j.id and s.enabled) as next_run_at,"
+        " (select count(*) from job_schedules s where s.job_id = j.id and s.enabled) as schedule_count,"
+        " last.id as last_id, last.status as last_status, last.finished_at as last_finished"
+        " from jobs j join environments e on e.id = j.environment_id"
+        " left join lateral (select id, status::text as status, finished_at from runs r where r.job_id = j.id"
+        "   order by r.id desc limit 1) last on true"
+        " where (%(env)s::text is null or e.slug = %(env)s)"
+        " order by e.name, j.name",
+        {"env": environment},
+    ).fetchall()
+    environments = ctx.conn.execute("select slug, name from environments order by name").fetchall()
+    return ctx.render("jobs/list.html", jobs=rows, environments=environments, environment=environment)
+
+
+@router.get("/jobs/new")
+def choose_job_environment(ctx: Admin, environment: str | None = None) -> Response:
+    """The Jobs page's New job button: go to the environment's form once one is chosen."""
+    if environment:
+        _environment(ctx.conn, environment)
+        return RedirectResponse(f"/environments/{environment}/jobs/new", status_code=303)
+    return RedirectResponse("/jobs", status_code=303)
+
+
 @router.get("/environments/{slug}/jobs/new")
 def new_job(slug: str, ctx: Admin) -> Response:
     env = _environment(ctx.conn, slug)

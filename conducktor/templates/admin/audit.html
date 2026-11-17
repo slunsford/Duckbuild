@@ -2,7 +2,7 @@
 {% from "_macros.html" import datetime %}
 {% block title %}Audit log{% endblock %}
 {% block content %}
-<header class="page-header"><h1>Audit log</h1></header>
+{% include "admin/_settings_header.html" %}
 <table class="data-table audit-table">
   <thead><tr><th>When</th><th>Who</th><th>Action</th><th>Target</th><th>Detail</th></tr></thead>
   <tbody>

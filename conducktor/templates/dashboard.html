@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+{% from "_macros.html" import datetime %}
+{% from "_status.html" import run_status %}
+{% block title %}Dashboard{% endblock %}
+{% block content %}
+<header class="page-header"><h1>Dashboard</h1></header>
+
+{% if setup %}
+<section class="panel setup-checklist">
+  <h2>Finish setting up</h2>
+  <ol class="checklist">
+    {% for step in setup %}
+    <li class="{{ 'is-done' if step.done }}">{% if step.done %}{{ step.label }}{% else %}<a href="{{ step.href }}">{{ step.label }}</a>{% endif %}</li>
+    {% endfor %}
+  </ol>
+</section>
+{% endif %}
+
+<div class="dashboard-grid">
+  <section class="panel">
+    <h2>Now</h2>
+    {% if active %}
+    <ul class="plain-list run-feed">
+      {% for r in active %}
+      <li>{{ run_status(r.status) }} <a href="/runs/{{ r.id }}">{{ r.job_name or ("dbt " ~ r.first_step) }}</a>
+        <span class="muted">in {{ r.environment_name }} · {% if r.started_at %}started {{ datetime(r.started_at) }}{% else %}queued {{ datetime(r.queued_at) }}{% endif %}</span></li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="muted">Nothing running.</p>
+    {% endif %}
+  </section>
+
+  <section class="panel">
+    <h2>Failing</h2>
+    {% if failing %}
+    <ul class="plain-list run-feed">
+      {% for j in failing %}
+      <li><span class="status status-danger">Failing</span> <a href="/jobs/{{ j.id }}">{{ j.name }}</a>
+        <span class="muted">in {{ j.environment_name }}{% if j.failing_since_run_id %} · since <a href="/runs/{{ j.failing_since_run_id }}">run #{{ j.failing_since_run_id }}</a>{% endif %}</span></li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="muted">No job is failing.</p>
+    {% endif %}
+  </section>
+
+  <section class="panel">
+    <h2>Coming up</h2>
+    {% if upcoming %}
+    <ul class="plain-list run-feed">
+      {% for s in upcoming %}
+      <li><a href="/jobs/{{ s.job_id }}">{{ s.job_name }}</a> <span class="muted">in {{ s.environment_name }} · {{ s.next_local }}</span></li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="muted">Nothing scheduled.</p>
+    {% endif %}
+  </section>
+</div>
+
+<section class="panel">
+  <header class="panel-header"><h2>Environments</h2><a href="/environments">All environments</a></header>
+  {% if environments %}
+  <table class="data-table">
+    <thead><tr><th>Environment</th><th>Follows</th><th>Last run</th><th>Last success</th></tr></thead>
+    <tbody>
+      {% for e in environments %}
+      <tr>
+        <td><a href="/environments/{{ e.slug }}">{{ e.name }}</a></td>
+        <td>{{ ref_kinds[e.ref_kind] }}{% if e.ref_name %} <code>{{ e.ref_name }}</code>{% endif %}</td>
+        <td>{% if e.last_id %}<a href="/runs/{{ e.last_id }}">{{ run_status(e.last_status) }}</a>{% else %}<span class="muted">Never</span>{% endif %}</td>
+        <td>{{ datetime(e.last_success) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">No environments yet.</p>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <header class="panel-header"><h2>Recent runs</h2><a href="/runs">All runs</a></header>
+  {% if recent_runs %}
+  <table class="data-table">
+    <tbody>
+      {% for r in recent_runs %}
+      <tr>
+        <td><a href="/runs/{{ r.id }}">#{{ r.id }}</a></td>
+        <td>{{ run_status(r.status) }}</td>
+        <td>{{ r.job_name or ("dbt " ~ r.first_step) }} <span class="muted">· {{ r.environment_name }} · {{ r.trigger }}</span></td>
+        <td>{{ datetime(r.finished_at or r.queued_at) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">No runs yet.</p>
+  {% endif %}
+</section>
+{% endblock %}

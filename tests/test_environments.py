@@ -167,7 +167,9 @@ def test_environment_page_only_shows_and_editing_has_tabs(app, admin, sql):
         ("edit/alerts", 'action="/environments/prod/recipients"'),
     ]:
         response = browser.get(f"/environments/prod/{tab}")
-        assert response.status_code == 200 and marker in response.text and 'aria-current="page"' in response.text
+        assert (
+            response.status_code == 200 and marker in response.text and 'aria-current="page"' in response.text
+        )
 
     bad = browser.post("/environments/prod/token", data={"token": " "})
     assert bad.status_code == 422 and "Paste the service account" in bad.text

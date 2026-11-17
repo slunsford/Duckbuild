@@ -2,7 +2,7 @@
 {% from "_macros.html" import datetime %}
 {% block title %}Email{% endblock %}
 {% block content %}
-<header class="page-header"><h1>Email</h1></header>
+{% include "admin/_settings_header.html" %}
 {% if notice %}<p class="flash" role="status">{{ notice }}</p>{% endif %}
 {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
 

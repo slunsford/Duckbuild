@@ -2,7 +2,7 @@
 {% from "_macros.html" import field %}
 {% block title %}Repository{% endblock %}
 {% block content %}
-<header class="page-header"><h1>Repository</h1></header>
+{% include "admin/_settings_header.html" %}
 {% if request.query_params.get("saved") %}<p class="flash" role="status">Saved.</p>{% endif %}
 <p class="page-intro">The repository holds the dbt project, <code>flights/</code>, <code>guides/</code> and curated docs pages. Each environment chooses which branch, tag or release to follow.</p>
 <form class="form" method="post" action="/admin/repository">

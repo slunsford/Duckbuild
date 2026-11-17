@@ -71,7 +71,9 @@ def remove_recipient(recipient_id: int, ctx: Operator) -> Response:
     assert ctx.user is not None
     target = ("job", row["job_id"]) if row["job_id"] else ("environment", row["environment_id"])
     audit.record(ctx.conn, ctx.user["id"], "alert_recipient.remove", *target, {"email": row["email"]})
-    back = f"/jobs/{row['job_id']}/edit/alerts" if row["job_id"] else f"/environments/{row['slug']}/edit/alerts"
+    back = (
+        f"/jobs/{row['job_id']}/edit/alerts" if row["job_id"] else f"/environments/{row['slug']}/edit/alerts"
+    )
     return RedirectResponse(f"{back}#alerts", status_code=303)
 
 

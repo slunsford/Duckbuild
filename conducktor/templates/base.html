@@ -23,14 +23,12 @@
     </a>
     {% if user %}
     <nav class="site-nav" aria-label="Main">
-      <a href="/environments" {% if path.startswith('/environments') or path.startswith('/jobs') %}aria-current="page"{% endif %}>Environments</a>
+      <a href="/" {% if path == '/' %}aria-current="page"{% endif %}>Dashboard</a>
+      <a href="/jobs" {% if path.startswith('/jobs') %}aria-current="page"{% endif %}>Jobs</a>
       <a href="/runs" {% if path.startswith('/runs') %}aria-current="page"{% endif %}>Runs</a>
+      <a href="/environments" {% if path.startswith('/environments') %}aria-current="page"{% endif %}>Environments</a>
       {% if user.role == "admin" %}
-      <a href="/admin/users" {% if path.startswith('/admin/users') %}aria-current="page"{% endif %}>People</a>
-      <a href="/admin/repository" {% if path.startswith('/admin/repository') %}aria-current="page"{% endif %}>Repository</a>
-      <a href="/admin/email" {% if path.startswith('/admin/email') %}aria-current="page"{% endif %}>Email</a>
-      <a href="/admin/branding" {% if path.startswith('/admin/branding') %}aria-current="page"{% endif %}>Branding</a>
-      <a href="/admin/audit" {% if path.startswith('/admin/audit') %}aria-current="page"{% endif %}>Audit log</a>
+      <a href="/admin/users" {% if path.startswith('/admin') %}aria-current="page"{% endif %}>Settings</a>
       {% endif %}
     </nav>
     <div class="account-menu">

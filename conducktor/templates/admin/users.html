@@ -2,7 +2,7 @@
 {% from "_macros.html" import datetime %}
 {% block title %}People{% endblock %}
 {% block content %}
-<header class="page-header"><h1>People</h1></header>
+{% include "admin/_settings_header.html" %}
 
 {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
 {% if invite_link %}
