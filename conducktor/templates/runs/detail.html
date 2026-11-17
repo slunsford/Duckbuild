@@ -67,7 +67,7 @@
 
 <section class="panel">
   <h2>Log</h2>
-  <pre class="run-log" id="log-lines">{% for l in lines %}{{ l.line }}
+  <pre class="run-log" id="log-lines">{% for l in lines %}{{ l.line|log_line }}
 {% endfor %}</pre>
   {% if not finished %}{% include "runs/_log_poller.html" %}{% endif %}
 </section>

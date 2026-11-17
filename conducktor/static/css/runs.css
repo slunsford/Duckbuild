@@ -26,9 +26,39 @@
   line-height: 1.45;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  color: #e6e6e1;
-  background: #1a1a18;
+  color: var(--log-fg);
+  background: var(--log-bg);
   border-radius: var(--radius);
+
+  /* A terminal palette for dbt's colors. The log is dark in both themes, so one set serves both. */
+  --log-fg: #e6e6e1;
+  --log-bg: #1a1a18;
+  --log-muted: #9a9a92;
+  --ansi-black: #6e6e68;
+  --ansi-red: #f2766b;
+  --ansi-green: #6fcf8a;
+  --ansi-yellow: #e8c15a;
+  --ansi-blue: #79a8f2;
+  --ansi-magenta: #d18ae6;
+  --ansi-cyan: #62c9d6;
+  --ansi-white: #e6e6e1;
+
+  .ansi-black, .ansi-bright-black { color: var(--ansi-black); }
+  .ansi-red, .ansi-bright-red { color: var(--ansi-red); }
+  .ansi-green, .ansi-bright-green { color: var(--ansi-green); }
+  .ansi-yellow, .ansi-bright-yellow { color: var(--ansi-yellow); }
+  .ansi-blue, .ansi-bright-blue { color: var(--ansi-blue); }
+  .ansi-magenta, .ansi-bright-magenta { color: var(--ansi-magenta); }
+  .ansi-cyan, .ansi-bright-cyan { color: var(--ansi-cyan); }
+  .ansi-white, .ansi-bright-white { color: var(--ansi-white); }
+  .ansi-bold { font-weight: 700; }
+  .ansi-dim { opacity: 0.7; }
+  .ansi-underline { text-decoration: underline; }
+
+  /* Lines Conducktor writes: step headings stand apart, commands read as commands. */
+  .log-step { display: inline-block; margin-top: 0.75rem; font-weight: 700; color: var(--log-fg); }
+  .log-command { color: var(--log-muted); }
+  .log-stopped { color: var(--ansi-red); font-weight: 700; }
 }
 
 .step-list {

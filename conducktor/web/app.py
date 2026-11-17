@@ -16,6 +16,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from conducktor import auth, db
 from conducktor.settings import Settings, get_settings
 from conducktor.web import (
+    ansi,
     routes_admin,
     routes_alerts,
     routes_auth,
@@ -113,6 +114,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.templates = Jinja2Templates(directory=PACKAGE / "templates")
     app.state.templates.env.filters["duration"] = trends.duration
+    app.state.templates.env.filters["log_line"] = ansi.log_line
     app.state.templates.env.globals["asset"] = lambda path: f"/static/{path}?v={asset_version()}"
     app.add_middleware(SameOriginMiddleware, origin=settings.origin)
 

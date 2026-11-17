@@ -44,3 +44,18 @@ def test_processes_stop_when_the_database_is_newer_than_their_code(database_url)
         with pytest.raises(db.SchemaChanged, match=r"9999_from_the_future\.sql"):
             db.check_schema(conn)
         conn.execute("delete from schema_migrations where name = '9999_from_the_future.sql'")
+
+
+def test_log_colors_become_spans_and_text_stays_escaped():
+    from conducktor.web import ansi
+
+    line = "\x1b[32m\x1b[1m Succeeded\x1b[0m model \x1b[36mmain.<orders>\x1b[0m & done"
+    html = str(ansi.to_html(line))
+    assert '<span class="ansi-green ansi-bold"> Succeeded</span>' in html
+    assert '<span class="ansi-cyan">main.&lt;orders&gt;</span>' in html and "&amp; done" in html
+    assert "\x1b" not in html and "<orders>" not in html
+    assert ansi.strip(line) == " Succeeded model main.<orders> & done"
+    # Extended colors and cursor codes are dropped, not shown.
+    assert str(ansi.to_html("\x1b[38;5;208morange\x1b[0m\x1b[2K")) == "orange"
+    assert '<span class="log-step">' in str(ansi.log_line("Step 1 of 2"))
+    assert '<span class="log-command">' in str(ansi.log_line("$ dbt build --select x"))

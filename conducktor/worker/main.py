@@ -325,6 +325,9 @@ class Worker:
             "LANG": "C.UTF-8",
             "DO_NOT_TRACK": "1",
             "DBT_SEND_ANONYMOUS_USAGE_STATS": "false",
+            # dbt only colors a terminal by default; the run page renders these codes as colors.
+            "FORCE_COLOR": "1",
+            "CLICOLOR_FORCE": "1",
         }
         if token:
             env["MOTHERDUCK_TOKEN"] = token
