@@ -1,10 +1,12 @@
 # Builds the image on every push to main, publishes it to GitHub's container registry, and
-# restarts the services on the host. Secrets (Settings → Secrets and variables → Actions):
-#   DEPLOY_HOST         the host's name or address
-#   DEPLOY_USER         the SSH user, which must be able to run `docker`
-#   DEPLOY_SSH_KEY      a private key whose public half is in that user's authorized_keys
-#   DEPLOY_KNOWN_HOSTS  the host's key line, from `ssh-keyscan <host>`
-#   DEPLOY_DIR          optional; where compose.yaml and .env live on the host (default ~/duck-wrangler)
+# restarts the services on the host. Settings → Secrets and variables → Actions:
+#   Secret:
+#     DEPLOY_SSH_KEY      a private key whose public half is in that user's authorized_keys
+#   Variables:
+#     DEPLOY_HOST         the host's name or address
+#     DEPLOY_USER         the SSH user, which must be able to run `docker`
+#     DEPLOY_KNOWN_HOSTS  the host's key line, from `ssh-keyscan <host>`
+#     DEPLOY_DIR          optional; where compose.yaml and .env live on the host (default ~/duck-wrangler)
 
 name: Deploy
 
@@ -51,11 +53,11 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - name: Copy the Compose files and restart the services
         env:
-          HOST: ${{ secrets.DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
           SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
-          DEPLOY_DIR: ${{ secrets.DEPLOY_DIR }}
+          KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_DIR: ${{ vars.DEPLOY_DIR }}
         run: |
           install -m 700 -d ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy

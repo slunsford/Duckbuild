@@ -56,7 +56,7 @@ On a fresh Ubuntu 24.04 Droplet (2 GB of RAM or more, created with an SSH key):
 
 1. Set `DUCK_WRANGLER_IMAGE=ghcr.io/<owner>/<repo>:latest` in the host's `.env`. If the package is private, the host needs `docker login ghcr.io` with a token that has `read:packages`.
 2. Make an SSH key for deploys and add its public half to the deploy user's `authorized_keys`.
-3. In the repository's **Settings → Secrets and variables → Actions**, add `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY` (the private key), `DEPLOY_KNOWN_HOSTS` (the output of `ssh-keyscan <host>`) and, if it isn't `~/duck-wrangler`, `DEPLOY_DIR`.
+3. In the repository's **Settings → Secrets and variables → Actions**, add the private key as the secret `DEPLOY_SSH_KEY`, and these as variables: `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_KNOWN_HOSTS` (the output of `ssh-keyscan <host>`) and, if it isn't `~/duck-wrangler`, `DEPLOY_DIR`.
 
 The first deploy fails at the restart step if the host has no `.env` yet, but the image is still published. The web app applies database migrations when it starts, so a deploy needs no other step.
 
