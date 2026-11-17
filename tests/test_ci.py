@@ -9,7 +9,7 @@ import pytest
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
-from conducktor import ci, github, sealing
+from conducktor import ci, github, runs, sealing
 from conducktor.worker import git as worker_git
 from conducktor.worker.motherduck import CREATED
 from tests.conftest import git
@@ -485,8 +485,6 @@ def test_a_cleanup_waits_for_a_running_build_in_its_environment(sql, keys, worke
         "insert into pull_requests (number, title, url, head_sha, state) values (7, 't', 'u', 'x', 'closed')"
     )
     sql.execute("insert into runs (environment_id, trigger, status) values (%s, 'ci', 'running')", (env_id,))
-    from conducktor import runs
-
     runs.enqueue(sql, environment_id=env_id, steps=[], trigger="ci", kind="cleanup", pr_number=7)
     assert worker.claim(sql) is None
 
@@ -674,3 +672,81 @@ def test_a_job_can_be_set_to_run_when_the_ref_moves(admin, sql, keys):
     assert sql.execute("select on_ref_move from jobs").fetchone()["on_ref_move"] is True
     page = browser.get(response.headers["location"])
     assert "the branch main" in page.text
+
+
+# Reading a private repository
+
+
+def test_the_token_reaches_git_only_as_a_header_for_github(monkeypatch):
+    monkeypatch.setitem(worker_git.GIT_ENV, "GIT_CONFIG_COUNT", "1")  # something else already set one
+    plain = worker_git.auth_env(None)
+    assert plain["GIT_CONFIG_COUNT"] == "1"
+
+    env = worker_git.auth_env("ghs_secret")
+    assert env["GIT_CONFIG_COUNT"] == "2"
+    assert env["GIT_CONFIG_KEY_1"] == "http.https://github.com/.extraheader"
+    basic = base64.b64encode(b"x-access-token:ghs_secret").decode()
+    assert env["GIT_CONFIG_VALUE_1"] == f"AUTHORIZATION: basic {basic}"
+    assert "ghs_secret" not in "".join(v for k, v in env.items() if k != "GIT_CONFIG_VALUE_1")
+    assert worker_git.is_github_https("https://github.com/acme/analytics.git")
+    assert not worker_git.is_github_https("git@github.com:acme/analytics.git")
+    assert not worker_git.is_github_https("https://evil.example/github.com/acme/analytics.git")
+
+
+def spy_on_git(monkeypatch) -> list[str | None]:
+    seen: list[str | None] = []
+    original = worker_git.update_mirror
+
+    def update_mirror(work_dir, repo_url, token=None):
+        seen.append(token)
+        return original(work_dir, repo_url, token)
+
+    monkeypatch.setattr(worker_git, "update_mirror", update_mirror)
+    return seen
+
+
+def test_a_run_reads_the_repository_as_the_app_and_keeps_the_token_out_of_the_log(
+    sql, keys, worker, hub, github_setup, monkeypatch
+):
+    seen = spy_on_git(monkeypatch)
+    looked_up: list[str | None] = []
+    worker.release_lookup = lambda url, pre, token=None: looked_up.append(token) or "v1.0.0"
+    env_id = make_env(sql, keys, slug="prod", ref_kind="release", ref_name=None)
+    run_id = runs.enqueue_job(sql, make_job(sql, env_id), "manual")
+    assert worker.run_once()
+
+    assert run_row(sql, run_id)["status"] == "success", log_text(sql, run_id)
+    assert seen == ["ghs_installation_token"] and looked_up == ["ghs_installation_token"]
+    assert "ghs_installation_token" not in log_text(sql, run_id)
+    assert hub.to("/repos/acme/analytics/installation", "GET") == [None]
+
+
+def test_a_run_without_the_app_installed_goes_on_without_credentials(
+    sql, keys, worker, hub, github_setup, monkeypatch
+):
+    seen = spy_on_git(monkeypatch)
+    hub.fail["/repos/acme/analytics/installation"] = 404
+    env_id = make_env(sql, keys, slug="prod")
+    run_id = runs.enqueue_job(sql, make_job(sql, env_id), "manual")
+    assert worker.run_once()
+
+    assert run_row(sql, run_id)["status"] == "success", log_text(sql, run_id)
+    assert seen == [None]
+    assert "trying without" in log_text(sql, run_id)
+
+
+def test_the_token_is_not_sent_to_other_hosts(sql, keys, worker, hub, github_setup, monkeypatch, repo):
+    seen = spy_on_git(monkeypatch)
+    sql.execute("update instance set repo_url = %s", (repo.as_uri(),))
+    env_id = make_env(sql, keys, slug="prod")
+    runs.enqueue_job(sql, make_job(sql, env_id), "manual")
+    assert worker.run_once()
+    assert seen == [None] and hub.calls == []
+
+
+def test_without_the_app_set_up_nothing_changes(sql, keys, worker, hub, monkeypatch):
+    seen = spy_on_git(monkeypatch)
+    env_id = make_env(sql, keys, slug="prod")
+    runs.enqueue_job(sql, make_job(sql, env_id), "manual")
+    assert worker.run_once()
+    assert seen == [None] and hub.calls == []

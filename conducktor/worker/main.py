@@ -167,6 +167,24 @@ class Worker:
             webhooks.prune(conn)
             return webhooks.process(conn, self.github_config)
 
+    def _repo_token(self, conn: Conn, repo_url: str, log_writer: process.RunLog) -> str | None:
+        """A GitHub App token for reading the repository, so a private one works. None means go without.
+
+        Only github.com over HTTPS gets one. If the app isn't set up, or isn't installed on the repository,
+        the run carries on without credentials, which is enough for a public repository.
+        """
+        repo = github.repo_full_name(repo_url)
+        app = self.github_config(conn).app
+        if app is None or repo is None or not git.is_github_https(repo_url):
+            return None
+        try:
+            return app.installation_token(app.repo_installation(repo))
+        except github.GitHubError as e:
+            log_writer.write(
+                f"Couldn't sign in as the GitHub App to read the repository ({e}); trying without."
+            )
+            return None
+
     def _report_ci(self, conn: Conn, run_id: int, event: str) -> None:
         """Tell GitHub a pull request run started or finished. Never allowed to fail the run."""
         try:
@@ -246,13 +264,21 @@ class Worker:
 
             if not instance["repo_url"]:
                 raise RunError("Set the repository in Admin → Repository first.")
+            repo_token = self._repo_token(conn, instance["repo_url"], log_writer)
+            if repo_token:
+                log_writer.secrets.append(repo_token)
             log_writer.write(f"Fetching {instance['repo_url']}")
-            mirror = git.update_mirror(self.settings.work_dir, instance["repo_url"])
+            mirror = git.update_mirror(self.settings.work_dir, instance["repo_url"], repo_token)
             if run["pr_sha"]:
                 ref, sha = f"pull/{run['pr_number']}", git.verify_commit(mirror, run["pr_sha"])
             else:
                 ref, sha = git.resolve(
-                    mirror, instance["repo_url"], env["ref_kind"], env["ref_name"], self.release_lookup
+                    mirror,
+                    instance["repo_url"],
+                    env["ref_kind"],
+                    env["ref_name"],
+                    self.release_lookup,
+                    repo_token,
                 )
             conn.execute(
                 "update runs set git_ref = %s, git_sha = %s, dbt_version = %s, duckdb_version = %s"

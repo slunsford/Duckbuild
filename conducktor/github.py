@@ -101,6 +101,7 @@ class GitHubApp:
         self.transport = transport
         self.clock = clock
         self._tokens: dict[int, tuple[str, float]] = {}
+        self._installations: dict[str, int] = {}
 
     def _request(self, method: str, path: str, token: str, payload: dict[str, Any] | None = None) -> Any:
         headers = {
@@ -134,6 +135,15 @@ class GitHubApp:
         # Tokens last an hour; reuse until a minute before they expire.
         self._tokens[installation_id] = (token, self.clock() + 3600)
         return token
+
+    def repo_installation(self, repo: str) -> int:
+        """The installation of this app on a repository. Raises GitHubError if the app isn't installed there."""
+        if repo not in self._installations:
+            data = self._request(
+                "GET", f"/repos/{repo}/installation", app_jwt(self.app_id, self.key_pem, self.clock())
+            )
+            self._installations[repo] = data["id"]
+        return self._installations[repo]
 
     def call(
         self, installation_id: int, method: str, path: str, payload: dict[str, Any] | None = None
