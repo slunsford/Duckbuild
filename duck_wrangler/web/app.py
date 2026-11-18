@@ -140,6 +140,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(routes_schedules.router)
     app.include_router(routes_alerts.router)
     app.include_router(routes_admin.router)
+    app.include_router(routes_admin.public)
     app.include_router(routes_github.router)
 
     @app.get("/admin")

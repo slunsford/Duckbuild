@@ -334,7 +334,7 @@ def _resend_config(conn: Conn, settings: Settings) -> tuple[str | None, str | No
     if row["sealed"] is None:
         return "Resend isn't set up: add an API key under Admin → Email.", None, None
     if not row["sender_address"]:
-        return "No sender address: set one under Admin → Branding.", None, None
+        return "No sender address: set one under Settings → Email.", None, None
     if not settings.secrets_private_key:
         return (
             "This process has no DUCK_WRANGLER_SECRETS_PRIVATE_KEY, so it can't open the Resend key.",

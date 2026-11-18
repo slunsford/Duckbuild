@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import field, datetime %}
+{% from "_macros.html" import field, datetime, secret_status %}
 {% block title %}{% if env %}Edit {{ env.name }}{% else %}New environment{% endif %}{% endblock %}
 {% block content %}
 {% if env %}
@@ -38,7 +38,7 @@
     {% if env and env.token_hint is not none %}
     <div class="field {% if errors.get('token') %}has-error{% endif %}">
       <span class="field-title">Service account token</span>
-      <p class="token-status">Set {{ datetime(env.token_set_at) }}{% if env.token_hint %}, ending in <code>{{ env.token_hint }}</code>{% endif %}</p>
+      <p class="token-status">{{ secret_status(env.token_set_at, env.token_hint) }}</p>
       <details class="rotate"{% if errors.get('token') %} open{% endif %}>
         <summary class="button"><i class="fa-solid fa-rotate" aria-hidden="true"></i>Rotate token</summary>
         <div class="field">

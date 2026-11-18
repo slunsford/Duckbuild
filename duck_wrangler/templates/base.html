@@ -11,7 +11,15 @@
   {%- endfor %}
   <link rel="stylesheet" href="{{ asset('css/main.css') }}">
   {% if instance %}<style>:root { --accent: {{ instance.accent_color }}; }</style>{% endif %}
-  {% if instance and instance.favicon_url %}<link rel="icon" href="{{ instance.favicon_url }}">{% endif %}
+  {%- if instance and instance.favicon_url %}
+  {%- if instance.favicon_url.startswith("/brand/") %}
+  <link rel="icon" href="{{ instance.favicon_url }}" type="image/png" sizes="32x32">
+  <link rel="icon" href="/brand/favicon.ico?v={{ instance.favicon_url.split('v=')[-1] }}" sizes="any">
+  <link rel="apple-touch-icon" href="/brand/apple-touch-icon.png?v={{ instance.favicon_url.split('v=')[-1] }}">
+  {%- else %}
+  <link rel="icon" href="{{ instance.favicon_url }}">
+  {%- endif %}
+  {%- endif %}
   {#- Swap 422 responses too, so htmx forms can show their validation errors. #}
   <meta name="htmx-config" content='{"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},{"code":"422","swap":true},{"code":"[45]..","swap":false,"error":true}]}'>
   <script src="{{ asset('vendor/htmx.min.js') }}" defer></script>
@@ -20,7 +28,9 @@
   <script src="{{ asset('js/job-form.js') }}" defer></script>
   <script src="{{ asset('js/charts.js') }}" defer></script>
   <script src="{{ asset('js/copy.js') }}" defer></script>
+  <script src="{{ asset('js/color-reset.js') }}" defer></script>
   <script src="{{ asset('js/dropzone.js') }}" defer></script>
+  <script src="{{ asset('js/image-drop.js') }}" defer></script>
 </head>
 <body>
   <header class="site-header">

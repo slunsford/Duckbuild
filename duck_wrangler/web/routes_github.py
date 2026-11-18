@@ -77,7 +77,7 @@ def _page(
     status: int = 200,
 ) -> Response:
     state = ctx.conn.execute(
-        "select i.github_app_id, k.created_at as key_set_at, w.created_at as secret_set_at"
+        "select i.github_app_id, k.created_at as key_set_at, w.created_at as secret_set_at, w.hint as secret_hint"
         " from instance i left join secrets k on k.id = i.github_key_secret_id"
         " left join secrets w on w.id = i.github_webhook_secret_id"
     ).fetchone()

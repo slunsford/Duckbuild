@@ -8,6 +8,7 @@ from fastapi.responses import RedirectResponse, Response
 from duck_wrangler import alerts, audit, sealing
 from duck_wrangler.db import Conn
 from duck_wrangler.web.context import Admin, Ctx, NotFound, Operator
+from duck_wrangler.web.routes_admin import EMAIL
 from duck_wrangler.web.routes_runs import _environment, _job
 
 router = APIRouter()
@@ -80,7 +81,15 @@ def remove_recipient(recipient_id: int, ctx: Operator) -> Response:
 # Email settings
 
 
-def _email_page(ctx: Ctx, *, error: str | None = None, notice: str | None = None, status: int = 200):
+def _email_page(
+    ctx: Ctx,
+    *,
+    error: str | None = None,
+    notice: str | None = None,
+    sender_error: str | None = None,
+    sender_value: str | None = None,
+    status: int = 200,
+):
     key = ctx.conn.execute(
         "select s.hint, s.created_at from instance i join secrets s on s.id = i.resend_secret_id"
     ).fetchone()
@@ -90,7 +99,14 @@ def _email_page(ctx: Ctx, *, error: str | None = None, notice: str | None = None
         " from alert_deliveries d join alerts a on a.id = d.alert_id order by d.id desc limit 50"
     ).fetchall()
     return ctx.render(
-        "admin/email.html", key=key, deliveries=deliveries, error=error, notice=notice, status_code=status
+        "admin/email.html",
+        key=key,
+        deliveries=deliveries,
+        error=error,
+        notice=notice,
+        sender_error=sender_error,
+        sender_value=sender_value,
+        status_code=status,
     )
 
 
@@ -122,6 +138,26 @@ def set_resend_key(ctx: Admin, api_key: Annotated[str, Form()]) -> Response:
     if old and old["resend_secret_id"]:
         ctx.conn.execute("delete from secrets where id = %s", (old["resend_secret_id"],))
     audit.record(ctx.conn, ctx.user["id"], "instance.resend_key.set", "instance")
+    return RedirectResponse("/admin/email", status_code=303)
+
+
+@router.post("/admin/email/sender")
+def set_sender(ctx: Admin, sender_address: Annotated[str, Form()] = "") -> Response:
+    address = sender_address.strip()
+    if address and not EMAIL.match(address):
+        return _email_page(ctx, sender_error="An email address.", sender_value=address, status=422)
+    assert ctx.user is not None
+    old = ctx.instance["sender_address"]
+    if (address or None) != old:
+        ctx.conn.execute("update instance set sender_address = %s", (address or None,))
+        audit.record(
+            ctx.conn,
+            ctx.user["id"],
+            "instance.sender",
+            "instance",
+            None,
+            {"sender_address": {"from": old, "to": address or None}},
+        )
     return RedirectResponse("/admin/email", status_code=303)
 
 

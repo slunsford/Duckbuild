@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import datetime %}
+{% from "_macros.html" import datetime, secret_status %}
 {% from "_status.html" import run_status %}
 {% block title %}{{ env.name }}{% endblock %}
 {% block content %}
@@ -21,7 +21,7 @@
     <dt>dbt target</dt><dd><code>{{ env.dbt_target }}</code></dd>
     <dt>dbt version</dt><dd>{{ env.dbt_version or "Newest that MotherDuck supports" }}</dd>
     <dt>Token</dt>
-    <dd>{% if env.token_hint is not none %}Set {{ datetime(env.token_set_at) }}{% if env.token_hint %}, ending in <code>{{ env.token_hint }}</code>{% endif %}
+    <dd>{% if env.token_hint is not none %}{{ secret_status(env.token_set_at, env.token_hint) }}
       {% else %}<span class="status status-warn">Not set. Runs can't start until one is.</span>{% endif %}</dd>
     <dt>Attached</dt>
     <dd>{% if attachments %}<ul class="plain-list">{% for a in attachments %}<li><code>{{ a.alias }}</code> <span class="muted">from</span> <code>{{ a.source }}</code></li>{% endfor %}</ul>{% else %}Nothing{% endif %}</dd>

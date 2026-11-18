@@ -1,22 +1,40 @@
 {% extends "base.html" %}
-{% from "_macros.html" import field %}
 {% block title %}Branding{% endblock %}
 {% block content %}
 {% include "admin/_settings_header.html" %}
 {% if request.query_params.get("saved") %}<p class="flash" role="status">Saved.</p>{% endif %}
-<form class="form" method="post" action="/admin/branding">
-  {{ field("name", "Instance name", values, errors, required=True, hint="Shown in the header, page titles and email.") }}
-  <div class="field {% if errors.get('accent_color') %}has-error{% endif %}">
-    <label for="accent_color">Accent color</label>
-    <div class="color-input">
-      <input id="accent_color" name="accent_color" type="color" value="{{ values.accent_color }}">
-      <code>{{ values.accent_color }}</code>
+
+<form class="save-form" method="post" action="/admin/branding">
+  <div class="field {% if errors.get('name') %}has-error{% endif %}">
+    <label for="name">Instance name</label>
+    <div class="save-row">
+      <input id="name" name="name" value="{{ values.name or '' }}" required aria-describedby="name-help">
+      <button class="button button-primary">Save</button>
     </div>
-    {% if errors.get('accent_color') %}<p class="field-error">{{ errors.accent_color }}</p>{% endif %}
+    {% if errors.get('name') %}<p class="field-error" id="name-help">{{ errors.name }}</p>
+    {% else %}<p class="field-hint" id="name-help">Shown in the header, page titles and email.</p>{% endif %}
   </div>
-  {{ field("logo_url", "Logo URL", values, errors, hint="An https:// URL or a path on this site. Leave blank for the name only.") }}
-  {{ field("favicon_url", "Favicon URL", values, errors) }}
-  {{ field("sender_address", "Email sender address", values, errors, type="email", hint="Alerts are sent from this address through Resend.") }}
-  <div class="form-actions"><button class="button button-primary">Save</button></div>
 </form>
+
+{# The accent color saves itself when it's set; the page shows it as you pick (js/color-reset.js). #}
+<div class="field branding-accent {% if errors.get('accent_color') %}has-error{% endif %}">
+  <label for="accent_color">Accent color</label>
+  <div class="color-input">
+    <input id="accent_color" name="accent_color" type="color" value="{{ values.accent_color }}" data-css-var="--accent"
+           hx-post="/admin/branding/accent" hx-trigger="change" hx-target="next .color-status" hx-swap="innerHTML">
+    <code>{{ values.accent_color }}</code>
+    <button class="button button-small" type="button" data-color-reset="accent_color" data-default="#3b6fd8"{% if values.accent_color|lower == "#3b6fd8" %} hidden{% endif %}><i class="fa-solid fa-rotate-left" aria-hidden="true"></i>Reset to default</button>
+    <span class="color-status" role="status" aria-live="polite"></span>
+  </div>
+  {% if errors.get('accent_color') %}<p class="field-error">{{ errors.accent_color }}</p>{% endif %}
+</div>
+
+<p class="muted">The email sender address is set under <a href="/admin/email">Email settings</a>.</p>
+
+{% with kind="logo", label="Logo", hint="Shown in the header next to the name. PNG, JPEG, WebP, GIF or SVG, up to 5 MB.", accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml", current=instance.logo_url, pending=pending.get("logo"), check=checks.get("logo"), upload_errors=upload_errors.get("logo", []) %}
+{% include "admin/_brand_image.html" %}
+{% endwith %}
+{% with kind="favicon", label="Favicon", hint="One image makes the browser favicon, a .ico and the touch icon for phone home screens. Use a square PNG at 512×512 or larger.", accept="image/png,image/jpeg,image/webp,image/gif,image/x-icon", current=instance.favicon_url, pending=pending.get("favicon"), check=checks.get("favicon"), upload_errors=upload_errors.get("favicon", []) %}
+{% include "admin/_brand_image.html" %}
+{% endwith %}
 {% endblock %}

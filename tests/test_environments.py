@@ -119,29 +119,15 @@ def test_signed_out_and_htmx_redirects(app):
     assert response.status_code == 401 and response.headers["HX-Redirect"].startswith("/login")
 
 
-def test_branding_sets_accent(admin):
+def test_branding_sets_name_and_accent(admin):
     browser, _ = admin
-    response = browser.post(
-        "/admin/branding",
-        data={
-            "name": "Acme Data",
-            "accent_color": "#ff6600",
-            "logo_url": "javascript:alert(1)",
-            "favicon_url": "",
-            "sender_address": "",
-        },
+    assert browser.post("/admin/branding", data={"name": ""}).status_code == 422
+    browser.post("/admin/branding", data={"name": "Acme Data"})
+    assert (
+        browser.post("/admin/branding/accent", data={"accent_color": "javascript:alert(1)"}).status_code
+        == 422
     )
-    assert response.status_code == 422
-    browser.post(
-        "/admin/branding",
-        data={
-            "name": "Acme Data",
-            "accent_color": "#ff6600",
-            "logo_url": "",
-            "favicon_url": "",
-            "sender_address": "",
-        },
-    )
+    assert browser.post("/admin/branding/accent", data={"accent_color": "#FF6600"}).text == "Saved."
     page = browser.get("/environments").text
     assert "--accent: #ff6600" in page and "Acme Data" in page
 
@@ -156,7 +142,7 @@ def test_environment_page_only_shows_and_editing_has_tabs(app, admin, sql):
 
     page = browser.get("/environments/prod").text
     # Values are shown, but nothing on the page changes them.
-    assert "ending in <code>abcd</code>" in page and "md:raw" in page and "team@example.com" in page
+    assert "<code>••••••abcd</code>" in page and "md:raw" in page and "team@example.com" in page
     for action in ("/attachments", "/recipients"):
         assert f'action="/environments/prod{action}' not in page
 
@@ -204,11 +190,7 @@ def test_token_is_set_and_rotated_from_the_environment_form(app, admin, sql, key
     env = sql.execute("select name, token_secret_id from environments").fetchone()
     assert env["name"] == "Production 2" and env["token_secret_id"] is not None
     form = browser.get("/environments/prod/edit").text
-    assert (
-        '<details class="rotate">' in form
-        and "Rotate token" in form
-        and "ending in <code>abcd</code>" in form
-    )
+    assert '<details class="rotate">' in form and "Rotate token" in form and "<code>••••••abcd</code>" in form
     assert "md_secret_token" not in form
 
     # Leaving it blank keeps the token; filling it rotates it and drops the old secret.

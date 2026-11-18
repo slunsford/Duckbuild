@@ -23,6 +23,12 @@
 </div>
 {%- endmacro %}
 
+{# A secret that's been set: its last few characters behind dots, then when it was set, muted. Nothing of the secret
+   itself is shown, so a missing hint gives just the dots. #}
+{% macro secret_status(set_at, hint=None) -%}
+<span class="secret-status"><code>••••••{{ hint or "" }}</code> <span class="muted">{{ datetime(set_at) }}</span></span>
+{%- endmacro %}
+
 {% macro datetime(value) -%}
 {% if value %}<time datetime="{{ value.isoformat() }}">{{ value.strftime("%Y-%m-%d %H:%M") }} UTC</time>{% else %}—{% endif %}
 {%- endmacro %}

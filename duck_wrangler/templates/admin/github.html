@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import copy_field, datetime, field %}
+{% from "_macros.html" import copy_field, datetime, field, secret_status %}
 {% block title %}GitHub{% endblock %}
 {% block content %}
 {% include "admin/_settings_header.html" %}
@@ -19,7 +19,7 @@
     <dt>Webhook URL</dt>
     <dd>{{ copy_field(webhook_url, "Webhook URL", "Copy webhook URL") }}</dd>
     <dt>Webhook secret</dt>
-    <dd>{% if state.secret_set_at %}Set {{ datetime(state.secret_set_at) }}{% else %}<span class="status status-warn">Not set</span>{% endif %}</dd>
+    <dd>{% if state.secret_set_at %}{{ secret_status(state.secret_set_at, state.secret_hint) }}{% else %}<span class="status status-warn">Not set</span>{% endif %}</dd>
     <dt>Permissions</dt>
     <dd>
       <p class="muted permission-note">All under <em>Repository permissions</em>.</p>
@@ -41,7 +41,7 @@
   {% if state.github_app_id and state.key_set_at %}
   <dl class="details">
     <dt>App ID</dt><dd><code>{{ state.github_app_id }}</code></dd>
-    <dt>Private key</dt><dd>Set {{ datetime(state.key_set_at) }}</dd>
+    <dt>Private key</dt><dd>{{ secret_status(state.key_set_at) }}</dd>
   </dl>
   <details class="rotate"{% if error %} open{% endif %}>
     <summary class="button"><i class="fa-solid fa-rotate" aria-hidden="true"></i>Rotate key</summary>
