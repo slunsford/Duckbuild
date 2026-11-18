@@ -77,9 +77,12 @@ class RevalidatedStaticFiles(StaticFiles):
     costs a 304 per file.
     """
 
-    def file_response(self, *args, **kwargs):
-        response = super().file_response(*args, **kwargs)
-        response.headers["Cache-Control"] = "no-cache"
+    def file_response(self, full_path, *args, **kwargs):
+        response = super().file_response(full_path, *args, **kwargs)
+        # Icon fonts only change with a vendor upgrade, and they are hidden until they load, so revalidating
+        # them on every page made the icons flash. Month-long caching keeps them there.
+        fonts = str(full_path).endswith(".woff2")
+        response.headers["Cache-Control"] = "public, max-age=2592000" if fonts else "no-cache"
         return response
 
 
