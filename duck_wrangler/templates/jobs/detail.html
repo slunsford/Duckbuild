@@ -1,12 +1,12 @@
 {% extends "base.html" %}
 {% from "_macros.html" import datetime %}
-{% from "_status.html" import run_status %}
+{% from "_status.html" import run_status, job_type %}
 {% block title %}{{ job.name }}{% endblock %}
 {% block content %}
 <header class="page-header">
   <div>
     <h1>{{ job.name }}{% if not job.enabled %} <span class="status status-muted"><i class="fa-solid fa-pause" aria-hidden="true"></i>Disabled</span>{% endif %}</h1>
-    <p class="page-subtitle">in <a href="/environments/{{ job.slug }}">{{ job.environment_name }}</a></p>
+    <p class="page-subtitle">in <a href="/environments/{{ job.slug }}">{{ job.environment_name }}</a> {{ job_type(job) }}</p>
   </div>
   <div class="header-actions">
     {% if ctx.can("operator") %}<form method="post" action="/jobs/{{ job.id }}/run"><button class="button button-primary"><i class="fa-solid fa-play" aria-hidden="true"></i>Run now</button></form>{% endif %}

@@ -9,3 +9,9 @@
 }.get(status, (status, "fa-regular fa-circle")) -%}
 <span class="status run-status run-status-{{ status }}"><i class="{{ glyph }}" aria-hidden="true"></i>{{ label }}</span>
 {%- endmacro %}
+
+{# Marks a job that runs on pull requests or merges; a custom job gets nothing. #}
+{% macro job_type(job) -%}
+{%- set label = job_type_label(job) -%}
+{%- if label %}<span class="status status-type" {% if not job.on_pull_request %}data-merge-badge{% endif %}><i class="fa-solid {{ 'fa-code-pull-request' if label == 'CI' else 'fa-tag' if label == 'Release' else 'fa-code-merge' }}" aria-hidden="true"></i>{{ label }}</span>{% endif -%}
+{%- endmacro %}

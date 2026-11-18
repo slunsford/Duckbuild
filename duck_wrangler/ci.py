@@ -109,7 +109,7 @@ class Dispatcher:
             return "ignored", "No enabled job runs on pull requests."
         sha = pr["head"]["sha"]
         head_repo = ((pr["head"].get("repo") or {}).get("full_name") or "").lower()
-        # Code from a fork would run with the CI environment's token. Only branches in this repository
+        # Code from a fork would run with the environment's token. Only branches in this repository
         # build; whoever can push one already has write access.
         from_fork = head_repo != self.repo
         started = 0
@@ -135,7 +135,7 @@ class Dispatcher:
             self._report(run_id, lambda reporter, run_id=run_id: reporter.queued(run_id))
             started += 1
         if from_fork:
-            return "done", "Pull requests from forks don't run: they would use the CI environment's token."
+            return "done", "Pull requests from forks don't run: they would use the environment's token."
         return "done", f"Queued {started} run{'s' if started != 1 else ''} for #{number}."
 
     def _supersede(self, number: int, job_id: int) -> None:
@@ -204,7 +204,7 @@ class Dispatcher:
                 conclusion="neutral",
                 output={
                     "title": "Skipped: the pull request is from a fork",
-                    "summary": "Builds run with the CI environment's credentials, so Duck Wrangler only builds "
+                    "summary": "Builds run with the environment's credentials, so Duck Wrangler only builds "
                     "branches in this repository. Push the branch here to run CI.",
                 },
             )

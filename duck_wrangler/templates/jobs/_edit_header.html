@@ -1,12 +1,14 @@
+{% from "_status.html" import job_type %}
 <header class="page-header">
   <div>
     <h1>Edit {{ job.name }}</h1>
-    <p class="page-subtitle">in <a href="/environments/{{ job.slug }}">{{ job.environment_name }}</a></p>
+    <p class="page-subtitle">in <a href="/environments/{{ job.slug }}">{{ job.environment_name }}</a> {{ job_type(job) }}</p>
   </div>
   <div class="header-actions"><a class="button" href="/jobs/{{ job.id }}">Done</a></div>
 </header>
 <nav class="tabs" aria-label="Job settings">
   {% if ctx.can("admin") %}<a href="/jobs/{{ job.id }}/edit" {% if tab == "job" %}aria-current="page"{% endif %}>Job</a>{% endif %}
-  <a href="/jobs/{{ job.id }}/edit/schedule" {% if tab == "schedule" %}aria-current="page"{% endif %}>Schedule</a>
+  {# A merge or CI job starts from git, so its Schedule tab shows only while it has schedules to manage. #}
+  {% if tab == "schedule" or not (job.on_pull_request or job.on_ref_move) or job.schedule_total %}<a href="/jobs/{{ job.id }}/edit/schedule" {% if tab == "schedule" %}aria-current="page"{% endif %}>Schedule</a>{% endif %}
   <a href="/jobs/{{ job.id }}/edit/alerts" {% if tab == "alerts" %}aria-current="page"{% endif %}>Alerts</a>
 </nav>

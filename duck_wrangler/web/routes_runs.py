@@ -2,13 +2,14 @@
 
 import re
 import shlex
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from psycopg import errors
 
-from duck_wrangler import audit, runs, steps
+from duck_wrangler import audit, job_types, runs, schedules, steps
 from duck_wrangler.db import Conn
 from duck_wrangler.web import ansi, results
 from duck_wrangler.web.context import Admin, Ctx, NotFound, Operator, Viewer
@@ -16,6 +17,7 @@ from duck_wrangler.web.context import Admin, Ctx, NotFound, Operator, Viewer
 router = APIRouter()
 
 JOB_FIELDS = (
+    "environment_id",
     "name",
     "steps",
     "defer_environment_id",
@@ -46,7 +48,8 @@ def _environment(conn: Conn, slug: str) -> dict[str, Any]:
 def _job(conn: Conn, job_id: int) -> dict[str, Any]:
     job = conn.execute(
         "select j.*, e.slug, e.name as environment_name, e.ref_kind::text as ref_kind, e.ref_name,"
-        " d.name as defer_name"
+        " d.name as defer_name,"
+        " (select count(*) from job_schedules s where s.job_id = j.id) as schedule_total"
         " from jobs j join environments e on e.id = j.environment_id"
         " left join environments d on d.id = j.defer_environment_id where j.id = %s",
         (job_id,),
@@ -57,12 +60,16 @@ def _job(conn: Conn, job_id: int) -> dict[str, Any]:
 
 
 def _other_environments(conn: Conn) -> list[dict[str, Any]]:
-    return conn.execute("select id, name from environments order by name").fetchall()
+    return conn.execute(
+        "select id, slug, name, ref_kind::text as ref_kind, ref_name from environments order by name"
+    ).fetchall()
 
 
-def validate_job(form) -> tuple[dict[str, Any], dict[str, str]]:
+def validate_job(form, default_environment_id: int) -> tuple[dict[str, Any], dict[str, str]]:
     job_steps, step_errors = steps.parse_all([str(v) for v in form.getlist("steps")])
+    environment_id = str(form.get("environment_id", default_environment_id))
     values: dict[str, Any] = {
+        "environment_id": int(environment_id) if environment_id.isdigit() else None,
         "name": str(form.get("name", "")).strip(),
         "steps": job_steps,
         "enabled": form.get("enabled") == "on",
@@ -74,6 +81,8 @@ def validate_job(form) -> tuple[dict[str, Any], dict[str, str]]:
         else None,
     }
     errs: dict[str, Any] = {}
+    if values["environment_id"] is None:
+        errs["environment_id"] = "Choose an environment."
     if not 1 <= len(values["name"]) <= 80:
         errs["name"] = "Between 1 and 80 characters."
     if not job_steps:
@@ -84,18 +93,47 @@ def validate_job(form) -> tuple[dict[str, Any], dict[str, str]]:
     return values, errs
 
 
-def _job_form(ctx: Ctx, env: dict[str, Any], job: dict[str, Any] | None, values, errs, status: int = 200):
+def _job_form(
+    ctx: Ctx,
+    env: dict[str, Any],
+    job: dict[str, Any] | None,
+    values,
+    errs,
+    status: int = 200,
+    kind: str | None = None,
+    choose: bool = False,
+    schedule_form: dict[str, Any] | None = None,
+):
+    """The job form. `kind` decides which trigger it shows; a saved job's comes from its triggers.
+    `choose` offers the type cards, only on a fresh form, since a link would discard what was typed."""
+    kind = kind or (job_types.kind_of(job) if job else job_types.CUSTOM)
     return ctx.render(
         "jobs/form.html",
         env=env,
         job=job,
         tab="job",
+        job_kind=kind,
+        job_choices=job_types.choices(env) if choose else [],
         values=values,
+        form=schedule_form or {},
         errors=errs,
         examples=STEP_EXAMPLES,
         environments=_other_environments(ctx.conn),
+        job_environment=values.get("environment_id") or env["id"],
         status_code=status,
+        **_picker(),
     )
+
+
+def _picker() -> dict[str, Any]:
+    """What the schedule picker needs; the New job form shows it and so does a job's Schedule tab."""
+    return {
+        "weekdays": schedules.WEEKDAYS,
+        "frequencies": schedules.FREQUENCIES,
+        "hour_steps": schedules.HOUR_STEPS,
+        "minute_steps": schedules.MINUTE_STEPS,
+        "timezones": schedules.timezones(),
+    }
 
 
 # Jobs
@@ -105,7 +143,7 @@ def _job_form(ctx: Ctx, env: dict[str, Any], job: dict[str, Any] | None, values,
 def list_jobs(ctx: Viewer, environment: str | None = None) -> Response:
     """Every job across environments, with when it runs next and how it last went."""
     rows = ctx.conn.execute(
-        "select j.id, j.name, j.steps, j.enabled, j.alert_state, e.slug, e.name as environment_name,"
+        "select j.id, j.name, j.enabled, j.alert_state, j.on_pull_request, j.on_ref_move, e.ref_kind::text as ref_kind, e.slug, e.name as environment_name,"
         " (select min(s.next_run_at) from job_schedules s where s.job_id = j.id and s.enabled) as next_run_at,"
         " (select count(*) from job_schedules s where s.job_id = j.id and s.enabled) as schedule_count,"
         " last.id as last_id, last.status as last_status, last.finished_at as last_finished"
@@ -121,24 +159,44 @@ def list_jobs(ctx: Viewer, environment: str | None = None) -> Response:
 
 
 @router.get("/jobs/new")
-def choose_job_environment(ctx: Admin, environment: str | None = None) -> Response:
-    """The Jobs page's New job button: go to the environment's form once one is chosen."""
-    if environment:
-        _environment(ctx.conn, environment)
-        return RedirectResponse(f"/environments/{environment}/jobs/new", status_code=303)
-    return RedirectResponse("/jobs", status_code=303)
+def new_job_anywhere(ctx: Admin, environment: str | None = None) -> Response:
+    """The Jobs page's New job button: the form, starting on the filtered environment or the first one."""
+    row = ctx.conn.execute(
+        "select slug from environments order by (slug = %s) desc, name limit 1", (environment,)
+    ).fetchone()
+    if row is None:
+        return RedirectResponse("/environments", status_code=303)
+    return RedirectResponse(f"/environments/{row['slug']}/jobs/new", status_code=303)
 
 
 @router.get("/environments/{slug}/jobs/new")
-def new_job(slug: str, ctx: Admin) -> Response:
+def new_job(slug: str, ctx: Admin, type: str | None = None) -> Response:
     env = _environment(ctx.conn, slug)
-    return _job_form(ctx, env, None, {"steps": ["build"], "enabled": True, "pr_isolation": "database"}, {})
+    kind = job_types.normalize(type)
+    values = job_types.starting_values(kind, env)
+    return _job_form(ctx, env, None, values, {}, kind=kind, choose=True)
 
 
 @router.post("/environments/{slug}/jobs")
 async def create_job(slug: str, ctx: Admin) -> Response:
     env = _environment(ctx.conn, slug)
-    values, errs = validate_job(await ctx.request.form())
+    form = await ctx.request.form()
+    values, errs = validate_job(form, env["id"])
+    kind = job_types.normalize(str(form.get("job_type", "")))
+    schedule_form = {k: str(v) for k, v in form.items() if k != "days"}
+    schedule_form["days"] = [str(d) for d in form.getlist("days")]
+    schedule = None
+    if form.get("add_schedule") == "on":
+        try:
+            cron = schedules.build_cron(schedule_form, schedule_form["days"])
+            timezone = schedule_form.get("timezone", "").strip()
+            schedules.zone(timezone)
+            next_at = schedules.next_run(cron, timezone, datetime.now(UTC))
+            if next_at is None:
+                raise schedules.ScheduleError("That schedule never runs.")
+            schedule = (cron, timezone, next_at)
+        except schedules.ScheduleError as e:
+            errs["schedule"] = str(e)
     job = None
     if not errs:
         try:
@@ -146,16 +204,28 @@ async def create_job(slug: str, ctx: Admin) -> Response:
                 job = ctx.conn.execute(
                     "insert into jobs (environment_id, name, steps, defer_environment_id, enabled, on_pull_request,"
                     " pr_isolation, on_ref_move) values (%s, %s, %s, %s, %s, %s, %s, %s) returning id",
-                    (env["id"], *(values[k] for k in JOB_FIELDS)),
+                    tuple(values[k] for k in JOB_FIELDS),
                 ).fetchone()
+                if schedule is not None and job is not None:
+                    ctx.conn.execute(
+                        "insert into job_schedules (job_id, cron, timezone, next_run_at) values (%s, %s, %s, %s)",
+                        (job["id"], *schedule),
+                    )
         except errors.UniqueViolation:
             errs["name"] = "This environment already has a job with that name."
         except errors.ForeignKeyViolation:
-            errs["defer_environment_id"] = "Choose an environment."
+            errs["environment_id"] = "Choose an environment."
     if errs:
-        return _job_form(ctx, env, None, values, errs, 422)
+        return _job_form(ctx, env, None, values, errs, 422, kind=kind, schedule_form=schedule_form)
     assert job is not None and ctx.user is not None
-    audit.record(ctx.conn, ctx.user["id"], "job.create", "job", job["id"], {"environment": slug, **values})
+    audit.record(
+        ctx.conn,
+        ctx.user["id"],
+        "job.create",
+        "job",
+        job["id"],
+        {"environment": slug, **values, **({"schedule": schedule[0]} if schedule else {})},
+    )
     return RedirectResponse(f"/jobs/{job['id']}", status_code=303)
 
 
@@ -169,18 +239,26 @@ def edit_job(job_id: int, ctx: Admin) -> Response:
 async def update_job(job_id: int, ctx: Admin) -> Response:
     job = _job(ctx.conn, job_id)
     env = _environment(ctx.conn, job["slug"])
-    values, errs = validate_job(await ctx.request.form())
+    values, errs = validate_job(await ctx.request.form(), job["environment_id"])
+    # A job that deferred to the environment it was in keeps deferring to its own environment when moved.
+    if (
+        values["environment_id"] not in (None, job["environment_id"])
+        and values["defer_environment_id"] == job["environment_id"]
+    ):
+        values["defer_environment_id"] = values["environment_id"]
     if not errs:
         try:
             with ctx.conn.transaction():
                 ctx.conn.execute(
-                    "update jobs set name = %s, steps = %s, defer_environment_id = %s, enabled = %s,"
+                    "update jobs set environment_id = %s, name = %s, steps = %s, defer_environment_id = %s, enabled = %s,"
                     " on_pull_request = %s, pr_isolation = %s, on_ref_move = %s, updated_at = now()"
                     " where id = %s",
                     (*(values[k] for k in JOB_FIELDS), job_id),
                 )
         except errors.UniqueViolation:
-            errs["name"] = "This environment already has a job with that name."
+            errs["name"] = "The environment already has a job with that name."
+        except errors.ForeignKeyViolation:
+            errs["environment_id"] = "Choose an environment."
     if errs:
         return _job_form(ctx, env, job, values, errs, 422)
     changed = {k: {"from": job[k], "to": values[k]} for k in JOB_FIELDS if job[k] != values[k]}

@@ -64,6 +64,10 @@ input[type="radio"] { width: 1rem; height: 1rem; margin: 0; accent-color: var(--
   }
 
   legend { padding: 0 0.35rem; font-weight: 600; }
+
+  /* A field after a hint paragraph needs air; the last field's own margin would double the padding. */
+  .field-hint + .field { margin-top: 1rem; }
+  fieldset > .field:last-child { margin-bottom: 0; }
 }
 
 .field {

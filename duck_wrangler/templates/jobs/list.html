@@ -1,18 +1,12 @@
 {% extends "base.html" %}
 {% from "_macros.html" import datetime %}
-{% from "_status.html" import run_status %}
+{% from "_status.html" import run_status, job_type %}
 {% block title %}Jobs{% endblock %}
 {% block content %}
 <header class="page-header">
   <h1>Jobs</h1>
   {% if ctx.can("admin") and environments %}
-  <form class="header-actions" method="get" action="/jobs/new">
-    <label class="visually-hidden" for="new-job-environment">Environment for the new job</label>
-    <select id="new-job-environment" name="environment">
-      {% for e in environments %}<option value="{{ e.slug }}" {% if e.slug == environment %}selected{% endif %}>{{ e.name }}</option>{% endfor %}
-    </select>
-    <button class="button button-primary"><i class="fa-solid fa-plus" aria-hidden="true"></i>New job</button>
-  </form>
+  <div class="header-actions"><a class="button button-primary" href="/jobs/new{% if environment %}?environment={{ environment }}{% endif %}"><i class="fa-solid fa-plus" aria-hidden="true"></i>New job</a></div>
   {% endif %}
 </header>
 
@@ -25,15 +19,14 @@
 
 {% if jobs %}
 <table class="data-table">
-  <thead><tr><th>Job</th><th>Environment</th><th>Steps</th><th>Next run</th><th>Last run</th>{% if ctx.can("operator") %}<th><span class="visually-hidden">Actions</span></th>{% endif %}</tr></thead>
+  <thead><tr><th>Job</th><th>Environment</th><th>Next run</th><th>Last run</th>{% if ctx.can("operator") %}<th><span class="visually-hidden">Actions</span></th>{% endif %}</tr></thead>
   <tbody>
     {% for j in jobs %}
     <tr {% if not j.enabled %}class="is-disabled"{% endif %}>
-      <td><a href="/jobs/{{ j.id }}">{{ j.name }}</a>
+      <td><a href="/jobs/{{ j.id }}">{{ j.name }}</a> {{ job_type(j) }}
         {% if not j.enabled %} <span class="status status-muted"><i class="fa-solid fa-pause" aria-hidden="true"></i>Disabled</span>{% elif j.alert_state == "failing" %} <span class="status status-danger"><i class="fa-solid fa-circle-xmark" aria-hidden="true"></i>Failing</span>{% endif %}</td>
       <td><a href="/environments/{{ j.slug }}">{{ j.environment_name }}</a></td>
-      <td><code>dbt {{ j.steps[0] }}</code>{% if j.steps|length > 1 %} <span class="muted">+ {{ j.steps|length - 1 }} more</span>{% endif %}</td>
-      <td>{% if j.enabled and j.next_run_at %}{{ datetime(j.next_run_at) }}{% else %}<span class="muted">{{ "By hand" if not j.schedule_count else "Paused" }}</span>{% endif %}</td>
+      <td>{% if j.enabled and j.next_run_at %}{{ datetime(j.next_run_at) }}{% else %}<span class="muted">{{ "Paused" if j.schedule_count else "On trigger" if j.on_pull_request or j.on_ref_move else "Manually" }}</span>{% endif %}</td>
       <td>{% if j.last_id %}<a href="/runs/{{ j.last_id }}">{{ run_status(j.last_status) }}</a>{% else %}<span class="muted">Never</span>{% endif %}</td>
       {% if ctx.can("operator") %}
       <td class="row-actions"><form method="post" action="/jobs/{{ j.id }}/run"><button class="link-button"><i class="fa-solid fa-play" aria-hidden="true"></i>Run now</button></form></td>

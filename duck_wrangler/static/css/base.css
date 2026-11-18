@@ -41,6 +41,7 @@ code { overflow-wrap: anywhere; }
   &.status-ok { color: var(--ok); background: color-mix(in oklab, var(--ok), transparent 88%); }
   &.status-warn { color: var(--warn); background: color-mix(in oklab, var(--warn), transparent 88%); }
   &.status-muted { color: var(--text-muted); background: var(--border); }
+  &.status-type { color: var(--accent); background: var(--accent-soft); }
   &.status-danger { color: var(--danger); background: color-mix(in oklab, var(--danger), transparent 88%); }
 }
 

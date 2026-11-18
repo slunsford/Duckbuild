@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from duck_wrangler import auth, db
+from duck_wrangler import auth, db, job_types
 from duck_wrangler.settings import Settings, get_settings
 from duck_wrangler.web import (
     ansi,
@@ -117,6 +117,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.templates.env.filters["duration"] = trends.duration
     app.state.templates.env.filters["log_line"] = ansi.log_line
     app.state.templates.env.filters["run_name"] = trends.run_name
+    app.state.templates.env.globals["job_type_label"] = job_types.label
+    app.state.templates.env.globals["merge_name"] = job_types.merge_name
+    app.state.templates.env.globals["merge_word"] = job_types.merge_word
     app.state.templates.env.globals["asset"] = lambda path: f"/static/{path}?v={asset_version()}"
     app.add_middleware(SameOriginMiddleware, origin=settings.origin)
 

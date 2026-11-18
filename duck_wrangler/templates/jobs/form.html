@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import field %}
+{% from "_status.html" import job_type %}
 {% block title %}{% if job %}Edit {{ job.name }}{% else %}New job{% endif %}{% endblock %}
 {% block content %}
 {% if job %}
@@ -7,15 +8,41 @@
 {% else %}
 <header class="page-header">
   <div>
-    <h1>New job</h1>
-    <p class="page-subtitle">in <a href="/environments/{{ env.slug }}">{{ env.name }}</a></p>
+    <h1>New job {{ job_type({"on_pull_request": job_kind == "ci", "on_ref_move": job_kind == "merge", "ref_kind": env.ref_kind}) }}</h1>
   </div>
 </header>
 {% endif %}
 
+{% if job_choices %}
+{# The cards carry the environment picked below, so choosing a type never changes it. #}
+{% set picked = (environments|selectattr('id', 'equalto', job_environment)|first).slug %}
+<nav class="job-types" aria-label="Start from">
+  <h2 class="job-types-title">Start from</h2>
+  <ul>
+    {% for choice in job_choices %}
+    <li>
+      <a class="job-type" href="/environments/{{ picked }}/jobs/new?type={{ choice.kind }}" {% if choice.kind == job_kind %}aria-current="true"{% endif %}>
+        <strong>{{ choice.title }}</strong>
+        <span>{{ choice.text }}</span>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+</nav>
+{% endif %}
+
 <form class="form" method="post" action="{% if job %}/jobs/{{ job.id }}{% else %}/environments/{{ env.slug }}/jobs{% endif %}">
+  {% if not job %}<input type="hidden" name="job_type" value="{{ job_kind }}">{% endif %}
   <fieldset>
     <legend>Job</legend>
+    <div class="field {% if errors.get('environment_id') %}has-error{% endif %}">
+      <label for="environment_id">Environment</label>
+      <select id="environment_id" name="environment_id" data-job-environment aria-describedby="environment-help">
+        {% for e in environments %}<option value="{{ e.id }}" data-slug="{{ e.slug }}" data-merge-name="{{ merge_name(e) }}" data-merge-word="{{ merge_word(e) }}" {% if e.id == job_environment %}selected{% endif %}>{{ e.name }}</option>{% endfor %}
+      </select>
+      <p class="field-hint" id="environment-help">{% if job %}Moving a job keeps its history and schedules, and it runs as the new environment's service account. If it deferred to its old environment, it defers to the new one.{% else %}The job runs against this environment's project, database and service account.{% endif %}</p>
+      {% if errors.get('environment_id') %}<p class="field-error">{{ errors.environment_id }}</p>{% endif %}
+    </div>
     {{ field("name", "Name", values, errors, required=True, hint="e.g. Nightly build") }}
     <label class="check"><input type="checkbox" name="enabled" {% if values.get('enabled') %}checked{% endif %}> Enabled</label>
   </fieldset>
@@ -48,21 +75,27 @@
         <option value="">Don't defer</option>
         {% for e in environments %}<option value="{{ e.id }}" {% if values.get('defer_environment_id') == e.id %}selected{% endif %}>{{ e.name }}</option>{% endfor %}
       </select>
-      <p class="field-hint" id="defer-help">Passes --state and --defer using that environment's latest successful run, so state:modified selectors and unbuilt references work.</p>
+      <p class="field-hint" id="defer-help">Passes --state and --defer using that environment's latest successful run, so state:modified selectors and unbuilt references work.{% if not values.get('defer_environment_id') and values.get('steps') and 'state:' in values.steps|join(' ') %} A <code>state:</code> selector has nothing to compare against until you choose one.{% endif %}</p>
       {% if errors.get('defer_environment_id') %}<p class="field-error">{{ errors.defer_environment_id }}</p>{% endif %}
     </div>
   </fieldset>
 
+  {% set triggers %}
+  {% if job_kind in ('custom', 'merge') %}
   <fieldset>
     <legend>Merges and releases</legend>
-    <label class="check"><input type="checkbox" name="on_ref_move" {% if values.get('on_ref_move') %}checked{% endif %} aria-describedby="ref-help"> Run when the environment's ref moves</label>
-    <p class="field-hint" id="ref-help">{{ env.name }} follows {% if env.ref_kind == 'branch' %}the branch <code>{{ env.ref_name }}</code>, so this runs after a merge or push to it{% elif env.ref_kind == 'tag' %}the tag <code>{{ env.ref_name }}</code>, so this runs when it's pushed{% elif env.ref_kind == 'release' %}the latest release, so this runs when a release is published{% else %}the latest release or prerelease, so this runs when either is published{% endif %}. It builds what the environment follows when it starts. If a run of this job is already waiting, that run covers the newer commit and another isn't queued.</p>
+    {% if job_kind == 'merge' %}<input type="hidden" name="on_ref_move" value="on">{% else %}
+    <label class="check"><input type="checkbox" name="on_ref_move" {% if values.get('on_ref_move') %}checked{% endif %} aria-describedby="ref-help"> Run when the environment's ref moves</label>{% endif %}
+    <p class="field-hint" id="ref-help">{% for e in environments %}<span data-follows="{{ e.id }}" {% if e.id != job_environment %}hidden{% endif %}>{{ e.name }} follows {% if e.ref_kind == 'branch' %}the branch <code>{{ e.ref_name }}</code>, so this runs after a merge or push to it{% elif e.ref_kind == 'tag' %}the tag <code>{{ e.ref_name }}</code>, so this runs when it's pushed{% elif e.ref_kind == 'release' %}the latest release, so this runs when a release is published{% else %}the latest release or prerelease, so this runs when either is published{% endif %}.</span>{% endfor %} It builds what the environment follows when it starts. If a run of this job is already waiting, that run covers the newer commit and another isn't queued.</p>
   </fieldset>
+  {% endif %}
 
+  {% if job_kind in ('custom', 'ci') %}
   <fieldset>
     <legend>Pull requests</legend>
-    <label class="check"><input type="checkbox" name="on_pull_request" {% if values.get('on_pull_request') %}checked{% endif %} aria-describedby="pr-help"> Run on pull requests (CI)</label>
-    <p class="field-hint" id="pr-help">Builds each pull request's latest commit and reports the result on the pull request. Use an environment with its own service account and database, and defer to production above so only what changed is built, for example <code>build --select state:modified+</code>. Pull requests from forks don't run.</p>
+    {% if job_kind == 'ci' %}<input type="hidden" name="on_pull_request" value="on">{% else %}
+    <label class="check"><input type="checkbox" name="on_pull_request" {% if values.get('on_pull_request') %}checked{% endif %} aria-describedby="pr-help"> Run on pull requests (CI)</label>{% endif %}
+    <p class="field-hint" id="pr-help">Builds each pull request's latest commit and reports the result on the pull request. Each pull request builds into a database of its own, and deferring above to an environment with a successful build means only what changed is built, for example <code>build --select state:modified+</code>. A pull request's own run never counts as that build. Pull requests from forks don't run.</p>
     <div class="field">
       <label for="pr_isolation">Build each pull request into</label>
       <select id="pr_isolation" name="pr_isolation" aria-describedby="isolation-help">
@@ -72,6 +105,32 @@
       <p class="field-hint" id="isolation-help">A database is <code>&lt;target database&gt;_pr_&lt;number&gt;</code>, and models keep the schemas they would have anywhere else. Schemas are <code>ci_pr_&lt;number&gt;</code> (and <code>ci_pr_&lt;number&gt;_&lt;custom schema&gt;</code>) in the target database. Closing the pull request drops what its runs made: a database only if Duck Wrangler made it, and otherwise just those schemas.</p>
     </div>
   </fieldset>
+  {% endif %}
+
+  {% endset %}
+  {% if job or job_kind != 'custom' %}
+  {{ triggers }}
+  {% else %}
+  {% set tab = form.get('when_tab') or ('schedule' if job_kind == 'custom' else 'triggers') %}
+  <fieldset class="when-tabs">
+    <legend>When it runs</legend>
+    <div class="tab-bar" role="presentation">
+      <input type="radio" name="when_tab" id="when-triggers" value="triggers" {% if tab == 'triggers' %}checked{% endif %}>
+      <label for="when-triggers">Triggers</label>
+      <input type="radio" name="when_tab" id="when-schedule" value="schedule" {% if tab == 'schedule' %}checked{% endif %}>
+      <label for="when-schedule">Schedule</label>
+    </div>
+    <div class="tab-panel" data-panel="triggers">
+      {{ triggers }}
+    </div>
+    <div class="tab-panel schedule-form" data-panel="schedule">
+      <label class="check"><input type="checkbox" name="add_schedule" {% if form.get('add_schedule') %}checked{% endif %}> Run on a schedule</label>
+      <p class="field-hint">Blackout windows and more schedules can be added after the job is created.</p>
+      {% include "jobs/_schedule_fields.html" %}
+      {% if errors.get('schedule') %}<p class="form-error" role="alert">{{ errors.schedule }}</p>{% endif %}
+    </div>
+  </fieldset>
+  {% endif %}
 
   <div class="form-actions">
     <button class="button button-primary">{% if job %}Save{% else %}Create job{% endif %}</button>

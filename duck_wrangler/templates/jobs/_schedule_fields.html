@@ -1,0 +1,64 @@
+{# The frequency picker, shared by a job's Schedule tab and the New job form. #}
+{% set every = form.get("every", "daily") %}
+{% set days = form.get("days") or weekdays|map("first")|list %}
+<div class="schedule-row">
+  <div class="field">
+    <label for="every">Runs</label>
+    <select id="every" name="every">
+      {% for key, label in frequencies.items() %}<option value="{{ key }}" {% if every == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="field when-minutes">
+    <label for="minute_step">Every</label>
+    <select id="minute_step" name="minute_step">
+      {% for n in minute_steps %}<option value="{{ n }}" {% if form.get('minute_step', '15') == n|string %}selected{% endif %}>{{ n }} minutes</option>{% endfor %}
+    </select>
+  </div>
+  <div class="field when-hourly">
+    <label for="hour_step">Every</label>
+    <select id="hour_step" name="hour_step">
+      {% for n in hour_steps %}<option value="{{ n }}" {% if form.get('hour_step', '1') == n|string %}selected{% endif %}>{% if n == 1 %}hour{% else %}{{ n }} hours{% endif %}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="field when-hourly">
+    <label for="minute">At minute</label>
+    <input id="minute" name="minute" type="number" min="0" max="59" value="{{ form.get('minute', '0') }}">
+  </div>
+  <div class="field when-monthly">
+    <label for="day_of_month">On day</label>
+    <input id="day_of_month" name="day_of_month" type="number" min="1" max="28" value="{{ form.get('day_of_month', '1') }}">
+  </div>
+  <div class="field when-daily when-weekdays when-weekly when-monthly">
+    <label for="at">At</label>
+    <input id="at" name="at" type="time" value="{{ form.get('at', '06:00') }}">
+  </div>
+  <div class="field when-minutes when-hourly">
+    <label for="from_hour">From</label>
+    <select id="from_hour" name="from_hour">
+      {% for h in range(24) %}<option value="{{ h }}" {% if form.get('from_hour', '0') == h|string %}selected{% endif %}>{{ "%02d:00"|format(h) }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="field when-minutes when-hourly">
+    <label for="to_hour">Until</label>
+    <select id="to_hour" name="to_hour">
+      {% for h in range(24) %}<option value="{{ h }}" {% if form.get('to_hour', '23') == h|string %}selected{% endif %}>{{ "%02d:59"|format(h) }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="field when-cron field-grow">
+    <label for="cron">Cron expression</label>
+    <input id="cron" name="cron" value="{{ form.get('cron', '') }}" placeholder="0 6 * * 1-5" spellcheck="false" autocapitalize="off">
+  </div>
+  <div class="field">
+    <label for="schedule-timezone">Time zone</label>
+    <select id="schedule-timezone" name="timezone">
+      {% for tz in timezones %}<option {% if form.get('timezone', 'UTC') == tz %}selected{% endif %}>{{ tz }}</option>{% endfor %}
+    </select>
+  </div>
+</div>
+<fieldset class="day-picker when-minutes when-hourly when-weekly">
+  <legend>On</legend>
+  {% for value, label in weekdays %}
+  <label><input type="checkbox" name="days" value="{{ value }}" {% if value in days %}checked{% endif %}> {{ label }}</label>
+  {% endfor %}
+</fieldset>
+<p class="field-hint when-cron">Five fields: minute, hour, day of month, month, day of week, e.g. <code>0 * * * 1-5</code> for hourly on weekdays.</p>
