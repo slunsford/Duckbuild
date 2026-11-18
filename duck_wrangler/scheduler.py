@@ -13,7 +13,7 @@ from typing import Any
 
 from psycopg.rows import dict_row
 
-from duck_wrangler import db, runs, schedules
+from duck_wrangler import db, reconcile, runs, schedules
 from duck_wrangler.db import Conn
 from duck_wrangler.settings import Settings
 
@@ -22,6 +22,8 @@ log = logging.getLogger(__name__)
 TICK_SECONDS = 15.0
 # Firing later than this after the due time counts as late and is noted in the log.
 LATE_AFTER = timedelta(minutes=2)
+# How often each project is compared with MotherDuck, so changes made there directly show up as drift.
+DRIFT_EVERY = timedelta(hours=6)
 
 
 def _fmt(moment: datetime) -> str:
@@ -53,6 +55,20 @@ class Scheduler:
                 self.fire(conn, schedule, now)
                 handled += 1
         return handled
+
+    def check_drift(self, conn: Conn) -> int:
+        """Queue a drift check for every project with a token to read with that hasn't been read lately.
+
+        A check only reads and plans; applying a plan always takes a person. Returns how many were queued.
+        """
+        due = conn.execute(
+            "select p.id from projects p"
+            " where exists (select 1 from environments e join connections c on c.id = e.connection_id"
+            "               where e.project_id = p.id and c.token_secret_id is not null)"
+            " and not exists (select 1 from reconcile_plans r where r.project_id = p.id and r.requested_at > %s)",
+            (self.now() - DRIFT_EVERY,),
+        ).fetchall()
+        return sum(reconcile.request(conn, row["id"], "drift", None) is not None for row in due)
 
     def fill_next_times(self, conn: Conn, now: datetime) -> None:
         for s in conn.execute(
@@ -140,6 +156,7 @@ class Scheduler:
                     while True:
                         db.check_schema(conn)
                         self.tick(conn)
+                        self.check_drift(conn)
                         time.sleep(TICK_SECONDS)
             except db.SchemaChanged:
                 raise

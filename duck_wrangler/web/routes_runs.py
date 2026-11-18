@@ -40,13 +40,14 @@ STEP_EXAMPLES = (
 )
 
 
-def _environment(conn: Conn, project: str, slug: str) -> dict[str, Any]:
+def _environment(conn: Conn, project: str, slug: str, *, for_jobs: bool = False) -> dict[str, Any]:
+    """An environment by its slugs. With for_jobs, only a dbt environment: a flights environment has no jobs."""
     env = conn.execute(
         "select e.*, p.slug as project_slug from environments e join projects p on p.id = e.project_id"
         " where p.slug = %s and e.slug = %s",
         (project, slug),
     ).fetchone()
-    if env is None:
+    if env is None or (for_jobs and env["kind"] != "dbt"):
         raise NotFound()
     return env
 
@@ -68,10 +69,12 @@ def _job(conn: Conn, job_id: int) -> dict[str, Any]:
 
 
 def _other_environments(conn: Conn, project_id: int) -> list[dict[str, Any]]:
-    """The environments a job can move to or defer to: its own project's, since state is per dbt project."""
+    """The environments a job can move to or defer to: its own project's dbt environments, since state is per dbt
+    project and a flights environment has no jobs."""
     return conn.execute(
         "select e.id, e.slug, p.slug as project_slug, e.name, e.ref_kind::text as ref_kind, e.ref_name"
-        " from environments e join projects p on p.id = e.project_id where e.project_id = %s order by e.name",
+        " from environments e join projects p on p.id = e.project_id"
+        " where e.project_id = %s and e.kind = 'dbt' order by e.name",
         (project_id,),
     ).fetchall()
 
@@ -85,7 +88,8 @@ def check_same_project(conn: Conn, project_id: int, values: dict[str, Any], errs
         if (
             values[key] is not None
             and not conn.execute(
-                "select 1 from environments where id = %s and project_id = %s", (values[key], project_id)
+                "select 1 from environments where id = %s and project_id = %s and kind = 'dbt'",
+                (values[key], project_id),
             ).fetchone()
         ):
             errs[key] = message
@@ -181,7 +185,8 @@ def list_jobs(ctx: Viewer, environment: str | None = None) -> Response:
         {"env": environment, "project": ctx.project_id},
     ).fetchall()
     environments = ctx.conn.execute(
-        "select slug, name from environments where project_id = %s order by name", (ctx.project_id,)
+        "select slug, name from environments where project_id = %s and kind = 'dbt' order by name",
+        (ctx.project_id,),
     ).fetchall()
     return ctx.render("jobs/list.html", jobs=rows, environments=environments, environment=environment)
 
@@ -190,7 +195,8 @@ def list_jobs(ctx: Viewer, environment: str | None = None) -> Response:
 def new_job_anywhere(ctx: Admin, environment: str | None = None) -> Response:
     """The Jobs page's New job button: the form, starting on the filtered environment or the first one."""
     row = ctx.conn.execute(
-        "select slug from environments where project_id = %s order by (slug = %s) desc, name limit 1",
+        "select slug from environments where project_id = %s and kind = 'dbt'"
+        " order by (slug = %s) desc, name limit 1",
         (ctx.project_id, environment),
     ).fetchone()
     if row is None or ctx.project is None:
@@ -200,7 +206,7 @@ def new_job_anywhere(ctx: Admin, environment: str | None = None) -> Response:
 
 @scoped.get("/{slug}/jobs/new")
 def new_job(project: str, slug: str, ctx: Admin, type: str | None = None) -> Response:
-    env = _environment(ctx.conn, project, slug)
+    env = _environment(ctx.conn, project, slug, for_jobs=True)
     kind = job_types.normalize(type)
     values = job_types.starting_values(kind, env)
     return _job_form(ctx, env, None, values, {}, kind=kind, choose=True)
@@ -208,7 +214,7 @@ def new_job(project: str, slug: str, ctx: Admin, type: str | None = None) -> Res
 
 @scoped.post("/{slug}/jobs")
 async def create_job(project: str, slug: str, ctx: Admin) -> Response:
-    env = _environment(ctx.conn, project, slug)
+    env = _environment(ctx.conn, project, slug, for_jobs=True)
     form = await ctx.request.form()
     values, errs = validate_job(form, env["id"])
     check_same_project(ctx.conn, env["project_id"], values, errs)

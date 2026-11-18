@@ -1,0 +1,597 @@
+"""Reconcile a project with MotherDuck: compare what its environments record with what exists, and plan the changes.
+
+It works like a plan and apply. The worker reads each connection's account (the databases it owns, the shares it
+owns and their grants), and `plan` turns the differences into operations: create a database, create a share,
+grant, revoke. A person sees the plan and applies it; the worker runs each operation as the service account that
+owns the database or share, since only an owner can change its shares.
+
+Nothing is dropped or replaced unless a person ticks it on the plan. Removing a database or share in the UI only
+marks it removed, and it shows as a drop waiting for confirmation until then.
+
+The first time an environment's account is read, the databases and shares it already has are recorded rather
+than recreated. After that, anything in MotherDuck that no environment records is listed for a person to adopt.
+"""
+
+import re
+from typing import Any
+
+from psycopg.types.json import Jsonb
+
+from duck_wrangler import audit, ingest
+from duck_wrangler.db import Conn
+from duck_wrangler.runs import NOTIFY_CHANNEL
+
+# The order operations run in: what others depend on first, drops last.
+ACTIONS = (
+    "create_database",
+    "create_share",
+    "replace_share",
+    "grant",
+    "revoke",
+    "drop_share",
+    "drop_database",
+)
+# Operations that destroy something or change it for everyone who attached it: applied only when ticked.
+CONFIRM = frozenset({"replace_share", "drop_share", "drop_database"})
+ACTIVE = ("requested", "reading", "apply_requested", "applying")
+# A plan this old is read again before it can be applied, since MotherDuck may have changed since.
+APPLY_WITHIN_MINUTES = 60
+
+ACCESS = ("restricted", "organization", "unrestricted")
+VISIBILITY = ("discoverable", "hidden")
+UPDATE_MODES = ("automatic", "manual")
+GRANTEE_TYPES = ("user", "role")
+IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
+GRANTEE = re.compile(r"^[A-Za-z0-9_.@+-]{1,128}$")
+
+
+def quote(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+def share_options(access: str, visibility: str, update_mode: str) -> str:
+    return f"(ACCESS {access.upper()}, VISIBILITY {visibility.upper()}, UPDATE {update_mode.upper()})"
+
+
+def settings_problem(access: str, visibility: str, update_mode: str) -> str | None:
+    """MotherDuck's rules for a share's settings, as a sentence, or None if they're allowed."""
+    if access not in ACCESS or visibility not in VISIBILITY or update_mode not in UPDATE_MODES:
+        return "Choose who can attach it, whether it's listed and how it updates."
+    if access == "organization" and visibility != "discoverable":
+        return "A share for the whole organization is always discoverable."
+    if access == "unrestricted" and visibility != "hidden":
+        return "A share anyone with the link can attach is always hidden."
+    return None
+
+
+def is_pr_database(name: str, targets: set[str]) -> bool:
+    """A database a pull request's CI runs build into: <target database>_pr_<number>."""
+    return any(re.fullmatch(re.escape(t) + r"_pr_\d+", name) for t in targets)
+
+
+# What Postgres records
+
+
+def load_environments(conn: Conn, project_id: int) -> list[dict[str, Any]]:
+    """A project's environments with what each owns: its databases, its shares and their grants.
+
+    A flights environment's kept share also carries a grant for every dbt environment that reads from it.
+    """
+    envs = conn.execute(
+        "select e.id, e.slug, e.name, e.kind, e.project_id, e.target_database, e.imported_at, e.connection_id,"
+        " c.name as connection_name, c.service_account, c.token_secret_id is not null as has_token"
+        " from environments e join connections c on c.id = e.connection_id"
+        " where e.project_id = %s order by lower(e.name), e.id",
+        (project_id,),
+    ).fetchall()
+    for env in envs:
+        env["databases"] = conn.execute(
+            "select id, name, removed_at is not null as removed from environment_databases"
+            " where environment_id = %s order by name",
+            (env["id"],),
+        ).fetchall()
+        env["shares"] = conn.execute(
+            "select id, name, database_name as database, access, visibility, update_mode, managed,"
+            " removed_at is not null as removed from environment_shares where environment_id = %s order by name",
+            (env["id"],),
+        ).fetchall()
+        for share in env["shares"]:
+            share["grants"] = [
+                [r["grantee_type"], r["grantee"]]
+                for r in conn.execute(
+                    "select grantee_type, grantee from share_grants where share_id = %s"
+                    " order by grantee_type, grantee",
+                    (share["id"],),
+                ).fetchall()
+            ]
+            share["derived"] = (
+                ingest.derived_grants(conn, env)
+                if share["managed"] and not share["removed"] and share["access"] == "restricted"
+                else []
+            )
+    return envs
+
+
+def claims(conn: Conn, connection_ids: list[int]) -> dict[int, dict[str, set[str]]]:
+    """Per connection, every database and share some environment records, in any project.
+
+    A connection can be shared by several projects, so what one project doesn't record may be another's.
+    Pull request databases are counted too: CI makes them and cleanup drops them, so they're never adopted.
+    """
+    out: dict[int, dict[str, set[str]]] = {
+        c: {
+            "databases": set(),
+            "shares": set(),
+            "targets": set(),
+            "environments": set(),
+            "kept_shares": set(),
+            "kept_databases": set(),
+        }
+        for c in connection_ids
+    }
+    for row in conn.execute(
+        "select e.connection_id, e.id, e.target_database from environments e where e.connection_id = any(%s)",
+        (connection_ids,),
+    ).fetchall():
+        c = out[row["connection_id"]]
+        c["targets"].add(row["target_database"])
+        c["databases"].add(row["target_database"])
+        c["kept_databases"].add(row["target_database"])
+        c["environments"].add(row["id"])
+    for row in conn.execute(
+        "select e.connection_id, d.name, d.removed_at is null as kept from environment_databases d"
+        " join environments e on e.id = d.environment_id where e.connection_id = any(%s)"
+        " union all select e.connection_id, d.name, false from pull_request_databases d"
+        " join environments e on e.id = d.environment_id where e.connection_id = any(%s)",
+        (connection_ids, connection_ids),
+    ).fetchall():
+        out[row["connection_id"]]["databases"].add(row["name"])
+        if row["kept"]:
+            out[row["connection_id"]]["kept_databases"].add(row["name"])
+    for row in conn.execute(
+        "select e.connection_id, s.name, s.removed_at is null as kept from environment_shares s"
+        " join environments e on e.id = s.environment_id where e.connection_id = any(%s)",
+        (connection_ids,),
+    ).fetchall():
+        out[row["connection_id"]]["shares"].add(row["name"])
+        if row["kept"]:
+            out[row["connection_id"]]["kept_shares"].add(row["name"])
+    return out
+
+
+def owned_databases(env: dict[str, Any]) -> set[str]:
+    """The databases an environment owns and keeps: its target database and every one not removed."""
+    return {env["target_database"], *(d["name"] for d in env["databases"] if not d["removed"])}
+
+
+# Planning
+
+
+def imports(
+    envs: list[dict[str, Any]], observed: dict[str, Any], claimed: dict[int, dict[str, set[str]]]
+) -> list[dict[str, Any]]:
+    """What to record for environments read for the first time, so a hand-built setup is adopted.
+
+    A database is recorded for an environment only when no other environment, in any project, runs as the same
+    connection: otherwise whose it is can't be told, and it's listed for a person to adopt. A share is recorded
+    for the environment that owns the database it's made from, with its grants. A share recorded before the first
+    read, such as a flights environment's kept share, takes the settings and grants it already has, so the first
+    plan never replaces a share or revokes a grant someone made by hand.
+    """
+    out: list[dict[str, Any]] = []
+    for env in envs:
+        seen = observed.get(str(env["connection_id"]))
+        if env["imported_at"] is not None or not seen or "error" in seen:
+            continue
+        claim = claimed[env["connection_id"]]
+        databases = owned_databases(env)
+        if claim["environments"] == {env["id"]}:
+            for name in seen["databases"]:
+                if name not in claim["databases"] and not is_pr_database(name, claim["targets"]):
+                    out.append({"environment_id": env["id"], "kind": "database", "name": name})
+                    databases.add(name)
+        for share in seen["shares"]:
+            if share["name"] not in claim["shares"] and share["database"] in databases:
+                out.append({"environment_id": env["id"], "kind": "share", **share})
+        have = {s["name"]: s for s in seen["shares"]}
+        for share in env["shares"]:
+            found = have.get(share["name"])
+            if share["removed"] or found is None:
+                continue
+            settings = {k: found[k] for k in ("database", "access", "visibility", "update")}
+            mine = {
+                "database": share["database"],
+                "access": share["access"],
+                "visibility": share["visibility"],
+                "update": share["update_mode"],
+            }
+            if settings != mine and found["database"] in databases:
+                out.append(
+                    {
+                        "environment_id": env["id"],
+                        "kind": "share_settings",
+                        "share_id": share["id"],
+                        "name": share["name"],
+                        **settings,
+                    }
+                )
+            readers = {("user", d["grantee"]) for d in share.get("derived", [])}
+            if found["access"] == "restricted":
+                for kind, grantee in found["grants"]:
+                    # A reader's own grant is Duck Wrangler's to keep, not one to record as made by hand.
+                    if [kind, grantee] not in share["grants"] and (kind, grantee) not in readers:
+                        out.append(
+                            {
+                                "environment_id": env["id"],
+                                "kind": "grant",
+                                "share_id": share["id"],
+                                "name": share["name"],
+                                "grantee_type": kind,
+                                "grantee": grantee,
+                            }
+                        )
+    return out
+
+
+def plan(
+    envs: list[dict[str, Any]], observed: dict[str, Any], claimed: dict[int, dict[str, set[str]]]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """The operations that make MotherDuck match what's recorded, what differs with no operation, and the
+    removed records to forget because what they named is already gone.
+
+    Two environments on one account can keep the same share, when flights environments of several projects write
+    to one database. Their operations are planned once, and a share one of them removed isn't dropped while
+    another still keeps it.
+
+    `observed` maps each connection id (as a string, as it's stored in JSON) to what its account has:
+    {"databases": [name], "shares": [{name, database, access, visibility, update, grants: [[type, name]]}]},
+    or {"error": message} when it couldn't be read.
+    """
+    ops: list[dict[str, Any]] = []
+    findings: list[dict[str, Any]] = []
+    forget: list[dict[str, Any]] = []
+
+    planned: set[tuple[int, tuple[str, ...]]] = set()
+
+    def op(env: dict[str, Any], action: str, summary: str, statements: list[str], **record: Any) -> None:
+        key = (env["connection_id"], tuple(statements))
+        if key in planned:
+            return
+        planned.add(key)
+        ops.append(
+            {
+                "action": action,
+                "environment_id": env["id"],
+                "environment": env["name"],
+                "connection_id": env["connection_id"],
+                "connection": env["connection_name"],
+                "summary": summary,
+                "statements": statements,
+                "confirm": action in CONFIRM,
+                **record,
+            }
+        )
+
+    reported: set[str] = set()
+    for env in envs:
+        key = str(env["connection_id"])
+        seen = observed.get(key)
+        if seen is None:
+            continue
+        if "error" in seen:
+            if key not in reported:
+                findings.append(
+                    {"kind": "read_error", "connection": env["connection_name"], "detail": seen["error"]}
+                )
+                reported.add(key)
+            continue
+        have_databases = set(seen["databases"])
+        have_shares = {s["name"]: s for s in seen["shares"]}
+
+        for name in sorted(owned_databases(env)):
+            if name not in have_databases:
+                op(
+                    env,
+                    "create_database",
+                    f"Create database {name}",
+                    [f"create database if not exists {quote(name)}"],
+                )
+        for d in env["databases"]:
+            if d["removed"]:
+                if (
+                    d["name"] in have_databases
+                    and d["name"] not in claimed[env["connection_id"]]["kept_databases"]
+                ):
+                    op(
+                        env,
+                        "drop_database",
+                        f"Drop database {d['name']}",
+                        [f"drop database {quote(d['name'])}"],
+                        record_table="environment_databases",
+                        record_id=d["id"],
+                    )
+                else:
+                    forget.append({"table": "environment_databases", "id": d["id"]})
+
+        for share in env["shares"]:
+            name = share["name"]
+            have = have_shares.get(name)
+            if share["removed"]:
+                if have and name not in claimed[env["connection_id"]]["kept_shares"]:
+                    op(
+                        env,
+                        "drop_share",
+                        f"Drop share {name}",
+                        [f"drop share {quote(name)}"],
+                        record_table="environment_shares",
+                        record_id=share["id"],
+                    )
+                else:
+                    forget.append({"table": "environment_shares", "id": share["id"]})
+                continue
+            options = share_options(share["access"], share["visibility"], share["update_mode"])
+            described = f"{share['access']}, {share['visibility']}, {share['update_mode']} updates"
+            if have is None:
+                op(
+                    env,
+                    "create_share",
+                    f"Create share {name} from {share['database']} ({described})",
+                    [f"create share if not exists {quote(name)} from {quote(share['database'])} {options}"],
+                )
+                have_grants: set[tuple[str, str]] = set()
+            else:
+                changes = [
+                    f"{label} {have[field]} → {share[mine]}"
+                    for label, field, mine in (
+                        ("from", "database", "database"),
+                        ("access", "access", "access"),
+                        ("visibility", "visibility", "visibility"),
+                        ("updates", "update", "update_mode"),
+                    )
+                    if have[field] != share[mine]
+                ]
+                if changes:
+                    op(
+                        env,
+                        "replace_share",
+                        f"Replace share {name}: {', '.join(changes)}",
+                        [f"create or replace share {quote(name)} from {quote(share['database'])} {options}"],
+                    )
+                have_grants = {(t, g) for t, g in have["grants"]}
+            if share["access"] != "restricted":
+                continue
+            want_grants = {(t, g) for t, g in share["grants"]}
+            covered = reader_grants(share, want_grants, observed)
+            want_grants |= {g for g, through in covered.items() if not through}
+            # A reader already in a granted role needs no grant of its own, but one it has is left alone.
+            keep = {g for g, through in covered.items() if through}
+            for kind, grantee in sorted(want_grants - have_grants):
+                op(
+                    env,
+                    "grant",
+                    f"Grant read on {name} to {kind} {grantee}",
+                    [f"grant read on share {quote(name)} to {kind} {quote(grantee)}"],
+                )
+            for kind, grantee in sorted(have_grants - want_grants - keep):
+                op(
+                    env,
+                    "revoke",
+                    f"Revoke read on {name} from {kind} {grantee}",
+                    [f"revoke read on share {quote(name)} from {kind} {quote(grantee)}"],
+                )
+
+    # What a connection has that no environment records. Reported once per connection, with the environments
+    # of this project that could adopt it.
+    by_connection: dict[int, list[dict[str, Any]]] = {}
+    for env in envs:
+        by_connection.setdefault(env["connection_id"], []).append(env)
+    for connection_id, on_it in by_connection.items():
+        seen = observed.get(str(connection_id))
+        if not seen or "error" in seen:
+            continue
+        claim = claimed[connection_id]
+        for name in sorted(seen["databases"]):
+            if name in claim["databases"] or is_pr_database(name, claim["targets"]):
+                continue
+            findings.append(
+                {
+                    "kind": "unrecorded_database",
+                    "connection_id": connection_id,
+                    "connection": on_it[0]["connection_name"],
+                    "name": name,
+                    "candidates": [{"id": e["id"], "name": e["name"]} for e in on_it],
+                }
+            )
+        for share in sorted(seen["shares"], key=lambda s: s["name"]):
+            if share["name"] in claim["shares"]:
+                continue
+            findings.append(
+                {
+                    "kind": "unrecorded_share",
+                    "connection_id": connection_id,
+                    "connection": on_it[0]["connection_name"],
+                    "name": share["name"],
+                    "share": share,
+                    "candidates": [
+                        {"id": e["id"], "name": e["name"]}
+                        for e in on_it
+                        if share["database"] in owned_databases(e)
+                    ],
+                }
+            )
+
+    order = {a: i for i, a in enumerate(ACTIONS)}
+    ops.sort(key=lambda o: order[o["action"]])
+    for i, o in enumerate(ops, 1):
+        o["id"] = i
+    return ops, findings, forget
+
+
+def owned(conn: Conn, env: dict[str, Any]) -> dict[str, Any]:
+    """An environment's databases and shares for its settings page, with ids to edit them by.
+
+    A flights environment's kept share also lists the grants its readers get, which aren't edited by hand.
+    """
+    shares = conn.execute(
+        "select *, removed_at is not null as removed from environment_shares"
+        " where environment_id = %s order by managed desc, name",
+        (env["id"],),
+    ).fetchall()
+    for share in shares:
+        share["grants"] = conn.execute(
+            "select id, grantee_type, grantee from share_grants where share_id = %s order by grantee_type, grantee",
+            (share["id"],),
+        ).fetchall()
+        share["derived"] = (
+            ingest.derived_grants(conn, env) if share["managed"] and share["access"] == "restricted" else []
+        )
+        if share["derived"]:
+            # Which readers the last check found already reading through a granted role.
+            plan = latest_plan(conn, env["project_id"])
+            want = {(g["grantee_type"], g["grantee"]) for g in share["grants"]}
+            covered = reader_grants(share, want, plan["observed"] if plan else {})
+            for reader in share["derived"]:
+                reader["through"] = covered[("user", reader["grantee"])]
+    return {
+        "databases": conn.execute(
+            "select *, removed_at is not null as removed from environment_databases"
+            " where environment_id = %s order by name",
+            (env["id"],),
+        ).fetchall(),
+        "shares": shares,
+    }
+
+
+def latest_plan(conn: Conn, project_id: int) -> dict[str, Any] | None:
+    return conn.execute(
+        "select r.*, u.display_name as requested_by_name, a.display_name as applied_by_name,"
+        f" r.read_at < now() - interval '{APPLY_WITHIN_MINUTES} minutes' as expired"
+        " from reconcile_plans r left join users u on u.id = r.requested_by"
+        " left join users a on a.id = r.applied_by where r.project_id = %s order by r.id desc limit 1",
+        (project_id,),
+    ).fetchone()
+
+
+def reader_grants(
+    share: dict[str, Any], want: set[tuple[str, str]], observed: dict[str, Any]
+) -> dict[tuple[str, str], list[str]]:
+    """The grants a kept share's readers need, each with the granted roles that already cover it.
+
+    A reader whose own account is in a role the share is granted to, like a `builder` role every dbt account
+    holds, reads the share through that role. Its roles come from reading its account; when they couldn't be
+    read, it gets a grant of its own, which is harmless.
+    """
+    roles = {grantee for kind, grantee in want if kind == "role"}
+    out: dict[tuple[str, str], list[str]] = {}
+    for reader in share.get("derived", []):
+        member_of: set[str] = set()
+        for connection_id in reader["connection_ids"]:
+            member_of |= set(observed.get(str(connection_id), {}).get("roles") or [])
+        out[("user", reader["grantee"])] = sorted(member_of & roles)
+    return out
+
+
+# Recording
+
+
+def record_share(conn: Conn, environment_id: int, share: dict[str, Any]) -> int | None:
+    """Record a share as MotherDuck has it, with its grants. Returns its id, or None if the name is taken."""
+    row = conn.execute(
+        "insert into environment_shares (environment_id, name, database_name, access, visibility, update_mode)"
+        " values (%s, %s, %s, %s, %s, %s) on conflict (environment_id, name) do nothing returning id",
+        (
+            environment_id,
+            share["name"],
+            share["database"],
+            share["access"],
+            share["visibility"],
+            share["update"],
+        ),
+    ).fetchone()
+    if row is None:
+        return None
+    if share["access"] == "restricted":
+        for kind, grantee in share["grants"]:
+            conn.execute(
+                "insert into share_grants (share_id, grantee_type, grantee) values (%s, %s, %s)"
+                " on conflict do nothing",
+                (row["id"], kind, grantee),
+            )
+    return row["id"]
+
+
+def record_imports(conn: Conn, adopted: list[dict[str, Any]], actor_id: int | None) -> None:
+    for item in adopted:
+        if item["kind"] == "database":
+            conn.execute(
+                "insert into environment_databases (environment_id, name) values (%s, %s) on conflict do nothing",
+                (item["environment_id"], item["name"]),
+            )
+        elif item["kind"] == "share":
+            record_share(conn, item["environment_id"], item)
+        elif item["kind"] == "share_settings":
+            conn.execute(
+                "update environment_shares set database_name = %s, access = %s, visibility = %s, update_mode = %s"
+                " where id = %s",
+                (item["database"], item["access"], item["visibility"], item["update"], item["share_id"]),
+            )
+        else:
+            conn.execute(
+                "insert into share_grants (share_id, grantee_type, grantee) values (%s, %s, %s)"
+                " on conflict do nothing",
+                (item["share_id"], item["grantee_type"], item["grantee"]),
+            )
+        audit.record(
+            conn,
+            actor_id,
+            f"reconcile.import_{item['kind']}",
+            "environment",
+            item["environment_id"],
+            {"name": item["name"]},
+        )
+
+
+def supersede(conn: Conn, project_id: int) -> None:
+    """What a ready plan was computed from has changed, so it can no longer be applied."""
+    conn.execute(
+        "update reconcile_plans set status = 'superseded' where project_id = %s and status = 'ready'",
+        (project_id,),
+    )
+
+
+def request(conn: Conn, project_id: int, kind: str, actor_id: int | None) -> int | None:
+    """Queue a read of the project's accounts. Returns the plan's id, or None if one is already under way."""
+    row = conn.execute(
+        "insert into reconcile_plans (project_id, kind, requested_by) values (%s, %s, %s)"
+        " on conflict (project_id) where status in ('requested', 'reading', 'apply_requested', 'applying')"
+        " do nothing returning id",
+        (project_id, kind, actor_id),
+    ).fetchone()
+    if row is not None:
+        conn.execute(f"notify {NOTIFY_CHANNEL}")
+    return row["id"] if row else None
+
+
+def store_plan(
+    conn: Conn,
+    plan_id: int,
+    observed: dict[str, Any],
+    adopted: list[dict[str, Any]],
+    ops: list[dict[str, Any]],
+    findings: list[dict[str, Any]],
+) -> None:
+    conn.execute(
+        "update reconcile_plans set status = 'ready', read_at = now(), observed = %s, imported = %s,"
+        " operations = %s, findings = %s where id = %s",
+        (Jsonb(observed), Jsonb(adopted), Jsonb(ops), Jsonb(findings), plan_id),
+    )
+
+
+def forget_removed(conn: Conn, forget: list[dict[str, Any]]) -> None:
+    """Delete removed records whose database or share is already gone from MotherDuck."""
+    for item in forget:
+        table = {
+            "environment_databases": "environment_databases",
+            "environment_shares": "environment_shares",
+        }[item["table"]]
+        conn.execute(f"delete from {table} where id = %s and removed_at is not null", (item["id"],))

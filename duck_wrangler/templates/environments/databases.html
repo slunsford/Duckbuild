@@ -2,9 +2,12 @@
 {% block title %}Databases · {{ env.name }}{% endblock %}
 {% block content %}
 {% include "environments/_edit_header.html" %}
+{% include "environments/_owned.html" %}
+{% if env.kind == "dbt" %}
 <section class="panel">
   <h2>Attached databases and shares</h2>
   <p class="panel-intro">Each is attached under its alias, so sources that declare a <code>database:</code> resolve the same way here as locally.</p>
   {% include "environments/_attachments.html" %}
 </section>
+{% endif %}
 {% endblock %}

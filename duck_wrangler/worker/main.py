@@ -12,17 +12,27 @@ from typing import Any
 import psycopg
 from psycopg import errors
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 
-from duck_wrangler import alerts, ci, db, github, runs, sealing, steps, webhooks
+from duck_wrangler import alerts, audit, ci, db, github, ingest, reconcile, runs, sealing, steps, webhooks
 from duck_wrangler.db import Conn
 from duck_wrangler.settings import Settings
 from duck_wrangler.worker import artifacts, git, process, profiles, versions
 from duck_wrangler.worker.errors import RunError
-from duck_wrangler.worker.motherduck import CREATED, drop_pr_database, drop_pr_schemas, prepare_account
+from duck_wrangler.worker.motherduck import (
+    CREATED,
+    drop_pr_database,
+    drop_pr_schemas,
+    prepare_account,
+    read_account,
+    run_statements,
+)
 
 log = logging.getLogger(__name__)
 
 STALE_AFTER = "2 minutes"
+# A reconcile read or apply that hasn't finished in this long was left by a worker that stopped.
+RECONCILE_STALE_AFTER = "15 minutes"
 # A run's environment with its project and the connection it runs as: the sealed token, never opened here.
 ENVIRONMENT_FOR_RUN = (
     "select e.*, e.ref_kind::text as ref_kind, c.name as connection_name, c.service_account, s.sealed"
@@ -63,6 +73,8 @@ class Worker:
         self.prepare_account = prepare_account
         self.drop_pr_schemas = drop_pr_schemas
         self.drop_pr_database = drop_pr_database
+        self.read_account = read_account
+        self.run_statements = run_statements
         self.github_transport = github.urllib_transport
         self._github_app: tuple[tuple[str, bytes], github.GitHubApp] | None = None
 
@@ -126,6 +138,10 @@ class Worker:
                 except Exception:
                     log.exception("Running queued runs failed; retrying shortly")
                     time.sleep(5)
+                try:
+                    self.process_reconcile()
+                except Exception:
+                    log.exception("Reconciling with MotherDuck failed; retrying shortly")
                 try:
                     self.deliver_alerts()
                 except Exception:
@@ -255,10 +271,7 @@ class Worker:
                 log_writer.secrets.append(token)
                 # dbt connects to the target and attaches everything at start-up, so they have to exist first.
                 # This only adds: an empty target database, or a share that was shared but not attached.
-                attachments = conn.execute(
-                    "select alias, source from environment_attachments where environment_id = %s order by alias",
-                    (env["id"],),
-                ).fetchall()
+                attachments = ingest.run_attachments(conn, env)
                 for note in self.prepare_account(
                     token, env["target_database"], attachments, self.settings.work_dir
                 ):
@@ -304,10 +317,7 @@ class Worker:
 
             profiles_dir = run_dir / "profiles"
             profiles_dir.mkdir(parents=True)
-            attachments = conn.execute(
-                "select alias, source from environment_attachments where environment_id = %s order by alias",
-                (env["id"],),
-            ).fetchall()
+            attachments = ingest.run_attachments(conn, env)
             (profiles_dir / "profiles.yml").write_text(
                 profiles.render(profiles.profile_name(project_dir), env, attachments)
             )
@@ -468,6 +478,128 @@ class Worker:
         finally:
             heartbeat.stop()
             log_writer.flush()
+
+    # Reconcile
+
+    def process_reconcile(self) -> int:
+        """Read the accounts for requested plans, and apply the plans a person confirmed. Returns how many."""
+        handled = 0
+        with self.connect() as conn:
+            conn.execute(
+                "update reconcile_plans set status = 'failed', finished_at = now(),"
+                " error = 'The worker handling this stopped responding.'"
+                " where status in ('reading', 'applying')"
+                f" and started_at < now() - interval '{RECONCILE_STALE_AFTER}'"
+            )
+            while plan := conn.execute(
+                "update reconcile_plans set status = case status when 'requested' then 'reading' else 'applying' end,"
+                " started_at = now(), worker = %s"
+                " where id = (select id from reconcile_plans where status in ('requested', 'apply_requested')"
+                "             order by id limit 1 for update skip locked)"
+                " returning *",
+                (self.name,),
+            ).fetchone():
+                handled += 1
+                try:
+                    if plan["status"] == "reading":
+                        self.read_plan(conn, plan)
+                    else:
+                        self.apply_plan(conn, plan)
+                except Exception as e:
+                    log.exception("Reconcile plan %s failed unexpectedly", plan["id"])
+                    conn.execute(
+                        "update reconcile_plans set status = 'failed', finished_at = now(), error = %s"
+                        " where id = %s",
+                        (f"Internal error: {type(e).__name__}", plan["id"]),
+                    )
+        return handled
+
+    def _connection_token(self, conn: Conn, connection_id: int) -> str:
+        row = conn.execute(
+            "select s.sealed from connections c left join secrets s on s.id = c.token_secret_id where c.id = %s",
+            (connection_id,),
+        ).fetchone()
+        if row is None or row["sealed"] is None:
+            raise RunError("The connection has no token.")
+        return self._open_token(row)
+
+    def read_plan(self, conn: Conn, plan: dict[str, Any]) -> None:
+        """Read every connection the project's environments use, once each, and store the plan."""
+        envs = reconcile.load_environments(conn, plan["project_id"])
+        connection_ids = sorted({e["connection_id"] for e in envs})
+        # The accounts of readers in other projects are read too, for the roles they're in.
+        readers = {
+            c for e in envs for s in e["shares"] for d in s.get("derived", []) for c in d["connection_ids"]
+        }
+        observed: dict[str, Any] = {}
+        for connection_id in sorted(set(connection_ids) | readers):
+            try:
+                token = self._connection_token(conn, connection_id)
+                account = conn.execute(
+                    "select service_account from connections where id = %s", (connection_id,)
+                ).fetchone()
+                observed[str(connection_id)] = self.read_account(
+                    token, self.settings.work_dir, username=account["service_account"] if account else None
+                )
+            except RunError as e:
+                observed[str(connection_id)] = {"error": str(e)}
+        with conn.transaction():
+            # Environments read for the first time adopt what they already have, rather than recreate it.
+            adopted = reconcile.imports(envs, observed, reconcile.claims(conn, connection_ids))
+            reconcile.record_imports(conn, adopted, plan["requested_by"])
+            first = [
+                e["id"]
+                for e in envs
+                if e["imported_at"] is None and "error" not in observed.get(str(e["connection_id"]), {})
+            ]
+            if first:
+                conn.execute("update environments set imported_at = now() where id = any(%s)", (first,))
+                envs = reconcile.load_environments(conn, plan["project_id"])
+            ops, findings, forget = reconcile.plan(envs, observed, reconcile.claims(conn, connection_ids))
+            reconcile.forget_removed(conn, forget)
+            reconcile.store_plan(conn, plan["id"], observed, adopted, ops, findings)
+
+    def apply_plan(self, conn: Conn, plan: dict[str, Any]) -> None:
+        """Run each operation a person confirmed, as the connection that owns what it changes.
+
+        Every operation is recorded in the audit log under the person who applied the plan, with its outcome.
+        A failed operation doesn't stop the rest; the plan shows which failed and why.
+        """
+        ops = plan["operations"]
+        tokens: dict[int, str] = {}
+        failed = False
+        for o in ops:
+            if not o.get("selected"):
+                o["outcome"] = "skipped"
+                continue
+            try:
+                if o["connection_id"] not in tokens:
+                    tokens[o["connection_id"]] = self._connection_token(conn, o["connection_id"])
+                self.run_statements(tokens[o["connection_id"]], o["statements"], self.settings.work_dir)
+                o["outcome"] = "done"
+                if o.get("record_table"):
+                    reconcile.forget_removed(conn, [{"table": o["record_table"], "id": o["record_id"]}])
+            except RunError as e:
+                o["outcome"], o["error"], failed = "failed", str(e), True
+            audit.record(
+                conn,
+                plan["applied_by"],
+                f"reconcile.{o['action']}",
+                "environment",
+                o["environment_id"],
+                {
+                    "summary": o["summary"],
+                    "sql": o["statements"],
+                    "outcome": o["outcome"],
+                    "error": o.get("error"),
+                },
+            )
+            # Progress as it goes, so the page shows each operation finish.
+            conn.execute("update reconcile_plans set operations = %s where id = %s", (Jsonb(ops), plan["id"]))
+        conn.execute(
+            "update reconcile_plans set status = %s, operations = %s, finished_at = now() where id = %s",
+            ("failed" if failed else "applied", Jsonb(ops), plan["id"]),
+        )
 
     def _alert(self, conn: Conn, run_id: int) -> None:
         pr = conn.execute("select pr_number from runs where id = %s", (run_id,)).fetchone()

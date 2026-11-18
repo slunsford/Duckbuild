@@ -5,6 +5,7 @@ the target database exists, and every attachment it names is there. The DuckDB
 client is pinned to a version MotherDuck supports.
 """
 
+import hashlib
 from pathlib import Path
 from typing import Any
 
@@ -17,13 +18,24 @@ from duck_wrangler.worker.errors import RunError
 CREATED = "Created the database "
 
 
+def session_path(token: str) -> str:
+    """The connection string for one account.
+
+    DuckDB keeps one database instance per path in a process, and MotherDuck keeps it alive after the connection
+    closes. Opening plain `md:` as a second account would hit the first account's instance and fail ("a different
+    configuration than existing connections"). So each account gets its own session name, from a hash of its
+    token: the same account reuses its instance, and the token itself never appears in the path.
+    """
+    return f"md:?session_name=duck_wrangler_{hashlib.sha256(token.encode()).hexdigest()[:16]}"
+
+
 def connect(token: str, work_dir: Path) -> duckdb.DuckDBPyConnection:
     """A connection to MotherDuck as the token's account. The token goes in config, never in a string we log."""
     extensions = work_dir / "duckdb-extensions"
     extensions.mkdir(parents=True, exist_ok=True)
     try:
         return duckdb.connect(
-            "md:",
+            session_path(token),
             config={"motherduck_token": token, "extension_directory": str(extensions)},
         )
     except duckdb.Error as e:
@@ -109,6 +121,67 @@ def drop_pr_schemas(token: str, database: str, number: int, work_dir: Path) -> l
         except duckdb.Error as e:
             raise RunError(f"Couldn't drop the pull request's schemas: {e}") from e
     return dropped
+
+
+def read_account(token: str, work_dir: Path, username: str | None = None) -> dict[str, Any]:
+    """What the token's account owns: its databases, and its shares with their settings and grants. With its
+    username, also the roles it's in.
+
+    Grants are read with SHOW GRANTS, which says whether each grantee is a user or a role; owned_shares only
+    names them. Only restricted shares have grants. Roles come from SHOW ROLES TO USER, which includes roles held
+    through other roles; an account can always list its own, but None means they couldn't be read.
+    """
+    with connect(token, work_dir) as conn:
+        try:
+            databases = sorted(
+                r[0] for r in conn.execute("select name from md_information_schema.databases").fetchall()
+            )
+            shares: list[dict[str, Any]] = [
+                {
+                    "name": name,
+                    "database": database,
+                    "access": access.lower(),
+                    "visibility": visibility.lower(),
+                    "update": update.lower(),
+                    "grants": [],
+                }
+                for name, database, access, visibility, update in conn.execute(
+                    'select name, source_db_name, access, visibility, "update"'
+                    " from md_information_schema.owned_shares order by name"
+                ).fetchall()
+            ]
+            for share in shares:
+                if share["access"] != "restricted":
+                    continue
+                cursor = conn.execute(f"show grants on share {_quote(share['name'])}")
+                columns = [d[0].lower() for d in cursor.description or []]
+                for row in cursor.fetchall():
+                    grant = dict(zip(columns, row, strict=True))
+                    kind = "role" if "role" in str(grant.get("grantee_type", "")).lower() else "user"
+                    share["grants"].append([kind, grant["grantee_name"]])
+                share["grants"].sort()
+        except duckdb.Error as e:
+            raise RunError(f"Couldn't read the account's databases and shares: {e}") from e
+        roles: list[str] | None = None
+        if username:
+            try:
+                cursor = conn.execute(f"show roles to user {_quote(username)}")
+                columns = [d[0].lower() for d in cursor.description or []]
+                at = columns.index("role_name") if "role_name" in columns else 0
+                roles = sorted({str(row[at]) for row in cursor.fetchall()})
+            except duckdb.Error:
+                roles = None
+    return {"databases": databases, "shares": shares, "roles": roles}
+
+
+def run_statements(token: str, statements: list[str], work_dir: Path) -> None:
+    """Run a reconcile operation's SQL as the token's account."""
+    with connect(token, work_dir) as conn:
+        try:
+            for statement in statements:
+                conn.execute(statement)
+        except duckdb.Error as e:
+            raise RunError(str(e)) from e
 
 
 def drop_pr_database(token: str, name: str, work_dir: Path) -> bool:

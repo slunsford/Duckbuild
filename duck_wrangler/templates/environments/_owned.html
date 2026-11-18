@@ -1,0 +1,174 @@
+{% set base = env_url(env.project_slug, env.slug) ~ "/owned" %}
+{% set error_in = "databases" if "database_name" in form else "shares" %}
+{% set access_labels = {
+  "restricted": "Granted users and roles",
+  "organization": "Whole organization",
+  "unrestricted": "Anyone with the link",
+} %}
+{% macro share_settings(values, prefix) -%}
+<div class="field">
+  <label for="{{ prefix }}access">Who can attach it</label>
+  <select id="{{ prefix }}access" name="access">
+    {% for value, label in access_labels.items() %}<option value="{{ value }}" {% if values.access == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+  </select>
+</div>
+<div class="field">
+  <label for="{{ prefix }}visibility">Listed</label>
+  <select id="{{ prefix }}visibility" name="visibility">
+    <option value="hidden" {% if values.visibility != "discoverable" %}selected{% endif %}>Hidden</option>
+    <option value="discoverable" {% if values.visibility == "discoverable" %}selected{% endif %}>Discoverable</option>
+  </select>
+</div>
+<div class="field">
+  <label for="{{ prefix }}update_mode">Updates</label>
+  <select id="{{ prefix }}update_mode" name="update_mode">
+    <option value="automatic" {% if values.update_mode != "manual" %}selected{% endif %}>Automatic</option>
+    <option value="manual" {% if values.update_mode == "manual" %}selected{% endif %}>Manual</option>
+  </select>
+</div>
+{%- endmacro %}
+<div id="owned" class="owned">
+  <section class="panel">
+    <h2>Databases it owns</h2>
+    <p class="panel-intro">Reconcile creates any that are missing, as <code>{{ env.service_account }}</code>. Removing one here doesn't drop it: the drop waits on the <a href="/environments/reconcile">reconcile plan</a> until someone ticks it.</p>
+    <table class="data-table">
+      <thead><tr><th>Database</th><th><span class="visually-hidden">Status</span></th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+      <tbody>
+        <tr>
+          <td><code>{{ env.target_database }}</code></td>
+          <td class="muted">Target database</td>
+          <td></td>
+        </tr>
+        {% for d in owned.databases %}
+        <tr {% if d.removed %}class="removed"{% endif %}>
+          <td><code>{{ d.name }}</code></td>
+          <td>{% if d.removed %}<span class="status status-danger"><i class="fa-regular fa-trash-can" aria-hidden="true"></i>Removed; drop waits for confirmation</span>{% endif %}</td>
+          <td class="row-actions">
+            {% set action = base ~ "/databases/" ~ d.id ~ ("/restore" if d.removed else "/remove") %}
+            <form method="post" action="{{ action }}" hx-post="{{ action }}" hx-target="#owned" hx-swap="outerHTML">
+              {% if d.removed %}
+              <button class="link-button"><i class="fa-solid fa-rotate-left" aria-hidden="true"></i>Restore</button>
+              {% else %}
+              <button class="link-button danger"><i class="fa-regular fa-trash-can" aria-hidden="true"></i>Remove</button>
+              {% endif %}
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <form class="inline-form" method="post" action="{{ base }}/databases" hx-post="{{ base }}/databases" hx-target="#owned" hx-swap="outerHTML">
+      <div class="field">
+        <label for="database_name">Another database</label>
+        <input id="database_name" name="name" required value="{{ form.get('database_name', '') }}" placeholder="analytics_marts">
+      </div>
+      <button class="button"><i class="fa-solid fa-plus" aria-hidden="true"></i>Add</button>
+    </form>
+    {% if error and error_in == "databases" %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
+  </section>
+
+  <section class="panel">
+    <h2>Shares</h2>
+    <p class="panel-intro">A share lets other accounts attach one of these databases. A restricted share is granted to MotherDuck users and roles; granting a role covers everyone in it.</p>
+    {% for s in owned.shares %}
+    <article class="share {% if s.removed %}removed{% endif %}">
+      <header class="share-header">
+        <h3><code>{{ s.name }}</code></h3>
+        <span class="muted">from <code>{{ s.database_name }}</code></span>
+        {% if s.removed %}
+        <span class="status status-danger"><i class="fa-regular fa-trash-can" aria-hidden="true"></i>Removed; drop waits for confirmation</span>
+        {% else %}
+        {% if s.managed %}<span class="status status-ok"><i class="fa-solid fa-paper-plane" aria-hidden="true"></i>Kept for dbt readers</span>{% endif %}
+        <span class="status status-type">{{ {"restricted": "Restricted", "organization": "Organization", "unrestricted": "Unrestricted"}[s.access] }}</span>
+        <span class="status status-muted">{{ s.visibility|capitalize }}</span>
+        <span class="status status-muted">{{ s.update_mode|capitalize }} updates</span>
+        {% endif %}
+        {% set action = base ~ "/shares/" ~ s.id ~ ("/restore" if s.removed else "/remove") %}
+        {% if not s.managed or s.removed %}
+        <form class="share-remove" method="post" action="{{ action }}" hx-post="{{ action }}" hx-target="#owned" hx-swap="outerHTML">
+          {% if s.removed %}
+          <button class="link-button"><i class="fa-solid fa-rotate-left" aria-hidden="true"></i>Restore</button>
+          {% else %}
+          <button class="link-button danger"><i class="fa-regular fa-trash-can" aria-hidden="true"></i>Remove</button>
+          {% endif %}
+        </form>
+        {% endif %}
+      </header>
+      {% if not s.removed %}
+      {% if s.access == "restricted" %}
+      {% if s.grants or s.derived %}
+      <ul class="grant-list">
+        {% for g in s.derived %}
+        <li class="derived" title="Granted because {{ g.environments|join(', ') }} reads from this environment">
+          <i class="fa-solid fa-user" aria-hidden="true"></i>
+          <code>{{ g.grantee }}</code> <span class="muted">for {{ g.environments|join(", ") }}{% if g.through %}, through role {{ g.through|join(", ") }}{% endif %}</span>
+        </li>
+        {% endfor %}
+        {% for g in s.grants %}
+        <li>
+          <i class="fa-solid {{ 'fa-users' if g.grantee_type == 'role' else 'fa-user' }}" aria-hidden="true"></i>
+          <code>{{ g.grantee }}</code> <span class="muted">{{ g.grantee_type }}</span>
+          {% set action = base ~ "/shares/" ~ s.id ~ "/grants/" ~ g.id ~ "/delete" %}
+          <form method="post" action="{{ action }}" hx-post="{{ action }}" hx-target="#owned" hx-swap="outerHTML">
+            <button class="link-button danger"><i class="fa-solid fa-xmark" aria-hidden="true"></i><span class="visually-hidden">Revoke from {{ g.grantee }}</span></button>
+          </form>
+        </li>
+        {% endfor %}
+      </ul>
+      {% elif s.managed %}
+      <p class="muted">No dbt environment reads from it yet. Each one that does gets it granted to its service account.</p>
+      {% else %}
+      <p class="muted">Not granted to anyone yet.</p>
+      {% endif %}
+      <form class="inline-form" method="post" action="{{ base }}/shares/{{ s.id }}/grants" hx-post="{{ base }}/shares/{{ s.id }}/grants" hx-target="#owned" hx-swap="outerHTML">
+        {% set mine = form.get("grant_share") == s.id %}
+        <div class="field field-narrow">
+          <label for="grantee_type_{{ s.id }}">Grant to</label>
+          <select id="grantee_type_{{ s.id }}" name="grantee_type">
+            <option value="role" {% if mine and form.grantee_type == "role" %}selected{% endif %}>Role</option>
+            <option value="user" {% if mine and form.grantee_type == "user" %}selected{% endif %}>User</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="grantee_{{ s.id }}">Name</label>
+          <input id="grantee_{{ s.id }}" name="grantee" required value="{{ form.grantee if mine else '' }}" placeholder="analysts">
+        </div>
+        <button class="button">Grant</button>
+      </form>
+      {% endif %}
+      {% if not s.managed %}
+      <details class="share-settings">
+        <summary>Change settings</summary>
+        <form class="inline-form" method="post" action="{{ base }}/shares/{{ s.id }}" hx-post="{{ base }}/shares/{{ s.id }}" hx-target="#owned" hx-swap="outerHTML">
+          {{ share_settings(s, "share_" ~ s.id ~ "_") }}
+          <button class="button">Save</button>
+        </form>
+        <p class="field-hint">Changing these replaces the share in MotherDuck, which the reconcile plan asks you to confirm.</p>
+      </details>
+      {% endif %}
+      {% endif %}
+    </article>
+    {% else %}
+    <p class="muted">No shares yet.</p>
+    {% endfor %}
+
+    <form class="inline-form new-share" method="post" action="{{ base }}/shares" hx-post="{{ base }}/shares" hx-target="#owned" hx-swap="outerHTML">
+      <div class="field">
+        <label for="share_name">New share</label>
+        <input id="share_name" name="share_name" required value="{{ form.get('share_name', '') }}" placeholder="{{ env.target_database }}_marts">
+      </div>
+      <div class="field">
+        <label for="share_database">From</label>
+        <select id="share_database" name="database">
+          {% for name in [env.target_database] + owned.databases|rejectattr("removed")|map(attribute="name")|list %}
+          <option value="{{ name }}" {% if form.get("database") == name %}selected{% endif %}>{{ name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      {{ share_settings(form if "share_name" in form else {}, "new_") }}
+      <button class="button"><i class="fa-solid fa-plus" aria-hidden="true"></i>Add share</button>
+    </form>
+    <p class="field-hint">A share for the whole organization is always discoverable; one anyone with its link can attach is always hidden.</p>
+    {% if error and error_in == "shares" %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
+  </section>
+</div>

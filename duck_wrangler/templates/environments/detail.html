@@ -7,7 +7,7 @@
 <header class="page-header">
   <div>
     <h1>{{ env.name }}</h1>
-    <p class="page-subtitle"><code>{{ env.slug }}</code></p>
+    <p class="page-subtitle"><code>{{ env.slug }}</code>{% if env.kind == "flights" %} · Flights environment{% endif %}</p>
   </div>
   <a class="button" href="{{ env_url(env.project_slug, env.slug) }}/edit"><i class="fa-solid fa-pen" aria-hidden="true"></i>Edit</a>
 </header>
@@ -19,9 +19,19 @@
     <dt>Project</dt><dd>{{ env.project_name }}</dd>
     <dt>Connection</dt><dd>{% if ctx.can("admin") %}<a href="/admin/connections/{{ env.connection_id }}">{{ env.connection_name }}</a>{% else %}{{ env.connection_name }}{% endif %}{% if env.organization %} <span class="muted">in {{ env.organization }}</span>{% endif %}</dd>
     <dt>Service account</dt><dd><code>{{ env.service_account }}</code></dd>
+    {% if env.kind == "flights" %}
+    <dt>Flights write to</dt><dd><code>{{ env.target_database }}</code></dd>
+    <dt>dbt sources call it</dt><dd><code>{{ env.source_name }}</code></dd>
+    <dt>Share</dt><dd>{% if flights and flights.share_name %}<code>{{ flights.share_name }}</code>, kept by Duck Wrangler{% else %}None yet{% endif %}</dd>
+    <dt>Read by</dt>
+    <dd>{% if readers %}<ul class="plain-list">{% for r in readers %}<li><a href="{{ env_url(r.project_slug, r.slug) }}">{{ r.name }}</a>{% if r.project_slug != env.project_slug %} <span class="muted">in {{ r.project_name }}</span>{% endif %} <span class="muted">as <code>{{ r.service_account }}</code></span></li>{% endfor %}</ul>{% else %}No dbt environment yet{% endif %}</dd>
+    {% else %}
     <dt>Builds into</dt><dd><code>{{ env.target_database }}.{{ env.dbt_schema or "main" }}</code>{% if not env.dbt_schema %} <span class="muted">(dbt's default schema)</span>{% endif %}</dd>
     <dt>dbt target</dt><dd><code>{{ env.dbt_target }}</code></dd>
     <dt>dbt version</dt><dd>{{ env.dbt_version or "Newest that MotherDuck supports" }}</dd>
+    <dt>Reads raw data from</dt>
+    <dd>{% if reads %}<a href="{{ env_url(reads.flights.project_slug, reads.flights.slug) }}">{{ reads.flights.name }}</a>{% if reads.flights.project_slug != env.project_slug %} <span class="muted">in {{ reads.flights.project_name }}</span>{% endif %}: share <code>{{ reads.source[3:] }}</code> attached as <code>{{ reads.alias }}</code>{% elif reads_from %}{{ reads_from.name }} <span class="muted">(it has no share yet)</span>{% else %}Nothing{% endif %}</dd>
+    {% endif %}
     <dt>Token</dt>
     <dd>{% if env.token_hint is not none %}{{ secret_status(env.token_set_at, env.token_hint) }}
       {% else %}<span class="status status-warn">Not set. Runs can't start until one is.</span>{% endif %}</dd>
@@ -32,6 +42,12 @@
   </dl>
 </section>
 
+{% if env.kind == "flights" %}
+<section class="panel">
+  <h2>Flights</h2>
+  <p class="muted">Duck Wrangler doesn't deploy or schedule flights yet. For now this environment owns the database flights write to, and shares it with the dbt environments that read from it.</p>
+</section>
+{% else %}
 <section class="panel" id="jobs">
   <header class="panel-header">
     <h2>Jobs</h2>
@@ -58,6 +74,7 @@
   <p class="muted">No jobs yet.</p>
   {% endif %}
 </section>
+{% endif %}
 
 {% if recent_runs %}
 <section class="panel">

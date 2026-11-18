@@ -12,9 +12,18 @@
 
 {% endif %}
 
-<form class="form" method="post" action="{% if env %}{{ env_url(env.project_slug, env.slug) }}{% else %}/environments{% endif %}">
+<form class="form environment-form" method="post" action="{% if env %}{{ env_url(env.project_slug, env.slug) }}{% else %}/environments{% endif %}">
   <fieldset>
     <legend>Identity</legend>
+    <div class="field {% if errors.get('kind') %}has-error{% endif %}">
+      <label for="kind">What it's for</label>
+      <select id="kind" name="kind" {% if env %}disabled{% endif %}>
+        <option value="dbt" {% if values.get('kind', 'dbt') == 'dbt' %}selected{% endif %}>dbt: builds models with dbt jobs</option>
+        <option value="flights" {% if values.get('kind') == 'flights' %}selected{% endif %}>Flights: deploys and runs the project's flights</option>
+      </select>
+      <p class="field-hint">{% if env %}Fixed once the environment is created.{% else %}A flights environment deploys and runs the flights in <code>flights/</code>, and owns the database they write to, which it shares with the dbt environments that read from it. Duck Wrangler doesn't deploy flights yet; for now it owns and shares the database.{% endif %}</p>
+      {% if errors.get('kind') %}<p class="field-error">{{ errors.kind }}</p>{% endif %}
+    </div>
     {% if env %}
     <p class="field-hint">Project: <strong>{{ env.project_name }}</strong></p>
     {% elif project_options|length > 1 %}
@@ -44,6 +53,7 @@
       {% if errors.get('ref_kind') %}<p class="field-error">{{ errors.ref_kind }}</p>{% endif %}
     </div>
     {{ field("ref_name", "Branch or tag", values, errors, hint="The branch or tag to follow, e.g. main.", attrs='data-enabled-when="ref_kind:branch tag"') }}
+    <p class="field-hint when-flights">For a flights environment, the commit whose <code>flights/</code> folder gets deployed.</p>
   </fieldset>
 
   <fieldset>
@@ -65,14 +75,33 @@
       {{ field("new_service_account", "Service account", values, errors, hint="The account runs act as. It owns the databases dbt builds into.") }}
       {{ field("new_token", "Token", {}, errors, type="password", hint="Optional now; runs can't start until it's set. Sealed so only the worker can read it.", attrs='autocomplete="off"') }}
     </div>
+    {{ field("target_database", "Database", values, errors, required=True, hint="Where dbt builds, e.g. analytics_prod, or where flights write, e.g. ingest. Created for the service account if it doesn't exist. Flights environments in several projects can share one.") }}
   </fieldset>
 
-  <fieldset>
+  <fieldset class="when-flights">
+    <legend>Sharing with dbt</legend>
+    {{ field("source_name", "Name dbt sources use", values, errors, hint="As in database: ingest. Each dbt environment that reads from this one gets its share attached under this name. Leave empty to use the database's name.") }}
+  </fieldset>
+
+  <fieldset class="when-dbt">
     <legend>dbt</legend>
-    {{ field("dbt_target", "Target name", values, errors, required=True, hint="Passed to dbt as the target, so target-aware macros keep working.") }}
-    {{ field("target_database", "Database", values, errors, required=True, hint="The MotherDuck database dbt builds into, e.g. analytics_prod. Created for the service account if it doesn't exist.") }}
+    {{ field("dbt_target", "Target name", values, errors, hint="Passed to dbt as the target, so target-aware macros keep working.") }}
     {{ field("dbt_schema", "Schema", values, errors, hint="Optional, e.g. prod; models with their own schema get it as a prefix, e.g. prod_stg. Leave empty for main.") }}
     {{ field("dbt_version", "dbt version", values, errors, hint="Leave empty to use the newest installed dbt whose DuckDB MotherDuck supports, or pin one, e.g. 2.0.11. DuckDB comes with dbt.") }}
+    {% set project_id = env.project_id if env else values.get('project_id') %}
+    {% set own = flights|selectattr("project_id", "equalto", project_id)|list %}
+    <div class="field {% if errors.get('reads_from') %}has-error{% endif %}">
+      <label for="reads_from">Reads raw data from</label>
+      <select id="reads_from" name="reads_from">
+        <option value="" {% if not values.get('reads_from') %}selected{% endif %}>{% if own|length == 1 %}This project's flights environment, {{ own[0].name }}{% else %}This project's flights environment, once it has exactly one{% endif %}</option>
+        {% for f in flights %}
+        <option value="{{ f.id }}" {% if values.get('reads_from') == f.id|string %}selected{% endif %}>{% if f.project_id != project_id %}{{ f.project_name }} · {% endif %}{{ f.name }} ({{ f.target_database }})</option>
+        {% endfor %}
+        <option value="none" {% if values.get('reads_from') == 'none' %}selected{% endif %}>Nothing</option>
+      </select>
+      <p class="field-hint">Its database's share is granted to this environment's service account and attached under the name its dbt sources use, so you don't add either by hand.</p>
+      {% if errors.get('reads_from') %}<p class="field-error">{{ errors.reads_from }}</p>{% endif %}
+    </div>
   </fieldset>
 
   <div class="form-actions">

@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Reconcile with MotherDuck{% endblock %}
+{% block content %}
+{% set settings_tab = "/environments" %}{% include "admin/_settings_header.html" %}
+<header class="page-header">
+  <div>
+    <h1>Reconcile with MotherDuck</h1>
+    <p class="page-subtitle">{{ ctx.project.name }}</p>
+  </div>
+  <div class="header-actions"><a class="button" href="/environments">Environments</a></div>
+</header>
+<p class="page-intro">Compares the databases, shares and grants {{ ctx.project.name }}'s environments record with what each connection's account has in MotherDuck, and plans what would make them match. Nothing changes until the plan is applied, and nothing is dropped or replaced unless it's ticked.{% if ctx.projects|length > 1 %} Switch projects in the nav.{% endif %}</p>
+{% include "environments/_plan.html" %}
+{% endblock %}

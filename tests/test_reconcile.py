@@ -1,0 +1,437 @@
+from datetime import UTC, datetime
+
+from duck_wrangler import reconcile
+from duck_wrangler.scheduler import Scheduler
+from tests.test_environments import ENV
+
+# The planner, on plain data
+
+
+def env(id=1, connection_id=1, target="analytics_prod", databases=(), shares=(), imported=True):
+    return {
+        "id": id,
+        "name": f"Env {id}",
+        "connection_id": connection_id,
+        "connection_name": f"Conn {connection_id}",
+        "target_database": target,
+        "imported_at": datetime.now(UTC) if imported else None,
+        "databases": [{"id": i, "name": n, "removed": r} for i, (n, r) in enumerate(databases, 100)],
+        "shares": [
+            {
+                "id": i,
+                "name": s[0],
+                "database": s[1],
+                "access": s[2] if len(s) > 2 else "restricted",
+                "visibility": "hidden",
+                "update_mode": "automatic",
+                "removed": s[4] if len(s) > 4 else False,
+                "grants": s[3] if len(s) > 3 else [],
+            }
+            for i, s in enumerate(shares, 200)
+        ],
+    }
+
+
+def seen_share(name, database, grants=(), access="restricted"):
+    return {
+        "name": name,
+        "database": database,
+        "access": access,
+        "visibility": "hidden",
+        "update": "automatic",
+        "grants": [list(g) for g in grants],
+    }
+
+
+def claimed_for(envs, extra_databases=()):
+    out = {}
+    for e in envs:
+        c = out.setdefault(
+            e["connection_id"],
+            {
+                "databases": set(),
+                "shares": set(),
+                "targets": set(),
+                "environments": set(),
+                "kept_shares": set(),
+                "kept_databases": set(),
+            },
+        )
+        c["targets"].add(e["target_database"])
+        c["environments"].add(e["id"])
+        c["databases"] |= {e["target_database"], *(d["name"] for d in e["databases"]), *extra_databases}
+        c["shares"] |= {s["name"] for s in e["shares"]}
+        c["kept_databases"] |= {
+            e["target_database"],
+            *(d["name"] for d in e["databases"] if not d["removed"]),
+        }
+        c["kept_shares"] |= {s["name"] for s in e["shares"] if not s["removed"]}
+    return out
+
+
+def plan_for(envs, observed, **kw):
+    return reconcile.plan(envs, observed, claimed_for(envs, **kw))
+
+
+def test_plan_creates_what_is_missing_in_dependency_order():
+    e = env(
+        databases=[("analytics_marts", False)],
+        shares=[("marts", "analytics_marts", "restricted", [["role", "analysts"], ["user", "ada"]])],
+    )
+    ops, findings, forget = plan_for([e], {"1": {"databases": [], "shares": []}})
+    assert [o["summary"] for o in ops] == [
+        "Create database analytics_marts",
+        "Create database analytics_prod",
+        "Create share marts from analytics_marts (restricted, hidden, automatic updates)",
+        "Grant read on marts to role analysts",
+        "Grant read on marts to user ada",
+    ]
+    assert ops[2]["statements"] == [
+        'create share if not exists "marts" from "analytics_marts"'
+        " (ACCESS RESTRICTED, VISIBILITY HIDDEN, UPDATE AUTOMATIC)"
+    ]
+    assert ops[3]["statements"] == ['grant read on share "marts" to role "analysts"']
+    assert not any(o["confirm"] for o in ops)
+    assert [o["id"] for o in ops] == [1, 2, 3, 4, 5]
+    assert findings == [] and forget == []
+
+
+def test_plan_grants_and_revokes_to_match_and_leaves_a_matching_account_alone():
+    e = env(shares=[("marts", "analytics_prod", "restricted", [["role", "analysts"]])])
+    matching = {
+        "databases": ["analytics_prod"],
+        "shares": [seen_share("marts", "analytics_prod", [("role", "analysts")])],
+    }
+    assert plan_for([e], {"1": matching}) == ([], [], [])
+
+    drifted = {
+        "databases": ["analytics_prod"],
+        "shares": [seen_share("marts", "analytics_prod", [("user", "mallory")])],
+    }
+    ops, _, _ = plan_for([e], {"1": drifted})
+    assert [o["summary"] for o in ops] == [
+        "Grant read on marts to role analysts",
+        "Revoke read on marts from user mallory",
+    ]
+    assert ops[1]["statements"] == ['revoke read on share "marts" from user "mallory"']
+
+
+def test_drops_and_replacements_always_need_confirming():
+    e = env(
+        databases=[("old_db", True), ("gone_db", True)],
+        shares=[
+            ("old_share", "old_db", "restricted", [], True),
+            ("gone_share", "gone_db", "restricted", [], True),
+            ("marts", "analytics_prod", "organization"),
+        ],
+    )
+    e["shares"][2]["visibility"] = "discoverable"
+    observed = {
+        "databases": ["analytics_prod", "old_db"],
+        "shares": [seen_share("old_share", "old_db"), seen_share("marts", "analytics_prod")],
+    }
+    ops, _, forget = plan_for([e], {"1": observed})
+    assert [(o["summary"], o["confirm"]) for o in ops] == [
+        ("Replace share marts: access restricted → organization, visibility hidden → discoverable", True),
+        ("Drop share old_share", True),
+        ("Drop database old_db", True),
+    ]
+    assert ops[0]["statements"][0].startswith('create or replace share "marts" from "analytics_prod"')
+    assert ops[2]["record_table"] == "environment_databases"
+    # Removed records whose database or share is already gone are forgotten, with nothing to drop.
+    assert {(f["table"], f["id"]) for f in forget} == {
+        ("environment_databases", 101),
+        ("environment_shares", 201),
+    }
+
+
+def test_unrecorded_things_are_findings_never_operations():
+    e = env()
+    observed = {
+        "databases": ["analytics_prod", "scratch", "analytics_prod_pr_12", "made_by_other_project"],
+        "shares": [seen_share("loose", "analytics_prod"), seen_share("orphan", "scratch")],
+    }
+    ops, findings, _ = plan_for([e], {"1": observed}, extra_databases={"made_by_other_project"})
+    assert ops == []
+    assert [(f["kind"], f["name"]) for f in findings] == [
+        ("unrecorded_database", "scratch"),
+        ("unrecorded_share", "loose"),
+        ("unrecorded_share", "orphan"),
+    ]
+    # A share can be adopted only by the environment that owns its database.
+    assert findings[1]["candidates"] == [{"id": 1, "name": "Env 1"}]
+    assert findings[2]["candidates"] == []
+
+
+def test_a_connection_that_cant_be_read_is_reported_once_and_planned_for_nothing():
+    envs = [env(1), env(2, target="analytics_stage")]
+    ops, findings, _ = plan_for(envs, {"1": {"error": "Couldn't connect"}})
+    assert ops == []
+    assert findings == [{"kind": "read_error", "connection": "Conn 1", "detail": "Couldn't connect"}]
+
+
+def test_first_read_records_what_exists():
+    e = env(imported=False)
+    observed = {
+        "1": {
+            "databases": ["analytics_prod", "legacy", "analytics_prod_pr_3"],
+            "shares": [seen_share("legacy_share", "legacy", [("role", "finance")])],
+        }
+    }
+    adopted = reconcile.imports([e], observed, claimed_for([e]))
+    assert [(a["kind"], a["name"]) for a in adopted] == [("database", "legacy"), ("share", "legacy_share")]
+    assert adopted[1]["grants"] == [["role", "finance"]]
+
+    # Two environments on one connection: whose database it is can't be told, so it waits for a person.
+    # A share made from one environment's own database is still that environment's.
+    envs = [env(1, imported=False), env(2, target="analytics_stage")]
+    observed["1"]["shares"].append(seen_share("prod_share", "analytics_prod"))
+    adopted = reconcile.imports(envs, observed, claimed_for(envs))
+    assert [(a["kind"], a["name"], a["environment_id"]) for a in adopted] == [("share", "prod_share", 1)]
+
+
+def test_share_settings_follow_motherducks_rules():
+    assert reconcile.settings_problem("restricted", "discoverable", "automatic") is None
+    assert reconcile.settings_problem("restricted", "hidden", "manual") is None
+    assert reconcile.settings_problem("organization", "hidden", "automatic")
+    assert reconcile.settings_problem("unrestricted", "discoverable", "automatic")
+    assert reconcile.settings_problem("public", "hidden", "automatic")
+
+
+# The UI, the worker and the scheduler together
+
+
+def setup_environment(browser):
+    response = browser.post("/environments", data=ENV, follow_redirects=False)
+    assert response.status_code == 303, response.text
+    owned = "/prod/owned"
+    assert browser.post(f"{owned}/databases", data={"name": "analytics_marts"}).status_code == 200
+    share = browser.post(
+        f"{owned}/shares",
+        data={
+            "share_name": "marts",
+            "database": "analytics_marts",
+            "access": "restricted",
+            "visibility": "hidden",
+            "update_mode": "automatic",
+        },
+    )
+    assert share.status_code == 200, share.text
+    return owned
+
+
+def test_editing_what_an_environment_owns(admin, sql):
+    browser, _ = admin
+    owned = setup_environment(browser)
+    share_id = sql.execute("select id from environment_shares").fetchone()["id"]
+
+    granted = browser.post(
+        f"{owned}/shares/{share_id}/grants", data={"grantee_type": "role", "grantee": "analysts"}
+    )
+    assert granted.status_code == 200 and "analysts" in granted.text
+
+    bad = browser.post(
+        f"{owned}/shares",
+        data={
+            "share_name": "everyone",
+            "database": "analytics_prod",
+            "access": "organization",
+            "visibility": "hidden",
+            "update_mode": "automatic",
+        },
+    )
+    assert bad.status_code == 422 and "always discoverable" in bad.text
+
+    # A share with grants can't stop being restricted until they're gone.
+    widen = browser.post(
+        f"{owned}/shares/{share_id}",
+        data={"access": "organization", "visibility": "discoverable", "update_mode": "automatic"},
+    )
+    assert widen.status_code == 422 and "Remove them first" in widen.text
+
+    # Removing a database marks it and its shares removed; nothing is deleted until a drop is confirmed.
+    db_id = sql.execute("select id from environment_databases").fetchone()["id"]
+    removed = browser.post(f"{owned}/databases/{db_id}/remove")
+    assert "drop waits for confirmation" in removed.text
+    assert (
+        sql.execute("select count(*) as n from environment_shares where removed_at is not null").fetchone()[
+            "n"
+        ]
+        == 1
+    )
+    assert "Restore the database" in browser.post(f"{owned}/shares/{share_id}/restore").text
+
+    page = browser.get("/prod/edit/databases").text
+    assert "Databases it owns" in page and "analytics_marts" in page
+
+    actions = [r["action"] for r in sql.execute("select action from audit_log order by id")]
+    assert "environment.add_share" in actions and "environment.remove_database" in actions
+
+
+def test_check_then_apply(admin, sql, worker):
+    browser, _ = admin
+    owned = setup_environment(browser)
+    share_id = sql.execute("select id from environment_shares").fetchone()["id"]
+    browser.post(f"{owned}/shares/{share_id}/grants", data={"grantee_type": "role", "grantee": "analysts"})
+
+    observed = {
+        "databases": ["analytics_prod", "legacy", "stale_db"],
+        "shares": [seen_share("legacy_share", "legacy", [("user", "ada")])],
+    }
+    ran: list[tuple[str, list[str]]] = []
+    worker.read_account = lambda token, work_dir, username=None: observed
+    worker.run_statements = lambda token, statements, work_dir: ran.append((token, statements))
+
+    page = browser.get("/environments/reconcile")
+    assert "Not checked yet" in page.text and "Prod writer" in page.text
+
+    assert browser.post("/environments/reconcile", follow_redirects=False).status_code == 303
+    # A second request while one is under way doesn't queue another.
+    busy = browser.post("/environments/reconcile", follow_redirects=False)
+    assert busy.headers["location"].endswith("notice=busy")
+    assert "every 2s" in browser.get("/environments/reconcile/plan").text
+
+    assert worker.process_reconcile() == 1
+    plan = sql.execute("select * from reconcile_plans").fetchone()
+    assert plan["status"] == "ready"
+    # The first read recorded what was already there, with its grants, rather than recreating it.
+    assert [(i["kind"], i["name"]) for i in plan["imported"]] == [
+        ("database", "legacy"),
+        ("database", "stale_db"),
+        ("share", "legacy_share"),
+    ]
+    assert sql.execute("select grantee from share_grants where grantee = 'ada'").fetchone()
+    assert [o["summary"] for o in plan["operations"]] == [
+        "Create database analytics_marts",
+        "Create share marts from analytics_marts (restricted, hidden, automatic updates)",
+        "Grant read on marts to role analysts",
+    ]
+    page = browser.get("/environments/reconcile").text
+    assert "Recorded on first read" in page and "Apply 3 changes" in page and "every 2s" not in page
+
+    # Mark one of the imported databases removed, so the next plan has a drop that needs confirming.
+    stale_id = sql.execute("select id from environment_databases where name = 'stale_db'").fetchone()["id"]
+    browser.post(f"{owned}/databases/{stale_id}/remove")
+    assert sql.execute("select status from reconcile_plans where id = %s", (plan["id"],)).fetchone()[
+        "status"
+    ] == ("superseded")
+    stale = browser.post(f"/environments/reconcile/{plan['id']}/apply", follow_redirects=False)
+    assert stale.headers["location"].endswith("notice=stale")
+
+    browser.post("/environments/reconcile")
+    worker.process_reconcile()
+    plan = sql.execute("select * from reconcile_plans order by id desc limit 1").fetchone()
+    drop = next(o for o in plan["operations"] if o["action"] == "drop_database")
+    assert drop["confirm"] and "Needs your confirmation" in browser.get("/environments/reconcile").text
+
+    # Applied without ticking the drop: everything else runs, the drop doesn't.
+    browser.post(f"/environments/reconcile/{plan['id']}/apply")
+    worker.process_reconcile()
+    assert [s for _, s in ran] == [
+        ['create database if not exists "analytics_marts"'],
+        [
+            'create share if not exists "marts" from "analytics_marts"'
+            " (ACCESS RESTRICTED, VISIBILITY HIDDEN, UPDATE AUTOMATIC)"
+        ],
+        ['grant read on share "marts" to role "analysts"'],
+    ]
+    assert {token for token, _ in ran} == {"md_secret_token_abcd"}
+    done = sql.execute("select * from reconcile_plans where id = %s", (plan["id"],)).fetchone()
+    assert done["status"] == "applied"
+    assert [o["outcome"] for o in done["operations"]] == ["done", "done", "done", "skipped"]
+    assert sql.execute("select 1 from environment_databases where id = %s", (stale_id,)).fetchone()
+
+    # Ticked, the drop runs, and the removed record goes with it.
+    observed["databases"].append("analytics_marts")
+    observed["shares"].append(seen_share("marts", "analytics_marts", [("role", "analysts")]))
+    browser.post("/environments/reconcile")
+    worker.process_reconcile()
+    plan = sql.execute("select * from reconcile_plans order by id desc limit 1").fetchone()
+    assert [o["action"] for o in plan["operations"]] == ["drop_database"]
+    ran.clear()
+    browser.post(f"/environments/reconcile/{plan['id']}/apply", data={"confirm": "1"})
+    worker.process_reconcile()
+    assert ran == [("md_secret_token_abcd", ['drop database "stale_db"'])]
+    assert not sql.execute("select 1 from environment_databases where id = %s", (stale_id,)).fetchone()
+
+    audit = [
+        (r["action"], r["actor_id"])
+        for r in sql.execute(
+            "select action, actor_id from audit_log where action like 'reconcile.%%' order by id"
+        )
+    ]
+    assert ("reconcile.drop_database", 1) in audit and ("reconcile.grant", 1) in audit
+    assert ("reconcile.import_share", 1) in audit
+
+
+def test_failed_operations_are_reported_and_the_rest_still_run(admin, sql, worker):
+    from duck_wrangler.worker.errors import RunError
+
+    browser, _ = admin
+    setup_environment(browser)
+    worker.read_account = lambda token, work_dir, username=None: {
+        "databases": ["analytics_prod"],
+        "shares": [],
+    }
+
+    def run(token, statements, work_dir):
+        if "create database" in statements[0]:
+            raise RunError("Permission denied")
+
+    worker.run_statements = run
+    browser.post("/environments/reconcile")
+    worker.process_reconcile()
+    plan_id = sql.execute("select id from reconcile_plans").fetchone()["id"]
+    browser.post(f"/environments/reconcile/{plan_id}/apply")
+    worker.process_reconcile()
+    plan = sql.execute("select * from reconcile_plans").fetchone()
+    assert plan["status"] == "failed"
+    assert [o["outcome"] for o in plan["operations"]] == ["failed", "done"]
+    page = browser.get("/environments/reconcile").text
+    assert "Permission denied" in page and "some operations failed" in page
+
+
+def test_adopting_what_no_environment_records(admin, sql, worker):
+    browser, _ = admin
+    setup_environment(browser)
+    # Already imported, so what's there is listed for a person rather than recorded automatically.
+    sql.execute("update environments set imported_at = now()")
+    worker.read_account = lambda token, work_dir, username=None: {
+        "databases": ["analytics_prod", "analytics_marts", "scratch"],
+        "shares": [seen_share("marts", "analytics_marts")],
+    }
+    browser.post("/environments/reconcile")
+    worker.process_reconcile()
+    plan = sql.execute("select * from reconcile_plans").fetchone()
+    assert [(f["kind"], f["name"]) for f in plan["findings"]] == [("unrecorded_database", "scratch")]
+    env_id = sql.execute("select id from environments").fetchone()["id"]
+    browser.post(
+        f"/environments/reconcile/{plan['id']}/adopt", data={"finding": "0", "environment_id": str(env_id)}
+    )
+    assert sql.execute("select 1 from environment_databases where name = 'scratch'").fetchone()
+    assert "Recorded for Production" in browser.get("/environments/reconcile").text
+    assert "The last check found MotherDuck differs" not in browser.get("/environments").text
+
+
+def test_the_environments_list_says_when_motherduck_differs(admin, sql, worker):
+    browser, _ = admin
+    setup_environment(browser)
+    worker.read_account = lambda token, work_dir, username=None: {
+        "databases": ["analytics_prod"],
+        "shares": [],
+    }
+    browser.post("/environments/reconcile")
+    worker.process_reconcile()
+    page = browser.get("/environments").text
+    assert "The last check found MotherDuck differs: 2 changes planned." in " ".join(page.split())
+
+
+def test_scheduler_checks_each_project_for_drift(admin, sql, settings):
+    browser, _ = admin
+    scheduler = Scheduler(settings)
+    assert scheduler.check_drift(sql) == 0  # No environment, nothing to read.
+    browser.post("/environments", data=ENV)
+    assert scheduler.check_drift(sql) == 1
+    assert scheduler.check_drift(sql) == 0  # Not again until it's due.
+    plan = sql.execute("select kind, requested_by from reconcile_plans").fetchone()
+    assert plan == {"kind": "drift", "requested_by": None}

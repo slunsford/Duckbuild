@@ -18,6 +18,7 @@ dependencies = [
     "duckdb==1.5.6",
     "cryptography>=50.0.2",
     "pillow>=13.0.0",
+    "pytz>=2026.6",
 ]
 
 [project.scripts]

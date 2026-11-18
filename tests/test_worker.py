@@ -400,3 +400,30 @@ def test_schema_reaches_the_profile_only_when_set(worker, sql, keys):
     assert "schema: staging" in next(
         line for line in log_text(sql, staged).splitlines() if line.startswith("profile:")
     )
+
+
+def test_the_duckdb_client_can_read_timestamps_with_time_zones():
+    # MotherDuck answers SHOW GRANTS ON SHARE with granted_at as a TIMESTAMP WITH TIME ZONE, and the DuckDB client
+    # needs pytz to turn one into Python. Without it, reconcile couldn't read any account that owns a share.
+    import duckdb
+
+    with duckdb.connect() as conn:
+        (granted_at,) = (
+            conn.execute("select timestamptz '2026-11-18 12:00:00+00' as granted_at").fetchone() or ()
+        )
+    assert granted_at.utcoffset() is not None
+
+
+def test_each_motherduck_account_gets_its_own_duckdb_instance(monkeypatch, tmp_path):
+    # DuckDB keeps one instance per path in a process, so two accounts on plain `md:` collide. Each account's
+    # path has to differ, stay the same between its own connections, and never contain the token.
+    from duck_wrangler.worker import motherduck
+
+    opened = []
+    monkeypatch.setattr(motherduck.duckdb, "connect", lambda path, config: opened.append((path, config)))
+    for token in ("md_flights_token", "md_prod_token", "md_flights_token"):
+        motherduck.connect(token, tmp_path)
+    paths = [path for path, _ in opened]
+    assert paths[0] != paths[1] and paths[0] == paths[2]
+    assert all(path.startswith("md:?session_name=") and "token" not in path for path in paths)
+    assert opened[1][1]["motherduck_token"] == "md_prod_token"

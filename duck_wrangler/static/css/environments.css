@@ -9,8 +9,163 @@
 
 /* The new-connection fields show only while "New connection…" is the chosen connection. */
 .new-connection { display: none; }
+/* A dbt environment's fields and a flights environment's, by what the environment is for. */
+.environment-form {
+  .when-flights { display: none; }
+  /* The flights note reads as part of the branch field's hint above it. */
+  .field + .field-hint.when-flights { margin-top: -0.5rem; }
+  &:has(#kind option[value="flights"]:checked) {
+    .when-dbt { display: none; }
+    .when-flights { display: revert; }
+  }
+}
+
 .form:has(#connection_id option[value="new"]:checked) .new-connection {
   display: block;
   padding-left: 1rem;
   border-left: 3px solid var(--accent-soft);
+}
+
+/* What an environment owns in MotherDuck: its databases, shares and grants. */
+.owned {
+  tr.removed code, .share.removed h3 code { text-decoration: line-through; color: var(--text-muted); }
+  .data-table { margin-bottom: 0; }
+
+  .share {
+    padding: 1rem 0;
+    border-top: 1px solid var(--border);
+    &:first-of-type { margin-top: 0.75rem; }
+    > .muted { margin: 0.5rem 0 0; }
+  }
+
+  .share-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    h3 { margin: 0; font-size: 1rem; }
+    .share-remove { margin: 0 0 0 auto; }
+  }
+
+  .grant-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin: 0.75rem 0 0;
+    padding: 0;
+    list-style: none;
+
+    li {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      padding: 0.25rem 0.4rem 0.25rem 0.65rem;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+    }
+    /* Grants a reader gets can't be revoked here, so they have no button and need the same right padding. */
+    li.derived { padding-right: 0.75rem; border-style: dashed; }
+    form { margin: 0; display: inline-flex; }
+    .link-button { padding: 0.1rem 0.25rem; }
+  }
+
+  .share .inline-form { margin-top: 0.75rem; }
+  .field-narrow { flex: 0 1 8rem; }
+
+  .share-settings {
+    margin-top: 0.75rem;
+    summary { color: var(--accent-strong); cursor: pointer; }
+    .field-hint { margin-top: 0.5rem; }
+  }
+
+  /* Share settings sit in even columns, so a narrow page wraps them into rows instead of stretching one. */
+  .new-share, .share-settings .inline-form {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+    .field { margin: 0; }
+    .button { justify-self: start; }
+  }
+  .new-share { padding-top: 1rem; border-top: 1px solid var(--border); }
+  .new-share + .field-hint { margin-top: 0.5rem; }
+}
+
+.list-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 1rem; }
+
+.notice-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.4rem;
+  padding: 0.65rem 0.9rem;
+  color: var(--warn);
+  background: color-mix(in oklab, var(--warn), transparent 90%);
+  border-radius: var(--radius);
+}
+
+/* A reconcile plan: what it read, what it would change, and what MotherDuck has that nothing records. */
+.reconcile-plan {
+  .plan-status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+    p { margin: 0; }
+    p > i { margin-right: 0.4rem; }
+    form { margin: 0; }
+  }
+
+  > .form-actions { margin-bottom: 1.5rem; }
+
+  .operation-list { margin: 0; padding: 0; list-style: none; }
+
+  .operation {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+    padding: 0.75rem 0;
+    border-top: 1px solid var(--border);
+    &:first-child { border-top: 0; padding-top: 0.25rem; }
+    > input[type="checkbox"] { margin-top: 0.2rem; }
+    /* One width for every outcome, so the operations line up beside them. */
+    > .status { flex: none; min-width: 7rem; justify-content: center; }
+  }
+
+  .operation-body {
+    display: grid;
+    gap: 0.15rem;
+    min-width: 0;
+    label { display: flex; align-items: baseline; gap: 0.5rem; font-weight: 500; }
+    .form-error { margin: 0.25rem 0 0; }
+  }
+
+  .operation-sql {
+    summary { color: var(--text-muted); font-size: 0.875em; cursor: pointer; }
+    pre {
+      margin: 0.4rem 0 0;
+      padding: 0.6rem 0.8rem;
+      overflow-x: auto;
+      color: var(--log-fg);
+      background: var(--log-bg);
+      border-radius: var(--radius);
+    }
+  }
+
+  .confirm-panel {
+    border-color: color-mix(in oklab, var(--danger), transparent 60%);
+    h2 { color: var(--danger); }
+  }
+
+  .in-sync { display: flex; align-items: baseline; gap: 0.5rem; margin: 0; color: var(--ok); }
+
+  .adopt-form {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    justify-content: flex-end;
+    margin: 0;
+    select { height: 2rem; min-height: 2rem; min-width: 10rem; padding-block: 0.2rem; }
+  }
 }

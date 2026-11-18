@@ -1,0 +1,185 @@
+{% from "_macros.html" import datetime %}
+{% set icons = {
+  "create_database": "fa-solid fa-database",
+  "create_share": "fa-solid fa-share-nodes",
+  "replace_share": "fa-solid fa-rotate",
+  "grant": "fa-solid fa-user-plus",
+  "revoke": "fa-solid fa-user-minus",
+  "drop_share": "fa-regular fa-trash-can",
+  "drop_database": "fa-regular fa-trash-can",
+} %}
+{% set notices = {
+  "busy": "A check or an apply is already under way for this project.",
+  "stale": "That plan changed before it could be used. This is the latest.",
+  "expired": "That plan is more than an hour old, and MotherDuck may have changed since. Check again, then apply.",
+  "nothing": "Nothing was chosen to apply.",
+  "taken": "An environment already records that name.",
+} %}
+{% macro check_button(label) -%}
+<form method="post" action="/environments/reconcile">
+  <button class="button {{ 'button-primary' if label == 'Check MotherDuck' }}"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>{{ label }}</button>
+</form>
+{%- endmacro %}
+{% macro operation(o, applying) -%}
+<li class="operation {% if o.confirm %}operation-confirm{% endif %}">
+  {% if applying %}
+    {% if o.outcome == "done" %}<span class="status status-ok"><i class="fa-solid fa-check" aria-hidden="true"></i>Done</span>
+    {% elif o.outcome == "failed" %}<span class="status status-danger"><i class="fa-solid fa-xmark" aria-hidden="true"></i>Failed</span>
+    {% elif o.outcome == "skipped" %}<span class="status status-muted">Not chosen</span>
+    {% else %}<span class="status status-muted"><i class="fa-solid fa-hourglass-half" aria-hidden="true"></i>Waiting</span>{% endif %}
+  {% elif o.confirm %}
+    <input type="checkbox" id="confirm-{{ o.id }}" name="confirm" value="{{ o.id }}" form="apply-plan">
+  {% endif %}
+  <div class="operation-body">
+    <label {% if not applying and o.confirm %}for="confirm-{{ o.id }}"{% endif %}><i class="{{ icons[o.action] }}" aria-hidden="true"></i>{{ o.summary }}</label>
+    <span class="muted">{{ o.environment }} · as {{ o.connection }}</span>
+    {% if o.error %}<p class="form-error">{{ o.error }}</p>{% endif %}
+    <details class="operation-sql"><summary>SQL</summary><pre><code>{{ o.statements|join(";\n") }};</code></pre></details>
+  </div>
+</li>
+{%- endmacro %}
+<div id="plan" class="reconcile-plan" {% if in_progress %}hx-get="/environments/reconcile/plan" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %} aria-live="polite">
+  {% if notice in notices %}<p class="notice-line" role="status">{{ notices[notice] }}</p>{% endif %}
+
+  {% if not environments %}
+  <section class="empty-state">
+    <h2>No environments yet</h2>
+    <p>Reconcile reads each environment's connection. Create an environment first.</p>
+    <a class="button button-primary" href="/environments/new"><i class="fa-solid fa-plus" aria-hidden="true"></i>New environment</a>
+  </section>
+
+  {% elif plan is none %}
+  <section class="empty-state">
+    <h2>Not checked yet</h2>
+    <p>A check reads {{ connections|join(", ") }} in MotherDuck. The first one records the databases and shares each environment already has, rather than recreating them.</p>
+    {{ check_button("Check MotherDuck") }}
+  </section>
+
+  {% else %}
+  {% set applying = plan.status in ("apply_requested", "applying", "applied", "failed") %}
+  {% set confirm_ops = plan.operations|selectattr("confirm")|list %}
+  {% set plain_ops = plan.operations|rejectattr("confirm")|list %}
+  <div class="plan-status">
+    <p>
+      {% if plan.status in ("requested", "reading") %}
+      <i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i>Reading {{ connections|join(", ") }} in MotherDuck…
+      {% elif plan.status in ("apply_requested", "applying") %}
+      <i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i>Applying, as {{ plan.applied_by_name or "someone" }} asked…
+      {% elif plan.status == "applied" %}
+      <i class="fa-solid fa-check" aria-hidden="true"></i>Applied by {{ plan.applied_by_name or "someone" }}, {{ datetime(plan.finished_at) }}.
+      {% elif plan.status == "failed" and plan.error %}
+      <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>{{ plan.error }}
+      {% elif plan.status == "failed" %}
+      <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>Applied by {{ plan.applied_by_name or "someone" }}, {{ datetime(plan.finished_at) }}, but some operations failed.
+      {% else %}
+      Read {{ datetime(plan.read_at) }}, {{ "by " ~ plan.requested_by_name if plan.requested_by_name else "by the regular drift check" }}.
+      {% endif %}
+    </p>
+    {% if not in_progress %}{{ check_button("Check again") }}{% endif %}
+  </div>
+
+  {% if plan.status == "superseded" %}
+  <p class="notice-line" role="status">What the environments record has changed since this plan was made, so it can't be applied. Check again for an up-to-date plan.</p>
+  {% elif plan.status == "ready" and plan.expired %}
+  <p class="notice-line" role="status">This plan is more than an hour old, and MotherDuck may have changed since. Check again before applying.</p>
+  {% endif %}
+
+  {% if plan.imported %}
+  <section class="panel">
+    <h2>Recorded on first read</h2>
+    <p class="panel-intro">These already existed in MotherDuck, so they were recorded as they are rather than recreated.</p>
+    <ul class="plain-list">
+      {% for item in plan.imported %}
+      <li>
+        {% if item.kind == "database" %}<i class="fa-solid fa-database" aria-hidden="true"></i> Database <code>{{ item.name }}</code>
+        {% elif item.kind == "share" %}<i class="fa-solid fa-share-nodes" aria-hidden="true"></i> Share <code>{{ item.name }}</code>
+        {% elif item.kind == "grant" %}<i class="fa-solid fa-user-plus" aria-hidden="true"></i> <code>{{ item.name }}</code>'s grant to {{ item.grantee_type }} <code>{{ item.grantee }}</code>
+        {% else %}<i class="fa-solid fa-sliders" aria-hidden="true"></i> <code>{{ item.name }}</code>'s settings ({{ item.access }}, {{ item.visibility }}, {{ item.update }} updates)
+        {% endif %}
+        <span class="muted">for {{ env_names.get(item.environment_id, "an environment since deleted") }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  {% if plan.status not in ("requested", "reading") %}
+  {% if applying %}
+  <section class="panel">
+    <h2>Operations</h2>
+    <ul class="operation-list">{% for o in plan.operations %}{{ operation(o, true) }}{% endfor %}</ul>
+  </section>
+  {% elif plan.operations %}
+  <form id="apply-plan" method="post" action="/environments/reconcile/{{ plan.id }}/apply"></form>
+  {% if plain_ops %}
+  <section class="panel">
+    <h2>Changes</h2>
+    <p class="panel-intro">Each runs as the connection that owns what it changes.</p>
+    <ul class="operation-list">{% for o in plain_ops %}{{ operation(o, false) }}{% endfor %}</ul>
+  </section>
+  {% endif %}
+  {% if confirm_ops %}
+  <section class="panel confirm-panel">
+    <h2>Needs your confirmation</h2>
+    <p class="panel-intro">These drop or replace something in MotherDuck and can't be undone. Each one runs only if you tick it. Replacing a share recreates it with the new settings.</p>
+    <ul class="operation-list">{% for o in confirm_ops %}{{ operation(o, false) }}{% endfor %}</ul>
+  </section>
+  {% endif %}
+  <div class="form-actions">
+    <button class="button button-primary" form="apply-plan" {% if plan.status != "ready" or plan.expired %}disabled{% endif %}>
+      <i class="fa-solid fa-play" aria-hidden="true"></i>Apply {{ plain_ops|length }} change{{ "s" if plain_ops|length != 1 }}{% if confirm_ops %} and the ticked ones{% endif %}
+    </button>
+  </div>
+  {% else %}
+  <section class="panel">
+    <p class="in-sync"><i class="fa-solid fa-circle-check" aria-hidden="true"></i>MotherDuck has every database, share and grant the environments record.</p>
+  </section>
+  {% endif %}
+
+  {% set problems = plan.findings|selectattr("kind", "equalto", "read_error")|list %}
+  {% if problems %}
+  <section class="panel">
+    <h2>Couldn't read</h2>
+    <ul class="plain-list">
+      {% for f in problems %}<li><strong>{{ f.connection }}</strong>: <span class="form-error">{{ f.detail }}</span> Its environments are left out of this plan.</li>{% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  {% set unrecorded = plan.findings|rejectattr("kind", "equalto", "read_error")|list %}
+  {% if unrecorded %}
+  <section class="panel">
+    <h2>In MotherDuck, not recorded</h2>
+    <p class="panel-intro">No environment records these. Adopting one records it as it is, without changing MotherDuck; one left here is never touched.</p>
+    <table class="data-table">
+      <thead><tr><th>Name</th><th>Owned by</th><th><span class="visually-hidden">Adopt</span></th></tr></thead>
+      <tbody>
+        {% for f in plan.findings %}{% if f.kind != "read_error" %}
+        <tr>
+          <td><i class="fa-solid {{ 'fa-database' if f.kind == 'unrecorded_database' else 'fa-share-nodes' }}" aria-hidden="true"></i> <code>{{ f.name }}</code>{% if f.share %} <span class="muted">from <code>{{ f.share.database }}</code></span>{% endif %}</td>
+          <td>{{ f.connection }}</td>
+          <td class="row-actions">
+            {% if f.adopted %}
+            <span class="status status-ok"><i class="fa-solid fa-check" aria-hidden="true"></i>Recorded for {{ f.adopted }}</span>
+            {% elif f.candidates %}
+            <form class="adopt-form" method="post" action="/environments/reconcile/{{ plan.id }}/adopt">
+              <input type="hidden" name="finding" value="{{ loop.index0 }}">
+              <label class="visually-hidden" for="adopt-{{ loop.index0 }}">Environment</label>
+              <select id="adopt-{{ loop.index0 }}" name="environment_id">
+                {% for c in f.candidates %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}
+              </select>
+              <button class="button button-small" {% if in_progress %}disabled{% endif %}>Adopt</button>
+            </form>
+            {% else %}
+            <span class="muted">Its database isn't one an environment here owns</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endif %}{% endfor %}
+      </tbody>
+    </table>
+  </section>
+  {% endif %}
+  {% endif %}
+  {% endif %}
+</div>

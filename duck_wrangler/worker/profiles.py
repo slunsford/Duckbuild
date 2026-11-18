@@ -39,7 +39,8 @@ def render(profile: str, env: dict[str, Any], attachments: list[dict[str, Any]],
             {
                 "path": a["source"],
                 "alias": a["alias"],
-                **({"read_only": True} if "_share/" in a["source"] else {}),
+                # A share can't be written to; one attached for reading raw data is a share too.
+                **({"read_only": True} if a.get("read_only") or "_share/" in a["source"] else {}),
             }
             for a in attachments
         ]

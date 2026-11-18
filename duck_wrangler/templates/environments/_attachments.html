@@ -1,8 +1,15 @@
 <div id="attachments" class="attachments">
-  {% if attachments %}
+  {% if attachments or derived %}
   <table class="data-table">
     <thead><tr><th>Alias</th><th>Source</th>{% if ctx.can("admin") %}<th><span class="visually-hidden">Actions</span></th>{% endif %}</tr></thead>
     <tbody>
+      {% if derived %}
+      <tr>
+        <td><code>{{ derived.alias }}</code></td>
+        <td><code>{{ derived.source }}</code> <span class="muted">raw data from {{ derived.flights.name }}, attached for you</span></td>
+        {% if ctx.can("admin") %}<td></td>{% endif %}
+      </tr>
+      {% endif %}
       {% for a in attachments %}
       <tr>
         <td><code>{{ a.alias }}</code></td>
