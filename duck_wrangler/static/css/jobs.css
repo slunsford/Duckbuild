@@ -136,6 +136,19 @@
 }
 
 .job-facts {
+  /* A small pen just after a fact's value, to the tab that edits it. */
+  .fact-edit {
+    margin-left: 0.4rem;
+    padding: 0.15rem 0.3rem;
+    white-space: nowrap;
+    font-size: 0.75em;
+    color: var(--text-muted);
+    border-radius: 4px;
+    vertical-align: 0.1em;
+
+    &:hover { color: var(--accent-strong); background: var(--accent-soft); }
+  }
+
   .fact-note { display: block; margin-top: 0.15rem; color: var(--text-muted); font-size: 0.9em; }
 
   /* Lists inside a fact are values, not rows: no dividers or spacing below. */

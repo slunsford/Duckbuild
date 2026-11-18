@@ -21,13 +21,17 @@ def _local(moment: datetime | None, timezone: str) -> str:
     return moment.astimezone(schedules.zone(timezone)).strftime("%a %Y-%m-%d %H:%M %Z")
 
 
-def _schedules(ctx: Ctx, job_id: int) -> list[dict[str, Any]]:
-    rows = ctx.conn.execute("select * from job_schedules where job_id = %s order by id", (job_id,)).fetchall()
+def _schedules(ctx: Ctx, job: dict[str, Any]) -> list[dict[str, Any]]:
+    rows = ctx.conn.execute(
+        "select * from job_schedules where job_id = %s order by id", (job["id"],)
+    ).fetchall()
     return [
         {
             **s,
             "description": schedules.describe(s["cron"]),
-            "next_local": _local(s["next_run_at"], s["timezone"]) if s["enabled"] else "Paused",
+            "next_local": _local(s["next_run_at"], s["timezone"])
+            if s["enabled"] and not job["schedules_paused"]
+            else "Paused",
         }
         for s in rows
     ]
@@ -64,7 +68,7 @@ def show_job(job_id: int, ctx: Viewer) -> Response:
     return ctx.render(
         "jobs/detail.html",
         job=job,
-        schedules=_schedules(ctx, job_id),
+        schedules=_schedules(ctx, job),
         blackouts=_blackouts(ctx, job_id),
         triggers=triggers,
         recent_runs=recent,
@@ -74,14 +78,21 @@ def show_job(job_id: int, ctx: Viewer) -> Response:
 
 
 def _schedule_tab(
-    ctx: Ctx, job_id: int, *, errors: dict[str, str] | None = None, form=None, status: int = 200
+    ctx: Ctx,
+    job_id: int,
+    *,
+    editing: int | None = None,
+    errors: dict[str, str] | None = None,
+    form=None,
+    status: int = 200,
 ):
     job = _job(ctx.conn, job_id)
     return ctx.render(
         "jobs/schedule.html",
         job=job,
         tab="schedule",
-        schedules=_schedules(ctx, job_id),
+        editing=editing,
+        schedules=_schedules(ctx, job),
         blackouts=_blackouts(ctx, job_id),
         day_sets=DAY_SETS,
         weekdays=schedules.WEEKDAYS,
@@ -96,8 +107,33 @@ def _schedule_tab(
 
 
 @router.get("/jobs/{job_id}/edit/schedule")
-def edit_schedule(job_id: int, ctx: Operator) -> Response:
-    return _schedule_tab(ctx, job_id)
+def edit_schedule(job_id: int, ctx: Operator, edit: int | None = None) -> Response:
+    """The Schedule tab. With edit, its form holds that schedule's choices, to change it in place."""
+    if edit is None:
+        return _schedule_tab(ctx, job_id)
+    s = _schedule(ctx, edit)
+    if s["job_id"] != job_id:
+        raise NotFound()
+    return _schedule_tab(ctx, job_id, editing=edit, form=schedules.form_for(s["cron"], s["timezone"]))
+
+
+@router.post("/jobs/{job_id}/schedules/toggle")
+def toggle_job_schedules(job_id: int, ctx: Operator) -> Response:
+    """Pause or resume all of a job's schedules at once, keeping each one and whether it's paused on its own."""
+    job = _job(ctx.conn, job_id)
+    paused = not job["schedules_paused"]
+    ctx.conn.execute("update jobs set schedules_paused = %s where id = %s", (paused, job_id))
+    # Resuming starts from now, so the job doesn't run for the times it was paused.
+    for s in ctx.conn.execute(
+        "select id, cron, timezone from job_schedules where job_id = %s and enabled", (job_id,)
+    ).fetchall():
+        next_at = None if paused else schedules.next_run(s["cron"], s["timezone"], datetime.now(UTC))
+        ctx.conn.execute("update job_schedules set next_run_at = %s where id = %s", (next_at, s["id"]))
+    assert ctx.user is not None
+    audit.record(
+        ctx.conn, ctx.user["id"], "schedules.pause" if paused else "schedules.resume", "job", job_id, {}
+    )
+    return RedirectResponse(f"/jobs/{job_id}/edit/schedule", status_code=303)
 
 
 def _days(value: str) -> str:
@@ -106,9 +142,8 @@ def _days(value: str) -> str:
     return value
 
 
-@router.post("/jobs/{job_id}/schedules")
-async def add_schedule(job_id: int, ctx: Operator) -> Response:
-    _job(ctx.conn, job_id)
+async def _posted_schedule(ctx: Ctx) -> tuple[dict[str, Any], tuple[str, str, datetime] | ScheduleError]:
+    """The frequency picker as submitted, and the cron, time zone and next run it makes, or why it makes none."""
     data = await ctx.request.form()
     form = {k: str(v) for k, v in data.items() if k != "days"}
     days = [str(d) for d in data.getlist("days")]
@@ -121,7 +156,19 @@ async def add_schedule(job_id: int, ctx: Operator) -> Response:
         if next_at is None:
             raise ScheduleError("That schedule never runs.")
     except ScheduleError as e:
-        return _schedule_tab(ctx, job_id, errors={"schedule": str(e)}, form=form_state, status=422)
+        return form_state, e
+    return form_state, (cron, timezone, next_at)
+
+
+@router.post("/jobs/{job_id}/schedules")
+async def add_schedule(job_id: int, ctx: Operator) -> Response:
+    job = _job(ctx.conn, job_id)
+    form_state, result = await _posted_schedule(ctx)
+    if isinstance(result, ScheduleError):
+        return _schedule_tab(ctx, job_id, errors={"schedule": str(result)}, form=form_state, status=422)
+    cron, timezone, next_at = result
+    if job["schedules_paused"]:
+        next_at = None
     row = ctx.conn.execute(
         "insert into job_schedules (job_id, cron, timezone, next_run_at) values (%s, %s, %s, %s) returning id",
         (job_id, cron, timezone, next_at),
@@ -145,12 +192,47 @@ def _schedule(ctx: Ctx, schedule_id: int) -> dict[str, Any]:
     return s
 
 
+@router.post("/schedules/{schedule_id}")
+async def update_schedule(schedule_id: int, ctx: Operator) -> Response:
+    s = _schedule(ctx, schedule_id)
+    job = _job(ctx.conn, s["job_id"])
+    form_state, result = await _posted_schedule(ctx)
+    if isinstance(result, ScheduleError):
+        return _schedule_tab(
+            ctx, job["id"], editing=schedule_id, errors={"schedule": str(result)}, form=form_state, status=422
+        )
+    cron, timezone, next_at = result
+    # A paused schedule, or one whose job's schedules are paused, stays paused with its new times.
+    if not s["enabled"] or job["schedules_paused"]:
+        next_at = None
+    ctx.conn.execute(
+        "update job_schedules set cron = %s, timezone = %s, next_run_at = %s where id = %s",
+        (cron, timezone, next_at, schedule_id),
+    )
+    assert ctx.user is not None
+    audit.record(
+        ctx.conn,
+        ctx.user["id"],
+        "schedule.update",
+        "job",
+        job["id"],
+        {
+            "schedule": schedule_id,
+            "from": {"cron": s["cron"], "timezone": s["timezone"]},
+            "to": {"cron": cron, "timezone": timezone},
+        },
+    )
+    return RedirectResponse(f"/jobs/{job['id']}/edit/schedule", status_code=303)
+
+
 @router.post("/schedules/{schedule_id}/toggle")
 def toggle_schedule(schedule_id: int, ctx: Operator) -> Response:
     s = _schedule(ctx, schedule_id)
     enabled = not s["enabled"]
-    # Resuming starts from now, so a paused schedule doesn't fire for the time it was paused.
-    next_at = schedules.next_run(s["cron"], s["timezone"], datetime.now(UTC)) if enabled else None
+    # Resuming starts from now, so a paused schedule doesn't fire for the time it was paused. While the
+    # job's schedules are paused it gets a next time when they resume.
+    running = enabled and not _job(ctx.conn, s["job_id"])["schedules_paused"]
+    next_at = schedules.next_run(s["cron"], s["timezone"], datetime.now(UTC)) if running else None
     ctx.conn.execute(
         "update job_schedules set enabled = %s, next_run_at = %s where id = %s",
         (enabled, next_at, schedule_id),

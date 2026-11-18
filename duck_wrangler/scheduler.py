@@ -47,7 +47,7 @@ class Scheduler:
             due = conn.execute(
                 "select s.*, j.enabled as job_enabled, j.name as job_name"
                 " from job_schedules s join jobs j on j.id = s.job_id"
-                " where s.enabled and s.next_run_at <= %s"
+                " where s.enabled and not j.schedules_paused and s.next_run_at <= %s"
                 " order by s.next_run_at for update of s skip locked",
                 (now,),
             ).fetchall()
@@ -72,7 +72,8 @@ class Scheduler:
 
     def fill_next_times(self, conn: Conn, now: datetime) -> None:
         for s in conn.execute(
-            "select id, cron, timezone from job_schedules where enabled and next_run_at is null"
+            "select s.id, s.cron, s.timezone from job_schedules s join jobs j on j.id = s.job_id"
+            " where s.enabled and not j.schedules_paused and s.next_run_at is null"
         ).fetchall():
             conn.execute(
                 "update job_schedules set next_run_at = %s where id = %s and next_run_at is null",

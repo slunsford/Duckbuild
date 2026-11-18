@@ -8,8 +8,10 @@ Pure functions, shared by the web app (to show the next run) and the scheduler.
 """
 
 from dataclasses import dataclass
-from datetime import datetime, time, timedelta
+from datetime import UTC, datetime, time, timedelta
 from functools import cache
+from importlib import resources
+from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 from cronsim import CronSim, CronSimError
@@ -26,8 +28,43 @@ class ScheduleError(ValueError):
 
 
 @cache
-def timezones() -> list[str]:
-    return sorted(available_timezones())
+def _picker_names() -> list[str]:
+    """The zones a picker offers: tzdata's zone.tab, one region/city zone for each place, plus UTC.
+
+    It leaves out old aliases (US/Eastern, Asia/Calcutta) and POSIX-style names (EST5EDT, and Etc/GMT+5,
+    which is five hours behind UTC), which still work if typed or stored but only crowd a list.
+    """
+    try:
+        table = (resources.files("tzdata.zoneinfo") / "zone.tab").read_text()
+    except ModuleNotFoundError, FileNotFoundError:
+        return sorted(available_timezones())
+    names = {line.split("\t")[2] for line in table.splitlines() if line and not line.startswith("#")}
+    return sorted(names | {"UTC"})
+
+
+def timezones(now: datetime | None = None) -> list[tuple[str, str, str]]:
+    """The picker's time zones as (name, label, offset), west to east by their offset from UTC now, so
+    daylight saving counts."""
+    return _timezones((now or datetime.now(UTC)).replace(minute=0, second=0, microsecond=0))
+
+
+@cache
+def _timezones(hour: datetime) -> list[tuple[str, str, str]]:
+    def offset(name: str) -> timedelta:
+        return hour.astimezone(ZoneInfo(name)).utcoffset() or timedelta()
+
+    return [
+        (name, name.replace("_", " "), _offset_label(delta))
+        for delta, name in sorted((offset(name), name) for name in _picker_names())
+    ]
+
+
+def _offset_label(delta: timedelta) -> str:
+    """Hours from UTC, short, like +0, +5:30, or 5 behind written with a typographic minus sign."""
+    minutes = int(delta.total_seconds()) // 60
+    sign = "−" if minutes < 0 else "+"
+    hours, rest = divmod(abs(minutes), 60)
+    return f"{sign}{hours}" + (f":{rest:02d}" if rest else "")
 
 
 def zone(name: str) -> ZoneInfo:
@@ -113,6 +150,66 @@ def build_cron(form: dict[str, str], days: list[str]) -> str:
         return f"{minute} {hours}{'' if step == 1 else f'/{step}'} * * {dow}"
     step = _choice(form.get("minute_step", ""), MINUTE_STEPS, "Choose how many minutes apart.")
     return f"*/{step} {hours} * * {dow}"
+
+
+def form_for(cron: str, timezone: str) -> dict[str, Any]:
+    """The frequency picker's choices for a stored schedule, so it can be edited the way it was made.
+
+    Reads the cron back into the builder choices that write the same expression; anything the
+    builder couldn't have written opens as a custom cron.
+    """
+    base: dict[str, Any] = {"timezone": timezone, "every": "cron", "cron": cron}
+    for form in _candidates(cron):
+        try:
+            if _same(build_cron(form, form["days"]), cron):
+                return {**base, **form}
+        except ScheduleError:
+            continue
+    return base
+
+
+def _same(built: str, cron: str) -> bool:
+    """Whether two expressions match, allowing the day of week to be written differently (1-5 or 1,2,3,4,5)."""
+    a, b = built.split(), cron.split()
+
+    def days(field: str) -> set[str]:
+        return {d for part in field.split(",") for d in _expand(part)} if field != "*" else {"*"}
+
+    return a[:4] == b[:4] and days(a[4]) == days(b[4])
+
+
+def _candidates(cron: str) -> list[dict[str, Any]]:
+    fields = cron.split()
+    if len(fields) != 5:
+        return []
+    minute, hour, dom, _, dow = fields
+    every_day = [d for d, _ in WEEKDAYS]
+    days = every_day if dow == "*" else [d for part in dow.split(",") for d in _expand(part)]
+    found: list[dict[str, Any]] = []
+    if minute.isdigit() and hour.isdigit():
+        at = f"{int(hour):02d}:{int(minute):02d}"
+        found += [
+            {"every": every, "at": at, "day_of_month": dom if dom.isdigit() else "1", "days": days}
+            for every in ("daily", "weekdays", "monthly", "weekly")
+        ]
+    hours, _, step = hour.partition("/")
+    start, _, end = hours.partition("-")
+    span = (
+        {"from_hour": "0", "to_hour": "23"} if hours == "*" else {"from_hour": start, "to_hour": end or start}
+    )
+    if minute.isdigit():
+        found.append({"every": "hourly", "minute": minute, "hour_step": step or "1", "days": days, **span})
+    if minute.startswith("*/") and not step:
+        found.append({"every": "minutes", "minute_step": minute[2:], "days": days, **span})
+    return found
+
+
+def _expand(part: str) -> list[str]:
+    """A day-of-week field's part as single days: 1-5 is Monday to Friday."""
+    start, _, end = part.partition("-")
+    if not (start.isdigit() and end.isdigit()):
+        return [part]
+    return [str(d % 7) for d in range(int(start), int(end) + 1)]
 
 
 def _dow(days: list[str]) -> str:

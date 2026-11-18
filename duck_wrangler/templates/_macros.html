@@ -32,3 +32,13 @@
 {% macro datetime(value) -%}
 {% if value %}<time datetime="{{ value.isoformat() }}">{{ value.strftime("%Y-%m-%d %H:%M") }} UTC</time>{% else %}—{% endif %}
 {%- endmacro %}
+
+{# A time zone picker, west to east, of each place's zone (no aliases). Typing in it filters the zones (select-filter.js); without script it's a plain dropdown. #}
+{% macro timezone_select(id, name, timezones, selected) -%}
+<select id="{{ id }}" name="{{ name }}" data-filterable data-filter-empty="No time zone matches">
+  {#- A zone saved before the list left out aliases stays chosen. #}
+  {%- if selected and selected not in timezones|map("first") %}<option value="{{ selected }}" selected>{{ selected }}</option>{% endif %}
+  {#- The offset is a detail beside the name in the filtered list; a plain dropdown shows it in brackets. #}
+  {%- for tz, label, offset in timezones %}<option value="{{ tz }}" data-text="{{ label }}" data-detail="{{ offset }}" {% if tz == selected %}selected{% endif %}>{{ label }} ({{ offset }})</option>{% endfor -%}
+</select>
+{%- endmacro %}

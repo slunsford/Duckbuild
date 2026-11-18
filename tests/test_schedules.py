@@ -54,12 +54,52 @@ def test_schedule_builder():
             build(form, days)
 
 
+def test_editing_reads_a_schedule_back_into_the_builder():
+    every_day = [d for d, _ in schedules.WEEKDAYS]
+    cases = {
+        "30 6 * * *": {"every": "daily", "at": "06:30"},
+        "0 7 * * 1-5": {"every": "weekdays", "at": "07:00"},
+        "15 9 * * 1,6,0": {"every": "weekly", "at": "09:15", "days": ["1", "6", "0"]},
+        "0 2 14 * *": {"every": "monthly", "at": "02:00", "day_of_month": "14"},
+        "5 * * * *": {"every": "hourly", "minute": "5", "hour_step": "1", "days": every_day},
+        "0 6-18/2 * * 1,2,3,4,5": {"every": "hourly", "hour_step": "2", "from_hour": "6", "to_hour": "18"},
+        # Written before the builder kept days as a list; the same times, so it opens in the builder.
+        "0 * * * 1-5": {"every": "hourly", "days": ["1", "2", "3", "4", "5"]},
+        "*/15 8-17 * * *": {"every": "minutes", "minute_step": "15", "from_hour": "8", "to_hour": "17"},
+        # Nothing the builder writes: open as cron.
+        "0 6 1,15 * *": {"every": "cron", "cron": "0 6 1,15 * *"},
+        "0 6 * 1 *": {"every": "cron"},
+    }
+    for cron, expected in cases.items():
+        form = schedules.form_for(cron, "Europe/Paris")
+        assert form["timezone"] == "Europe/Paris"
+        assert {k: form.get(k) for k in expected} == expected, cron
+
+
 def test_time_zone_and_daylight_saving():
     # 06:00 in New York is 11:00 UTC in winter and 10:00 UTC in summer.
     winter = schedules.next_run("0 6 * * *", "America/New_York", datetime(2026, 1, 10, tzinfo=UTC))
     summer = schedules.next_run("0 6 * * *", "America/New_York", datetime(2026, 7, 10, tzinfo=UTC))
     assert winter and summer
     assert winter.astimezone(UTC).hour == 11 and summer.astimezone(UTC).hour == 10
+
+
+def test_timezones_run_west_to_east():
+    winter = schedules.timezones(datetime(2026, 1, 10, tzinfo=UTC))
+    names = [name for name, _, _ in winter]
+    assert names.index("Pacific/Honolulu") < names.index("America/New_York") < names.index("UTC")
+    assert names.index("UTC") < names.index("Asia/Kolkata") < names.index("Pacific/Auckland")
+    labels = {name: (label, offset) for name, label, offset in winter}
+    assert labels["America/New_York"] == ("America/New York", "−5")
+    assert labels["Asia/Kolkata"] == ("Asia/Kolkata", "+5:30")
+    assert labels["UTC"] == ("UTC", "+0")
+    # Each place's zone, not the aliases and POSIX-style names that only crowd the list.
+    assert "Asia/Kolkata" in names and not {"Asia/Calcutta", "US/Eastern", "EST5EDT", "Etc/GMT+5"} & set(
+        names
+    )
+    # Daylight saving moves a zone: New York is an hour further east in summer.
+    summer = {name: offset for name, _, offset in schedules.timezones(datetime(2026, 7, 10, tzinfo=UTC))}
+    assert summer["America/New_York"] == "−4"
 
 
 def test_cron_validation():
@@ -176,6 +216,16 @@ def test_skips_in_blackout_and_when_disabled(scheduler, clock, sql, keys):
     assert sql.execute("select count(*) as n from runs").fetchone()["n"] == 0
 
 
+def test_paused_job_schedules_dont_fire(scheduler, clock, sql, keys):
+    job = make_job(sql, make_env(sql, keys), schedules_paused=True)
+    add_schedule(sql, job, next_run_at=clock.value)
+    unset = add_schedule(sql, job)
+    assert scheduler.tick(sql) == 0
+    assert triggers(sql) == []
+    row = sql.execute("select next_run_at from job_schedules where id = %s", (unset,)).fetchone()
+    assert row["next_run_at"] is None
+
+
 # The job page
 
 
@@ -230,8 +280,14 @@ def test_schedule_management(app, admin, sql):
     assert "Every day 22:00–02:00 UTC" in browser.get(f"/jobs/{job}").text
     assert "No recipients for this job alone." in browser.get(f"/jobs/{job}/edit/alerts").text
 
+    # The job page links each editable fact straight to its tab, for those who can edit it.
+    page = browser.get(f"/jobs/{job}").text
+    assert f'class="fact-edit" href="/jobs/{job}/edit/schedule"' in page
+    assert f'class="fact-edit" href="/jobs/{job}/edit/alerts"' in page
+
     viewer = make_viewer(app, browser)
     assert viewer.get(f"/jobs/{job}").status_code == 200
+    assert "fact-edit" not in viewer.get(f"/jobs/{job}").text
     assert viewer.get(f"/jobs/{job}/edit/schedule").status_code == 403
     assert (
         viewer.post(
@@ -239,3 +295,101 @@ def test_schedule_management(app, admin, sql):
         ).status_code
         == 403
     )
+
+
+def make_scheduled_job(browser, sql):
+    browser.post(
+        "/environments",
+        data={
+            "name": "Production",
+            "slug": "prod",
+            "ref_kind": "branch",
+            "ref_name": "main",
+            "connection_id": "1",
+            "target_database": "analytics_prod",
+            "dbt_target": "prod",
+        },
+    )
+    browser.post("/main/prod/jobs", data={"name": "Nightly", "steps": ["build"], "enabled": "on"})
+    job = sql.execute("select id from jobs").fetchone()["id"]
+    browser.post(f"/jobs/{job}/schedules", data={"every": "daily", "at": "06:00", "timezone": "UTC"})
+    return job, sql.execute("select id from job_schedules").fetchone()["id"]
+
+
+def test_edit_a_schedule(app, admin, sql):
+    browser, _ = admin
+    job, schedule = make_scheduled_job(browser, sql)
+
+    page = browser.get(f"/jobs/{job}/edit/schedule?edit={schedule}").text
+    assert "Edit schedule" in page and f'action="/schedules/{schedule}"' in page
+    assert 'value="06:00"' in page and '<option value="daily" selected>' in page
+
+    bad = browser.post(
+        f"/schedules/{schedule}", data={"every": "cron", "cron": "0 25 * * *", "timezone": "UTC"}
+    )
+    assert bad.status_code == 422 and "Bad hour" in bad.text and "Edit schedule" in bad.text
+
+    browser.post(
+        f"/schedules/{schedule}",
+        data={"every": "weekly", "at": "07:30", "days": ["1", "3"], "timezone": "America/New_York"},
+    )
+    row = sql.execute("select cron, timezone, next_run_at from job_schedules").fetchone()
+    assert (row["cron"], row["timezone"]) == ("30 7 * * 1,3", "America/New_York")
+    assert row["next_run_at"].astimezone(NY).strftime("%H:%M %a") in ("07:30 Mon", "07:30 Wed")
+    assert sql.execute("select count(*) as n from job_schedules").fetchone()["n"] == 1
+
+    # A paused schedule stays paused with its new times.
+    browser.post(f"/schedules/{schedule}/toggle")
+    browser.post(f"/schedules/{schedule}", data={"every": "daily", "at": "05:00", "timezone": "UTC"})
+    row = sql.execute("select cron, enabled, next_run_at from job_schedules").fetchone()
+    assert row == {"cron": "0 5 * * *", "enabled": False, "next_run_at": None}
+
+    # Another job's schedule can't be opened under this one.
+    assert browser.get(f"/jobs/{job + 1}/edit/schedule?edit={schedule}").status_code == 404
+
+
+def test_pause_all_of_a_jobs_schedules(app, admin, sql):
+    browser, _ = admin
+    job, first = make_scheduled_job(browser, sql)
+    browser.post(
+        f"/jobs/{job}/schedules",
+        data={
+            "every": "hourly",
+            "hour_step": "1",
+            "minute": "0",
+            "days": [d for d, _ in schedules.WEEKDAYS],
+            "timezone": "UTC",
+        },
+    )
+    browser.post(f"/schedules/{first}/toggle")  # paused on its own
+
+    browser.post(f"/jobs/{job}/schedules/toggle")
+    assert sql.execute("select schedules_paused from jobs").fetchone()["schedules_paused"] is True
+    rows = sql.execute("select enabled, next_run_at from job_schedules order by id").fetchall()
+    assert rows == [{"enabled": False, "next_run_at": None}, {"enabled": True, "next_run_at": None}]
+    assert "Resume schedules" in browser.get(f"/jobs/{job}/edit/schedule").text
+    assert "All paused" in browser.get(f"/jobs/{job}").text
+    assert "Paused" in browser.get("/jobs").text
+
+    # Resuming one schedule or editing one while the job is paused doesn't start it.
+    browser.post(f"/schedules/{first}/toggle")
+    browser.post(f"/schedules/{first}", data={"every": "daily", "at": "05:00", "timezone": "UTC"})
+    assert (
+        sql.execute("select next_run_at from job_schedules where id = %s", (first,)).fetchone()["next_run_at"]
+        is None
+    )
+
+    browser.post(f"/jobs/{job}/schedules/toggle")
+    assert sql.execute("select schedules_paused from jobs").fetchone()["schedules_paused"] is False
+    assert all(r["next_run_at"] for r in sql.execute("select next_run_at from job_schedules"))
+    actions = [r["action"] for r in sql.execute("select action from audit_log order by id")]
+    assert "schedules.pause" in actions and "schedules.resume" in actions and "schedule.update" in actions
+
+
+def test_a_stored_alias_stays_chosen(app, admin, sql):
+    browser, _ = admin
+    job, schedule = make_scheduled_job(browser, sql)
+    sql.execute("update job_schedules set timezone = 'US/Eastern' where id = %s", (schedule,))
+    page = browser.get(f"/jobs/{job}/edit/schedule?edit={schedule}").text
+    assert '<option value="US/Eastern" selected>US/Eastern</option>' in page
+    assert 'data-text="America/New York" data-detail="' in page

@@ -10,8 +10,9 @@
     border-bottom: 1px solid var(--border);
   }
 
-  th { font-size: 0.85em; font-weight: 600; color: var(--text-muted); }
+  th { font-size: 0.85em; font-weight: 600; color: var(--text-muted); white-space: nowrap; }
   tr.is-disabled td { color: var(--text-muted); }
+  tr.is-editing td { background: var(--accent-soft); }
 
   .row-actions {
     text-align: right;

@@ -68,7 +68,7 @@ def dashboard(ctx: Viewer, range: int = 30, environment: str | None = None) -> R
             "select s.next_run_at, s.timezone, s.cron, j.id as job_id, j.name as job_name,"
             " e.name as environment_name from job_schedules s join jobs j on j.id = s.job_id"
             " join environments e on e.id = j.environment_id"
-            " where s.enabled and j.enabled and s.next_run_at is not null and e.project_id = %(p)s"
+            " where s.enabled and j.enabled and not j.schedules_paused and s.next_run_at is not null and e.project_id = %(p)s"
             " order by s.next_run_at limit 8",
             pid,
         )

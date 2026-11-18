@@ -173,8 +173,9 @@ def _picker() -> dict[str, Any]:
 def list_jobs(ctx: Viewer, environment: str | None = None) -> Response:
     """Every job across environments, with when it runs next and how it last went."""
     rows = ctx.conn.execute(
-        "select j.id, j.name, j.enabled, j.alert_state, j.on_pull_request, j.on_ref_move, e.ref_kind::text as ref_kind, e.slug, p.slug as project_slug, e.name as environment_name,"
-        " (select min(s.next_run_at) from job_schedules s where s.job_id = j.id and s.enabled) as next_run_at,"
+        "select j.id, j.name, j.enabled, j.schedules_paused, j.alert_state, j.on_pull_request, j.on_ref_move, e.ref_kind::text as ref_kind, e.slug, p.slug as project_slug, e.name as environment_name,"
+        " (select min(s.next_run_at) from job_schedules s where s.job_id = j.id and s.enabled"
+        "  and not j.schedules_paused) as next_run_at,"
         " (select count(*) from job_schedules s where s.job_id = j.id and s.enabled) as schedule_count,"
         " last.id as last_id, last.status as last_status, last.finished_at as last_finished"
         " from jobs j join environments e on e.id = j.environment_id join projects p on p.id = e.project_id"

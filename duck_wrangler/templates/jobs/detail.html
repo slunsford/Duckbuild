@@ -2,6 +2,11 @@
 {% from "_macros.html" import datetime %}
 {% from "_status.html" import run_status, job_type %}
 {% block title %}{{ job.name }}{% endblock %}
+{# A small pen after a fact's value (after the first line, for a list), straight to the tab that edits it;
+   operators and admins edit both. #}
+{% macro fact_edit(href, label) -%}
+{% if ctx.can("operator") %}<a class="fact-edit" href="{{ href }}" title="{{ label }}"><i class="fa-solid fa-pen" aria-hidden="true"></i><span class="visually-hidden">{{ label }}</span></a>{% endif %}
+{%- endmacro %}
 {% block content %}
 <header class="page-header">
   <div>
@@ -32,10 +37,12 @@
       <ul class="plain-list">
         {% for s in schedules %}
         <li {% if not s.enabled %}class="muted"{% endif %}>{{ s.description }} <span class="muted">({{ s.timezone }})</span>
-          · {% if s.enabled %}next {{ s.next_local }}{% else %}paused{% endif %}</li>
+          · {% if s.enabled and not job.schedules_paused %}next {{ s.next_local }}{% else %}paused{% endif %}
+          {%- if loop.first %}{{ fact_edit("/jobs/%d/edit/schedule"|format(job.id), "Edit schedule") }}{% endif %}</li>
         {% endfor %}
       </ul>
-      {% else %}Only when started by hand{% endif %}
+      {% else %}Only when started by hand{{ fact_edit("/jobs/%d/edit/schedule"|format(job.id), "Edit schedule") }}{% endif %}
+      {% if job.schedules_paused %}<span class="fact-note">All paused, so the scheduler won't start this job.</span>{% endif %}
     </dd>
     {% if blackouts %}
     <dt>Blackouts</dt>
@@ -43,7 +50,7 @@
     {% endif %}
     <dt>Alerts</dt>
     <dd>
-      {{ recipients|map(attribute="email")|join(", ") or "No one for this job alone" }}
+      {{ recipients|map(attribute="email")|join(", ") or "No one for this job alone" }}{{ fact_edit("/jobs/%d/edit/alerts"|format(job.id), "Edit alerts") }}
       <span class="fact-note">{% if inherited_recipients %}Also {{ inherited_recipients|map(attribute="email")|join(", ") }}, for every job in {{ job.environment_name }}.{% else %}{{ job.environment_name }} has no recipients for all its jobs.{% endif %}</span>
     </dd>
   </dl>
