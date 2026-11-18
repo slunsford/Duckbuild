@@ -63,14 +63,14 @@
 </div>
 
 <section class="panel">
-  <header class="panel-header"><h2>Environments</h2><a href="/environments">All environments</a></header>
+  <header class="panel-header"><h2>Environments</h2>{% if ctx.can("admin") %}<a href="/environments">All environments</a>{% endif %}</header>
   {% if environments %}
   <table class="data-table">
     <thead><tr><th>Environment</th><th>Follows</th><th>Last run</th><th>Last success</th></tr></thead>
     <tbody>
       {% for e in environments %}
       <tr>
-        <td><a href="/environments/{{ e.slug }}">{{ e.name }}</a></td>
+        <td>{% if ctx.can("admin") %}<a href="{{ env_url(e.project_slug, e.slug) }}">{{ e.name }}</a>{% else %}{{ e.name }}{% endif %}</td>
         <td>{{ ref_kinds[e.ref_kind] }}{% if e.ref_name %} <code>{{ e.ref_name }}</code>{% endif %}</td>
         <td>{% if e.last_id %}<a href="/runs/{{ e.last_id }}">{{ run_status(e.last_status) }}</a>{% else %}<span class="muted">Never</span>{% endif %}</td>
         <td>{{ datetime(e.last_success) }}</td>

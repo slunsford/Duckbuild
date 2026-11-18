@@ -1,0 +1,277 @@
+"""Projects and connections in settings, and the nav's project picker."""
+
+import re
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Form
+from fastapi.responses import RedirectResponse, Response
+from psycopg import errors
+
+from duck_wrangler import audit, connections
+from duck_wrangler.web.context import PROJECT_COOKIE, Admin, Ctx, NotFound, Viewer
+from duck_wrangler.web.paths import RESERVED_SLUGS
+
+router = APIRouter()
+
+SLUG = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
+REPO_URL = re.compile(r"^(https://[^\s]+|ssh://[^\s]+|git@[\w.-]+:[^\s]+|file:///[^\s]+)$")
+PROJECT_DIR = re.compile(r"^(\.|(?!/)(?!.*(^|/)\.\.(/|$))[\w./-]{1,200})$")
+PROJECT_FIELDS = ("slug", "name", "repo_url", "dbt_project_dir")
+# Pages the picker can return to: lists of the current project. A detail page belongs to one project.
+SWITCH_TARGETS = {"/", "/runs", "/jobs", "/environments"}
+
+
+# The picker
+
+
+@router.post("/projects/switch")
+def switch_project(
+    ctx: Viewer, project: Annotated[str, Form()], next_path: Annotated[str, Form(alias="next")] = "/"
+) -> Response:
+    chosen = next((p for p in ctx.projects if p["slug"] == project), None)
+    response = RedirectResponse(next_path if next_path in SWITCH_TARGETS else "/", status_code=303)
+    if chosen:
+        response.set_cookie(
+            PROJECT_COOKIE,
+            chosen["slug"],
+            max_age=365 * 24 * 3600,
+            httponly=True,
+            samesite="lax",
+            secure=ctx.settings.secure_cookies,
+        )
+    return response
+
+
+# Projects
+
+
+def _project(ctx: Ctx, slug: str) -> dict[str, Any]:
+    row = ctx.conn.execute(
+        "select p.*, (select count(*) from environments e where e.project_id = p.id) as environment_count"
+        " from projects p where p.slug = %s",
+        (slug,),
+    ).fetchone()
+    if row is None:
+        raise NotFound()
+    return row
+
+
+def validate_project(form: dict[str, str]) -> tuple[dict[str, Any], dict[str, str]]:
+    values = {k: (form.get(k) or "").strip() for k in PROJECT_FIELDS}
+    values["dbt_project_dir"] = values["dbt_project_dir"].strip("/") or "."
+    errs: dict[str, str] = {}
+    if not SLUG.match(values["slug"]):
+        errs["slug"] = "Lowercase letters, digits, - and _, starting with a letter."
+    elif values["slug"] in RESERVED_SLUGS:
+        errs["slug"] = "This word is used by one of the app's own pages, so it can't be a slug."
+    if not 1 <= len(values["name"]) <= 60:
+        errs["name"] = "Between 1 and 60 characters."
+    if not REPO_URL.match(values["repo_url"]):
+        errs["repo_url"] = "An https://, ssh:// or git@ URL."
+    if not PROJECT_DIR.match(values["dbt_project_dir"]):
+        errs["dbt_project_dir"] = "A path inside the repository, such as . or transform."
+    return values, errs
+
+
+@router.get("/admin/repository", include_in_schema=False)
+def old_repository_page() -> Response:
+    return RedirectResponse("/admin/projects", status_code=301)
+
+
+@router.get("/admin/projects")
+def projects_page(ctx: Admin) -> Response:
+    rows = ctx.conn.execute(
+        "select p.*, (select count(*) from environments e where e.project_id = p.id) as environment_count"
+        " from projects p order by lower(p.name), p.id"
+    ).fetchall()
+    return ctx.render("admin/projects.html", rows=rows)
+
+
+@router.get("/admin/projects/new")
+def new_project(ctx: Admin) -> Response:
+    return ctx.render("admin/project_form.html", project=None, values={"dbt_project_dir": "."}, errors={})
+
+
+@router.post("/admin/projects")
+async def create_project(ctx: Admin) -> Response:
+    form = {k: str(v) for k, v in (await ctx.request.form()).items()}
+    values, errs = validate_project(form)
+    if not errs:
+        try:
+            with ctx.conn.transaction():
+                ctx.conn.execute(
+                    "insert into projects (slug, name, repo_url, dbt_project_dir) values (%s, %s, %s, %s)",
+                    [values[k] for k in PROJECT_FIELDS],
+                )
+        except errors.UniqueViolation:
+            errs["slug"] = "Another project uses this slug."
+    if errs:
+        return ctx.render(
+            "admin/project_form.html", project=None, values=values, errors=errs, status_code=422
+        )
+    assert ctx.user is not None
+    audit.record(ctx.conn, ctx.user["id"], "project.create", "project", values["slug"], values)
+    return RedirectResponse("/admin/projects?saved=1", status_code=303)
+
+
+@router.get("/admin/projects/{slug}")
+def edit_project(slug: str, ctx: Admin) -> Response:
+    project = _project(ctx, slug)
+    return ctx.render("admin/project_form.html", project=project, values=project, errors={})
+
+
+@router.post("/admin/projects/{slug}")
+async def update_project(slug: str, ctx: Admin) -> Response:
+    project = _project(ctx, slug)
+    form = {k: str(v) for k, v in (await ctx.request.form()).items()}
+    values, errs = validate_project(form)
+    if not errs:
+        try:
+            with ctx.conn.transaction():
+                ctx.conn.execute(
+                    "update projects set slug = %s, name = %s, repo_url = %s, dbt_project_dir = %s where id = %s",
+                    [*(values[k] for k in PROJECT_FIELDS), project["id"]],
+                )
+        except errors.UniqueViolation:
+            errs["slug"] = "Another project uses this slug."
+    if errs:
+        return ctx.render(
+            "admin/project_form.html", project=project, values=values, errors=errs, status_code=422
+        )
+    changed = {k: {"from": project[k], "to": values[k]} for k in PROJECT_FIELDS if project[k] != values[k]}
+    if changed:
+        assert ctx.user is not None
+        audit.record(ctx.conn, ctx.user["id"], "project.update", "project", values["slug"], changed)
+    return RedirectResponse("/admin/projects?saved=1", status_code=303)
+
+
+@router.post("/admin/projects/{slug}/delete")
+def delete_project(slug: str, ctx: Admin, confirm: Annotated[str, Form()] = "") -> Response:
+    project = _project(ctx, slug)
+    if confirm != slug:
+        return RedirectResponse(f"/admin/projects/{slug}", status_code=303)
+    if project["environment_count"]:
+        return ctx.render(
+            "admin/project_form.html",
+            project=project,
+            values=project,
+            errors={"delete": "Delete or move this project's environments first."},
+            status_code=422,
+        )
+    assert ctx.user is not None
+    # Duck Wrangler's record only; the repository and MotherDuck are left alone.
+    ctx.conn.execute("delete from projects where id = %s", (project["id"],))
+    audit.record(ctx.conn, ctx.user["id"], "project.delete", "project", slug)
+    return RedirectResponse("/admin/projects", status_code=303)
+
+
+# Connections
+
+
+def _connection(ctx: Ctx, connection_id: int) -> dict[str, Any]:
+    row = ctx.conn.execute(
+        "select c.*, s.hint as token_hint, s.created_at as token_set_at,"
+        " (select count(*) from environments e where e.connection_id = c.id) as environment_count"
+        " from connections c left join secrets s on s.id = c.token_secret_id where c.id = %s",
+        (connection_id,),
+    ).fetchone()
+    if row is None:
+        raise NotFound()
+    return row
+
+
+@router.get("/admin/connections")
+def connections_page(ctx: Admin) -> Response:
+    rows = ctx.conn.execute(
+        "select c.*, c.token_secret_id is not null as has_token,"
+        " (select count(*) from environments e where e.connection_id = c.id) as environment_count"
+        " from connections c order by lower(c.organization) nulls last, lower(c.name)"
+    ).fetchall()
+    return ctx.render("admin/connections.html", rows=rows)
+
+
+@router.get("/admin/connections/new")
+def new_connection(ctx: Admin) -> Response:
+    return ctx.render("admin/connection_form.html", connection=None, values={}, errors={})
+
+
+@router.post("/admin/connections")
+async def create_connection(ctx: Admin) -> Response:
+    form = {k: str(v) for k, v in (await ctx.request.form()).items()}
+    values, errs = connections.validate(form)
+    if problem := connections.token_problem(ctx.settings, form.get("token", "")):
+        errs["token"] = problem
+    if not errs:
+        assert ctx.user is not None
+        if connections.create(ctx.conn, ctx.settings, ctx.user["id"], values, form.get("token", "")) is None:
+            errs["name"] = "Another connection uses this name."
+    if errs:
+        return ctx.render(
+            "admin/connection_form.html", connection=None, values=values, errors=errs, status_code=422
+        )
+    return RedirectResponse("/admin/connections?saved=1", status_code=303)
+
+
+@router.get("/admin/connections/{connection_id}")
+def edit_connection(connection_id: int, ctx: Admin) -> Response:
+    connection = _connection(ctx, connection_id)
+    return ctx.render("admin/connection_form.html", connection=connection, values=connection, errors={})
+
+
+@router.post("/admin/connections/{connection_id}")
+async def update_connection(connection_id: int, ctx: Admin) -> Response:
+    connection = _connection(ctx, connection_id)
+    form = {k: str(v) for k, v in (await ctx.request.form()).items()}
+    values, errs = connections.validate(form)
+    if problem := connections.token_problem(ctx.settings, form.get("token", "")):
+        errs["token"] = problem
+    if not errs:
+        try:
+            with ctx.conn.transaction():
+                ctx.conn.execute(
+                    "update connections set name = %s, organization = %s, service_account = %s,"
+                    " updated_at = now() where id = %s",
+                    [*(values[k] for k in connections.FIELDS), connection_id],
+                )
+        except errors.UniqueViolation:
+            errs["name"] = "Another connection uses this name."
+    if errs:
+        return ctx.render(
+            "admin/connection_form.html", connection=connection, values=values, errors=errs, status_code=422
+        )
+    assert ctx.user is not None
+    connections.set_token(ctx.conn, ctx.settings, ctx.user["id"], connection, form.get("token", ""))
+    changed = {
+        k: {"from": connection[k], "to": values[k]} for k in connections.FIELDS if connection[k] != values[k]
+    }
+    if changed:
+        audit.record(ctx.conn, ctx.user["id"], "connection.update", "connection", connection_id, changed)
+    return RedirectResponse("/admin/connections?saved=1", status_code=303)
+
+
+@router.post("/admin/connections/{connection_id}/delete")
+def delete_connection(connection_id: int, ctx: Admin, confirm: Annotated[str, Form()] = "") -> Response:
+    connection = _connection(ctx, connection_id)
+    if confirm != connection["name"]:
+        return RedirectResponse(f"/admin/connections/{connection_id}", status_code=303)
+    if connection["environment_count"]:
+        return ctx.render(
+            "admin/connection_form.html",
+            connection=connection,
+            values=connection,
+            errors={"delete": "Environments still use this connection. Point them at another first."},
+            status_code=422,
+        )
+    assert ctx.user is not None
+    ctx.conn.execute("delete from connections where id = %s", (connection_id,))
+    if connection["token_secret_id"]:
+        ctx.conn.execute("delete from secrets where id = %s", (connection["token_secret_id"],))
+    audit.record(
+        ctx.conn,
+        ctx.user["id"],
+        "connection.delete",
+        "connection",
+        connection_id,
+        {"name": connection["name"]},
+    )
+    return RedirectResponse("/admin/connections", status_code=303)

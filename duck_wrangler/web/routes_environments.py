@@ -7,12 +7,16 @@ from fastapi import APIRouter, Form
 from fastapi.responses import RedirectResponse, Response
 from psycopg import errors
 
-from duck_wrangler import audit, sealing
+from duck_wrangler import audit, connections
 from duck_wrangler.db import Conn
-from duck_wrangler.web.context import Admin, Ctx, NotFound, Operator, Viewer
+from duck_wrangler.web.context import Admin, Ctx, NotFound
+from duck_wrangler.web.paths import RESERVED_SLUGS
 from duck_wrangler.web.routes_alerts import recipients_for
 
 router = APIRouter(prefix="/environments")
+# Pages of one environment live at /<project>/<environment>. Included after every other router, so the
+# fixed top-level paths (/runs, /admin, …) are matched first; project slugs can't be one of them.
+scoped = APIRouter(prefix="/{project}")
 
 REF_KINDS = {
     "release": "Latest release",
@@ -23,7 +27,6 @@ REF_KINDS = {
 FIELDS = (
     "slug",
     "name",
-    "service_account",
     "ref_kind",
     "ref_name",
     "target_database",
@@ -46,10 +49,10 @@ def validate(form: dict[str, str]) -> tuple[dict[str, Any], dict[str, str]]:
     errs: dict[str, str] = {}
     if not SLUG.match(values["slug"]):
         errs["slug"] = "Lowercase letters, digits, - and _, starting with a letter."
+    elif values["slug"] in RESERVED_SLUGS:
+        errs["slug"] = "This word is used by one of the app's own pages, so it can't be a slug."
     if not values["name"]:
         errs["name"] = "Required."
-    if not values["service_account"]:
-        errs["service_account"] = "Required."
     if values["ref_kind"] not in REF_KINDS:
         errs["ref_kind"] = "Choose what this environment follows."
     if values["ref_kind"] in ("branch", "tag"):
@@ -72,7 +75,7 @@ def validate(form: dict[str, str]) -> tuple[dict[str, Any], dict[str, str]]:
     return values, errs
 
 
-def _load(conn: Conn, slug: str) -> dict[str, Any]:
+def _load(conn: Conn, project: str, slug: str) -> dict[str, Any]:
     env = conn.execute(
         "select e.*, e.ref_kind::text as ref_kind, s.hint as token_hint, s.created_at as token_set_at"
         " from environments e left join secrets s on s.id = e.token_secret_id where e.slug = %s",
@@ -90,87 +93,142 @@ def _attachments(conn: Conn, env_id: int) -> list[dict[str, Any]]:
     ).fetchall()
 
 
-def _token_problem(ctx: Ctx, form: dict[str, str]) -> str | None:
-    """Why a submitted token can't be saved, checked before anything else is. Blank means no change."""
-    if form.get("token", "").strip() and not ctx.settings.secrets_public_key:
-        return "Tokens can't be saved: DUCK_WRANGLER_SECRETS_PUBLIC_KEY isn't set on the web service."
-    return None
+def _connections(conn: Conn) -> list[dict[str, Any]]:
+    return conn.execute(
+        "select c.id, c.name, c.organization, c.service_account, c.token_secret_id is not null as has_token"
+        " from connections c order by lower(c.organization) nulls last, lower(c.name)"
+    ).fetchall()
 
 
-def _store_token(ctx: Ctx, env: dict[str, Any], token: str) -> None:
-    """Seal a token and point the environment at it, replacing the old one. Blank leaves it alone."""
-    token = token.strip()
-    if not token:
-        return
-    assert ctx.user is not None and ctx.settings.secrets_public_key
-    secret = ctx.conn.execute(
-        "insert into secrets (purpose, sealed, hint, created_by) values (%s, %s, %s, %s) returning id",
-        (
-            f"motherduck_token:{env['slug']}",
-            sealing.seal(ctx.settings.secrets_public_key, token),
-            sealing.hint(token),
-            ctx.user["id"],
-        ),
-    ).fetchone()
-    assert secret is not None
-    ctx.conn.execute(
-        "update environments set token_secret_id = %s, updated_at = now() where id = %s",
-        (secret["id"], env["id"]),
+def _form_page(
+    ctx: Ctx, env: dict[str, Any] | None, values: dict[str, Any], errs: dict[str, str], status: int = 200
+) -> Response:
+    return ctx.render(
+        "environments/form.html",
+        env=env,
+        tab="environment",
+        values=values,
+        errors=errs,
+        ref_kinds=REF_KINDS,
+        connections=_connections(ctx.conn),
+        project_options=ctx.projects,
+        status_code=status,
     )
-    if env.get("token_secret_id"):
-        ctx.conn.execute("delete from secrets where id = %s", (env["token_secret_id"],))
-    audit.record(ctx.conn, ctx.user["id"], "environment.token.set", "environment", env["slug"])
+
+
+def _resolve_connection(
+    ctx: Ctx, form: dict[str, str], values: dict[str, Any], errs: dict[str, str]
+) -> dict[str, Any] | None:
+    """The connection the form picks, or the details of a new one to add. Problems go into `errs`."""
+    choice = form.get("connection_id", "")
+    values["connection_id"] = choice
+    if choice == "new":
+        new, new_errs = connections.validate({k: form.get(f"new_{k}", "") for k in connections.FIELDS})
+        values.update({f"new_{k}": new[k] for k in connections.FIELDS})
+        errs.update({f"new_{k}": v for k, v in new_errs.items()})
+        if problem := connections.token_problem(ctx.settings, form.get("new_token", "")):
+            errs["new_token"] = problem
+        return new
+    if not choice.isdigit() or not (
+        row := ctx.conn.execute("select id from connections where id = %s", (int(choice),)).fetchone()
+    ):
+        errs["connection_id"] = "Choose a connection, or add a new one."
+        return None
+    return row
+
+
+def _connection_id(
+    ctx: Ctx, picked: dict[str, Any], form: dict[str, str], errs: dict[str, str]
+) -> int | None:
+    """Add the new connection if that's what was picked. Returns the id to save on the environment."""
+    if "id" in picked:
+        return picked["id"]
+    assert ctx.user is not None
+    created = connections.create(ctx.conn, ctx.settings, ctx.user["id"], picked, form.get("new_token", ""))
+    if created is None:
+        errs["new_name"] = "Another connection uses this name."
+        return None
+    return created["id"]
+
+
+def _load(conn: Conn, project: str, slug: str) -> dict[str, Any]:
+    env = conn.execute(
+        "select e.*, e.ref_kind::text as ref_kind, p.slug as project_slug, p.name as project_name,"
+        " c.name as connection_name, c.organization, c.service_account, s.hint as token_hint,"
+        " s.created_at as token_set_at"
+        " from environments e join projects p on p.id = e.project_id"
+        " join connections c on c.id = e.connection_id"
+        " left join secrets s on s.id = c.token_secret_id where p.slug = %s and e.slug = %s",
+        (project, slug),
+    ).fetchone()
+    if env is None:
+        raise NotFound()
+    return env
+
+
+def _attachments(conn: Conn, env_id: int) -> list[dict[str, Any]]:
+    return conn.execute(
+        "select id, alias, source from environment_attachments where environment_id = %s order by alias",
+        (env_id,),
+    ).fetchall()
 
 
 @router.get("")
-def list_environments(ctx: Viewer) -> Response:
+def list_environments(ctx: Admin) -> Response:
     envs = ctx.conn.execute(
-        "select e.*, e.ref_kind::text as ref_kind, e.token_secret_id is not null as has_token"
-        " from environments e order by e.name"
+        "select e.*, e.ref_kind::text as ref_kind, c.name as connection_name, c.service_account,"
+        " c.token_secret_id is not null as has_token, p.slug as project_slug"
+        " from environments e join connections c on c.id = e.connection_id"
+        " join projects p on p.id = e.project_id"
+        " where e.project_id = %s order by e.name",
+        (ctx.project_id,),
     ).fetchall()
     return ctx.render("environments/list.html", environments=envs, ref_kinds=REF_KINDS)
 
 
 @router.get("/new")
 def new_environment(ctx: Admin) -> Response:
-    defaults = {"ref_kind": "branch", "ref_name": "main"}
-    return ctx.render("environments/form.html", env=None, values=defaults, errors={}, ref_kinds=REF_KINDS)
+    if not ctx.projects:
+        return RedirectResponse("/admin/projects/new", status_code=303)
+    defaults = {"ref_kind": "branch", "ref_name": "main", "project_id": ctx.project_id}
+    return _form_page(ctx, None, defaults, {})
 
 
 @router.post("")
 async def create_environment(ctx: Admin) -> Response:
     form = {k: str(v) for k, v in (await ctx.request.form()).items()}
     values, errs = validate(form)
-    if problem := _token_problem(ctx, form):
-        errs["token"] = problem
-    if not errs:
+    # Without a choice, the project the nav is showing.
+    project_id = int(form["project_id"]) if form.get("project_id", "").isdigit() else ctx.project_id
+    values["project_id"] = project_id
+    if not any(p["id"] == project_id for p in ctx.projects):
+        errs["project_id"] = "Choose a project."
+    picked = _resolve_connection(ctx, form, values, errs)
+    env = None
+    if not errs and picked is not None:
         try:
             with ctx.conn.transaction():
-                env = ctx.conn.execute(
-                    f"insert into environments ({', '.join(FIELDS)})"
-                    f" values ({', '.join(['%s'] * len(FIELDS))}) returning *",
-                    [values[k] for k in FIELDS],
-                ).fetchone()
+                connection_id = _connection_id(ctx, picked, form, errs)
+                if connection_id is not None:
+                    columns = (*FIELDS, "project_id", "connection_id")
+                    env = ctx.conn.execute(
+                        f"insert into environments ({', '.join(columns)})"
+                        f" values ({', '.join(['%s'] * len(columns))}) returning *",
+                        [*(values[k] for k in FIELDS), project_id, connection_id],
+                    ).fetchone()
         except errors.UniqueViolation:
-            errs["slug"] = "Another environment uses this slug."
-    if errs:
-        return ctx.render(
-            "environments/form.html",
-            env=None,
-            values=values,
-            errors=errs,
-            ref_kinds=REF_KINDS,
-            status_code=422,
-        )
-    assert env is not None and ctx.user is not None
+            errs["slug"] = "Another environment in this project uses this slug."
+    if errs or env is None:
+        return _form_page(ctx, None, values, errs, 422)
+    assert ctx.user is not None
     audit.record(ctx.conn, ctx.user["id"], "environment.create", "environment", env["slug"], values)
-    _store_token(ctx, env, form.get("token", ""))
-    return RedirectResponse(f"/environments/{env['slug']}", status_code=303)
+    project_slug = next(p["slug"] for p in ctx.projects if p["id"] == project_id)
+    return RedirectResponse(ctx.env_path(project_slug, env["slug"]), status_code=303)
 
 
-@router.get("/{slug}")
-def show_environment(slug: str, ctx: Viewer) -> Response:
-    env = _load(ctx.conn, slug)
+@scoped.get("/{slug}")
+def show_environment(project: str, slug: str, ctx: Admin) -> Response:
+    env = _load(ctx.conn, project, slug)
     jobs = ctx.conn.execute(
         "select j.*, d.name as defer_name,"
         " (select status::text from runs r where r.job_id = j.id order by r.id desc limit 1) as last_status"
@@ -197,79 +255,71 @@ def show_environment(slug: str, ctx: Viewer) -> Response:
     )
 
 
-@router.get("/{slug}/edit")
-def edit_environment(slug: str, ctx: Admin) -> Response:
-    env = _load(ctx.conn, slug)
-    return ctx.render(
-        "environments/form.html", env=env, tab="environment", values=env, errors={}, ref_kinds=REF_KINDS
-    )
+@scoped.get("/{slug}/edit")
+def edit_environment(project: str, slug: str, ctx: Admin) -> Response:
+    env = _load(ctx.conn, project, slug)
+    return _form_page(ctx, env, {**env, "connection_id": str(env["connection_id"])}, {})
 
 
-@router.get("/{slug}/edit/databases")
-def edit_databases(slug: str, ctx: Admin) -> Response:
-    env = _load(ctx.conn, slug)
+@scoped.get("/{slug}/edit/databases")
+def edit_databases(project: str, slug: str, ctx: Admin) -> Response:
+    env = _load(ctx.conn, project, slug)
     return ctx.render(
         "environments/databases.html", env=env, tab="databases", attachments=_attachments(ctx.conn, env["id"])
     )
 
 
-@router.get("/{slug}/edit/alerts")
-def edit_alerts(slug: str, ctx: Operator) -> Response:
-    env = _load(ctx.conn, slug)
+@scoped.get("/{slug}/edit/alerts")
+def edit_alerts(project: str, slug: str, ctx: Admin) -> Response:
+    env = _load(ctx.conn, project, slug)
     return ctx.render(
         "environments/alerts.html",
         env=env,
         tab="alerts",
         recipients=recipients_for(ctx.conn, environment_id=env["id"]),
-        recipients_url=f"/environments/{slug}/recipients",
+        recipients_url=f"{ctx.env_path(project, slug)}/recipients",
     )
 
 
-@router.post("/{slug}")
-async def update_environment(slug: str, ctx: Admin) -> Response:
-    env = _load(ctx.conn, slug)
+@scoped.post("/{slug}")
+async def update_environment(project: str, slug: str, ctx: Admin) -> Response:
+    env = _load(ctx.conn, project, slug)
     form = {k: str(v) for k, v in (await ctx.request.form()).items()}
     values, errs = validate(form)
-    if problem := _token_problem(ctx, form):
-        errs["token"] = problem
-    if not errs:
+    picked = _resolve_connection(ctx, form, values, errs)
+    if not errs and picked is not None:
         try:
             with ctx.conn.transaction():
-                ctx.conn.execute(
-                    f"update environments set {', '.join(f'{k} = %s' for k in FIELDS)}, updated_at = now()"
-                    " where id = %s",
-                    [*(values[k] for k in FIELDS), env["id"]],
-                )
+                connection_id = _connection_id(ctx, picked, form, errs)
+                if connection_id is not None:
+                    ctx.conn.execute(
+                        f"update environments set {', '.join(f'{k} = %s' for k in FIELDS)},"
+                        " connection_id = %s, updated_at = now() where id = %s",
+                        [*(values[k] for k in FIELDS), connection_id, env["id"]],
+                    )
+                    values["connection_id"] = connection_id
         except errors.UniqueViolation:
-            errs["slug"] = "Another environment uses this slug."
+            errs["slug"] = "Another environment in this project uses this slug."
     if errs:
-        return ctx.render(
-            "environments/form.html",
-            env=env,
-            tab="environment",
-            values=values,
-            errors=errs,
-            ref_kinds=REF_KINDS,
-            status_code=422,
-        )
+        return _form_page(ctx, env, values, errs, 422)
     assert ctx.user is not None
-    _store_token(ctx, env, form.get("token", ""))
-    changed = {k: {"from": env[k], "to": values[k]} for k in FIELDS if env[k] != values[k]}
+    changed = {
+        k: {"from": env[k], "to": values[k]} for k in (*FIELDS, "connection_id") if env[k] != values[k]
+    }
     if changed:
         audit.record(ctx.conn, ctx.user["id"], "environment.update", "environment", values["slug"], changed)
-    return RedirectResponse(f"/environments/{values['slug']}", status_code=303)
+    return RedirectResponse(ctx.env_path(project, values["slug"]), status_code=303)
 
 
-@router.post("/{slug}/delete")
-def delete_environment(slug: str, ctx: Admin, confirm: Annotated[str, Form()] = "") -> Response:
-    env = _load(ctx.conn, slug)
+@scoped.post("/{slug}/delete")
+def delete_environment(project: str, slug: str, ctx: Admin, confirm: Annotated[str, Form()] = "") -> Response:
+    env = _load(ctx.conn, project, slug)
     if confirm != slug:
-        return RedirectResponse(f"/environments/{slug}/edit", status_code=303)
+        return RedirectResponse(f"{ctx.env_path(project, slug)}/edit", status_code=303)
     assert ctx.user is not None
     # Removes Duck Wrangler's record only. Databases and shares in MotherDuck are left alone.
+    # The connection stays: other environments may use it.
     ctx.conn.execute("delete from environments where id = %s", (env["id"],))
-    if env["token_secret_id"]:
-        ctx.conn.execute("delete from secrets where id = %s", (env["token_secret_id"],))
     audit.record(ctx.conn, ctx.user["id"], "environment.delete", "environment", slug)
     return RedirectResponse("/environments", status_code=303)
 
@@ -288,14 +338,15 @@ def _attachments_partial(ctx: Ctx, env: dict[str, Any], error: str | None = None
     )
 
 
-@router.post("/{slug}/attachments")
+@scoped.post("/{slug}/attachments")
 def add_attachment(
+    project: str,
     slug: str,
     alias: Annotated[str, Form()],
     source: Annotated[str, Form()],
     ctx: Admin,
 ) -> Response:
-    env = _load(ctx.conn, slug)
+    env = _load(ctx.conn, project, slug)
     alias, source = alias.strip(), source.strip()
     form = {"alias": alias, "source": source}
     if not ALIAS.match(alias):
@@ -317,9 +368,9 @@ def add_attachment(
     return _attachments_partial(ctx, env)
 
 
-@router.post("/{slug}/attachments/{attachment_id}/delete")
-def remove_attachment(slug: str, attachment_id: int, ctx: Admin) -> Response:
-    env = _load(ctx.conn, slug)
+@scoped.post("/{slug}/attachments/{attachment_id}/delete")
+def remove_attachment(project: str, slug: str, attachment_id: int, ctx: Admin) -> Response:
+    env = _load(ctx.conn, project, slug)
     row = ctx.conn.execute(
         "delete from environment_attachments where id = %s and environment_id = %s returning alias, source",
         (attachment_id, env["id"]),

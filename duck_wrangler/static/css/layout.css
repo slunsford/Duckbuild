@@ -23,6 +23,52 @@
   .brand-logo { height: 1.75rem; width: auto; }
 }
 
+.project-picker {
+  position: relative;
+
+  summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45em;
+    padding: 0.3rem 0.65rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    cursor: pointer;
+    list-style: none;
+    font-weight: 600;
+
+    &::-webkit-details-marker { display: none; }
+    .fa-chevron-down { font-size: 0.7em; color: var(--text-muted); }
+  }
+
+  form {
+    position: absolute;
+    top: calc(100% + 0.25rem);
+    left: 0;
+    z-index: 20;
+    display: grid;
+    min-width: 12rem;
+    padding: 0.25rem;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: 0 4px 16px rgb(0 0 0 / 0.12);
+
+    button {
+      padding: 0.4rem 0.65rem;
+      border: 0;
+      border-radius: var(--radius);
+      background: none;
+      color: var(--text);
+      text-align: left;
+      cursor: pointer;
+
+      &:hover { background: var(--bg); }
+      &[aria-current="true"] { color: var(--accent-strong); background: var(--accent-soft); }
+    }
+  }
+}
+
 .site-nav {
   display: flex;
   flex-wrap: wrap;

@@ -188,12 +188,12 @@ def test_schedule_management(app, admin, sql):
             "slug": "prod",
             "ref_kind": "branch",
             "ref_name": "main",
-            "service_account": "sa",
+            "connection_id": "1",
             "target_database": "analytics_prod",
             "dbt_target": "prod",
         },
     )
-    browser.post("/environments/prod/jobs", data={"name": "Nightly", "steps": ["build"], "enabled": "on"})
+    browser.post("/main/prod/jobs", data={"name": "Nightly", "steps": ["build"], "enabled": "on"})
     job = sql.execute("select id from jobs").fetchone()["id"]
 
     bad = browser.post(

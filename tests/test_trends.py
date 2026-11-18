@@ -17,6 +17,10 @@ def finished(sql, job_id, status, day_offset, seconds):
     return run_id
 
 
+def project(sql):
+    return sql.execute("select id from projects order by id limit 1").fetchone()["id"]
+
+
 def test_trends(sql, keys):
     prod, staging = make_env(sql, keys), make_env(sql, keys, slug="staging")
     nightly, hourly = make_job(sql, prod), make_job(sql, prod, name="Hourly")
@@ -29,7 +33,7 @@ def test_trends(sql, keys):
     finished(sql, other, "cancelled", 1, 999)  # Not counted.
     finished(sql, other, "success", 40, 300)  # Outside the range.
 
-    t = trends.build(sql, 7, None, today=TODAY)
+    t = trends.build(sql, 7, None, project(sql), today=TODAY)
     assert len(t["per_day"]) == 7 and t["per_day"][-1] == {"day": "2026-11-17", "success": 1, "failed": 1}
     assert t["totals"]["runs"] == 5 and t["totals"]["failed"] == 2 and t["totals"]["success_rate"] == 0.6
     assert t["totals"]["median"] == 120
@@ -42,7 +46,7 @@ def test_trends(sql, keys):
     assert [(f["label"], f["value"]) for f in t["failures"]] == [("Hourly · Prod", 1), ("Nightly · Prod", 1)]
     assert t["slowest"][0]["label"] == "Nightly · Prod" and t["slowest"][0]["value"] == 360
 
-    scoped = trends.build(sql, 7, "staging", today=TODAY)
+    scoped = trends.build(sql, 7, "staging", project(sql), today=TODAY)
     assert scoped["run_time_by"] == "job" and [s["name"] for s in scoped["run_time"]] == ["Staging build"]
     assert scoped["totals"]["runs"] == 1 and scoped["failures"] == []
 

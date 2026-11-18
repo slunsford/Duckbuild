@@ -2,12 +2,14 @@
 <nav class="tabs" aria-label="Settings">
   {% for href, label, glyph in [
     ("/admin/users", "People", "fa-solid fa-users"),
-    ("/admin/repository", "Repository", "fa-brands fa-git-alt"),
+    ("/admin/projects", "Projects", "fa-brands fa-git-alt"),
+    ("/environments", "Environments", "fa-solid fa-layer-group"),
+    ("/admin/connections", "Connections", "fa-solid fa-plug"),
     ("/admin/github", "GitHub", "fa-brands fa-github"),
     ("/admin/email", "Email", "fa-regular fa-envelope"),
     ("/admin/branding", "Branding", "fa-solid fa-palette"),
     ("/admin/audit", "Audit log", "fa-solid fa-clock-rotate-left"),
   ] %}
-  <a href="{{ href }}" {% if path.startswith(href) %}aria-current="page"{% endif %}><i class="{{ glyph }}" aria-hidden="true"></i>{{ label }}</a>
+  <a href="{{ href }}" {% if path.startswith(href) or settings_tab == href %}aria-current="page"{% endif %}><i class="{{ glyph }}" aria-hidden="true"></i>{{ label }}</a>
   {% endfor %}
 </nav>

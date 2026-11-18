@@ -7,7 +7,8 @@ It's early. [docs/design.md](docs/design.md) is the plan; so far the web app has
 ## What it does
 
 - Runs dbt v2 (the Apache 2.0 open-source build) natively on DuckDB, so deployed jobs behave like local builds
-- Manages environments, each with its own MotherDuck service account, git ref, databases, shares and grants
+- Orchestrates several projects (one dbt repository each) from one instance, with a project picker in the nav
+- Manages environments, each with its own git ref, databases, shares and grants, running as a shared connection: a MotherDuck service account and token that any environment in any project can reuse, across one organization or several
 - Deploys, schedules and monitors MotherDuck flights from a repo subdirectory, and starts dbt builds for only the models downstream of the flights that just landed
 - Runs CI with data diffs, merge jobs and release-driven deploys as a GitHub App
 - Hosts a docs site for each environment, with previews for pull requests
@@ -62,7 +63,7 @@ The first deploy fails at the restart step if the host has no `.env` yet, but th
 
 ## Connecting GitHub
 
-CI runs as a GitHub App. In **Settings → GitHub**, make a webhook secret, then [create the app](https://github.com/settings/apps/new) with the page's webhook URL, that secret, these repository permissions (Checks: read and write, Contents: read-only, Metadata: read-only, which is already set, Pull requests: read and write), and the Pull request, Push and Release events. Install it on the repository, then enter the app ID and its private key on the same page. Mark a job *Run on pull requests* in the environment whose build it should check. It builds each pull request into a database of its own and defers to that environment, so only what changed is built. Mark a job *Run when the ref moves* to run it after a merge to the environment's branch, a pushed tag, or a published release.
+CI runs as a GitHub App. In **Settings → GitHub**, make a webhook secret, then [create the app](https://github.com/settings/apps/new) with the page's webhook URL, that secret, these repository permissions (Checks: read and write, Contents: read-only, Metadata: read-only, which is already set, Pull requests: read and write), and the Pull request, Push and Release events. Install it on each project's repository, then enter the app ID and its private key on the same page. Mark a job *Run on pull requests* in the environment whose build it should check. It builds each pull request into a database of its own and defers to that environment, so only what changed is built. Mark a job *Run when the ref moves* to run it after a merge to the environment's branch, a pushed tag, or a published release.
 
 ## Development
 

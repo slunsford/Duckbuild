@@ -15,16 +15,29 @@ def set_behaviour(repo: Path, **behaviour) -> None:
     git(repo, "commit", "-q", "-m", "behaviour")
 
 
-def make_env(sql, keys, slug="prod", **overrides) -> int:
-    secret = sql.execute(
-        "insert into secrets (purpose, sealed, hint) values ('t', %s, '') returning id",
-        (sealing.seal(keys.public, TOKEN),),
+def make_env(sql, keys, slug="prod", no_token=False, **overrides) -> int:
+    secret = (
+        None
+        if no_token
+        else sql.execute(
+            "insert into secrets (purpose, sealed, hint) values ('t', %s, '') returning id",
+            (sealing.seal(keys.public, TOKEN),),
+        ).fetchone()["id"]
+    )
+    project = sql.execute("select id from projects order by id limit 1").fetchone()
+    if project is None:
+        project = sql.execute(
+            "insert into projects (slug, name, repo_url) values ('main', 'Main', '') returning id"
+        ).fetchone()
+    connection = sql.execute(
+        "insert into connections (name, service_account, token_secret_id) values (%s, %s, %s) returning id",
+        (f"{slug} connection", f"{slug}_sa", secret),
     ).fetchone()["id"]
     values = {
         "slug": slug,
         "name": slug.title(),
-        "service_account": f"{slug}_sa",
-        "token_secret_id": secret,
+        "project_id": project["id"],
+        "connection_id": connection,
         "ref_kind": "branch",
         "ref_name": "main",
         "target_database": f"analytics_{slug}",
@@ -169,7 +182,7 @@ def test_unpinned_dbt_when_every_install_is_too_new(worker, sql, keys):
 
 
 def test_parse_needs_no_token(worker, sql, keys):
-    env_id = make_env(sql, keys, token_secret_id=None)
+    env_id = make_env(sql, keys, no_token=True)
     run_id = runs.enqueue_job(sql, make_job(sql, env_id, steps=["parse"]), "git")
     worker.run_once()
     assert run_row(sql, run_id)["status"] == "success"
@@ -291,7 +304,7 @@ def test_steps_run_in_order_and_stop_at_the_first_failure(worker, sql, keys, rep
 
 
 def test_offline_steps_need_no_token(worker, sql, keys):
-    env_id = make_env(sql, keys, token_secret_id=None)
+    env_id = make_env(sql, keys, no_token=True)
     run_id = runs.enqueue_job(sql, make_job(sql, env_id, steps=["deps", "parse"]), "git")
     worker.run_once()
     assert run_row(sql, run_id)["status"] == "success"
@@ -319,7 +332,7 @@ def test_account_is_prepared_before_dbt_runs(worker, sql, keys):
 def test_offline_runs_dont_touch_motherduck(worker, sql, keys):
     calls = []
     worker.prepare_account = lambda *args: calls.append(args) or []
-    runs.enqueue_job(sql, make_job(sql, make_env(sql, keys, token_secret_id=None), steps=["parse"]), "git")
+    runs.enqueue_job(sql, make_job(sql, make_env(sql, keys, no_token=True), steps=["parse"]), "git")
     worker.run_once()
     assert calls == []
 

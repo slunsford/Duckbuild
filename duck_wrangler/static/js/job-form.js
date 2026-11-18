@@ -23,9 +23,9 @@
     if (defer && defer.value === previous) defer.value = picker.value;
     previous = picker.value;
     // The type cards are links, so they follow the choice to keep it when a type is picked.
-    const slug = picker.selectedOptions[0].dataset.slug;
+    const path = picker.selectedOptions[0].dataset.path;
     for (const card of document.querySelectorAll(".job-type")) {
-      card.setAttribute("href", card.getAttribute("href").replace(/^\/environments\/[^/]+/, `/environments/${slug}`));
+      card.setAttribute("href", `${path}/jobs/new?type=${card.dataset.kind}`);
     }
   });
 })();

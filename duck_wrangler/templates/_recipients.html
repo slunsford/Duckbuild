@@ -1,11 +1,12 @@
-<section class="panel" id="alerts">
+{% set section_id = section_id|default("alerts") %}
+<section class="panel" id="{{ section_id }}">
   <h2>{{ alerts_heading }}</h2>
   <p class="panel-intro">{{ alerts_intro }} Repeated failures don't send more email until a success.</p>
   {% if recipients %}
   <ul class="plain-list">
     {% for r in recipients %}
     <li>{{ r.email }}
-      {% if ctx.can("operator") %}<form class="inline" method="post" action="/recipients/{{ r.id }}/delete"><button class="link-button danger"><i class="fa-regular fa-trash-can" aria-hidden="true"></i>Remove</button></form>{% endif %}
+      {% if ctx.can("operator") %}<form class="inline" method="post" action="/recipients/{{ r.id }}/delete">{% if back %}<input type="hidden" name="back" value="{{ back }}">{% endif %}<button class="link-button danger"><i class="fa-regular fa-trash-can" aria-hidden="true"></i>Remove</button></form>{% endif %}
     </li>
     {% endfor %}
   </ul>
@@ -14,16 +15,17 @@
   {% endif %}
   {% if inherited_from %}
   <p class="muted">
-    {% if inherited_recipients %}Also emailed, for every job in <a href="{{ inherited_url }}">{{ inherited_from }}</a>:
+    {% if inherited_recipients %}Also emailed, for every job in {{ inherited_from }}:
     {{ inherited_recipients|map(attribute="email")|join(", ") }}.
-    {% else %}<a href="{{ inherited_url }}">{{ inherited_from }}</a> has no recipients for all its jobs.{% endif %}
+    {% else %}{{ inherited_from }} has no recipients for all its jobs.{% endif %}
   </p>
   {% endif %}
   {% if ctx.can("operator") %}
   <form class="inline-form" method="post" action="{{ recipients_url }}">
-    <div class="field field-wide"><label for="recipient-email">Email address</label><input id="recipient-email" name="email" type="email" required></div>
+    {% if back %}<input type="hidden" name="back" value="{{ back }}">{% endif %}
+    <div class="field field-wide"><label for="{{ section_id }}-email">Email address</label><input id="{{ section_id }}-email" name="email" type="email" required></div>
     <button class="button">Add recipient</button>
   </form>
-  {% if request.query_params.get("recipient_error") %}<p class="form-error" role="alert">That isn't a valid email address.</p>{% endif %}
+  {% if request.query_params.get("recipient_error") and request.query_params.get("in", "alerts") == section_id %}<p class="form-error" role="alert">That isn't a valid email address.</p>{% endif %}
   {% endif %}
 </section>

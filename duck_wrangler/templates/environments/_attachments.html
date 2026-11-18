@@ -9,8 +9,8 @@
         <td><code>{{ a.source }}</code></td>
         {% if ctx.can("admin") %}
         <td class="row-actions">
-          <form method="post" action="/environments/{{ env.slug }}/attachments/{{ a.id }}/delete"
-                hx-post="/environments/{{ env.slug }}/attachments/{{ a.id }}/delete" hx-target="#attachments" hx-swap="outerHTML">
+          <form method="post" action="{{ env_url(env.project_slug, env.slug) }}/attachments/{{ a.id }}/delete"
+                hx-post="{{ env_url(env.project_slug, env.slug) }}/attachments/{{ a.id }}/delete" hx-target="#attachments" hx-swap="outerHTML">
             <button class="link-button danger"><i class="fa-regular fa-trash-can" aria-hidden="true"></i>Remove</button>
           </form>
         </td>
@@ -24,8 +24,8 @@
   {% endif %}
 
   {% if ctx.can("admin") %}
-  <form class="inline-form" method="post" action="/environments/{{ env.slug }}/attachments"
-        hx-post="/environments/{{ env.slug }}/attachments" hx-target="#attachments" hx-swap="outerHTML">
+  <form class="inline-form" method="post" action="{{ env_url(env.project_slug, env.slug) }}/attachments"
+        hx-post="{{ env_url(env.project_slug, env.slug) }}/attachments" hx-target="#attachments" hx-swap="outerHTML">
     <div class="field">
       <label for="alias">Alias</label>
       <input id="alias" name="alias" required value="{{ (form or {}).get('alias', '') }}" placeholder="ingest">

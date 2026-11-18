@@ -71,10 +71,11 @@ def github_setup(sql, keys, pem, repo, monkeypatch, worker):
     ).fetchone()["id"]
     url = f"https://github.com/{REPO}.git"
     sql.execute(
-        "update instance set repo_url = %s, github_app_id = '12345', github_key_secret_id = %s,"
+        "update instance set github_app_id = '12345', github_key_secret_id = %s,"
         " github_webhook_secret_id = %s",
-        (url, key_secret, hook_secret),
+        (key_secret, hook_secret),
     )
+    sql.execute("update projects set repo_url = %s", (url,))
     # Fetches of the GitHub URL read the local repository instead.
     monkeypatch.setitem(worker_git.GIT_ENV, "GIT_CONFIG_COUNT", "1")
     monkeypatch.setitem(worker_git.GIT_ENV, "GIT_CONFIG_KEY_0", f"url.{repo.as_uri()}.insteadOf")
@@ -484,9 +485,15 @@ def test_a_cleanup_waits_for_a_running_build_in_its_environment(sql, keys, worke
     """Cleanup goes through the environment's queue, so it can't drop anything under a build."""
     env_id, _ = ci_job(sql, keys)
     sql.execute(
-        "insert into pull_requests (number, title, url, head_sha, state) values (7, 't', 'u', 'x', 'closed')"
+        "insert into pull_requests (project_id, number, title, url, head_sha, state)"
+        " select project_id, 7, 't', 'u', 'x', 'closed' from environments where id = %s",
+        (env_id,),
     )
-    sql.execute("insert into runs (environment_id, trigger, status) values (%s, 'ci', 'running')", (env_id,))
+    sql.execute(
+        "insert into runs (environment_id, project_id, trigger, status)"
+        " select id, project_id, 'ci', 'running' from environments where id = %s",
+        (env_id,),
+    )
     runs.enqueue(sql, environment_id=env_id, steps=[], trigger="ci", kind="cleanup", pr_number=7)
     assert worker.claim(sql) is None
 
@@ -530,7 +537,7 @@ def test_a_job_can_be_made_a_ci_job(admin, sql, keys):
     browser, _ = admin
     make_env(sql, keys, slug="ci")
     response = browser.post(
-        "/environments/ci/jobs",
+        "/main/ci/jobs",
         data={
             "name": "PR build",
             "steps": "build --select state:modified+",
@@ -554,7 +561,7 @@ def test_new_job_form_offers_ci_and_merge_types_that_build_only_what_changed(adm
     make_env(sql, keys, slug="prod")
 
     # Custom is the blank form: both triggers are offered, as checkboxes, and nothing is chosen.
-    custom = browser.get("/environments/ci/jobs/new").text
+    custom = browser.get("/main/ci/jobs/new").text
     assert "<strong>CI</strong>" in custom and "<strong>Merge/Release</strong>" in custom
     assert 'value="build"' in custom
     assert _section(custom, "Merges and releases") and _section(custom, "Pull requests")
@@ -564,7 +571,7 @@ def test_new_job_form_offers_ci_and_merge_types_that_build_only_what_changed(adm
     assert 'name="on_pull_request" checked' not in custom
 
     # CI builds what changed in pull requests, so it shows only the pull request settings, always on.
-    ci_form = browser.get("/environments/ci/jobs/new?type=ci").text
+    ci_form = browser.get("/main/ci/jobs/new?type=ci").text
     assert 'value="build --select state:modified+"' in ci_form and 'value="Pull request CI"' in ci_form
     assert _section(ci_form, "Pull requests") and not _section(ci_form, "Merges and releases")
     assert '<input type="hidden" name="on_pull_request" value="on">' in ci_form
@@ -573,7 +580,7 @@ def test_new_job_form_offers_ci_and_merge_types_that_build_only_what_changed(adm
     assert f'<option value="{env_id}" selected>' in ci_form
 
     # Merge shows only the ref-move settings, and also defers to its own environment.
-    merge = browser.get("/environments/ci/jobs/new?type=merge").text
+    merge = browser.get("/main/ci/jobs/new?type=merge").text
     assert 'value="build --select state:modified+"' in merge and 'value="Merge build"' in merge
     assert _section(merge, "Merges and releases") and not _section(merge, "Pull requests")
     assert (
@@ -584,7 +591,7 @@ def test_new_job_form_offers_ci_and_merge_types_that_build_only_what_changed(adm
 
     # What the form posts makes a working job without further edits.
     created = browser.post(
-        "/environments/ci/jobs",
+        "/main/ci/jobs",
         data={
             "job_type": "ci",
             "name": "Pull request CI",
@@ -604,7 +611,7 @@ def test_new_job_form_offers_ci_and_merge_types_that_build_only_what_changed(adm
     )
 
     # An unknown type is just a custom job.
-    assert 'value="build"' in browser.get("/environments/ci/jobs/new?type=nonsense").text
+    assert 'value="build"' in browser.get("/main/ci/jobs/new?type=nonsense").text
 
 
 def test_a_failed_create_keeps_the_type_and_its_settings(admin, sql, keys):
@@ -612,7 +619,7 @@ def test_a_failed_create_keeps_the_type_and_its_settings(admin, sql, keys):
     make_env(sql, keys, slug="ci")
     # An empty name is refused; the form comes back as a CI form, without the type cards that would reset it.
     response = browser.post(
-        "/environments/ci/jobs",
+        "/main/ci/jobs",
         data={"job_type": "ci", "name": "", "steps": "build", "on_pull_request": "on"},
     )
     assert response.status_code == 422
@@ -651,7 +658,7 @@ def test_a_saved_job_is_edited_as_the_type_its_trigger_says(admin, sql, keys):
 def test_a_release_following_environment_names_its_merge_job_a_release_build(admin, sql, keys):
     browser, _ = admin
     env_id = make_env(sql, keys, slug="prod", ref_kind="release", ref_name=None)
-    page = browser.get("/environments/prod/jobs/new?type=merge").text
+    page = browser.get("/main/prod/jobs/new?type=merge").text
     assert 'value="Release build"' in page and "a release being published" in page
     assert f'<option value="{env_id}" selected>' in page
 
@@ -710,8 +717,9 @@ def test_a_push_while_a_run_is_going_queues_the_next(app, sql, keys, worker, git
     job = follower(sql, keys, "staging", "branch", "main")
     env_id = sql.execute("select id from environments").fetchone()["id"]
     sql.execute(
-        "insert into runs (environment_id, job_id, trigger, status) values (%s, %s, 'git', 'running')",
-        (env_id, job),
+        "insert into runs (environment_id, project_id, job_id, trigger, status)"
+        " select id, project_id, %s, 'git', 'running' from environments where id = %s",
+        (job, env_id),
     )
     deliver(app, push_event("refs/heads/main"), event="push")
     worker.process_webhooks()
@@ -780,7 +788,7 @@ def test_a_job_can_be_set_to_run_when_the_ref_moves(admin, sql, keys):
     browser, _ = admin
     make_env(sql, keys, slug="staging")
     response = browser.post(
-        "/environments/staging/jobs",
+        "/main/staging/jobs",
         data={"name": "Merge", "steps": "build", "enabled": "on", "on_ref_move": "on"},
         follow_redirects=False,
     )
@@ -853,7 +861,7 @@ def test_a_run_without_the_app_installed_goes_on_without_credentials(
 
 def test_the_token_is_not_sent_to_other_hosts(sql, keys, worker, hub, github_setup, monkeypatch, repo):
     seen = spy_on_git(monkeypatch)
-    sql.execute("update instance set repo_url = %s", (repo.as_uri(),))
+    sql.execute("update projects set repo_url = %s", (repo.as_uri(),))
     env_id = make_env(sql, keys, slug="prod")
     runs.enqueue_job(sql, make_job(sql, env_id), "manual")
     assert worker.run_once()
@@ -889,21 +897,21 @@ def test_a_connected_app_shows_its_facts_and_a_rotate_button(admin, pem):
 def test_new_job_form_can_add_a_schedule(admin, sql, keys):
     browser, _ = admin
     make_env(sql, keys, slug="ci")
-    page = browser.get("/environments/ci/jobs/new").text
+    page = browser.get("/main/ci/jobs/new").text
     # Custom jobs open on the Schedule tab; the Triggers tab is there too.
     assert 'id="when-schedule" value="schedule" checked' in page and 'name="add_schedule"' in page
     # A CI or merge job starts from git, so its form has no Schedule tab.
     for kind in ("ci", "merge"):
-        typed = browser.get(f"/environments/ci/jobs/new?type={kind}").text
+        typed = browser.get(f"/main/ci/jobs/new?type={kind}").text
         assert 'name="add_schedule"' not in typed and 'id="when-schedule"' not in typed
 
     base = {"name": "Nightly", "steps": "build", "enabled": "on"}
     # Without the box ticked no schedule is made, even though the picker's fields are posted.
-    browser.post("/environments/ci/jobs", data={**base, "every": "daily", "at": "02:00", "timezone": "UTC"})
+    browser.post("/main/ci/jobs", data={**base, "every": "daily", "at": "02:00", "timezone": "UTC"})
     assert sql.execute("select count(*) as n from job_schedules").fetchone()["n"] == 0
 
     created = browser.post(
-        "/environments/ci/jobs",
+        "/main/ci/jobs",
         data={
             **base,
             "name": "Nightly 2",
@@ -921,7 +929,7 @@ def test_new_job_form_can_add_a_schedule(admin, sql, keys):
 
     # A bad schedule stops the job being made, and the form keeps what was typed.
     bad = browser.post(
-        "/environments/ci/jobs",
+        "/main/ci/jobs",
         data={
             **base,
             "name": "Broken",
@@ -941,15 +949,15 @@ def test_a_job_is_made_in_the_environment_picked_on_the_form_and_can_move(admin,
     prod_id = make_env(sql, keys, slug="prod")
     # The Jobs page's button has no environment of its own; the form has the picker.
     assert 'href="/jobs/new"' in browser.get("/jobs").text
-    form = browser.get("/environments/ci/jobs/new").text
+    form = browser.get("/main/ci/jobs/new").text
     assert (
         'name="environment_id"' in form
-        and f'<option value="{ci_id}" data-slug="ci" data-merge-name="Merge build" data-merge-word="Merge" selected>'
+        and f'<option value="{ci_id}" data-path="/ci" data-merge-name="Merge build" data-merge-word="Merge" selected>'
         in form
     )
 
     created = browser.post(
-        "/environments/ci/jobs",
+        "/main/ci/jobs",
         data={"environment_id": str(prod_id), "name": "Nightly", "steps": "build", "enabled": "on"},
         follow_redirects=False,
     )
@@ -966,7 +974,7 @@ def test_a_job_is_made_in_the_environment_picked_on_the_form_and_can_move(admin,
     assert moved.status_code == 303
     assert sql.execute("select environment_id from jobs").fetchone()["environment_id"] == ci_id
     assert sql.execute("select count(*) as n from audit_log where action = 'job.update'").fetchone()["n"] == 1
-    browser.post("/environments/prod/jobs", data={"name": "Nightly", "steps": "build"})
+    browser.post("/main/prod/jobs", data={"name": "Nightly", "steps": "build"})
     other = sql.execute("select id from jobs where environment_id = %s", (prod_id,)).fetchone()["id"]
     clash = browser.post(
         f"/jobs/{other}", data={"environment_id": str(ci_id), "name": "Nightly", "steps": "build"}
@@ -976,17 +984,19 @@ def test_a_job_is_made_in_the_environment_picked_on_the_form_and_can_move(admin,
 
 def test_merge_and_ci_jobs_are_marked_and_have_no_schedule_tab(admin, sql, keys):
     browser, _ = admin
-    env_id = make_env(sql, keys, slug="ci")
+    make_env(sql, keys, slug="ci")
     for name, flags in (("Checks", "on_pull_request"), ("Release", "on_ref_move"), ("Nightly", "")):
         data = {"name": name, "steps": "build", "enabled": "on", **({flags: "on"} if flags else {})}
-        browser.post("/environments/ci/jobs", data=data)
+        browser.post("/main/ci/jobs", data=data)
     ids = {r["name"]: r["id"] for r in sql.execute("select id, name from jobs").fetchall()}
 
     assert "</i>CI</span>" in browser.get(f"/jobs/{ids['Checks']}").text
     assert "</i>Merge</span>" in browser.get(f"/jobs/{ids['Release']}").text
     jobs_page = browser.get("/jobs").text
     # With no schedule, a job with triggers runs on them, and any other only when someone starts it.
-    assert jobs_page.count("On trigger") == 2 and jobs_page.count("Manually") == 1 and "By hand" not in jobs_page
+    assert (
+        jobs_page.count("On trigger") == 2 and jobs_page.count("Manually") == 1 and "By hand" not in jobs_page
+    )
     assert "</i>CI</span>" in jobs_page and "</i>Merge</span>" in jobs_page
     nightly = browser.get(f"/jobs/{ids['Nightly']}").text
     assert "</i>CI</span>" not in nightly and "</i>Merge</span>" not in nightly
@@ -1008,10 +1018,8 @@ def test_moving_a_job_moves_its_deferral_when_it_pointed_at_its_own_environment(
     prod_id = make_env(sql, keys, slug="prod")
     other_id = make_env(sql, keys, slug="other")
     base = {"name": "Build", "steps": "build --select state:modified+", "enabled": "on"}
-    browser.post("/environments/ci/jobs", data={**base, "defer_environment_id": str(ci_id)})
-    browser.post(
-        "/environments/ci/jobs", data={**base, "name": "Elsewhere", "defer_environment_id": str(other_id)}
-    )
+    browser.post("/main/ci/jobs", data={**base, "defer_environment_id": str(ci_id)})
+    browser.post("/main/ci/jobs", data={**base, "name": "Elsewhere", "defer_environment_id": str(other_id)})
     ids = {r["name"]: r["id"] for r in sql.execute("select id, name from jobs").fetchall()}
 
     browser.post(
@@ -1039,19 +1047,19 @@ def test_type_cards_keep_the_environment_chosen_on_the_form(admin, sql, keys):
     make_env(sql, keys, slug="ci")
     make_env(sql, keys, slug="prod")
     # The cards link to the form for the environment it shows.
-    assert 'href="/environments/prod/jobs/new?type=ci"' in browser.get("/environments/prod/jobs/new").text
+    assert 'href="/prod/jobs/new?type=ci"' in browser.get("/prod/jobs/new").text
 
 
 def test_a_merge_job_is_named_and_badged_for_what_its_environment_follows(admin, sql, keys):
     browser, _ = admin
     make_env(sql, keys, slug="ci")
     sql.execute("update environments set ref_kind = 'release', ref_name = null where slug = 'ci'")
-    page = browser.get("/environments/ci/jobs/new?type=merge").text
+    page = browser.get("/main/ci/jobs/new?type=merge").text
     assert 'value="Release build"' in page and "</i>Release</span>" in page
     assert '<i class="fa-solid fa-tag"' in page
     # Each environment's name and badge word ride on its option, for the picker to apply.
     assert 'data-merge-name="Release build" data-merge-word="Release"' in page
-    browser.post("/environments/ci/jobs", data={"name": "R", "steps": "build", "on_ref_move": "on"})
+    browser.post("/main/ci/jobs", data={"name": "R", "steps": "build", "on_ref_move": "on"})
     jid = sql.execute("select id from jobs").fetchone()["id"]
     assert "</i>Release</span>" in browser.get(f"/jobs/{jid}").text
     sql.execute("update environments set ref_kind = 'branch', ref_name = 'main' where slug = 'ci'")

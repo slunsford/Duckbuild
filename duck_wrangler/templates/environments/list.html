@@ -1,23 +1,22 @@
 {% extends "base.html" %}
 {% block title %}Environments{% endblock %}
 {% block content %}
-<header class="page-header">
-  <h1>Environments</h1>
-  {% if ctx.can("admin") %}<a class="button button-primary" href="/environments/new"><i class="fa-solid fa-plus" aria-hidden="true"></i>New environment</a>{% endif %}
-</header>
+{% include "admin/_settings_header.html" %}
+<p class="page-intro">An environment ties a git ref of a project to a connection and the databases it builds.{% if ctx.project %} Showing {{ ctx.project.name }}{% if ctx.projects|length > 1 %}; switch projects in the nav{% endif %}.{% endif %}</p>
+<p><a class="button button-primary" href="/environments/new"><i class="fa-solid fa-plus" aria-hidden="true"></i>New environment</a></p>
 
 {% if environments %}
 <table class="data-table">
   <thead>
-    <tr><th>Environment</th><th>Follows</th><th>Target database</th><th>Service account</th><th>Token</th></tr>
+    <tr><th>Environment</th><th>Follows</th><th>Target database</th><th>Connection</th><th>Token</th></tr>
   </thead>
   <tbody>
     {% for env in environments %}
     <tr>
-      <td><a href="/environments/{{ env.slug }}">{{ env.name }}</a></td>
+      <td><a href="{{ env_url(env.project_slug, env.slug) }}">{{ env.name }}</a></td>
       <td>{{ ref_kinds[env.ref_kind] }}{% if env.ref_name %} <code>{{ env.ref_name }}</code>{% endif %}</td>
       <td><code>{{ env.target_database }}</code></td>
-      <td><code>{{ env.service_account }}</code></td>
+      <td>{{ env.connection_name }} <span class="muted"><code>{{ env.service_account }}</code></span></td>
       <td>{% if env.has_token %}<span class="status status-ok"><i class="fa-solid fa-check" aria-hidden="true"></i>Set</span>{% else %}<span class="status status-warn"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>Missing</span>{% endif %}</td>
     </tr>
     {% endfor %}

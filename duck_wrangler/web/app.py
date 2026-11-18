@@ -11,6 +11,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from jinja2 import pass_context
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from duck_wrangler import auth, db, job_types
@@ -23,11 +24,13 @@ from duck_wrangler.web import (
     routes_dashboard,
     routes_environments,
     routes_github,
+    routes_projects,
     routes_runs,
     routes_schedules,
     trends,
 )
 from duck_wrangler.web.context import Forbidden, LoginRequired, NotFound, login_url
+from duck_wrangler.web.paths import EnvironmentPathMiddleware
 
 log = logging.getLogger(__name__)
 
@@ -98,6 +101,11 @@ def announce_setup_code(code: str, settings: Settings) -> None:
     )
 
 
+@pass_context
+def _env_url(context, project_slug: str, environment_slug: str) -> str:
+    return context["ctx"].env_path(project_slug, environment_slug)
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
 
@@ -123,8 +131,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.templates.env.globals["job_type_label"] = job_types.label
     app.state.templates.env.globals["merge_name"] = job_types.merge_name
     app.state.templates.env.globals["merge_word"] = job_types.merge_word
+    app.state.templates.env.globals["env_url"] = _env_url
     app.state.templates.env.globals["asset"] = lambda path: f"/static/{path}?v={asset_version()}"
     app.add_middleware(SameOriginMiddleware, origin=settings.origin)
+    app.add_middleware(EnvironmentPathMiddleware)
 
     @app.get("/static/css/main.css", include_in_schema=False)
     def main_stylesheet() -> Response:
@@ -142,9 +152,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(routes_runs.router)
     app.include_router(routes_schedules.router)
     app.include_router(routes_alerts.router)
+    app.include_router(routes_projects.router)
     app.include_router(routes_admin.router)
     app.include_router(routes_admin.public)
     app.include_router(routes_github.router)
+    # Last: /<project>/<environment>/… would otherwise shadow fixed paths such as /runs/{id}.
+    app.include_router(routes_environments.scoped)
+    app.include_router(routes_runs.scoped)
+    app.include_router(routes_alerts.scoped)
 
     @app.get("/admin")
     def settings_home() -> Response:

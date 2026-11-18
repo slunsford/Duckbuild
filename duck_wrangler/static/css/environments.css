@@ -6,3 +6,11 @@
   border-color: color-mix(in oklab, var(--danger), transparent 60%);
   h2 { color: var(--danger); }
 }
+
+/* The new-connection fields show only while "New connection…" is the chosen connection. */
+.new-connection { display: none; }
+.form:has(#connection_id option[value="new"]:checked) .new-connection {
+  display: block;
+  padding-left: 1rem;
+  border-left: 3px solid var(--accent-soft);
+}

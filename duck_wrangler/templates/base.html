@@ -29,6 +29,7 @@
   <script src="{{ asset('vendor/htmx.min.js') }}" defer></script>
   <script src="{{ asset('js/passkeys.js') }}" defer></script>
   <script src="{{ asset('js/forms.js') }}" defer></script>
+  <script src="{{ asset('js/slug.js') }}" defer></script>
   <script src="{{ asset('js/job-form.js') }}" defer></script>
   <script src="{{ asset('js/charts.js') }}" defer></script>
   <script src="{{ asset('js/copy.js') }}" defer></script>
@@ -43,13 +44,21 @@
       <span class="brand-name">{{ brand }}</span>
     </a>
     {% if user %}
+    {%- if ctx and ctx.projects|length > 1 %}
+    <details class="project-picker">
+      <summary><i class="fa-brands fa-git-alt" aria-hidden="true"></i>{{ ctx.project.name }}<i class="fa-solid fa-chevron-down" aria-hidden="true"></i></summary>
+      <form method="post" action="/projects/switch">
+        <input type="hidden" name="next" value="{{ path if path in ('/', '/runs', '/jobs', '/environments') else '/' }}">
+        {% for p in ctx.projects %}<button name="project" value="{{ p.slug }}" {% if p.id == ctx.project.id %}aria-current="true"{% endif %}>{{ p.name }}</button>{% endfor %}
+      </form>
+    </details>
+    {%- endif %}
     <nav class="site-nav" aria-label="Main">
       <a href="/" {% if path == '/' %}aria-current="page"{% endif %}><i class="fa-solid fa-gauge-high" aria-hidden="true"></i>Dashboard</a>
       <a href="/runs" {% if path.startswith('/runs') %}aria-current="page"{% endif %}><i class="fa-solid fa-play" aria-hidden="true"></i>Runs</a>
       <a href="/jobs" {% if path.startswith('/jobs') %}aria-current="page"{% endif %}><i class="fa-solid fa-list-check" aria-hidden="true"></i>Jobs</a>
-      <a href="/environments" {% if path.startswith('/environments') %}aria-current="page"{% endif %}><i class="fa-solid fa-layer-group" aria-hidden="true"></i>Environments</a>
       {% if user.role == "admin" %}
-      <a href="/admin/users" {% if path.startswith('/admin') %}aria-current="page"{% endif %}><i class="fa-solid fa-gear" aria-hidden="true"></i>Settings</a>
+      <a href="/admin/users" {% if path.startswith('/admin') or path.startswith('/environments') or (ctx and path.split('/')[1] in ctx.projects|map(attribute='slug')) %}aria-current="page"{% endif %}><i class="fa-solid fa-gear" aria-hidden="true"></i>Settings</a>
       {% endif %}
     </nav>
     <div class="account-menu">

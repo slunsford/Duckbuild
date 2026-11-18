@@ -7,7 +7,7 @@
   <div>
     <h1>Run #{{ run.id }} {{ run_status(run.status) }}</h1>
     <p class="page-subtitle">
-      <a href="/environments/{{ run.slug }}">{{ run.environment_name }}</a>
+      {% if ctx.can("admin") %}<a href="{{ env_url(run.project_slug, run.slug) }}">{{ run.environment_name }}</a>{% else %}{{ run.environment_name }}{% endif %}
       · {% if run.job_name %}<a href="/jobs/{{ run.job_id }}">{{ run.job_name }}</a>{% else %}{{ run|run_name }}{% endif %}
       · {{ run.trigger }}{% if run.triggered_by_name %} by {{ run.triggered_by_name }}{% endif %}
     </p>

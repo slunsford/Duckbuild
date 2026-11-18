@@ -252,13 +252,13 @@ def test_email_settings_and_recipients(app, admin, sql, keys):
     assert [(d["email"], d["kind"]) for d in deliveries(sql)] == [("ada@example.com", "test")]
 
     browser.post("/environments", data=ENV)
-    browser.post("/environments/prod/recipients", data={"email": "Team@Example.com"})
-    browser.post("/environments/prod/recipients", data={"email": "team@example.com"})
-    bad = browser.post("/environments/prod/recipients", data={"email": "nope"}, follow_redirects=False)
+    browser.post("/main/prod/recipients", data={"email": "Team@Example.com"})
+    browser.post("/main/prod/recipients", data={"email": "team@example.com"})
+    bad = browser.post("/main/prod/recipients", data={"email": "nope"}, follow_redirects=False)
     assert "recipient_error=invalid" in bad.headers["location"]
     assert [r["email"] for r in sql.execute("select email from alert_recipients")] == ["team@example.com"]
-    assert "team@example.com" in browser.get("/environments/prod").text
-    browser.post("/environments/prod/jobs", data={"name": "Nightly", "steps": ["build"], "enabled": "on"})
+    assert "team@example.com" in browser.get("/main/prod").text
+    browser.post("/main/prod/jobs", data={"name": "Nightly", "steps": ["build"], "enabled": "on"})
     job_id = sql.execute("select id from jobs").fetchone()["id"]
     alerts_tab = browser.get(f"/jobs/{job_id}/edit/alerts").text
     assert "No recipients for this job alone." in alerts_tab
@@ -268,7 +268,7 @@ def test_email_settings_and_recipients(app, admin, sql, keys):
     assert "Also team@example.com, for every job in Production." in job_page
 
     viewer = make_viewer(app, browser)
-    assert viewer.post("/environments/prod/recipients", data={"email": "x@example.com"}).status_code == 403
+    assert viewer.post("/main/prod/recipients", data={"email": "x@example.com"}).status_code == 403
     assert viewer.get("/admin/email").status_code == 403
 
     recipient = sql.execute("select id from alert_recipients").fetchone()["id"]

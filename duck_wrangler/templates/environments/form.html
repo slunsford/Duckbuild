@@ -5,17 +5,31 @@
 {% if env %}
 {% include "environments/_edit_header.html" %}
 {% else %}
+{% if ctx.can("admin") %}{% set settings_tab = "/environments" %}{% include "admin/_settings_header.html" %}{% endif %}
 <header class="page-header">
   <h1>{% if env %}Edit {{ env.name }}{% else %}New environment{% endif %}</h1>
 </header>
 
 {% endif %}
 
-<form class="form" method="post" action="{% if env %}/environments/{{ env.slug }}{% else %}/environments{% endif %}">
+<form class="form" method="post" action="{% if env %}{{ env_url(env.project_slug, env.slug) }}{% else %}/environments{% endif %}">
   <fieldset>
     <legend>Identity</legend>
+    {% if env %}
+    <p class="field-hint">Project: <strong>{{ env.project_name }}</strong></p>
+    {% elif project_options|length > 1 %}
+    <div class="field {% if errors.get('project_id') %}has-error{% endif %}">
+      <label for="project_id">Project</label>
+      <select id="project_id" name="project_id">
+        {% for p in project_options %}<option value="{{ p.id }}" {% if values.get('project_id') == p.id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}
+      </select>
+      {% if errors.get('project_id') %}<p class="field-error">{{ errors.project_id }}</p>{% endif %}
+    </div>
+    {% else %}
+    <input type="hidden" name="project_id" value="{{ project_options[0].id }}">
+    {% endif %}
     {{ field("name", "Name", values, errors, required=True, hint="Shown in the UI, e.g. Production.") }}
-    {{ field("slug", "Slug", values, errors, required=True, hint="Used in URLs, e.g. prod. Changing it changes the environment's links.") }}
+    {{ field("slug", "Slug", values, errors, required=True, hint="Used in URLs, e.g. prod. Follows the name until you set your own. Changing it changes the environment's links.", attrs='data-slug-from="name"') }}
   </fieldset>
 
   <fieldset>
@@ -34,23 +48,23 @@
 
   <fieldset>
     <legend>MotherDuck</legend>
-    {{ field("service_account", "Service account", values, errors, required=True, hint="The account runs act as. It owns the database dbt builds into.") }}
-    {% if env and env.token_hint is not none %}
-    <div class="field {% if errors.get('token') %}has-error{% endif %}">
-      <span class="field-title">Service account token</span>
-      <p class="token-status">{{ secret_status(env.token_set_at, env.token_hint) }}</p>
-      <details class="rotate"{% if errors.get('token') %} open{% endif %}>
-        <summary class="button"><i class="fa-solid fa-rotate" aria-hidden="true"></i>Rotate token</summary>
-        <div class="field">
-          <label for="token">New token</label>
-          <input id="token" name="token" type="password" autocomplete="off" aria-describedby="token-help">
-          <p class="field-hint" id="token-help">{% if errors.get('token') %}<span class="field-error">{{ errors.token }}</span>{% else %}Replaces the current token when you save. Sealed so only the worker can read it.{% endif %}</p>
-        </div>
-      </details>
+    <div class="field {% if errors.get('connection_id') %}has-error{% endif %}">
+      <label for="connection_id">Connection</label>
+      <select id="connection_id" name="connection_id">
+        {% for c in connections %}
+        <option value="{{ c.id }}" {% if values.get('connection_id')|string == c.id|string %}selected{% endif %}>{% if c.organization %}{{ c.organization }} · {% endif %}{{ c.name }} ({{ c.service_account }}){% if not c.has_token %} — no token{% endif %}</option>
+        {% endfor %}
+        <option value="new" {% if values.get('connection_id') == 'new' or not connections %}selected{% endif %}>New connection…</option>
+      </select>
+      <p class="field-hint">The service account runs act as. Connections are shared, so this one can serve other environments too. Manage them in Settings.</p>
+      {% if errors.get('connection_id') %}<p class="field-error">{{ errors.connection_id }}</p>{% endif %}
     </div>
-    {% else %}
-    {{ field("token", "Service account token", {}, errors, type="password", hint=("Runs can't start until a token is set. It's sealed so only the worker can read it." if env else "Optional now; you can set it later. It's sealed so only the worker can read it."), attrs='autocomplete="off"') }}
-    {% endif %}
+    <div class="new-connection">
+      {{ field("new_name", "Connection name", values, errors, hint="e.g. Acme prod writer. Added to the shared list.") }}
+      {{ field("new_organization", "Organization", values, errors, hint="Optional label, e.g. the MotherDuck organization.") }}
+      {{ field("new_service_account", "Service account", values, errors, hint="The account runs act as. It owns the databases dbt builds into.") }}
+      {{ field("new_token", "Token", {}, errors, type="password", hint="Optional now; runs can't start until it's set. Sealed so only the worker can read it.", attrs='autocomplete="off"') }}
+    </div>
   </fieldset>
 
   <fieldset>
@@ -63,15 +77,15 @@
 
   <div class="form-actions">
     <button class="button button-primary">{% if env %}Save{% else %}Create environment{% endif %}</button>
-    <a class="button" href="{% if env %}/environments/{{ env.slug }}{% else %}/environments{% endif %}">Cancel</a>
+    <a class="button" href="{% if env %}{{ env_url(env.project_slug, env.slug) }}{% else %}/environments{% endif %}">Cancel</a>
   </div>
 </form>
 
 {% if env %}
 <section class="panel danger-zone">
   <h2>Delete environment</h2>
-  <p>This removes Duck Wrangler's record of the environment and its token. Databases and shares in MotherDuck are left as they are.</p>
-  <form class="inline-form" method="post" action="/environments/{{ env.slug }}/delete">
+  <p>This removes Duck Wrangler's record of the environment. Its connection stays for other environments. Databases and shares in MotherDuck are left as they are.</p>
+  <form class="inline-form" method="post" action="{{ env_url(env.project_slug, env.slug) }}/delete">
     <div class="field">
       <label for="confirm">Type <code>{{ env.slug }}</code> to confirm</label>
       <input id="confirm" name="confirm" autocomplete="off" required pattern="{{ env.slug }}">

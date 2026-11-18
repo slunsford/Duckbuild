@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Projects{% endblock %}
+{% block content %}
+{% include "admin/_settings_header.html" %}
+{% if request.query_params.get("saved") %}<p class="flash" role="status">Saved.</p>{% endif %}
+<p class="page-intro">A project is one dbt repository: the dbt project, <code>flights/</code>, <code>guides/</code> and curated docs pages. Its environments each choose which branch, tag or release to follow, and which connection to run as.</p>
+<p><a class="button button-primary" href="/admin/projects/new"><i class="fa-solid fa-plus" aria-hidden="true"></i>New project</a></p>
+{% if rows %}
+<table class="data-table">
+  <thead><tr><th>Project</th><th>Repository</th><th>dbt directory</th><th>Environments</th></tr></thead>
+  <tbody>
+    {% for p in rows %}
+    <tr>
+      <td><a href="/admin/projects/{{ p.slug }}">{{ p.name }}</a> <code>{{ p.slug }}</code></td>
+      <td><code>{{ p.repo_url }}</code></td>
+      <td><code>{{ p.dbt_project_dir }}</code></td>
+      <td>{{ p.environment_count }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<section class="empty-state"><h2>No projects yet</h2><p>Add the repository you build from.</p></section>
+{% endif %}
+{% endblock %}

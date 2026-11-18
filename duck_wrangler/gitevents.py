@@ -15,7 +15,7 @@ from duck_wrangler.db import Conn
 log = logging.getLogger(__name__)
 
 
-def push(conn: Conn, payload: dict[str, Any]) -> tuple[str, str]:
+def push(conn: Conn, project_id: int, payload: dict[str, Any]) -> tuple[str, str]:
     ref = payload.get("ref") or ""
     if payload.get("deleted"):
         return "ignored", f"{ref} was deleted."
@@ -26,10 +26,12 @@ def push(conn: Conn, payload: dict[str, Any]) -> tuple[str, str]:
     else:
         return "ignored", f"Nothing follows {ref}."
     why = f"{'Merge or push to' if kind == 'branch' else 'Tag'} {name} ({(payload.get('after') or '')[:7]})"
-    return _start(conn, "e.ref_kind = %s::ref_kind and e.ref_name = %s", (kind, name), why, f"{kind} {name}")
+    return _start(
+        conn, project_id, "e.ref_kind = %s::ref_kind and e.ref_name = %s", (kind, name), why, f"{kind} {name}"
+    )
 
 
-def release(conn: Conn, payload: dict[str, Any]) -> tuple[str, str]:
+def release(conn: Conn, project_id: int, payload: dict[str, Any]) -> tuple[str, str]:
     action = payload.get("action")
     rel = payload.get("release") or {}
     if rel.get("draft"):
@@ -45,6 +47,7 @@ def release(conn: Conn, payload: dict[str, Any]) -> tuple[str, str]:
         return "ignored", f"Nothing to do for {action}."
     return _start(
         conn,
+        project_id,
         "e.ref_kind = %s::ref_kind",
         (kind,),
         f"Release {tag} published",
@@ -52,11 +55,13 @@ def release(conn: Conn, payload: dict[str, Any]) -> tuple[str, str]:
     )
 
 
-def _start(conn: Conn, where: LiteralString, params: tuple, why: str, what: str) -> tuple[str, str]:
+def _start(
+    conn: Conn, project_id: int, where: LiteralString, params: tuple, why: str, what: str
+) -> tuple[str, str]:
     jobs = conn.execute(
         "select j.id, j.name from jobs j join environments e on e.id = j.environment_id"
-        f" where j.on_ref_move and j.enabled and {where} order by j.id",
-        params,
+        f" where j.on_ref_move and j.enabled and e.project_id = %s and {where} order by j.id",
+        (project_id, *params),
     ).fetchall()
     if not jobs:
         return "ignored", f"No enabled job runs when {what} moves."

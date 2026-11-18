@@ -21,7 +21,7 @@
   <ul>
     {% for choice in job_choices %}
     <li>
-      <a class="job-type" href="/environments/{{ picked }}/jobs/new?type={{ choice.kind }}" {% if choice.kind == job_kind %}aria-current="true"{% endif %}>
+      <a class="job-type" data-kind="{{ choice.kind }}" href="{{ env_url(env.project_slug, picked) }}/jobs/new?type={{ choice.kind }}" {% if choice.kind == job_kind %}aria-current="true"{% endif %}>
         <strong>{{ choice.title }}</strong>
         <span>{{ choice.text }}</span>
       </a>
@@ -31,14 +31,14 @@
 </nav>
 {% endif %}
 
-<form class="form" method="post" action="{% if job %}/jobs/{{ job.id }}{% else %}/environments/{{ env.slug }}/jobs{% endif %}">
+<form class="form" method="post" action="{% if job %}/jobs/{{ job.id }}{% else %}{{ env_url(env.project_slug, env.slug) }}/jobs{% endif %}">
   {% if not job %}<input type="hidden" name="job_type" value="{{ job_kind }}">{% endif %}
   <fieldset>
     <legend>Job</legend>
     <div class="field {% if errors.get('environment_id') %}has-error{% endif %}">
       <label for="environment_id">Environment</label>
       <select id="environment_id" name="environment_id" data-job-environment aria-describedby="environment-help">
-        {% for e in environments %}<option value="{{ e.id }}" data-slug="{{ e.slug }}" data-merge-name="{{ merge_name(e) }}" data-merge-word="{{ merge_word(e) }}" {% if e.id == job_environment %}selected{% endif %}>{{ e.name }}</option>{% endfor %}
+        {% for e in environments %}<option value="{{ e.id }}" data-path="{{ env_url(e.project_slug, e.slug) }}" data-merge-name="{{ merge_name(e) }}" data-merge-word="{{ merge_word(e) }}" {% if e.id == job_environment %}selected{% endif %}>{{ e.name }}</option>{% endfor %}
       </select>
       <p class="field-hint" id="environment-help">{% if job %}Moving a job keeps its history and schedules, and it runs as the new environment's service account. If it deferred to its old environment, it defers to the new one.{% else %}The job runs against this environment's project, database and service account.{% endif %}</p>
       {% if errors.get('environment_id') %}<p class="field-error">{{ errors.environment_id }}</p>{% endif %}
@@ -134,7 +134,7 @@
 
   <div class="form-actions">
     <button class="button button-primary">{% if job %}Save{% else %}Create job{% endif %}</button>
-    <a class="button" href="{% if job %}/jobs/{{ job.id }}{% else %}/environments/{{ env.slug }}#jobs{% endif %}">Cancel</a>
+    <a class="button" href="{% if job %}/jobs/{{ job.id }}{% else %}{{ env_url(env.project_slug, env.slug) }}#jobs{% endif %}">Cancel</a>
   </div>
 </form>
 

@@ -1,5 +1,6 @@
 """Alert recipients and the email settings page."""
 
+import re
 from typing import Annotated
 
 from fastapi import APIRouter, Form
@@ -12,6 +13,7 @@ from duck_wrangler.web.routes_admin import EMAIL
 from duck_wrangler.web.routes_runs import _environment, _job
 
 router = APIRouter()
+scoped = APIRouter(prefix="/{project}")  # Included after the other routers; see routes_environments.
 
 
 def recipients_for(conn: Conn, *, environment_id: int | None = None, job_id: int | None = None):
@@ -21,10 +23,20 @@ def recipients_for(conn: Conn, *, environment_id: int | None = None, job_id: int
     ).fetchall()
 
 
-def _add(ctx: Ctx, email: str, *, environment_id: int | None, job_id: int | None, back: str) -> Response:
+BACK = re.compile(r"^/jobs/\d+/edit/alerts$")
+
+
+def _back(value: str | None, default: str) -> str:
+    """Where to return to: a job's alerts page named by the form, else the default. Never an arbitrary URL."""
+    return value if value and BACK.match(value) else default
+
+
+def _add(
+    ctx: Ctx, email: str, *, environment_id: int | None, job_id: int | None, back: str, anchor: str = "alerts"
+) -> Response:
     email = email.strip().lower()
     if not alerts.valid_email(email):
-        return RedirectResponse(f"{back}?recipient_error=invalid#alerts", status_code=303)
+        return RedirectResponse(f"{back}?recipient_error=invalid&in={anchor}#{anchor}", status_code=303)
     ctx.conn.execute(
         "insert into alert_recipients (environment_id, job_id, email) values (%s, %s, %s) on conflict do nothing",
         (environment_id, job_id, email),
@@ -32,13 +44,27 @@ def _add(ctx: Ctx, email: str, *, environment_id: int | None, job_id: int | None
     assert ctx.user is not None
     target = ("environment", environment_id) if environment_id else ("job", job_id)
     audit.record(ctx.conn, ctx.user["id"], "alert_recipient.add", *target, {"email": email})
-    return RedirectResponse(f"{back}#alerts", status_code=303)
+    return RedirectResponse(f"{back}#{anchor}", status_code=303)
 
 
-@router.post("/environments/{slug}/recipients")
-def add_environment_recipient(slug: str, ctx: Operator, email: Annotated[str, Form()]) -> Response:
-    env = _environment(ctx.conn, slug)
-    return _add(ctx, email, environment_id=env["id"], job_id=None, back=f"/environments/{slug}/edit/alerts")
+@scoped.post("/{slug}/recipients")
+def add_environment_recipient(project: str, slug: str, ctx: Admin, email: Annotated[str, Form()]) -> Response:
+    env = _environment(ctx.conn, project, slug)
+    return _add(
+        ctx, email, environment_id=env["id"], job_id=None, back=f"{ctx.env_path(project, slug)}/edit/alerts"
+    )
+
+
+# Operators can't open an environment's pages, so a job's alerts tab edits the environment-wide recipients too.
+@router.post("/recipients/environment/{environment_id}")
+def add_environment_recipient_from_job(
+    environment_id: int, ctx: Operator, email: Annotated[str, Form()], back: Annotated[str, Form()] = ""
+) -> Response:
+    if not ctx.conn.execute("select 1 from environments where id = %s", (environment_id,)).fetchone():
+        raise NotFound()
+    return _add(
+        ctx, email, environment_id=environment_id, job_id=None, back=_back(back, "/"), anchor="env-alerts"
+    )
 
 
 @router.post("/jobs/{job_id}/recipients")
@@ -61,9 +87,11 @@ def edit_job_alerts(job_id: int, ctx: Operator) -> Response:
 
 
 @router.post("/recipients/{recipient_id}/delete")
-def remove_recipient(recipient_id: int, ctx: Operator) -> Response:
+def remove_recipient(recipient_id: int, ctx: Operator, back: Annotated[str, Form()] = "") -> Response:
     row = ctx.conn.execute(
         "delete from alert_recipients r where id = %s returning r.email, r.job_id, r.environment_id,"
+        " (select p.slug from environments e join projects p on p.id = e.project_id"
+        "  where e.id = r.environment_id) as project_slug,"
         " (select slug from environments e where e.id = r.environment_id) as slug",
         (recipient_id,),
     ).fetchone()
@@ -72,10 +100,13 @@ def remove_recipient(recipient_id: int, ctx: Operator) -> Response:
     assert ctx.user is not None
     target = ("job", row["job_id"]) if row["job_id"] else ("environment", row["environment_id"])
     audit.record(ctx.conn, ctx.user["id"], "alert_recipient.remove", *target, {"email": row["email"]})
-    back = (
-        f"/jobs/{row['job_id']}/edit/alerts" if row["job_id"] else f"/environments/{row['slug']}/edit/alerts"
+    default = (
+        f"/jobs/{row['job_id']}/edit/alerts"
+        if row["job_id"]
+        else f"{ctx.env_path(row['project_slug'], row['slug'])}/edit/alerts"
     )
-    return RedirectResponse(f"{back}#alerts", status_code=303)
+    anchor = "alerts" if row["job_id"] else "env-alerts"
+    return RedirectResponse(f"{_back(back, default)}#{anchor}", status_code=303)
 
 
 # Email settings

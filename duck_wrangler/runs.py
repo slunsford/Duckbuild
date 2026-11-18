@@ -45,11 +45,12 @@ def enqueue(
     if not steps and kind == "dbt":
         raise ValueError("A run needs at least one step.")
     row = conn.execute(
-        "insert into runs (environment_id, job_id, trigger, triggered_by, kind, pr_number, pr_sha,"
-        " schema_override, database_override, installation_id) values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+        "insert into runs (environment_id, project_id, job_id, trigger, triggered_by, kind, pr_number, pr_sha,"
+        " schema_override, database_override, installation_id)"
+        " select e.id, e.project_id, %s::bigint, %s::text, %s::bigint, %s::text, %s::integer, %s::text,"
+        " %s::text, %s::text, %s::bigint from environments e where e.id = %s"
         " returning id",
         (
-            environment_id,
             job_id,
             trigger,
             triggered_by,
@@ -59,6 +60,7 @@ def enqueue(
             schema_override,
             database_override,
             installation_id,
+            environment_id,
         ),
     ).fetchone()
     assert row is not None

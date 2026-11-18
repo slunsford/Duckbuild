@@ -96,6 +96,20 @@ def admin(app) -> tuple[TestClient, Authenticator]:
         authenticator,
     )
     assert response.status_code == 200, response.text
+    # A project and a connection for environments to use: the connection is number 1.
+    browser.post(
+        "/admin/projects",
+        data={
+            "name": "Main",
+            "slug": "main",
+            "repo_url": "https://example.com/a.git",
+            "dbt_project_dir": ".",
+        },
+    )
+    browser.post(
+        "/admin/connections",
+        data={"name": "Prod writer", "service_account": "prod_sa", "token": "md_secret_token_abcd"},
+    )
     return browser, authenticator
 
 
@@ -152,7 +166,11 @@ def worker(settings, keys, tmp_path, repo, sql) -> Worker:
         dbt_dir=tmp_path / "dbt",
         duckdb_version_url=supported.as_uri(),
     )
-    sql.execute("update instance set repo_url = %s, dbt_project_dir = 'transform'", (repo.as_uri(),))
+    sql.execute(
+        "insert into projects (slug, name, repo_url, dbt_project_dir) values ('main', 'Main', %s, 'transform')"
+        " on conflict (slug) do update set repo_url = excluded.repo_url, dbt_project_dir = excluded.dbt_project_dir",
+        (repo.as_uri(),),
+    )
     w = Worker(worker_settings, name="test-worker", release_lookup=lambda url, pre, token=None: "v1.0.0")
     w.heartbeat_seconds = 0.2
     w.prepare_account = (

@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% from "_macros.html" import field %}
+{% block title %}{% if project %}{{ project.name }}{% else %}New project{% endif %}{% endblock %}
+{% block content %}
+{% include "admin/_settings_header.html" %}
+<h2>{% if project %}Edit {{ project.name }}{% else %}New project{% endif %}</h2>
+<form class="form" method="post" action="{% if project %}/admin/projects/{{ project.slug }}{% else %}/admin/projects{% endif %}">
+  {{ field("name", "Name", values, errors, required=True, hint="Shown in the project picker, e.g. Analytics.") }}
+  {{ field("slug", "Slug", values, errors, required=True, hint="Used in environment URLs, e.g. analytics. Follows the name until you set your own. Changing it changes those URLs.", attrs='data-slug-from="name"') }}
+  {{ field("repo_url", "Repository URL", values, errors, required=True, hint="e.g. https://github.com/acme/analytics.git") }}
+  {{ field("dbt_project_dir", "dbt project directory", values, errors, required=True, hint="Where dbt_project.yml lives, relative to the repository root.") }}
+  <div class="form-actions">
+    <button class="button button-primary">{% if project %}Save{% else %}Create project{% endif %}</button>
+    <a class="button" href="/admin/projects">Cancel</a>
+  </div>
+</form>
+{% if project %}
+<section class="panel danger-zone">
+  <h2>Delete project</h2>
+  {% if errors.get("delete") %}<p class="field-error">{{ errors.delete }}</p>{% endif %}
+  <p>This removes Duck Wrangler's record of the project. The repository and MotherDuck are left as they are. A project with environments can't be deleted.</p>
+  <form class="inline-form" method="post" action="/admin/projects/{{ project.slug }}/delete">
+    <div class="field">
+      <label for="confirm">Type <code>{{ project.slug }}</code> to confirm</label>
+      <input id="confirm" name="confirm" autocomplete="off" required pattern="{{ project.slug }}">
+    </div>
+    <button class="button button-danger">Delete</button>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

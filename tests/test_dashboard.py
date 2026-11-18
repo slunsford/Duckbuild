@@ -6,11 +6,11 @@ from tests.test_runs_web import make_viewer
 def test_dashboard_setup_checklist_and_overview(app, admin, sql):
     browser, _ = admin
     page = browser.get("/").text
-    assert "Finish setting up" in page and 'href="/admin/repository"' in page
+    # The admin fixture added a project and a connection with a token; the first environment is next.
+    assert "Finish setting up" in page and 'href="/environments/new"' in page
 
-    browser.post("/admin/repository", data={"repo_url": "https://example.com/a.git", "dbt_project_dir": "."})
-    browser.post("/environments", data={**ENV, "token": "md_secret_token_abcd"})
-    browser.post("/environments/prod/jobs", data={"name": "Nightly", "steps": ["build"], "enabled": "on"})
+    browser.post("/environments", data=ENV)
+    browser.post("/main/prod/jobs", data={"name": "Nightly", "steps": ["build"], "enabled": "on"})
     job_id = sql.execute("select id from jobs").fetchone()["id"]
     browser.post(f"/jobs/{job_id}/schedules", data={"every": "daily", "at": "06:00", "timezone": "UTC"})
     run_id = runs.enqueue_job(sql, job_id, "manual")
@@ -31,10 +31,8 @@ def test_jobs_page_lists_every_environment(app, admin, sql):
     browser, _ = admin
     browser.post("/environments", data=ENV)
     browser.post("/environments", data={**ENV, "name": "Staging", "slug": "staging", "dbt_target": "staging"})
-    browser.post("/environments/prod/jobs", data={"name": "Nightly", "steps": ["build"], "enabled": "on"})
-    browser.post(
-        "/environments/staging/jobs", data={"name": "Hourly", "steps": ["seed", "build"], "enabled": "on"}
-    )
+    browser.post("/main/prod/jobs", data={"name": "Nightly", "steps": ["build"], "enabled": "on"})
+    browser.post("/main/staging/jobs", data={"name": "Hourly", "steps": ["seed", "build"], "enabled": "on"})
 
     page = browser.get("/jobs").text
     assert "Nightly" in page and "Hourly" in page and "+ 1 more" not in page
@@ -42,13 +40,21 @@ def test_jobs_page_lists_every_environment(app, admin, sql):
     assert "Hourly" in filtered and "Nightly" not in filtered
 
     new = browser.get("/jobs/new?environment=staging", follow_redirects=False)
-    assert new.headers["location"] == "/environments/staging/jobs/new"
+    assert new.headers["location"] == "/staging/jobs/new"
 
 
 def test_settings_area_is_for_admins(app, admin):
     browser, _ = admin
     assert browser.get("/admin", follow_redirects=False).headers["location"] == "/admin/users"
-    for path in ("/admin/users", "/admin/repository", "/admin/email", "/admin/branding", "/admin/audit"):
+    for path in (
+        "/admin/users",
+        "/admin/projects",
+        "/environments",
+        "/admin/connections",
+        "/admin/email",
+        "/admin/branding",
+        "/admin/audit",
+    ):
         page = browser.get(path).text
         assert (
             '<nav class="tabs" aria-label="Settings">' in page

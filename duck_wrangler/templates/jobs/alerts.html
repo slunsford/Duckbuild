@@ -2,9 +2,17 @@
 {% block title %}Alerts · {{ job.name }}{% endblock %}
 {% block content %}
 {% include "jobs/_edit_header.html" %}
+{% set back = "/jobs/" ~ job.id ~ "/edit/alerts" %}
 {% set alerts_heading = "Alert recipients" %}
 {% set alerts_intro = "Emailed about this job only: once when it starts failing and once when it recovers." %}
 {% set inherited_from = job.environment_name %}
-{% set inherited_url = "/environments/" ~ job.slug ~ "#alerts" %}
+{% include "_recipients.html" %}
+{# Environment-wide recipients are edited here too, since only admins can open the environment's own pages. #}
+{% set section_id = "env-alerts" %}
+{% set recipients = inherited_recipients %}
+{% set recipients_url = "/recipients/environment/" ~ job.environment_id %}
+{% set inherited_from = none %}
+{% set alerts_heading = "Alert recipients for every job in " ~ job.environment_name %}
+{% set alerts_intro = "Emailed about every job in this environment, in addition to each job's own recipients." %}
 {% include "_recipients.html" %}
 {% endblock %}

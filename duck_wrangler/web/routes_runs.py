@@ -15,6 +15,8 @@ from duck_wrangler.web import ansi, results
 from duck_wrangler.web.context import Admin, Ctx, NotFound, Operator, Viewer
 
 router = APIRouter()
+# Environment-scoped job pages, at /<project>/<environment>/…; included after the other routers.
+scoped = APIRouter(prefix="/{project}")
 
 JOB_FIELDS = (
     "environment_id",
@@ -38,8 +40,12 @@ STEP_EXAMPLES = (
 )
 
 
-def _environment(conn: Conn, slug: str) -> dict[str, Any]:
-    env = conn.execute("select * from environments where slug = %s", (slug,)).fetchone()
+def _environment(conn: Conn, project: str, slug: str) -> dict[str, Any]:
+    env = conn.execute(
+        "select e.*, p.slug as project_slug from environments e join projects p on p.id = e.project_id"
+        " where p.slug = %s and e.slug = %s",
+        (project, slug),
+    ).fetchone()
     if env is None:
         raise NotFound()
     return env
@@ -47,10 +53,12 @@ def _environment(conn: Conn, slug: str) -> dict[str, Any]:
 
 def _job(conn: Conn, job_id: int) -> dict[str, Any]:
     job = conn.execute(
-        "select j.*, e.slug, e.name as environment_name, e.ref_kind::text as ref_kind, e.ref_name,"
+        "select j.*, e.slug, p.slug as project_slug, e.name as environment_name, e.ref_kind::text as ref_kind,"
+        " e.ref_name,"
         " d.name as defer_name,"
         " (select count(*) from job_schedules s where s.job_id = j.id) as schedule_total"
         " from jobs j join environments e on e.id = j.environment_id"
+        " join projects p on p.id = e.project_id"
         " left join environments d on d.id = j.defer_environment_id where j.id = %s",
         (job_id,),
     ).fetchone()
@@ -59,10 +67,28 @@ def _job(conn: Conn, job_id: int) -> dict[str, Any]:
     return job
 
 
-def _other_environments(conn: Conn) -> list[dict[str, Any]]:
+def _other_environments(conn: Conn, project_id: int) -> list[dict[str, Any]]:
+    """The environments a job can move to or defer to: its own project's, since state is per dbt project."""
     return conn.execute(
-        "select id, slug, name, ref_kind::text as ref_kind, ref_name from environments order by name"
+        "select e.id, e.slug, p.slug as project_slug, e.name, e.ref_kind::text as ref_kind, e.ref_name"
+        " from environments e join projects p on p.id = e.project_id where e.project_id = %s order by e.name",
+        (project_id,),
     ).fetchall()
+
+
+def check_same_project(conn: Conn, project_id: int, values: dict[str, Any], errs: dict[str, Any]) -> None:
+    """A job's environment and the one it defers to must be in its project: state and refs are per repository."""
+    for key, message in (
+        ("environment_id", "Choose an environment in this project."),
+        ("defer_environment_id", "Defer to an environment in this project."),
+    ):
+        if (
+            values[key] is not None
+            and not conn.execute(
+                "select 1 from environments where id = %s and project_id = %s", (values[key], project_id)
+            ).fetchone()
+        ):
+            errs[key] = message
 
 
 def validate_job(form, default_environment_id: int) -> tuple[dict[str, Any], dict[str, str]]:
@@ -118,7 +144,7 @@ def _job_form(
         form=schedule_form or {},
         errors=errs,
         examples=STEP_EXAMPLES,
-        environments=_other_environments(ctx.conn),
+        environments=_other_environments(ctx.conn, env["project_id"]),
         job_environment=values.get("environment_id") or env["id"],
         status_code=status,
         **_picker(),
@@ -143,18 +169,20 @@ def _picker() -> dict[str, Any]:
 def list_jobs(ctx: Viewer, environment: str | None = None) -> Response:
     """Every job across environments, with when it runs next and how it last went."""
     rows = ctx.conn.execute(
-        "select j.id, j.name, j.enabled, j.alert_state, j.on_pull_request, j.on_ref_move, e.ref_kind::text as ref_kind, e.slug, e.name as environment_name,"
+        "select j.id, j.name, j.enabled, j.alert_state, j.on_pull_request, j.on_ref_move, e.ref_kind::text as ref_kind, e.slug, p.slug as project_slug, e.name as environment_name,"
         " (select min(s.next_run_at) from job_schedules s where s.job_id = j.id and s.enabled) as next_run_at,"
         " (select count(*) from job_schedules s where s.job_id = j.id and s.enabled) as schedule_count,"
         " last.id as last_id, last.status as last_status, last.finished_at as last_finished"
-        " from jobs j join environments e on e.id = j.environment_id"
+        " from jobs j join environments e on e.id = j.environment_id join projects p on p.id = e.project_id"
         " left join lateral (select id, status::text as status, finished_at from runs r where r.job_id = j.id"
         "   order by r.id desc limit 1) last on true"
-        " where (%(env)s::text is null or e.slug = %(env)s)"
+        " where (%(env)s::text is null or e.slug = %(env)s) and e.project_id = %(project)s"
         " order by e.name, j.name",
-        {"env": environment},
+        {"env": environment, "project": ctx.project_id},
     ).fetchall()
-    environments = ctx.conn.execute("select slug, name from environments order by name").fetchall()
+    environments = ctx.conn.execute(
+        "select slug, name from environments where project_id = %s order by name", (ctx.project_id,)
+    ).fetchall()
     return ctx.render("jobs/list.html", jobs=rows, environments=environments, environment=environment)
 
 
@@ -162,26 +190,28 @@ def list_jobs(ctx: Viewer, environment: str | None = None) -> Response:
 def new_job_anywhere(ctx: Admin, environment: str | None = None) -> Response:
     """The Jobs page's New job button: the form, starting on the filtered environment or the first one."""
     row = ctx.conn.execute(
-        "select slug from environments order by (slug = %s) desc, name limit 1", (environment,)
+        "select slug from environments where project_id = %s order by (slug = %s) desc, name limit 1",
+        (ctx.project_id, environment),
     ).fetchone()
-    if row is None:
+    if row is None or ctx.project is None:
         return RedirectResponse("/environments", status_code=303)
-    return RedirectResponse(f"/environments/{row['slug']}/jobs/new", status_code=303)
+    return RedirectResponse(f"{ctx.env_path(ctx.project['slug'], row['slug'])}/jobs/new", status_code=303)
 
 
-@router.get("/environments/{slug}/jobs/new")
-def new_job(slug: str, ctx: Admin, type: str | None = None) -> Response:
-    env = _environment(ctx.conn, slug)
+@scoped.get("/{slug}/jobs/new")
+def new_job(project: str, slug: str, ctx: Admin, type: str | None = None) -> Response:
+    env = _environment(ctx.conn, project, slug)
     kind = job_types.normalize(type)
     values = job_types.starting_values(kind, env)
     return _job_form(ctx, env, None, values, {}, kind=kind, choose=True)
 
 
-@router.post("/environments/{slug}/jobs")
-async def create_job(slug: str, ctx: Admin) -> Response:
-    env = _environment(ctx.conn, slug)
+@scoped.post("/{slug}/jobs")
+async def create_job(project: str, slug: str, ctx: Admin) -> Response:
+    env = _environment(ctx.conn, project, slug)
     form = await ctx.request.form()
     values, errs = validate_job(form, env["id"])
+    check_same_project(ctx.conn, env["project_id"], values, errs)
     kind = job_types.normalize(str(form.get("job_type", "")))
     schedule_form = {k: str(v) for k, v in form.items() if k != "days"}
     schedule_form["days"] = [str(d) for d in form.getlist("days")]
@@ -232,14 +262,15 @@ async def create_job(slug: str, ctx: Admin) -> Response:
 @router.get("/jobs/{job_id}/edit")
 def edit_job(job_id: int, ctx: Admin) -> Response:
     job = _job(ctx.conn, job_id)
-    return _job_form(ctx, _environment(ctx.conn, job["slug"]), job, job, {})
+    return _job_form(ctx, _environment(ctx.conn, job["project_slug"], job["slug"]), job, job, {})
 
 
 @router.post("/jobs/{job_id}")
 async def update_job(job_id: int, ctx: Admin) -> Response:
     job = _job(ctx.conn, job_id)
-    env = _environment(ctx.conn, job["slug"])
+    env = _environment(ctx.conn, job["project_slug"], job["slug"])
     values, errs = validate_job(await ctx.request.form(), job["environment_id"])
+    check_same_project(ctx.conn, env["project_id"], values, errs)
     # A job that deferred to the environment it was in keeps deferring to its own environment when moved.
     if (
         values["environment_id"] not in (None, job["environment_id"])
@@ -274,7 +305,7 @@ def delete_job(job_id: int, ctx: Admin) -> Response:
     ctx.conn.execute("delete from jobs where id = %s", (job_id,))
     assert ctx.user is not None
     audit.record(ctx.conn, ctx.user["id"], "job.delete", "job", job_id, {"name": job["name"]})
-    return RedirectResponse(f"/environments/{job['slug']}#jobs", status_code=303)
+    return RedirectResponse(f"{ctx.env_path(job['project_slug'], job['slug'])}#jobs", status_code=303)
 
 
 @router.post("/jobs/{job_id}/run")
@@ -295,13 +326,13 @@ RUN_COLUMNS = (
     " (select count(*) from run_steps s where s.run_id = r.id) as step_count,"
     " r.queued_at, r.started_at, r.finished_at, r.exit_code, r.error, r.cancel_requested, r.defer_run_id,"
     " r.kind, r.pr_number, r.schema_override, r.database_override,"
-    " (select p.url from pull_requests p where p.number = r.pr_number) as pr_url,"
-    " r.dbt_version, r.duckdb_version, e.slug, e.name as environment_name,"
+    " (select p.url from pull_requests p where p.project_id = r.project_id and p.number = r.pr_number) as pr_url,"
+    " r.dbt_version, r.duckdb_version, e.slug, pr.slug as project_slug, e.name as environment_name,"
     " j.id as job_id, j.name as job_name,"
     " u.display_name as triggered_by_name"
 )
 RUN_FROM = (
-    " from runs r join environments e on e.id = r.environment_id"
+    " from runs r join environments e on e.id = r.environment_id join projects pr on pr.id = e.project_id"
     " left join jobs j on j.id = r.job_id left join users u on u.id = r.triggered_by"
 )
 
@@ -310,10 +341,10 @@ RUN_FROM = (
 def list_runs(ctx: Viewer, environment: str | None = None, before: int | None = None) -> Response:
     rows = ctx.conn.execute(
         f"select {RUN_COLUMNS} {RUN_FROM}"
-        " where (%(env)s::text is null or e.slug = %(env)s)"
+        " where (%(env)s::text is null or e.slug = %(env)s) and e.project_id = %(project)s"
         " and (%(before)s::bigint is null or r.id < %(before)s)"
         " order by r.id desc limit 50",
-        {"env": environment, "before": before},
+        {"env": environment, "before": before, "project": ctx.project_id},
     ).fetchall()
     older = rows[-1]["id"] if len(rows) == 50 else None
     return ctx.render("runs/list.html", runs=rows, environment=environment, older=older)

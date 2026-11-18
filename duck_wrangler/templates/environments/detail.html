@@ -3,19 +3,21 @@
 {% from "_status.html" import run_status %}
 {% block title %}{{ env.name }}{% endblock %}
 {% block content %}
+{% if ctx.can("admin") %}{% set settings_tab = "/environments" %}{% include "admin/_settings_header.html" %}{% endif %}
 <header class="page-header">
   <div>
     <h1>{{ env.name }}</h1>
     <p class="page-subtitle"><code>{{ env.slug }}</code></p>
   </div>
-  {% if ctx.can("admin") %}<a class="button" href="/environments/{{ env.slug }}/edit"><i class="fa-solid fa-pen" aria-hidden="true"></i>Edit</a>
-  {% elif ctx.can("operator") %}<a class="button" href="/environments/{{ env.slug }}/edit/alerts"><i class="fa-regular fa-bell" aria-hidden="true"></i>Edit alerts</a>{% endif %}
+  <a class="button" href="{{ env_url(env.project_slug, env.slug) }}/edit"><i class="fa-solid fa-pen" aria-hidden="true"></i>Edit</a>
 </header>
 
 <section class="panel">
   <h2>Settings</h2>
   <dl class="details">
     <dt>Follows</dt><dd>{{ ref_kinds[env.ref_kind] }}{% if env.ref_name %} <code>{{ env.ref_name }}</code>{% endif %}</dd>
+    <dt>Project</dt><dd>{{ env.project_name }}</dd>
+    <dt>Connection</dt><dd>{% if ctx.can("admin") %}<a href="/admin/connections/{{ env.connection_id }}">{{ env.connection_name }}</a>{% else %}{{ env.connection_name }}{% endif %}{% if env.organization %} <span class="muted">in {{ env.organization }}</span>{% endif %}</dd>
     <dt>Service account</dt><dd><code>{{ env.service_account }}</code></dd>
     <dt>Builds into</dt><dd><code>{{ env.target_database }}.{{ env.dbt_schema or "main" }}</code>{% if not env.dbt_schema %} <span class="muted">(dbt's default schema)</span>{% endif %}</dd>
     <dt>dbt target</dt><dd><code>{{ env.dbt_target }}</code></dd>
@@ -33,7 +35,7 @@
 <section class="panel" id="jobs">
   <header class="panel-header">
     <h2>Jobs</h2>
-    {% if ctx.can("admin") %}<a class="button" href="/environments/{{ env.slug }}/jobs/new"><i class="fa-solid fa-plus" aria-hidden="true"></i>New job</a>{% endif %}
+    {% if ctx.can("admin") %}<a class="button" href="{{ env_url(env.project_slug, env.slug) }}/jobs/new"><i class="fa-solid fa-plus" aria-hidden="true"></i>New job</a>{% endif %}
   </header>
   {% if jobs %}
   <table class="data-table">

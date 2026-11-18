@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% from "_macros.html" import datetime %}
+{% block title %}Connections{% endblock %}
+{% block content %}
+{% include "admin/_settings_header.html" %}
+{% if request.query_params.get("saved") %}<p class="flash" role="status">Saved.</p>{% endif %}
+<p class="page-intro">A connection is a MotherDuck service account and its token. Any environment in any project can use one, so several projects can share an organization's account, and projects can run in different organizations.</p>
+<p><a class="button button-primary" href="/admin/connections/new"><i class="fa-solid fa-plus" aria-hidden="true"></i>New connection</a></p>
+{% if rows %}
+<table class="data-table">
+  <thead><tr><th>Connection</th><th>Organization</th><th>Service account</th><th>Token</th><th>Environments</th></tr></thead>
+  <tbody>
+    {% for c in rows %}
+    <tr>
+      <td><a href="/admin/connections/{{ c.id }}">{{ c.name }}</a></td>
+      <td>{{ c.organization or "—" }}</td>
+      <td><code>{{ c.service_account }}</code></td>
+      <td>{% if c.has_token %}<span class="status status-ok"><i class="fa-solid fa-check" aria-hidden="true"></i>Set</span>{% else %}<span class="status status-warn"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>Missing</span>{% endif %}</td>
+      <td>{{ c.environment_count }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<section class="empty-state"><h2>No connections yet</h2><p>Add one here, or while creating an environment.</p></section>
+{% endif %}
+{% endblock %}

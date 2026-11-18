@@ -23,6 +23,12 @@ from duck_wrangler.worker.motherduck import CREATED, drop_pr_database, drop_pr_s
 log = logging.getLogger(__name__)
 
 STALE_AFTER = "2 minutes"
+# A run's environment with its project and the connection it runs as: the sealed token, never opened here.
+ENVIRONMENT_FOR_RUN = (
+    "select e.*, e.ref_kind::text as ref_kind, c.name as connection_name, c.service_account, s.sealed"
+    " from environments e join connections c on c.id = e.connection_id"
+    " left join secrets s on s.id = c.token_secret_id where e.id = %s"
+)
 # Commands that write to MotherDuck and so need a token and a matching DuckDB version.
 
 
@@ -141,7 +147,9 @@ class Worker:
         base_url = self.settings.base_url
         private = self.settings.secrets_private_key
         if not private:
-            log.warning("The worker has no DUCK_WRANGLER_SECRETS_PRIVATE_KEY, so it can't open GitHub secrets.")
+            log.warning(
+                "The worker has no DUCK_WRANGLER_SECRETS_PRIVATE_KEY, so it can't open GitHub secrets."
+            )
             return webhooks.GitHubConfig(None, None, base_url)
         try:
             secret = (
@@ -188,11 +196,14 @@ class Worker:
     def _report_ci(self, conn: Conn, run_id: int, event: str) -> None:
         """Tell GitHub a pull request run started or finished. Never allowed to fail the run."""
         try:
-            row = conn.execute("select repo_url from instance").fetchone()
+            row = conn.execute(
+                "select p.id, p.repo_url from runs r join projects p on p.id = r.project_id where r.id = %s",
+                (run_id,),
+            ).fetchone()
             repo = github.repo_full_name(row["repo_url"] if row else None)
             app = self.github_config(conn).app
-            if app is not None and repo is not None:
-                getattr(ci.Reporter(conn, app, repo, self.settings.base_url), event)(run_id)
+            if app is not None and repo is not None and row is not None:
+                getattr(ci.Reporter(conn, app, row["id"], repo, self.settings.base_url), event)(run_id)
         except Exception:
             log.exception("Couldn't report run %s to GitHub", run_id)
 
@@ -210,19 +221,17 @@ class Worker:
         try:
             if run["pr_number"] is not None:
                 self._report_ci(conn, run["id"], "started")
-            env = conn.execute(
-                "select e.*, e.ref_kind::text as ref_kind, s.sealed from environments e"
-                " left join secrets s on s.id = e.token_secret_id where e.id = %s",
-                (run["environment_id"],),
-            ).fetchone()
+            env = conn.execute(ENVIRONMENT_FOR_RUN, (run["environment_id"],)).fetchone()
             assert env is not None
             # A pull request builds into a database or schemas of its own, never the environment's.
             if run["database_override"]:
                 env = {**env, "target_database": run["database_override"]}
             if run["schema_override"]:
                 env = {**env, "dbt_schema": run["schema_override"]}
-            instance = conn.execute("select repo_url, dbt_project_dir from instance").fetchone()
-            assert instance is not None
+            project = conn.execute(
+                "select repo_url, dbt_project_dir from projects where id = %s", (env["project_id"],)
+            ).fetchone()
+            assert project is not None
 
             run_steps = conn.execute(
                 "select position, args from run_steps where run_id = %s order by position", (run["id"],)
@@ -253,28 +262,28 @@ class Worker:
                 for note in self.prepare_account(
                     token, env["target_database"], attachments, self.settings.work_dir
                 ):
-                    log_writer.write(f"{note} for {env['service_account']}")
+                    log_writer.write(f"{note} for {env['service_account']} ({env['connection_name']})")
                     if run["database_override"] and note == f"{CREATED}{run['database_override']}":
                         # Remember it, so cleanup drops this database and never one it didn't make.
                         conn.execute(
-                            "insert into pull_request_databases (pr_number, environment_id, name)"
-                            " values (%s, %s, %s) on conflict do nothing",
-                            (run["pr_number"], env["id"], run["database_override"]),
+                            "insert into pull_request_databases (project_id, pr_number, environment_id, name)"
+                            " values (%s, %s, %s, %s) on conflict do nothing",
+                            (env["project_id"], run["pr_number"], env["id"], run["database_override"]),
                         )
 
-            if not instance["repo_url"]:
-                raise RunError("Set the repository in Admin → Repository first.")
-            repo_token = self._repo_token(conn, instance["repo_url"], log_writer)
+            if not project["repo_url"]:
+                raise RunError("Set the project's repository in Settings → Projects first.")
+            repo_token = self._repo_token(conn, project["repo_url"], log_writer)
             if repo_token:
                 log_writer.secrets.append(repo_token)
-            log_writer.write(f"Fetching {instance['repo_url']}")
-            mirror = git.update_mirror(self.settings.work_dir, instance["repo_url"], repo_token)
+            log_writer.write(f"Fetching {project['repo_url']}")
+            mirror = git.update_mirror(self.settings.work_dir, project["repo_url"], repo_token)
             if run["pr_sha"]:
                 ref, sha = f"pull/{run['pr_number']}", git.verify_commit(mirror, run["pr_sha"])
             else:
                 ref, sha = git.resolve(
                     mirror,
-                    instance["repo_url"],
+                    project["repo_url"],
                     env["ref_kind"],
                     env["ref_name"],
                     self.release_lookup,
@@ -289,7 +298,7 @@ class Worker:
             shutil.rmtree(run_dir, ignore_errors=True)
             checkout = run_dir / "repo"
             git.export(mirror, sha, checkout)
-            project_dir = (checkout / instance["dbt_project_dir"]).resolve()
+            project_dir = (checkout / project["dbt_project_dir"]).resolve()
             if not project_dir.is_relative_to(checkout.resolve()):
                 raise RunError("The dbt project directory must be inside the repository.")
 
@@ -416,11 +425,7 @@ class Worker:
         heartbeat = process.Heartbeat(self.connect, run["id"], self.heartbeat_seconds)
         heartbeat.start()
         try:
-            env = conn.execute(
-                "select e.*, s.sealed from environments e"
-                " left join secrets s on s.id = e.token_secret_id where e.id = %s",
-                (run["environment_id"],),
-            ).fetchone()
+            env = conn.execute(ENVIRONMENT_FOR_RUN, (run["environment_id"],)).fetchone()
             assert env is not None
             token = self._open_token(env)
             log_writer.secrets.append(token)
@@ -429,8 +434,9 @@ class Worker:
             name = run["database_override"]
             if name:
                 made = conn.execute(
-                    "select 1 from pull_request_databases where pr_number = %s and environment_id = %s and name = %s",
-                    (number, env["id"], name),
+                    "select 1 from pull_request_databases"
+                    " where project_id = %s and pr_number = %s and environment_id = %s and name = %s",
+                    (env["project_id"], number, env["id"], name),
                 ).fetchone()
                 if not made:
                     # Never drop a database Duck Wrangler didn't make, whatever its name.
@@ -441,8 +447,9 @@ class Worker:
                     log_writer.write(f"The database {name} was already gone.")
                 if made:
                     conn.execute(
-                        "delete from pull_request_databases where pr_number = %s and environment_id = %s and name = %s",
-                        (number, env["id"], name),
+                        "delete from pull_request_databases"
+                        " where project_id = %s and pr_number = %s and environment_id = %s and name = %s",
+                        (env["project_id"], number, env["id"], name),
                     )
             if run["schema_override"]:
                 dropped = self.drop_pr_schemas(token, env["target_database"], number, self.settings.work_dir)

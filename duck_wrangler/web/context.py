@@ -13,6 +13,8 @@ from duck_wrangler import auth
 from duck_wrangler.db import Conn
 from duck_wrangler.settings import Settings
 
+PROJECT_COOKIE = "dw_project"
+
 
 class LoginRequired(Exception):
     def __init__(self, next_path: str):
@@ -35,7 +37,20 @@ class Ctx:
     templates: Jinja2Templates
     instance: dict[str, Any]
     user: dict[str, Any] | None
+    # Every project, by name, and the one the pages show: the one picked in the nav, else the first.
+    projects: list[dict[str, Any]] = field(default_factory=list)
+    project: dict[str, Any] | None = None
     flash: list[str] = field(default_factory=list)
+
+    def env_path(self, project_slug: str, environment_slug: str) -> str:
+        """An environment's page: /<environment> while there is one project, else /<project>/<environment>."""
+        if len(self.projects) == 1:
+            return f"/{environment_slug}"
+        return f"/{project_slug}/{environment_slug}"
+
+    @property
+    def project_id(self) -> int | None:
+        return self.project["id"] if self.project else None
 
     def can(self, role: str) -> bool:
         return auth.has_role(self.user, role)
@@ -55,9 +70,15 @@ def get_conn(request: Request) -> Iterator[Conn]:
         yield conn
 
 
+def current_project(projects: list[dict[str, Any]], slug: str | None) -> dict[str, Any] | None:
+    """The project named by the cookie, or the first one if it's missing or was deleted."""
+    return next((p for p in projects if p["slug"] == slug), projects[0] if projects else None)
+
+
 def get_ctx(request: Request, conn: Annotated[Conn, Depends(get_conn)]) -> Ctx:
     instance = conn.execute("select * from instance").fetchone()
     assert instance is not None
+    projects = conn.execute("select id, slug, name from projects order by lower(name), id").fetchall()
     return Ctx(
         request=request,
         conn=conn,
@@ -65,13 +86,15 @@ def get_ctx(request: Request, conn: Annotated[Conn, Depends(get_conn)]) -> Ctx:
         templates=request.app.state.templates,
         instance=instance,
         user=auth.user_for_session(conn, request.cookies.get(auth.SESSION_COOKIE)),
+        projects=projects,
+        project=current_project(projects, request.cookies.get(PROJECT_COOKIE)),
     )
 
 
 def require(role: str):
     def dependency(ctx: Annotated[Ctx, Depends(get_ctx)]) -> Ctx:
         if ctx.user is None:
-            path = ctx.request.url.path
+            path = ctx.request.scope.get("dw_original_path", ctx.request.url.path)
             if ctx.request.url.query:
                 path += "?" + ctx.request.url.query
             raise LoginRequired(path)

@@ -25,16 +25,23 @@ def _slots(rows: list[dict[str, Any]]) -> dict[int, int | None]:
     }
 
 
-def build(conn: Conn, days: int, environment: str | None, today: date | None = None) -> dict[str, Any]:
+def build(
+    conn: Conn, days: int, environment: str | None, project_id: int | None, today: date | None = None
+) -> dict[str, Any]:
     today = today or datetime.now(UTC).date()
     start = today - timedelta(days=days - 1)
     since = datetime.combine(start, datetime.min.time(), UTC)
     env_id = None
     if environment:
-        row = conn.execute("select id from environments where slug = %s", (environment,)).fetchone()
+        row = conn.execute(
+            "select id from environments where slug = %s and project_id = %s", (environment, project_id)
+        ).fetchone()
         env_id = row["id"] if row else -1
-    params = {"since": since, "env": env_id}
-    scope = " and (%(env)s::bigint is null or r.environment_id = %(env)s)"
+    params = {"since": since, "env": env_id, "project": project_id}
+    scope = (
+        " and (%(env)s::bigint is null or r.environment_id = %(env)s)"
+        " and r.environment_id in (select id from environments where project_id = %(project)s)"
+    )
 
     day_list = [start + timedelta(days=i) for i in range(days)]
     counts = {
@@ -59,7 +66,9 @@ def build(conn: Conn, days: int, environment: str | None, today: date | None = N
 
     # Run time: by environment, or by job within one environment.
     if env_id is None:
-        entities = conn.execute("select id, name from environments").fetchall()
+        entities = conn.execute(
+            "select id, name from environments where project_id = %s", (project_id,)
+        ).fetchall()
         key = "r.environment_id"
     else:
         entities = conn.execute("select id, name from jobs where environment_id = %s", (env_id,)).fetchall()

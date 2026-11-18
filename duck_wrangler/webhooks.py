@@ -49,11 +49,11 @@ def process(conn: Conn, load_config) -> int:
         if not rows:
             return 0
         config: GitHubConfig = load_config(conn)
-        repo_url = (conn.execute("select repo_url from instance").fetchone() or {}).get("repo_url")
+        projects = conn.execute("select id, name, repo_url from projects order by id").fetchall()
         for row in rows:
             try:
                 with conn.transaction():  # A savepoint: a delivery that fails leaves no half-queued runs.
-                    status, note = handle(conn, config, repo_url, row)
+                    status, note = handle(conn, config, projects, row)
             except Exception as e:
                 log.exception("Webhook delivery %s failed", row["id"])
                 status, note = "failed", f"{type(e).__name__}: {e}"[:300]
@@ -65,7 +65,9 @@ def process(conn: Conn, load_config) -> int:
     return handled
 
 
-def handle(conn: Conn, config: GitHubConfig, repo_url: str | None, row: dict[str, Any]) -> tuple[str, str]:
+def handle(
+    conn: Conn, config: GitHubConfig, projects: list[dict[str, Any]], row: dict[str, Any]
+) -> tuple[str, str]:
     if not config.webhook_secret:
         return "rejected", "The webhook secret isn't set."
     if not verify_signature(config.webhook_secret, bytes(row["body"]), row["signature"]):
@@ -73,16 +75,25 @@ def handle(conn: Conn, config: GitHubConfig, repo_url: str | None, row: dict[str
     if row["event"] == "ping":
         return "done", "Ping received: the signature matches."
     payload = json.loads(bytes(row["body"]))
-    repo = repo_full_name(repo_url)
+    if row["event"] not in ("pull_request", "push", "release"):
+        return "ignored", f"Nothing uses {row['event']} events."
     named = ((payload.get("repository") or {}).get("full_name") or "").lower()
-    if repo is None:
-        return "ignored", "The instance's repository isn't on GitHub."
-    if named != repo:
-        return "ignored", f"For {named or 'another repository'}, not {repo}."
-    if row["event"] == "pull_request":
-        return ci.Dispatcher(conn, config.app, repo, config.base_url).pull_request(payload)
-    if row["event"] == "push":
-        return gitevents.push(conn, payload)
-    if row["event"] == "release":
-        return gitevents.release(conn, payload)
-    return "ignored", f"Nothing uses {row['event']} events."
+    # Several projects can build from one repository, e.g. a dbt project in each directory.
+    matching = [p for p in projects if named and repo_full_name(p["repo_url"]) == named]
+    if not matching:
+        return "ignored", f"No project builds from {named or 'that repository'}."
+    results = []
+    for project in matching:
+        if row["event"] == "pull_request":
+            result = ci.Dispatcher(conn, config.app, project["id"], named, config.base_url).pull_request(
+                payload
+            )
+        elif row["event"] == "push":
+            result = gitevents.push(conn, project["id"], payload)
+        else:
+            result = gitevents.release(conn, project["id"], payload)
+        results.append((project, result))
+    status = "done" if any(r[0] == "done" for _, r in results) else "ignored"
+    if len(results) == 1:
+        return results[0][1]
+    return status, " ".join(f"{p['name']}: {r[1]}" for p, r in results)

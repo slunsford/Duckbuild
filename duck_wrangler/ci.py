@@ -65,9 +65,10 @@ def check_name(job_name: str) -> str:
 class Dispatcher:
     """Turns verified pull request events into runs, and keeps GitHub told about them."""
 
-    def __init__(self, conn: Conn, app: GitHubApp | None, repo: str, base_url: str):
+    def __init__(self, conn: Conn, app: GitHubApp | None, project_id: int, repo: str, base_url: str):
         self.conn = conn
         self.app = app
+        self.project_id = project_id
         self.repo = repo
         self.base_url = base_url
 
@@ -80,13 +81,14 @@ class Dispatcher:
         installation = (payload.get("installation") or {}).get("id")
         number = pr["number"]
         self.conn.execute(
-            "insert into pull_requests (number, title, url, head_sha, state, installation_id)"
-            " values (%s, %s, %s, %s, %s, %s)"
-            " on conflict (number) do update set title = excluded.title, url = excluded.url,"
+            "insert into pull_requests (project_id, number, title, url, head_sha, state, installation_id)"
+            " values (%s, %s, %s, %s, %s, %s, %s)"
+            " on conflict (project_id, number) do update set title = excluded.title, url = excluded.url,"
             " head_sha = excluded.head_sha, state = excluded.state,"
             " installation_id = coalesce(excluded.installation_id, pull_requests.installation_id),"
             " updated_at = now()",
             (
+                self.project_id,
                 number,
                 pr["title"][:300],
                 pr["html_url"],
@@ -103,7 +105,8 @@ class Dispatcher:
         jobs = self.conn.execute(
             "select j.id, j.name, j.steps, j.environment_id, j.pr_isolation, e.target_database from jobs j"
             " join environments e on e.id = j.environment_id"
-            " where j.on_pull_request and j.enabled order by j.id"
+            " where j.on_pull_request and j.enabled and e.project_id = %s order by j.id",
+            (self.project_id,),
         ).fetchall()
         if not jobs:
             return "ignored", "No enabled job runs on pull requests."
@@ -141,9 +144,9 @@ class Dispatcher:
     def _supersede(self, number: int, job_id: int) -> None:
         """A newer commit replaces older runs of the same job: queued ones are dropped, running ones stopped."""
         for old in self.conn.execute(
-            "select id from runs where pr_number = %s and job_id = %s and kind = 'dbt'"
+            "select id from runs where project_id = %s and pr_number = %s and job_id = %s and kind = 'dbt'"
             " and status in ('queued', 'running')",
-            (number, job_id),
+            (self.project_id, number, job_id),
         ).fetchall():
             if runs.request_cancel(self.conn, old["id"]) == "cancelled":
                 # A queued run never reaches the worker, so close its check here.
@@ -151,24 +154,25 @@ class Dispatcher:
 
     def _closed(self, number: int, installation: int | None) -> tuple[str, str]:
         for active in self.conn.execute(
-            "select id from runs where pr_number = %s and kind = 'dbt' and status in ('queued', 'running')",
-            (number,),
+            "select id from runs where project_id = %s and pr_number = %s and kind = 'dbt'"
+            " and status in ('queued', 'running')",
+            (self.project_id, number),
         ).fetchall():
             if runs.request_cancel(self.conn, active["id"]) == "cancelled":
                 self._report(active["id"], lambda reporter, run_id=active["id"]: reporter.finished(run_id))
         # What each environment's runs made, so cleanup touches exactly that and nothing else.
         environments = self.conn.execute(
             "select environment_id, bool_or(schema_override is not null) as schemas,"
-            " max(database_override) as database from runs where pr_number = %s and kind = 'dbt'"
-            " group by environment_id",
-            (number,),
+            " max(database_override) as database from runs"
+            " where project_id = %s and pr_number = %s and kind = 'dbt' group by environment_id",
+            (self.project_id, number),
         ).fetchall()
         queued = 0
         for env in environments:
             pending = self.conn.execute(
-                "select 1 from runs where pr_number = %s and environment_id = %s and kind = 'cleanup'"
-                " and status in ('queued', 'running')",
-                (number, env["environment_id"]),
+                "select 1 from runs where project_id = %s and pr_number = %s and environment_id = %s"
+                " and kind = 'cleanup' and status in ('queued', 'running')",
+                (self.project_id, number, env["environment_id"]),
             ).fetchone()
             if pending:
                 continue
@@ -214,7 +218,7 @@ class Dispatcher:
 
     def _report(self, run_id: int, action) -> None:
         if self.app is not None:
-            action(Reporter(self.conn, self.app, self.repo, self.base_url))
+            action(Reporter(self.conn, self.app, self.project_id, self.repo, self.base_url))
 
 
 # Telling GitHub
@@ -223,9 +227,10 @@ class Dispatcher:
 class Reporter:
     """Check runs and the pull request comment. A failure here is logged, never allowed to fail a run."""
 
-    def __init__(self, conn: Conn, app: GitHubApp, repo: str, base_url: str):
+    def __init__(self, conn: Conn, app: GitHubApp, project_id: int, repo: str, base_url: str):
         self.conn = conn
         self.app = app
+        self.project_id = project_id
         self.repo = repo
         self.base_url = base_url
 
@@ -347,7 +352,8 @@ class Reporter:
     def comment(self, number: int, installation: int) -> None:
         """Create the pull request's comment, or update it in place."""
         pr = self.conn.execute(
-            "select comment_id, head_sha from pull_requests where number = %s", (number,)
+            "select comment_id, head_sha from pull_requests where project_id = %s and number = %s",
+            (self.project_id, number),
         ).fetchone()
         if pr is None:
             return
@@ -362,7 +368,10 @@ class Reporter:
                         raise
                     # Someone deleted it; start a new one.
             comment = self.app.create_comment(installation, self.repo, number, body)
-            self.conn.execute("update pull_requests set comment_id = %s where number = %s", (comment, number))
+            self.conn.execute(
+                "update pull_requests set comment_id = %s where project_id = %s and number = %s",
+                (comment, self.project_id, number),
+            )
         except GitHubError as e:
             log.warning("Couldn't update the comment on #%s: %s", number, e)
 
@@ -370,8 +379,8 @@ class Reporter:
         latest = self.conn.execute(
             "select distinct on (r.job_id) r.id, r.status::text as status, r.pr_sha, j.name as job_name"
             " from runs r join jobs j on j.id = r.job_id"
-            " where r.pr_number = %s and r.kind = 'dbt' order by r.job_id, r.id desc",
-            (number,),
+            " where r.project_id = %s and r.pr_number = %s and r.kind = 'dbt' order by r.job_id, r.id desc",
+            (self.project_id, number),
         ).fetchall()
         rows = [
             f"| {r['job_name']} | {LABELS.get(r['status'], r['status'])} | `{(r['pr_sha'] or '')[:7]}` |"

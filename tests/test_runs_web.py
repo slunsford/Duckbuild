@@ -19,7 +19,7 @@ def test_jobs_and_runs_ui(app, admin, sql):
     browser, _ = admin
     browser.post("/environments", data=ENV)
     response = browser.post(
-        "/environments/prod/jobs",
+        "/main/prod/jobs",
         data={
             "name": "Nightly",
             "steps": ["dbt seed", "", "build  --select 'tag:daily' +orders"],
@@ -31,7 +31,7 @@ def test_jobs_and_runs_ui(app, admin, sql):
     job = sql.execute("select id, steps from jobs").fetchone()
     # Blank rows are dropped, a leading `dbt` is optional, and spacing and quoting are normalized.
     assert job["steps"] == ["seed", "build --select tag:daily +orders"]
-    assert "Nightly" in browser.get("/environments/prod").text
+    assert "Nightly" in browser.get("/main/prod").text
 
     response = browser.post(f"/jobs/{job['id']}/run", follow_redirects=False)
     run_path = response.headers["location"]
@@ -59,7 +59,7 @@ def test_job_validation(admin, sql):
     browser, _ = admin
     browser.post("/environments", data=ENV)
     response = browser.post(
-        "/environments/prod/jobs",
+        "/main/prod/jobs",
         data={
             "name": "x",
             "steps": ["build", "build --target dev", "system update", "run --select 'unclosed"],
@@ -70,13 +70,13 @@ def test_job_validation(admin, sql):
     assert "dbt system can&#39;t run in a job" in response.text
     assert "Couldn&#39;t read this step" in response.text
     assert sql.execute("select count(*) as n from jobs").fetchone()["n"] == 0
-    assert browser.post("/environments/prod/jobs", data={"name": "x", "steps": [""]}).status_code == 422
+    assert browser.post("/main/prod/jobs", data={"name": "x", "steps": [""]}).status_code == 422
 
 
 def test_viewers_cannot_run_jobs_but_operators_can(app, admin, sql):
     browser, _ = admin
     browser.post("/environments", data=ENV)
-    browser.post("/environments/prod/jobs", data={"name": "Nightly", "steps": ["build"], "enabled": "on"})
+    browser.post("/main/prod/jobs", data={"name": "Nightly", "steps": ["build"], "enabled": "on"})
     job_id = sql.execute("select id from jobs").fetchone()["id"]
 
     assert make_viewer(app, browser).post(f"/jobs/{job_id}/run").status_code == 403
@@ -85,20 +85,15 @@ def test_viewers_cannot_run_jobs_but_operators_can(app, admin, sql):
     assert operator.get(f"/jobs/{job_id}/edit").status_code == 403
 
 
-def test_repository_settings(admin, sql):
+def test_project_settings(admin, sql):
     browser, _ = admin
+    bad = {"name": "Analytics", "slug": "analytics", "repo_url": "https://github.com/acme/analytics.git"}
+    assert browser.post("/admin/projects", data={**bad, "dbt_project_dir": "../etc"}).status_code == 422
+    browser.post("/admin/projects", data={**bad, "dbt_project_dir": "transform/"})
+    assert sql.execute(
+        "select repo_url, dbt_project_dir from projects where slug = 'analytics'"
+    ).fetchone() == {"repo_url": "https://github.com/acme/analytics.git", "dbt_project_dir": "transform"}
     assert (
-        browser.post(
-            "/admin/repository",
-            data={"repo_url": "https://github.com/acme/analytics.git", "dbt_project_dir": "../etc"},
-        ).status_code
-        == 422
-    )
-    browser.post(
-        "/admin/repository",
-        data={"repo_url": "https://github.com/acme/analytics.git", "dbt_project_dir": "transform/"},
-    )
-    assert sql.execute("select repo_url, dbt_project_dir from instance").fetchone() == {
-        "repo_url": "https://github.com/acme/analytics.git",
-        "dbt_project_dir": "transform",
-    }
+        browser.post("/admin/projects", data={**bad, "dbt_project_dir": "."}).status_code == 422
+    )  # Slug taken.
+    assert browser.get("/admin/repository", follow_redirects=False).headers["location"] == "/admin/projects"
