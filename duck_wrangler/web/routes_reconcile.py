@@ -92,7 +92,7 @@ async def apply(project: str, plan_id: int, ctx: Admin) -> Response:
     ops = plan["operations"]
     for o in ops:
         # A drop or a replace runs only when its own box was ticked; everything else in the plan runs.
-        o["selected"] = not o["confirm"] or o["id"] in confirmed
+        o["selected"] = not o.get("kept") and (not o["confirm"] or o["id"] in confirmed)
     chosen = [o["summary"] for o in ops if o["selected"]]
     if not chosen:
         return RedirectResponse(f"{page}?notice=nothing", status_code=303)
@@ -153,6 +153,41 @@ def adopt(
         "environment",
         environment_id,
         {"name": item["name"]},
+    )
+    return RedirectResponse(page, status_code=303)
+
+
+@router.post("/{plan_id}/keep")
+def keep(project: str, plan_id: int, ctx: Admin, operation: Annotated[int, Form()]) -> Response:
+    """Keep a table or view the dbt project no longer builds: it's left in MotherDuck and never offered again."""
+    page = _page(project)
+    plan = _plan_for_update(ctx, project, plan_id)
+    ops = plan["operations"]
+    o = next((o for o in ops if o["id"] == operation and o["action"] == "drop_relation"), None)
+    if plan["status"] != "ready" or o is None:
+        return RedirectResponse(f"{page}?notice=stale", status_code=303)
+    assert ctx.user is not None
+    rel = o["relation"]
+    ctx.conn.execute(
+        "insert into kept_relations (environment_id, database_name, schema_name, name, kept_by)"
+        " values (%s, %s, %s, %s, %s) on conflict do nothing",
+        (
+            o["environment_id"],
+            rel["database"].lower(),
+            rel["schema"].lower(),
+            rel["name"].lower(),
+            ctx.user["id"],
+        ),
+    )
+    o["kept"] = True
+    ctx.conn.execute("update reconcile_plans set operations = %s where id = %s", (Jsonb(ops), plan_id))
+    audit.record(
+        ctx.conn,
+        ctx.user["id"],
+        "reconcile.keep_relation",
+        "environment",
+        o["environment_id"],
+        {"name": f"{rel['database']}.{rel['schema']}.{rel['name']}"},
     )
     return RedirectResponse(page, status_code=303)
 
@@ -256,6 +291,20 @@ def restore_database(project: str, slug: str, database_id: int, ctx: Admin) -> R
     if row is None:
         raise NotFound()
     return _changed(ctx, env, "environment.restore_database", {"name": row["name"]})
+
+
+@scoped.post("/kept/{kept_id}/remove")
+def stop_keeping(project: str, slug: str, kept_id: int, ctx: Admin) -> Response:
+    """The next check offers to drop it again, if the dbt project still doesn't build it."""
+    env = load_environment(ctx.conn, project, slug)
+    row = ctx.conn.execute(
+        "delete from kept_relations where id = %s and environment_id = %s"
+        " returning database_name || '.' || schema_name || '.' || name as name",
+        (kept_id, env["id"]),
+    ).fetchone()
+    if row is None:
+        raise NotFound()
+    return _changed(ctx, env, "environment.stop_keeping_relation", {"name": row["name"]})
 
 
 def _share_settings(form: dict[str, str]) -> tuple[dict[str, str], str | None]:

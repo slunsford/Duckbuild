@@ -426,11 +426,14 @@ def test_adopting_what_no_environment_records(admin, sql, worker):
     browser.post("/admin/projects/main/environments/reconcile")
     worker.process_reconcile()
     plan = sql.execute("select * from reconcile_plans").fetchone()
-    assert [(f["kind"], f["name"]) for f in plan["findings"]] == [("unrecorded_database", "scratch")]
+    assert [(f["kind"], f["name"]) for f in plan["findings"] if f["kind"] != "relations_unchecked"] == [
+        ("unrecorded_database", "scratch")
+    ]
+    scratch = next(i for i, f in enumerate(plan["findings"]) if f.get("name") == "scratch")
     env_id = sql.execute("select id from environments").fetchone()["id"]
     browser.post(
         f"/admin/projects/main/environments/reconcile/{plan['id']}/adopt",
-        data={"finding": "0", "environment_id": str(env_id)},
+        data={"finding": str(scratch), "environment_id": str(env_id)},
     )
     assert sql.execute("select 1 from environment_databases where name = 'scratch'").fetchone()
     assert "Recorded for Production" in browser.get("/admin/projects/main/environments/reconcile").text
@@ -459,3 +462,183 @@ def test_scheduler_checks_each_project_for_drift(admin, sql, settings):
     assert scheduler.check_drift(sql) == 0  # Not again until it's due.
     plan = sql.execute("select kind, requested_by from reconcile_plans").fetchone()
     assert plan == {"kind": "drift", "requested_by": None}
+
+
+# Tables and views the dbt project no longer builds
+
+MANIFEST = {
+    "nodes": {
+        "model.p.orders": {
+            "resource_type": "model",
+            "database": "analytics_prod",
+            "schema": "main",
+            "name": "orders",
+        },
+        "model.p.big": {
+            "resource_type": "model",
+            "database": "analytics_prod",
+            "schema": "marts",
+            "name": "customers_v2",
+            "alias": "customers",
+        },
+        "model.p.tmp": {
+            "resource_type": "model",
+            "database": "analytics_prod",
+            "schema": "staging",
+            "name": "tmp",
+            "config": {"materialized": "ephemeral"},
+        },
+        "seed.p.codes": {
+            "resource_type": "seed",
+            "database": "analytics_prod",
+            "schema": "main",
+            "name": "codes",
+        },
+        # Built into a database another environment owns: never looked in.
+        "model.p.out": {"resource_type": "model", "database": "ingest", "schema": "main", "name": "out"},
+        "test.p.not_null": {
+            "resource_type": "test",
+            "database": "analytics_prod",
+            "schema": "audit",
+            "name": "t",
+        },
+    },
+    "sources": {
+        "source.p.raw.events": {
+            "database": "analytics_prod",
+            "schema": "main",
+            "name": "events",
+            "identifier": "Events",
+        }
+    },
+    "disabled": {"model.p.paused": [{"database": "analytics_prod", "schema": "main", "name": "paused"}]},
+}
+
+
+def test_leftovers_are_what_the_manifest_doesnt_build():
+    scope = reconcile.manifest_scope(MANIFEST, {"analytics_prod"})
+    # Only the schemas models and seeds build into, in databases the environment owns.
+    assert scope["schemas"] == [("analytics_prod", "main"), ("analytics_prod", "marts")]
+    present = [
+        ["analytics_prod", "main", "orders", "table"],
+        ["analytics_prod", "main", "CODES", "table"],
+        ["analytics_prod", "main", "events", "table"],
+        ["analytics_prod", "main", "paused", "view"],
+        ["analytics_prod", "main", "old_orders", "view"],
+        ["analytics_prod", "marts", "customers", "table"],
+        ["analytics_prod", "marts", "customers_v2", "table"],
+    ]
+    # Sources and disabled models count as known; names compare without case; an alias is the relation's name.
+    assert reconcile.leftovers(scope, present) == [
+        ["analytics_prod", "main", "old_orders", "view"],
+        ["analytics_prod", "marts", "customers_v2", "table"],
+    ]
+
+
+def test_leftover_drops_need_confirming_and_kept_ones_are_never_offered():
+    e = {**env(), "kept_relations": [["analytics_prod", "marts", "customers_v2"]]}
+    observed = {
+        "1": {"databases": ["analytics_prod"], "shares": []},
+        "relations": {
+            "1": {
+                "run_id": 9,
+                "leftover": [
+                    ["analytics_prod", "main", "old_orders", "view"],
+                    ["analytics_prod", "marts", "customers_v2", "table"],
+                ],
+                "skipped": [["analytics_raw", "Ingest"]],
+            }
+        },
+    }
+    ops, findings, _ = plan_for([e], observed)
+    assert [(o["summary"], o["confirm"]) for o in ops] == [("Drop view analytics_prod.main.old_orders", True)]
+    assert ops[0]["statements"] == ['drop view if exists "analytics_prod"."main"."old_orders"']
+    assert findings == [
+        {
+            "kind": "relations_unchecked",
+            "environment": "Env 1",
+            "detail": "Ingest also owns analytics_raw, so its tables weren't compared.",
+        }
+    ]
+
+    _, findings, _ = plan_for([e], {**observed, "relations": {"1": {"unchecked": "No run yet."}}})
+    assert findings == [{"kind": "relations_unchecked", "environment": "Env 1", "detail": "No run yet."}]
+
+
+def test_checking_finds_leftovers_from_the_latest_run(admin, sql, worker):
+    import json
+
+    from duck_wrangler.worker import artifacts
+
+    browser, _ = admin
+    setup_environment(browser)
+    sql.execute("update environments set imported_at = now()")
+    env_id = sql.execute("select id from environments").fetchone()["id"]
+    run_id = sql.execute(
+        "insert into runs (environment_id, project_id, trigger, status)"
+        " select id, project_id, 'manual', 'success' from environments where id = %s returning id",
+        (env_id,),
+    ).fetchone()["id"]
+    sql.execute("insert into environment_state (environment_id, run_id) values (%s, %s)", (env_id, run_id))
+    state = artifacts.run_artifacts_dir(worker.settings.artifacts_dir, run_id)
+    state.mkdir(parents=True)
+    (state / "manifest.json").write_text(json.dumps(MANIFEST))
+
+    worker.read_account = lambda token, work_dir, username=None: {
+        "databases": ["analytics_prod", "analytics_marts"],
+        "shares": [seen_share("marts", "analytics_marts")],
+    }
+    asked = []
+
+    def read_relations(token, schemas, work_dir):
+        asked.extend(schemas)
+        return [
+            ["analytics_prod", "main", "orders", "table"],
+            ["analytics_prod", "main", "old_orders", "view"],
+            ["analytics_prod", "main", "hand_made", "table"],
+        ]
+
+    ran = []
+    worker.read_relations = read_relations
+    worker.run_statements = lambda token, statements, work_dir: ran.append(statements)
+    page = "/admin/projects/main/environments/reconcile"
+    browser.post(page)
+    worker.process_reconcile()
+    assert [list(s) for s in asked] == [["analytics_prod", "main"], ["analytics_prod", "marts"]]
+    plan = sql.execute("select * from reconcile_plans").fetchone()
+    drops = {o["summary"]: o["id"] for o in plan["operations"] if o["action"] == "drop_relation"}
+    assert set(drops) == {
+        "Drop table analytics_prod.main.hand_made",
+        "Drop view analytics_prod.main.old_orders",
+    }
+    assert "No longer built by dbt" in browser.get(page).text
+
+    # Keeping the hand-made table leaves it alone, now and in later checks.
+    browser.post(
+        f"{page}/{plan['id']}/keep", data={"operation": drops["Drop table analytics_prod.main.hand_made"]}
+    )
+    assert sql.execute("select name from kept_relations").fetchone()["name"] == "hand_made"
+    browser.post(
+        f"{page}/{plan['id']}/apply",
+        data={"confirm": [str(i) for i in drops.values()]},
+    )
+    worker.process_reconcile()
+    assert ran == [['drop view if exists "analytics_prod"."main"."old_orders"']]
+
+    browser.post(page)
+    worker.process_reconcile()
+    plan = sql.execute("select * from reconcile_plans order by id desc").fetchone()
+    assert not [
+        o for o in plan["operations"] if o["action"] == "drop_relation" and "hand_made" in o["summary"]
+    ]
+
+    # The environment's Databases tab lists what's kept, and stopping keeping it offers the drop again.
+    tab = browser.get("/prod/edit/databases").text
+    assert "Kept tables" in tab and "analytics_prod.main.hand_made" in tab
+    kept_id = sql.execute("select id from kept_relations").fetchone()["id"]
+    browser.post(f"/prod/owned/kept/{kept_id}/remove")
+    assert sql.execute("select count(*) as n from kept_relations").fetchone()["n"] == 0
+    browser.post(page)
+    worker.process_reconcile()
+    plan = sql.execute("select * from reconcile_plans order by id desc").fetchone()
+    assert "Drop table analytics_prod.main.hand_made" in [o["summary"] for o in plan["operations"]]

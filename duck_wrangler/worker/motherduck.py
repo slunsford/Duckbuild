@@ -174,6 +174,23 @@ def read_account(token: str, work_dir: Path, username: str | None = None) -> dic
     return {"databases": databases, "shares": shares, "roles": roles}
 
 
+def read_relations(token: str, schemas: list[list[str]], work_dir: Path) -> list[list[str]]:
+    """The tables and views in each [database, schema], as [database, schema, name, "table" or "view"]."""
+    out: list[list[str]] = []
+    with connect(token, work_dir) as conn:
+        try:
+            for database, schema in schemas:
+                rows = conn.execute(
+                    "select table_catalog, table_schema, table_name, table_type from information_schema.tables"
+                    " where lower(table_catalog) = ? and lower(table_schema) = ?",
+                    [database.lower(), schema.lower()],
+                ).fetchall()
+                out.extend([d, s, n, "view" if str(t).upper() == "VIEW" else "table"] for d, s, n, t in rows)
+        except duckdb.Error as e:
+            raise RunError(f"Couldn't list the tables in the environment's databases: {e}") from e
+    return out
+
+
 def run_statements(token: str, statements: list[str], work_dir: Path) -> None:
     """Run a reconcile operation's SQL as the token's account."""
     with connect(token, work_dir) as conn:

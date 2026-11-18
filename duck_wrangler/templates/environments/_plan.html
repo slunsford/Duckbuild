@@ -5,6 +5,7 @@
   "replace_share": "fa-solid fa-rotate",
   "grant": "fa-solid fa-user-plus",
   "revoke": "fa-solid fa-user-minus",
+  "drop_relation": "fa-solid fa-table",
   "drop_share": "fa-regular fa-trash-can",
   "drop_database": "fa-regular fa-trash-can",
 } %}
@@ -22,20 +23,32 @@
 {%- endmacro %}
 {% macro operation(o, applying) -%}
 <li class="operation {% if o.confirm %}operation-confirm{% endif %}">
-  {% if applying %}
+  {% if applying and o.kept %}
+    <span class="status status-muted"><i class="fa-solid fa-box-archive" aria-hidden="true"></i>Kept</span>
+  {% elif applying %}
     {% if o.outcome == "done" %}<span class="status status-ok"><i class="fa-solid fa-check" aria-hidden="true"></i>Done</span>
     {% elif o.outcome == "failed" %}<span class="status status-danger"><i class="fa-solid fa-xmark" aria-hidden="true"></i>Failed</span>
     {% elif o.outcome == "skipped" %}<span class="status status-muted">Not chosen</span>
     {% else %}<span class="status status-muted"><i class="fa-solid fa-hourglass-half" aria-hidden="true"></i>Waiting</span>{% endif %}
+  {% elif o.kept %}
+    <input type="checkbox" disabled aria-label="Kept, so it won't be dropped">
   {% elif o.confirm %}
     <input type="checkbox" id="confirm-{{ o.id }}" name="confirm" value="{{ o.id }}" form="apply-plan">
   {% endif %}
   <div class="operation-body">
-    <label {% if not applying and o.confirm %}for="confirm-{{ o.id }}"{% endif %}><i class="{{ icons[o.action] }}" aria-hidden="true"></i>{{ o.summary }}</label>
+    <label {% if not applying and o.confirm and not o.kept %}for="confirm-{{ o.id }}"{% endif %}><i class="{{ icons[o.action] }}" aria-hidden="true"></i>{{ o.summary }}</label>
     <span class="muted">{{ o.environment }} · as {{ o.connection }}</span>
     {% if o.error %}<p class="form-error">{{ o.error }}</p>{% endif %}
     <details class="operation-sql"><summary>SQL</summary><pre><code>{{ o.statements|join(";\n") }};</code></pre></details>
   </div>
+  {% if o.kept and not applying %}
+  <span class="operation-keep status status-muted"><i class="fa-solid fa-box-archive" aria-hidden="true"></i>Kept</span>
+  {% elif o.action == "drop_relation" and not applying %}
+  <form class="operation-keep" method="post" action="{{ page }}/{{ plan.id }}/keep">
+    <input type="hidden" name="operation" value="{{ o.id }}">
+    <button class="button button-small"><i class="fa-solid fa-box-archive" aria-hidden="true"></i>Keep</button>
+  </form>
+  {% endif %}
 </li>
 {%- endmacro %}
 <div id="plan" class="reconcile-plan" {% if in_progress %}hx-get="{{ page }}/plan" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %} aria-live="polite">
@@ -57,7 +70,8 @@
 
   {% else %}
   {% set applying = plan.status in ("apply_requested", "applying", "applied", "failed") %}
-  {% set confirm_ops = plan.operations|selectattr("confirm")|list %}
+  {% set relation_ops = plan.operations|selectattr("action", "equalto", "drop_relation")|list %}
+  {% set confirm_ops = plan.operations|selectattr("confirm")|rejectattr("action", "equalto", "drop_relation")|list %}
   {% set plain_ops = plan.operations|rejectattr("confirm")|list %}
   <div class="plan-status">
     <p>
@@ -125,9 +139,16 @@
     <ul class="operation-list">{% for o in confirm_ops %}{{ operation(o, false) }}{% endfor %}</ul>
   </section>
   {% endif %}
+  {% if relation_ops %}
+  <section class="panel confirm-panel">
+    <h2>No longer built by dbt</h2>
+    <p class="panel-intro">These are in the schemas dbt builds into, but the manifest of each environment's latest successful run doesn't list them, so they're probably left from models that were renamed or deleted. Tick one to drop it. Keep one that something other than dbt made, and reconcile won't offer it again.</p>
+    <ul class="operation-list">{% for o in relation_ops %}{{ operation(o, false) }}{% endfor %}</ul>
+  </section>
+  {% endif %}
   <div class="form-actions">
     <button class="button button-primary" form="apply-plan" {% if plan.status != "ready" or plan.expired %}disabled{% endif %}>
-      <i class="fa-solid fa-play" aria-hidden="true"></i>Apply {{ plain_ops|length }} change{{ "s" if plain_ops|length != 1 }}{% if confirm_ops %} and the ticked ones{% endif %}
+      <i class="fa-solid fa-play" aria-hidden="true"></i>{% if not plain_ops %}Apply the ticked ones{% else %}Apply {{ plain_ops|length }} change{{ "s" if plain_ops|length != 1 }}{% if confirm_ops or relation_ops %} and the ticked ones{% endif %}{% endif %}
     </button>
   </div>
   {% else %}
@@ -146,7 +167,17 @@
   </section>
   {% endif %}
 
-  {% set unrecorded = plan.findings|rejectattr("kind", "equalto", "read_error")|list %}
+  {% set unchecked = plan.findings|selectattr("kind", "equalto", "relations_unchecked")|list %}
+  {% if unchecked %}
+  <section class="panel">
+    <h2>Tables not compared</h2>
+    <ul class="plain-list">
+      {% for f in unchecked %}<li><strong>{{ f.environment }}</strong>: {{ f.detail }}</li>{% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  {% set unrecorded = plan.findings|selectattr("kind", "in", ["unrecorded_database", "unrecorded_share"])|list %}
   {% if unrecorded %}
   <section class="panel">
     <h2>In MotherDuck, not recorded</h2>
@@ -154,7 +185,7 @@
     <table class="data-table">
       <thead><tr><th>Name</th><th>Owned by</th><th><span class="visually-hidden">Adopt</span></th></tr></thead>
       <tbody>
-        {% for f in plan.findings %}{% if f.kind != "read_error" %}
+        {% for f in plan.findings %}{% if f.kind in ("unrecorded_database", "unrecorded_share") %}
         <tr>
           <td><i class="fa-solid {{ 'fa-database' if f.kind == 'unrecorded_database' else 'fa-share-nodes' }}" aria-hidden="true"></i> <code>{{ f.name }}</code>{% if f.share %} <span class="muted">from <code>{{ f.share.database }}</code></span>{% endif %}</td>
           <td>{{ f.connection }}</td>

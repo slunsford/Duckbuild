@@ -1,5 +1,6 @@
 """The worker: claims queued runs one environment at a time and runs them."""
 
+import json
 import logging
 import os
 import shlex
@@ -25,6 +26,7 @@ from duck_wrangler.worker.motherduck import (
     drop_pr_schemas,
     prepare_account,
     read_account,
+    read_relations,
     run_statements,
 )
 
@@ -74,6 +76,7 @@ class Worker:
         self.drop_pr_schemas = drop_pr_schemas
         self.drop_pr_database = drop_pr_database
         self.read_account = read_account
+        self.read_relations = read_relations
         self.run_statements = run_statements
         self.github_transport = github.urllib_transport
         self._github_app: tuple[tuple[str, bytes], github.GitHubApp] | None = None
@@ -543,6 +546,7 @@ class Worker:
                 )
             except RunError as e:
                 observed[str(connection_id)] = {"error": str(e)}
+        observed["relations"] = self._read_leftovers(conn, envs, observed)
         with conn.transaction():
             # Environments read for the first time adopt what they already have, rather than recreate it.
             adopted = reconcile.imports(envs, observed, reconcile.claims(conn, connection_ids))
@@ -559,6 +563,62 @@ class Worker:
             reconcile.forget_removed(conn, forget)
             reconcile.store_plan(conn, plan["id"], observed, adopted, ops, findings)
 
+    def _read_leftovers(
+        self, conn: Conn, envs: list[dict[str, Any]], observed: dict[str, Any]
+    ) -> dict[str, Any]:
+        """For each dbt environment, the tables and views in its databases that its latest manifest doesn't build.
+
+        A database another environment on the same account also owns or builds into isn't looked in, since this
+        environment's manifest can't say what the other one makes there.
+        """
+        out: dict[str, Any] = {}
+        for env in envs:
+            if env["kind"] != "dbt" or "error" in observed.get(str(env["connection_id"]), {"error": ""}):
+                continue
+            state = conn.execute(
+                "select run_id from environment_state where environment_id = %s", (env["id"],)
+            ).fetchone()
+            manifest_path = (
+                artifacts.run_artifacts_dir(self.settings.artifacts_dir, state["run_id"]) / "manifest.json"
+                if state
+                else None
+            )
+            if manifest_path is None or not manifest_path.is_file():
+                out[str(env["id"])] = {"unchecked": "It has no successful run to compare with yet."}
+                continue
+            try:
+                manifest = json.loads(manifest_path.read_text())
+            except ValueError:
+                out[str(env["id"])] = {
+                    "unchecked": f"The manifest of run {state['run_id']} couldn't be read."
+                }
+                continue
+            databases = reconcile.owned_databases(env)
+            shared = {
+                r["name"]: r["environment"]
+                for r in conn.execute(
+                    "select lower(d.name) as name, e.name as environment from environments e"
+                    " cross join lateral (select e.target_database as name union"
+                    " select name from environment_databases where environment_id = e.id) d"
+                    " where e.connection_id = %s and e.id <> %s",
+                    (env["connection_id"], env["id"]),
+                ).fetchall()
+            }
+            scope = reconcile.manifest_scope(manifest, {d for d in databases if d.lower() not in shared})
+            skipped = sorted([d, shared[d.lower()]] for d in databases if d.lower() in shared)
+            try:
+                token = self._connection_token(conn, env["connection_id"])
+                present = self.read_relations(token, scope["schemas"], self.settings.work_dir)
+            except RunError as e:
+                out[str(env["id"])] = {"unchecked": str(e)}
+                continue
+            out[str(env["id"])] = {
+                "run_id": state["run_id"],
+                "leftover": reconcile.leftovers(scope, present),
+                "skipped": skipped,
+            }
+        return out
+
     def apply_plan(self, conn: Conn, plan: dict[str, Any]) -> None:
         """Run each operation a person confirmed, as the connection that owns what it changes.
 
@@ -569,7 +629,7 @@ class Worker:
         tokens: dict[int, str] = {}
         failed = False
         for o in ops:
-            if not o.get("selected"):
+            if not o.get("selected") or o.get("kept"):
                 o["outcome"] = "skipped"
                 continue
             try:

@@ -10,6 +10,11 @@ marks it removed, and it shows as a drop waiting for confirmation until then.
 
 The first time an environment's account is read, the databases and shares it already has are recorded rather
 than recreated. After that, anything in MotherDuck that no environment records is listed for a person to adopt.
+
+Inside a dbt environment's databases, a table or view its dbt project no longer builds is offered as a drop, which
+also waits for a person to tick it. What dbt builds comes from the manifest of the environment's latest successful
+run, which lists every node in the project whatever the run selected. Only the schemas that manifest builds into
+are looked at, and a table a person chose to keep is never offered again.
 """
 
 import re
@@ -28,11 +33,12 @@ ACTIONS = (
     "replace_share",
     "grant",
     "revoke",
+    "drop_relation",
     "drop_share",
     "drop_database",
 )
 # Operations that destroy something or change it for everyone who attached it: applied only when ticked.
-CONFIRM = frozenset({"replace_share", "drop_share", "drop_database"})
+CONFIRM = frozenset({"replace_share", "drop_relation", "drop_share", "drop_database"})
 ACTIVE = ("requested", "reading", "apply_requested", "applying")
 # A plan this old is read again before it can be applied, since MotherDuck may have changed since.
 APPLY_WITHIN_MINUTES = 60
@@ -109,6 +115,13 @@ def load_environments(conn: Conn, project_id: int) -> list[dict[str, Any]]:
                 if share["managed"] and not share["removed"] and share["access"] == "restricted"
                 else []
             )
+        env["kept_relations"] = [
+            [r["database_name"], r["schema_name"], r["name"]]
+            for r in conn.execute(
+                "select database_name, schema_name, name from kept_relations where environment_id = %s",
+                (env["id"],),
+            ).fetchall()
+        ]
     return envs
 
 
@@ -162,6 +175,60 @@ def claims(conn: Conn, connection_ids: list[int]) -> dict[int, dict[str, set[str
 def owned_databases(env: dict[str, Any]) -> set[str]:
     """The databases an environment owns and keeps: its target database and every one not removed."""
     return {env["target_database"], *(d["name"] for d in env["databases"] if not d["removed"])}
+
+
+# Leftover tables and views
+
+# Nodes dbt makes a table or view for. Tests that store failures write to their own audit schema, not looked at.
+BUILT = ("model", "seed", "snapshot")
+
+
+def _relation(node: dict[str, Any]) -> tuple[str, str, str] | None:
+    database, schema = node.get("database"), node.get("schema")
+    name = node.get("alias") or node.get("identifier") or node.get("name")
+    if not (database and schema and name):
+        return None
+    return (str(database).lower(), str(schema).lower(), str(name).lower())
+
+
+def manifest_scope(manifest: dict[str, Any], databases: set[str]) -> dict[str, Any]:
+    """From a manifest, the schemas to look in for leftovers and every relation the project knows about.
+
+    Only schemas in `databases`, the ones the environment owns, are looked in, so a custom database pointing at
+    an attached one is never touched. Sources and disabled nodes count as known, so a table flights write next to
+    the models, or a model switched off for now, is never taken for a leftover. Ephemeral models make nothing.
+    """
+    owned = {d.lower() for d in databases}
+    schemas: set[tuple[str, str]] = set()
+    known: set[tuple[str, str, str]] = set()
+    nodes = list((manifest.get("nodes") or {}).values())
+    for node in nodes:
+        if node.get("resource_type") not in BUILT:
+            continue
+        if ((node.get("config") or {}).get("materialized")) == "ephemeral":
+            continue
+        rel = _relation(node)
+        if rel is None:
+            continue
+        known.add(rel)
+        if rel[0] in owned:
+            schemas.add(rel[:2])
+    others = list((manifest.get("sources") or {}).values())
+    for entries in (manifest.get("disabled") or {}).values():
+        others.extend(entries if isinstance(entries, list) else [entries])
+    for node in others:
+        if isinstance(node, dict) and (rel := _relation(node)):
+            known.add(rel)
+    return {"schemas": sorted(schemas), "known": known}
+
+
+def leftovers(scope: dict[str, Any], present: list[list[str]]) -> list[list[str]]:
+    """The tables and views in MotherDuck, as [database, schema, name, kind], that the manifest doesn't build."""
+    out = []
+    for database, schema, name, kind in present:
+        if (database.lower(), schema.lower(), name.lower()) not in scope["known"]:
+            out.append([database, schema, name, kind])
+    return sorted(out)
 
 
 # Planning
@@ -245,7 +312,9 @@ def plan(
 
     `observed` maps each connection id (as a string, as it's stored in JSON) to what its account has:
     {"databases": [name], "shares": [{name, database, access, visibility, update, grants: [[type, name]]}]},
-    or {"error": message} when it couldn't be read.
+    or {"error": message} when it couldn't be read. Under "relations" it maps each dbt environment's id to the
+    tables and views its manifest no longer builds, {"run_id", "leftover": [[database, schema, name, kind]]}, or
+    {"unchecked": reason} when they weren't looked for.
     """
     ops: list[dict[str, Any]] = []
     findings: list[dict[str, Any]] = []
@@ -380,6 +449,34 @@ def plan(
                     [f"revoke read on share {quote(name)} from {kind} {quote(grantee)}"],
                 )
 
+        checked = (observed.get("relations") or {}).get(str(env["id"]))
+        if checked and "unchecked" in checked:
+            findings.append(
+                {"kind": "relations_unchecked", "environment": env["name"], "detail": checked["unchecked"]}
+            )
+        elif checked:
+            for database, other in checked.get("skipped", []):
+                findings.append(
+                    {
+                        "kind": "relations_unchecked",
+                        "environment": env["name"],
+                        "detail": f"{other} also owns {database}, so its tables weren't compared.",
+                    }
+                )
+            kept = {tuple(k) for k in env.get("kept_relations", [])}
+            for database, schema, rel, kind in checked["leftover"]:
+                if (database.lower(), schema.lower(), rel.lower()) in kept:
+                    continue
+                what = "view" if kind == "view" else "table"
+                op(
+                    env,
+                    "drop_relation",
+                    f"Drop {what} {database}.{schema}.{rel}",
+                    [f"drop {what} if exists {quote(database)}.{quote(schema)}.{quote(rel)}"],
+                    relation={"database": database, "schema": schema, "name": rel, "kind": what},
+                    run_id=checked["run_id"],
+                )
+
     # What a connection has that no environment records. Reported once per connection, with the environments
     # of this project that could adopt it.
     by_connection: dict[int, list[dict[str, Any]]] = {}
@@ -459,6 +556,10 @@ def owned(conn: Conn, env: dict[str, Any]) -> dict[str, Any]:
             (env["id"],),
         ).fetchall(),
         "shares": shares,
+        "kept_relations": conn.execute(
+            "select * from kept_relations where environment_id = %s order by database_name, schema_name, name",
+            (env["id"],),
+        ).fetchall(),
     }
 
 

@@ -27,14 +27,15 @@
   </header>
   <p class="panel-intro">An environment ties a git ref of {{ project.name }} to a connection, and to the databases dbt builds or flights write to.</p>
 {% if plan and plan.status == "ready" %}
-{% set waiting = plan.findings|rejectattr("kind", "equalto", "read_error")|rejectattr("adopted")|list %}
+{% set waiting = plan.findings|selectattr("kind", "in", ["unrecorded_database", "unrecorded_share"])|rejectattr("adopted")|list %}
 {% set unread = plan.findings|selectattr("kind", "equalto", "read_error")|list %}
-{% if plan.operations or waiting or unread %}
+{% set planned = plan.operations|rejectattr("kept")|list %}
+{% if planned or waiting or unread %}
 <p class="notice-line" role="status"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
   The last check found MotherDuck differs:
-  {%- if plan.operations %} {{ plan.operations|length }} change{{ "s" if plan.operations|length != 1 }} planned{% endif %}
-  {%- if waiting %}{{ "," if plan.operations }} {{ waiting|length }} not recorded{% endif %}
-  {%- if unread %}{{ "," if plan.operations or waiting }} {{ unread|length }} connection{{ "s" if unread|length != 1 }} couldn't be read{% endif %}.
+  {%- if planned %} {{ planned|length }} change{{ "s" if planned|length != 1 }} planned{% endif %}
+  {%- if waiting %}{{ "," if planned }} {{ waiting|length }} not recorded{% endif %}
+  {%- if unread %}{{ "," if planned or waiting }} {{ unread|length }} connection{{ "s" if unread|length != 1 }} couldn't be read{% endif %}.
   <a href="{{ ctx.environments_path(project.slug) }}/reconcile">Review the plan</a></p>
 {% endif %}
 {% endif %}

@@ -67,6 +67,29 @@
     {% if error and error_in == "databases" %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
   </section>
 
+  {% if owned.kept_relations %}
+  <section class="panel">
+    <h2>Kept tables</h2>
+    <p class="panel-intro">The dbt project doesn't build these, but someone chose to keep them, so reconcile doesn't offer to drop them. If you stop keeping one, the next check offers the drop again.</p>
+    <table class="data-table">
+      <thead><tr><th>Table or view</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+      <tbody>
+        {% for k in owned.kept_relations %}
+        <tr>
+          <td><code>{{ k.database_name }}.{{ k.schema_name }}.{{ k.name }}</code></td>
+          <td class="row-actions">
+            {% set action = base ~ "/kept/" ~ k.id ~ "/remove" %}
+            <form method="post" action="{{ action }}" hx-post="{{ action }}" hx-target="#owned" hx-swap="outerHTML">
+              <button class="link-button"><i class="fa-solid fa-xmark" aria-hidden="true"></i>Stop keeping</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+  {% endif %}
+
   <section class="panel">
     <h2>Shares</h2>
     <p class="panel-intro">A share lets other accounts attach one of these databases. A restricted share is granted to MotherDuck users and roles; granting a role covers everyone in it.</p>

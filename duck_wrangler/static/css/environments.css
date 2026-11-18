@@ -153,6 +153,11 @@
     .form-error { margin: 0.25rem 0 0; }
   }
 
+  /* Keeping a leftover table sits at the end of its row. */
+  .operation-keep { flex: none; margin-left: auto; &.status { min-width: 0; } }
+  /* A kept one won't be dropped, so it reads as settled. */
+  .operation:has(> input:disabled) .operation-body label { color: var(--text-muted); }
+
   .operation-sql {
     summary { color: var(--text-muted); font-size: 0.875em; cursor: pointer; }
     pre {
