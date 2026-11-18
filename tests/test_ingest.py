@@ -34,7 +34,7 @@ def env_row(sql, slug, project="main"):
 def test_a_flights_environment_holds_raw_data_and_keeps_a_share(admin, sql):
     browser, _ = admin
     add_connection(browser)
-    created = browser.post("/environments", data=FLIGHTS, follow_redirects=False)
+    created = browser.post("/admin/projects/main/environments", data=FLIGHTS, follow_redirects=False)
     assert created.status_code == 303, created.text
 
     flights = env_row(sql, "ingest")
@@ -47,7 +47,7 @@ def test_a_flights_environment_holds_raw_data_and_keeps_a_share(admin, sql):
     assert "Flights environment" in page and "No dbt environment yet" in page and "New job" not in page
     # A flights environment has no jobs, and job forms don't offer it.
     assert browser.get("/ingest/jobs/new").status_code == 404
-    browser.post("/environments", data=ENV)
+    browser.post("/admin/projects/main/environments", data=ENV)
     assert "Ingest" not in browser.get("/prod/jobs/new").text
 
     # Duck Wrangler keeps the share, so it can't be removed or changed by hand. People can still be granted.
@@ -71,8 +71,8 @@ def test_a_flights_environment_holds_raw_data_and_keeps_a_share(admin, sql):
 def test_a_dbt_environment_reads_the_projects_flights_environment(admin, sql):
     browser, _ = admin
     add_connection(browser)
-    browser.post("/environments", data=FLIGHTS)
-    browser.post("/environments", data=ENV)
+    browser.post("/admin/projects/main/environments", data=FLIGHTS)
+    browser.post("/admin/projects/main/environments", data=ENV)
     prod = env_row(sql, "prod")
 
     # With one flights environment in the project, every dbt environment reads it without being told to.
@@ -106,8 +106,8 @@ def test_a_dbt_environment_reads_the_projects_flights_environment(admin, sql):
 def test_reconcile_shares_raw_data_with_its_readers(admin, sql, worker):
     browser, _ = admin
     add_connection(browser)
-    browser.post("/environments", data=FLIGHTS)
-    browser.post("/environments", data=ENV)
+    browser.post("/admin/projects/main/environments", data=FLIGHTS)
+    browser.post("/admin/projects/main/environments", data=ENV)
 
     accounts = {
         # A hand-built ingest share: discoverable, granted to a person. The first read keeps both.
@@ -120,7 +120,7 @@ def test_reconcile_shares_raw_data_with_its_readers(admin, sql, worker):
     ran = []
     worker.read_account = lambda token, work_dir, username=None: accounts[token]
     worker.run_statements = lambda token, statements, work_dir: ran.append((token, statements))
-    browser.post("/environments/reconcile")
+    browser.post("/admin/projects/main/environments/reconcile")
     worker.process_reconcile()
     plan = sql.execute("select * from reconcile_plans").fetchone()
     assert [o["summary"] for o in plan["operations"]] == ["Grant read on ingest to user prod_sa"]
@@ -128,7 +128,7 @@ def test_reconcile_shares_raw_data_with_its_readers(admin, sql, worker):
     share = sql.execute("select visibility from environment_shares where managed").fetchone()
     assert share["visibility"] == "discoverable"
 
-    browser.post(f"/environments/reconcile/{plan['id']}/apply")
+    browser.post(f"/admin/projects/main/environments/reconcile/{plan['id']}/apply")
     worker.process_reconcile()
     # The grant runs as the account that owns the share.
     assert ran == [("md_flights_sa_token_wxyz", ['grant read on share "ingest" to user "prod_sa"'])]
@@ -146,23 +146,21 @@ def test_projects_can_share_a_connection_and_a_database_for_flights(admin, sql):
             "dbt_project_dir": ".",
         },
     )
-    other = sql.execute("select id from projects where slug = 'marketing'").fetchone()["id"]
     add_connection(browser, "Marketing prod", "marketing_sa")
 
-    browser.post("/environments", data=FLIGHTS)
-    browser.post("/environments", data=ENV)
+    browser.post("/admin/projects/main/environments", data=FLIGHTS)
+    browser.post("/admin/projects/main/environments", data=ENV)
     # Marketing runs its own flights as the same connection into the same database, and reads from them.
     shared = browser.post(
-        "/environments",
-        data={**FLIGHTS, "project_id": str(other), "name": "Marketing ingest"},
+        "/admin/projects/marketing/environments",
+        data={**FLIGHTS, "name": "Marketing ingest"},
         follow_redirects=False,
     )
     assert shared.status_code == 303, shared.text
     browser.post(
-        "/environments",
+        "/admin/projects/marketing/environments",
         data={
             **ENV,
-            "project_id": str(other),
             "slug": "mprod",
             "name": "Marketing prod",
             "connection_id": "3",
@@ -183,11 +181,11 @@ def test_projects_can_share_a_connection_and_a_database_for_flights(admin, sql):
 def test_a_reader_in_a_role_the_share_is_granted_to_needs_no_grant_of_its_own(admin, sql, worker):
     browser, _ = admin
     add_connection(browser)
-    browser.post("/environments", data=FLIGHTS)
-    browser.post("/environments", data=ENV)
+    browser.post("/admin/projects/main/environments", data=FLIGHTS)
+    browser.post("/admin/projects/main/environments", data=ENV)
     add_connection(browser, "Dev", "dev_sa")
     created = browser.post(
-        "/environments",
+        "/admin/projects/main/environments",
         data={**ENV, "slug": "dev", "name": "Dev", "dbt_target": "dev", "connection_id": "3"},
         follow_redirects=False,
     )
@@ -211,7 +209,7 @@ def test_a_reader_in_a_role_the_share_is_granted_to_needs_no_grant_of_its_own(ad
         return accounts[token]
 
     worker.read_account = read
-    browser.post("/environments/reconcile")
+    browser.post("/admin/projects/main/environments/reconcile")
     worker.process_reconcile()
     plan = sql.execute("select * from reconcile_plans").fetchone()
     # Only dev_sa needs a grant. prod_sa reads through builder, and its own old grant is left alone.

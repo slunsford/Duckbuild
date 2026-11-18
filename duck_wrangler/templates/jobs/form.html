@@ -1,11 +1,12 @@
 {% extends "base.html" %}
-{% from "_macros.html" import field %}
+{% from "_macros.html" import field, environment_breadcrumbs with context %}
 {% from "_status.html" import job_type %}
 {% block title %}{% if job %}Edit {{ job.name }}{% else %}New job{% endif %}{% endblock %}
 {% block content %}
 {% if job %}
 {% include "jobs/_edit_header.html" %}
 {% else %}
+{{ environment_breadcrumbs(env, "New job") }}
 <header class="page-header">
   <div>
     <h1>New job {{ job_type({"on_pull_request": job_kind == "ci", "on_ref_move": job_kind == "merge", "ref_kind": env.ref_kind}) }}</h1>

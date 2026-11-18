@@ -17,7 +17,10 @@ from duck_wrangler.web.context import Admin, Ctx, NotFound
 from duck_wrangler.web.paths import RESERVED_SLUGS
 from duck_wrangler.web.routes_alerts import recipients_for
 
-router = APIRouter(prefix="/environments")
+# A project's environments are listed and created in its settings: /admin/projects/<project>/environments.
+router = APIRouter(prefix="/admin/projects/{project}/environments")
+# The old top-level paths, which go to the current project's.
+legacy = APIRouter(prefix="/environments")
 # Pages of one environment live at /<project>/<environment>. Included after every other router, so the
 # fixed top-level paths (/runs, /admin, …) are matched first; project slugs can't be one of them.
 scoped = APIRouter(prefix="/{project}")
@@ -116,7 +119,6 @@ def _form_page(
         errors=errs,
         ref_kinds=REF_KINDS,
         connections=_connections(ctx.conn),
-        project_options=ctx.projects,
         kinds=ingest.KINDS,
         flights=ingest.flights_environments(ctx.conn),
         status_code=status,
@@ -200,38 +202,53 @@ def _attachments(conn: Conn, env_id: int) -> list[dict[str, Any]]:
     ).fetchall()
 
 
-@router.get("")
-def list_environments(ctx: Admin) -> Response:
+@legacy.get("", include_in_schema=False)
+@legacy.get("/{rest:path}", include_in_schema=False)
+def old_environment_paths(ctx: Admin, rest: str = "") -> Response:
+    if ctx.project is None:
+        return RedirectResponse("/admin/projects/new", status_code=303)
+    query = f"?{ctx.request.url.query}" if ctx.request.url.query else ""
+    target = (
+        f"{ctx.environments_path()}/{rest}"
+        if rest in ("new", "reconcile")
+        else f"{ctx.project_path()}#environments"
+    )
+    return RedirectResponse(target + query, status_code=303)
+
+
+def project_environments(ctx: Ctx, project_id: int) -> dict[str, Any]:
+    """What a project's page shows of its environments."""
     envs = ctx.conn.execute(
         "select e.*, e.ref_kind::text as ref_kind, c.name as connection_name, c.service_account,"
         " c.token_secret_id is not null as has_token, p.slug as project_slug"
         " from environments e join connections c on c.id = e.connection_id"
         " join projects p on p.id = e.project_id"
         " where e.project_id = %s order by e.kind = 'flights' desc, e.name",
-        (ctx.project_id,),
+        (project_id,),
     ).fetchall()
     for env in envs:
         env["reads"] = ingest.reads_from(ctx.conn, env)
-    plan = reconcile.latest_plan(ctx.conn, ctx.project_id) if ctx.project_id else None
-    return ctx.render("environments/list.html", environments=envs, ref_kinds=REF_KINDS, plan=plan)
+    return {"environments": envs, "ref_kinds": REF_KINDS, "plan": reconcile.latest_plan(ctx.conn, project_id)}
+
+
+@router.get("")
+def list_environments(project: str, ctx: Admin) -> Response:
+    """They're listed on the project's page."""
+    ctx.use_project(project)
+    return RedirectResponse(f"{ctx.project_path(project)}#environments", status_code=303)
 
 
 @router.get("/new")
-def new_environment(ctx: Admin) -> Response:
-    if not ctx.projects:
-        return RedirectResponse("/admin/projects/new", status_code=303)
+def new_environment(project: str, ctx: Admin) -> Response:
+    ctx.use_project(project)
     kind = ctx.request.query_params.get("kind", "dbt")
-    defaults = {
-        "kind": kind if kind in ingest.KINDS else "dbt",
-        "ref_kind": "branch",
-        "ref_name": "main",
-        "project_id": ctx.project_id,
-    }
+    defaults = {"kind": kind if kind in ingest.KINDS else "dbt", "ref_kind": "branch", "ref_name": "main"}
     return _form_page(ctx, None, defaults, {})
 
 
 @router.post("")
-async def create_environment(ctx: Admin) -> Response:
+async def create_environment(project: str, ctx: Admin) -> Response:
+    current = ctx.use_project(project)
     form = {k: str(v) for k, v in (await ctx.request.form()).items()}
     kind = form.get("kind", "dbt")
     values, errs = validate(form, kind if kind in ingest.KINDS else "dbt")
@@ -239,11 +256,6 @@ async def create_environment(ctx: Admin) -> Response:
     if kind not in ingest.KINDS:
         errs["kind"] = "Choose what this environment is for."
     _check_reads_from(ctx, values, errs)
-    # Without a choice, the project the nav is showing.
-    project_id = int(form["project_id"]) if form.get("project_id", "").isdigit() else ctx.project_id
-    values["project_id"] = project_id
-    if not any(p["id"] == project_id for p in ctx.projects):
-        errs["project_id"] = "Choose a project."
     picked = _resolve_connection(ctx, form, values, errs)
     env = None
     if not errs and picked is not None:
@@ -255,7 +267,7 @@ async def create_environment(ctx: Admin) -> Response:
                     env = ctx.conn.execute(
                         f"insert into environments ({', '.join(columns)})"
                         f" values ({', '.join(['%s'] * len(columns))}) returning *",
-                        [*(values[k] for k in SAVED), kind, project_id, connection_id],
+                        [*(values[k] for k in SAVED), kind, current["id"], connection_id],
                     ).fetchone()
                     assert env is not None
                     _saved(ctx, env, env["project_id"])
@@ -265,10 +277,14 @@ async def create_environment(ctx: Admin) -> Response:
         return _form_page(ctx, None, values, errs, 422)
     assert ctx.user is not None
     audit.record(
-        ctx.conn, ctx.user["id"], "environment.create", "environment", env["slug"], {**values, "kind": kind}
+        ctx.conn,
+        ctx.user["id"],
+        "environment.create",
+        "environment",
+        env["slug"],
+        {**values, "kind": kind, "project_id": current["id"]},
     )
-    project_slug = next(p["slug"] for p in ctx.projects if p["id"] == project_id)
-    return RedirectResponse(ctx.env_path(project_slug, env["slug"]), status_code=303)
+    return RedirectResponse(ctx.env_path(project, env["slug"]), status_code=303)
 
 
 @scoped.get("/{slug}")
@@ -385,7 +401,7 @@ def delete_environment(project: str, slug: str, ctx: Admin, confirm: Annotated[s
     # The connection stays: other environments may use it.
     ctx.conn.execute("delete from environments where id = %s", (env["id"],))
     audit.record(ctx.conn, ctx.user["id"], "environment.delete", "environment", slug)
-    return RedirectResponse("/environments", status_code=303)
+    return RedirectResponse(f"{ctx.project_path(project)}#environments", status_code=303)
 
 
 # Attachments: returned as a partial so htmx can swap the list in place.

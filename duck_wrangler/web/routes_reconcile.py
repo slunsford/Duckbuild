@@ -16,18 +16,20 @@ from duck_wrangler.runs import NOTIFY_CHANNEL
 from duck_wrangler.web.context import Admin, Ctx, NotFound
 from duck_wrangler.web.routes_environments import _load as load_environment
 
-router = APIRouter(prefix="/environments/reconcile")
+router = APIRouter(prefix="/admin/projects/{project}/environments/reconcile")
 # Editing what one environment owns, from its Databases tab: /<project>/<environment>/owned/...
 scoped = APIRouter(prefix="/{project}/{slug}/owned")
 
-PAGE = "/environments/reconcile"
+
+def _page(project: str) -> str:
+    return f"/admin/projects/{project}/environments/reconcile"
 
 
 # The plan
 
 
 def _page_context(ctx: Ctx) -> dict[str, Any]:
-    assert ctx.project_id is not None
+    assert ctx.project is not None and ctx.project_id is not None
     envs = reconcile.load_environments(ctx.conn, ctx.project_id)
     plan = reconcile.latest_plan(ctx.conn, ctx.project_id)
     return {
@@ -37,41 +39,40 @@ def _page_context(ctx: Ctx) -> dict[str, Any]:
         "connections": sorted({e["connection_name"] for e in envs}),
         "in_progress": plan is not None and plan["status"] in reconcile.ACTIVE,
         "notice": ctx.request.query_params.get("notice"),
+        "page": _page(ctx.project["slug"]),
     }
 
 
 @router.get("")
-def reconcile_page(ctx: Admin) -> Response:
-    if ctx.project_id is None:
-        return RedirectResponse("/admin/projects/new", status_code=303)
+def reconcile_page(project: str, ctx: Admin) -> Response:
+    ctx.use_project(project)
     return ctx.render("environments/reconcile.html", **_page_context(ctx))
 
 
 @router.get("/plan")
-def plan_partial(ctx: Admin) -> Response:
+def plan_partial(project: str, ctx: Admin) -> Response:
     """The plan alone, which the page polls while the worker reads or applies it."""
-    if ctx.project_id is None:
-        raise NotFound()
+    ctx.use_project(project)
     return ctx.render("environments/_plan.html", **_page_context(ctx))
 
 
 @router.post("")
-def check(ctx: Admin) -> Response:
-    if ctx.project_id is None:
-        raise NotFound()
+def check(project: str, ctx: Admin) -> Response:
+    current = ctx.use_project(project)
+    page = _page(project)
     assert ctx.user is not None
-    if reconcile.request(ctx.conn, ctx.project_id, "check", ctx.user["id"]) is None:
-        return RedirectResponse(f"{PAGE}?notice=busy", status_code=303)
-    audit.record(
-        ctx.conn, ctx.user["id"], "reconcile.check", "project", ctx.project["slug"] if ctx.project else None
-    )
-    return RedirectResponse(PAGE, status_code=303)
+    if reconcile.request(ctx.conn, current["id"], "check", ctx.user["id"]) is None:
+        return RedirectResponse(f"{page}?notice=busy", status_code=303)
+    audit.record(ctx.conn, ctx.user["id"], "reconcile.check", "project", project)
+    return RedirectResponse(page, status_code=303)
 
 
-def _plan_for_update(ctx: Ctx, plan_id: int) -> dict[str, Any]:
+def _plan_for_update(ctx: Ctx, project: str, plan_id: int) -> dict[str, Any]:
+    current = ctx.use_project(project)
     plan = ctx.conn.execute(
-        "select *, read_at < now() - %s::interval as expired from reconcile_plans where id = %s for update",
-        (f"{reconcile.APPLY_WITHIN_MINUTES} minutes", plan_id),
+        "select *, read_at < now() - %s::interval as expired from reconcile_plans"
+        " where id = %s and project_id = %s for update",
+        (f"{reconcile.APPLY_WITHIN_MINUTES} minutes", plan_id, current["id"]),
     ).fetchone()
     if plan is None:
         raise NotFound()
@@ -79,21 +80,22 @@ def _plan_for_update(ctx: Ctx, plan_id: int) -> dict[str, Any]:
 
 
 @router.post("/{plan_id}/apply")
-async def apply(plan_id: int, ctx: Admin) -> Response:
+async def apply(project: str, plan_id: int, ctx: Admin) -> Response:
+    page = _page(project)
     form = await ctx.request.form()
     confirmed = {int(str(v)) for v in form.getlist("confirm") if str(v).isdigit()}
-    plan = _plan_for_update(ctx, plan_id)
+    plan = _plan_for_update(ctx, project, plan_id)
     if plan["status"] != "ready":
-        return RedirectResponse(f"{PAGE}?notice=stale", status_code=303)
+        return RedirectResponse(f"{page}?notice=stale", status_code=303)
     if plan["expired"]:
-        return RedirectResponse(f"{PAGE}?notice=expired", status_code=303)
+        return RedirectResponse(f"{page}?notice=expired", status_code=303)
     ops = plan["operations"]
     for o in ops:
         # A drop or a replace runs only when its own box was ticked; everything else in the plan runs.
         o["selected"] = not o["confirm"] or o["id"] in confirmed
     chosen = [o["summary"] for o in ops if o["selected"]]
     if not chosen:
-        return RedirectResponse(f"{PAGE}?notice=nothing", status_code=303)
+        return RedirectResponse(f"{page}?notice=nothing", status_code=303)
     assert ctx.user is not None
     ctx.conn.execute(
         "update reconcile_plans set status = 'apply_requested', applied_by = %s, applied_at = now(),"
@@ -104,21 +106,23 @@ async def apply(plan_id: int, ctx: Admin) -> Response:
     audit.record(
         ctx.conn, ctx.user["id"], "reconcile.apply", "reconcile_plan", plan_id, {"operations": chosen}
     )
-    return RedirectResponse(PAGE, status_code=303)
+    return RedirectResponse(page, status_code=303)
 
 
 @router.post("/{plan_id}/adopt")
 def adopt(
+    project: str,
     plan_id: int,
     ctx: Admin,
     finding: Annotated[int, Form()],
     environment_id: Annotated[int, Form()],
 ) -> Response:
     """Record something MotherDuck has that no environment did. Nothing in MotherDuck changes."""
-    plan = _plan_for_update(ctx, plan_id)
+    page = _page(project)
+    plan = _plan_for_update(ctx, project, plan_id)
     findings = plan["findings"]
     if plan["status"] in reconcile.ACTIVE or not 0 <= finding < len(findings):
-        return RedirectResponse(f"{PAGE}?notice=stale", status_code=303)
+        return RedirectResponse(f"{page}?notice=stale", status_code=303)
     item = findings[finding]
     target = next((c for c in item.get("candidates", []) if c["id"] == environment_id), None)
     if (
@@ -126,7 +130,7 @@ def adopt(
         or target is None
         or item.get("adopted")
     ):
-        return RedirectResponse(f"{PAGE}?notice=stale", status_code=303)
+        return RedirectResponse(f"{page}?notice=stale", status_code=303)
     try:
         with ctx.conn.transaction():
             if item["kind"] == "unrecorded_database":
@@ -137,7 +141,7 @@ def adopt(
             elif reconcile.record_share(ctx.conn, environment_id, item["share"]) is None:
                 raise errors.UniqueViolation()
     except errors.UniqueViolation:
-        return RedirectResponse(f"{PAGE}?notice=taken", status_code=303)
+        return RedirectResponse(f"{page}?notice=taken", status_code=303)
     item["adopted"] = target["name"]
     ctx.conn.execute("update reconcile_plans set findings = %s where id = %s", (Jsonb(findings), plan_id))
     assert ctx.user is not None
@@ -150,7 +154,7 @@ def adopt(
         environment_id,
         {"name": item["name"]},
     )
-    return RedirectResponse(PAGE, status_code=303)
+    return RedirectResponse(page, status_code=303)
 
 
 # What an environment owns. Each change returns the panel, for htmx to swap in place, and makes any ready plan
@@ -264,7 +268,9 @@ async def add_share(project: str, slug: str, ctx: Admin) -> Response:
     env = load_environment(ctx.conn, project, slug)
     form = {k: str(v) for k, v in (await ctx.request.form()).items()}
     values, problem = _share_settings(form)
-    name, database = form.get("share_name", "").strip(), form.get("database", "").strip()
+    database = form.get("database", "").strip()
+    # A share of a whole database is named after it unless it's given a name of its own.
+    name = form.get("share_name", "").strip() or database
     shown = {**values, "share_name": name, "database": database}
     databases = {env["target_database"]} | {
         d["name"] for d in reconcile.owned(ctx.conn, env)["databases"] if not d["removed"]

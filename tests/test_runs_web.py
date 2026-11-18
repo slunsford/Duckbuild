@@ -17,7 +17,7 @@ def make_viewer(app, admin_browser, role="viewer"):
 
 def test_jobs_and_runs_ui(app, admin, sql):
     browser, _ = admin
-    browser.post("/environments", data=ENV)
+    browser.post("/admin/projects/main/environments", data=ENV)
     response = browser.post(
         "/main/prod/jobs",
         data={
@@ -57,7 +57,7 @@ def test_jobs_and_runs_ui(app, admin, sql):
 
 def test_job_validation(admin, sql):
     browser, _ = admin
-    browser.post("/environments", data=ENV)
+    browser.post("/admin/projects/main/environments", data=ENV)
     response = browser.post(
         "/main/prod/jobs",
         data={
@@ -75,7 +75,7 @@ def test_job_validation(admin, sql):
 
 def test_viewers_cannot_run_jobs_but_operators_can(app, admin, sql):
     browser, _ = admin
-    browser.post("/environments", data=ENV)
+    browser.post("/admin/projects/main/environments", data=ENV)
     browser.post("/main/prod/jobs", data={"name": "Nightly", "steps": ["build"], "enabled": "on"})
     job_id = sql.execute("select id from jobs").fetchone()["id"]
 

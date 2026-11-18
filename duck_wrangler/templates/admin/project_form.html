@@ -1,9 +1,14 @@
 {% extends "base.html" %}
-{% from "_macros.html" import field %}
+{% from "_macros.html" import field, breadcrumbs %}
 {% block title %}{% if project %}{{ project.name }}{% else %}New project{% endif %}{% endblock %}
 {% block content %}
 {% include "admin/_settings_header.html" %}
-<h2>{% if project %}Edit {{ project.name }}{% else %}New project{% endif %}</h2>
+{% if project %}
+{{ breadcrumbs([(project.name, "/admin/projects/" ~ project.slug), ("Edit", None)]) }}
+<header class="page-header"><h1>Edit {{ project.name }}</h1></header>
+{% else %}
+<h2>New project</h2>
+{% endif %}
 <form class="form" method="post" action="{% if project %}/admin/projects/{{ project.slug }}{% else %}/admin/projects{% endif %}">
   {{ field("name", "Name", values, errors, required=True, hint="Shown in the project picker, e.g. Analytics.") }}
   {{ field("slug", "Slug", values, errors, required=True, hint="Used in environment URLs, e.g. analytics. Follows the name until you set your own. Changing it changes those URLs.", attrs='data-slug-from="name"') }}
@@ -11,7 +16,7 @@
   {{ field("dbt_project_dir", "dbt project directory", values, errors, required=True, hint="Where dbt_project.yml lives, relative to the repository root.") }}
   <div class="form-actions">
     <button class="button button-primary">{% if project %}Save{% else %}Create project{% endif %}</button>
-    <a class="button" href="/admin/projects">Cancel</a>
+    <a class="button" href="/admin/projects{% if project %}/{{ project.slug }}{% endif %}">Cancel</a>
   </div>
 </form>
 {% if project %}

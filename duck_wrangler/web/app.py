@@ -150,6 +150,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(routes_auth.router)
     app.include_router(routes_dashboard.router)
     app.include_router(routes_environments.router)
+    app.include_router(routes_environments.legacy)
     app.include_router(routes_runs.router)
     app.include_router(routes_schedules.router)
     app.include_router(routes_alerts.router)

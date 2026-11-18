@@ -42,3 +42,33 @@
   {%- for tz, label, offset in timezones %}<option value="{{ tz }}" data-text="{{ label }}" data-detail="{{ offset }}" {% if tz == selected %}selected{% endif %}>{{ label }} ({{ offset }})</option>{% endfor -%}
 </select>
 {%- endmacro %}
+
+{# Where a page sits, as (label, href) pairs from the top down. The last one is the page itself when its href is
+   none, and a link back to it otherwise. #}
+{% macro breadcrumbs(items) -%}
+<nav class="breadcrumbs" aria-label="Breadcrumb">
+  <ol>
+    {%- for label, href in items %}
+    <li>{% if href %}<a href="{{ href }}">{{ label }}</a>{% else %}<span aria-current="page">{{ label }}</span>{% endif %}</li>
+    {%- endfor %}
+  </ol>
+</nav>
+{%- endmacro %}
+
+{# The trail to one of a project's environments, or to a page of it when `page` is given. Only admins can open
+   project and environment pages, so only they get these trails. Import it `with context`. #}
+{% macro environment_breadcrumbs(env, page=None) -%}
+{{ breadcrumbs([
+  (env.project_name, "/admin/projects/" ~ env.project_slug),
+  (env.name, env_url(env.project_slug, env.slug) if page else None),
+] + ([(page, None)] if page else [])) }}
+{%- endmacro %}
+
+{# The trail to a job: its project, its environment, then the job, linked when `page` is given. #}
+{% macro job_breadcrumbs(job, page=None) -%}
+{{ breadcrumbs([
+  (job.project_name, "/admin/projects/" ~ job.project_slug),
+  (job.environment_name, env_url(job.project_slug, job.slug)),
+  (job.name, "/jobs/" ~ job.id if page else None),
+] + ([(page, None)] if page else [])) }}
+{%- endmacro %}

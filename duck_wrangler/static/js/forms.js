@@ -109,3 +109,23 @@ document.addEventListener("keydown", (event) => {
   renumber(row.parentElement);
   handle.focus();
 });
+
+// A field whose placeholder shows the value of another, as a share's name shows the database it's made from
+// until one is typed: <input data-placeholder-from="database">.
+(() => {
+  document.addEventListener("change", (event) => {
+    const control = event.target;
+    if (!control.form || !control.name) return;
+    for (const input of control.form.querySelectorAll(`[data-placeholder-from="${control.name}"]`)) {
+      input.placeholder = control.value;
+    }
+  });
+})();
+
+// A Cancel button inside a <details> closes it: <button type="button" data-close-details>.
+(() => {
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-close-details]");
+    if (button) button.closest("details").open = false;
+  });
+})();

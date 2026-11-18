@@ -1,18 +1,19 @@
 {% extends "base.html" %}
-{% from "_macros.html" import field, datetime, secret_status %}
+{% from "_macros.html" import field, datetime, secret_status, breadcrumbs %}
 {% block title %}{% if env %}Edit {{ env.name }}{% else %}New environment{% endif %}{% endblock %}
 {% block content %}
 {% if env %}
 {% include "environments/_edit_header.html" %}
 {% else %}
-{% if ctx.can("admin") %}{% set settings_tab = "/environments" %}{% include "admin/_settings_header.html" %}{% endif %}
+{% set settings_tab = "/admin/projects" %}{% include "admin/_settings_header.html" %}
+{{ breadcrumbs([(ctx.project.name, "/admin/projects/" ~ ctx.project.slug), ("New environment", None)]) }}
 <header class="page-header">
   <h1>{% if env %}Edit {{ env.name }}{% else %}New environment{% endif %}</h1>
 </header>
 
 {% endif %}
 
-<form class="form environment-form" method="post" action="{% if env %}{{ env_url(env.project_slug, env.slug) }}{% else %}/environments{% endif %}">
+<form class="form environment-form" method="post" action="{% if env %}{{ env_url(env.project_slug, env.slug) }}{% else %}{{ ctx.environments_path() }}{% endif %}">
   <fieldset>
     <legend>Identity</legend>
     <div class="field {% if errors.get('kind') %}has-error{% endif %}">
@@ -24,19 +25,6 @@
       <p class="field-hint">{% if env %}Fixed once the environment is created.{% else %}A flights environment deploys and runs the flights in <code>flights/</code>, and owns the database they write to, which it shares with the dbt environments that read from it. Duck Wrangler doesn't deploy flights yet; for now it owns and shares the database.{% endif %}</p>
       {% if errors.get('kind') %}<p class="field-error">{{ errors.kind }}</p>{% endif %}
     </div>
-    {% if env %}
-    <p class="field-hint">Project: <strong>{{ env.project_name }}</strong></p>
-    {% elif project_options|length > 1 %}
-    <div class="field {% if errors.get('project_id') %}has-error{% endif %}">
-      <label for="project_id">Project</label>
-      <select id="project_id" name="project_id">
-        {% for p in project_options %}<option value="{{ p.id }}" {% if values.get('project_id') == p.id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}
-      </select>
-      {% if errors.get('project_id') %}<p class="field-error">{{ errors.project_id }}</p>{% endif %}
-    </div>
-    {% else %}
-    <input type="hidden" name="project_id" value="{{ project_options[0].id }}">
-    {% endif %}
     {{ field("name", "Name", values, errors, required=True, hint="Shown in the UI, e.g. Production.") }}
     {{ field("slug", "Slug", values, errors, required=True, hint="Used in URLs, e.g. prod. Follows the name until you set your own. Changing it changes the environment's links.", attrs='data-slug-from="name"') }}
   </fieldset>
@@ -106,7 +94,7 @@
 
   <div class="form-actions">
     <button class="button button-primary">{% if env %}Save{% else %}Create environment{% endif %}</button>
-    <a class="button" href="{% if env %}{{ env_url(env.project_slug, env.slug) }}{% else %}/environments{% endif %}">Cancel</a>
+    <a class="button" href="{% if env %}{{ env_url(env.project_slug, env.slug) }}{% else %}{{ ctx.project_path() }}{% endif %}">Cancel</a>
   </div>
 </form>
 

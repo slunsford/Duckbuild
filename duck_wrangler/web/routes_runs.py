@@ -43,7 +43,8 @@ STEP_EXAMPLES = (
 def _environment(conn: Conn, project: str, slug: str, *, for_jobs: bool = False) -> dict[str, Any]:
     """An environment by its slugs. With for_jobs, only a dbt environment: a flights environment has no jobs."""
     env = conn.execute(
-        "select e.*, p.slug as project_slug from environments e join projects p on p.id = e.project_id"
+        "select e.*, p.slug as project_slug, p.name as project_name"
+        " from environments e join projects p on p.id = e.project_id"
         " where p.slug = %s and e.slug = %s",
         (project, slug),
     ).fetchone()
@@ -54,7 +55,7 @@ def _environment(conn: Conn, project: str, slug: str, *, for_jobs: bool = False)
 
 def _job(conn: Conn, job_id: int) -> dict[str, Any]:
     job = conn.execute(
-        "select j.*, e.slug, p.slug as project_slug, e.name as environment_name, e.ref_kind::text as ref_kind,"
+        "select j.*, e.slug, p.slug as project_slug, p.name as project_name, e.name as environment_name, e.ref_kind::text as ref_kind,"
         " e.ref_name,"
         " d.name as defer_name,"
         " (select count(*) from job_schedules s where s.job_id = j.id) as schedule_total"
@@ -201,7 +202,7 @@ def new_job_anywhere(ctx: Admin, environment: str | None = None) -> Response:
         (ctx.project_id, environment),
     ).fetchone()
     if row is None or ctx.project is None:
-        return RedirectResponse("/environments", status_code=303)
+        return RedirectResponse(ctx.environments_path(), status_code=303)
     return RedirectResponse(f"{ctx.env_path(ctx.project['slug'], row['slug'])}/jobs/new", status_code=303)
 
 

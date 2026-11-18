@@ -217,3 +217,27 @@
     }
   }
 }
+
+/* The trail above a page's header, from its project down: Analytics › Environments › Production. */
+.breadcrumbs {
+  margin: 0 0 0.5rem;
+  font-size: 0.9em;
+
+  ol {
+    display: flex;
+    flex-wrap: wrap;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  li + li::before {
+    content: "›";
+    margin: 0 0.5em;
+    color: var(--text-muted);
+  }
+
+  a { color: var(--text-muted); text-decoration: none; }
+  a:hover { color: var(--text); text-decoration: underline; }
+  [aria-current="page"] { color: var(--text); }
+}

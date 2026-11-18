@@ -1,13 +1,31 @@
 {% extends "base.html" %}
-{% block title %}Environments{% endblock %}
+{% block title %}{{ project.name }}{% endblock %}
 {% block content %}
-{% include "admin/_settings_header.html" %}
-<p class="page-intro">An environment ties a git ref of a project to a connection, and to the databases dbt builds or flights write to.{% if ctx.project %} Showing {{ ctx.project.name }}{% if ctx.projects|length > 1 %}; switch projects in the nav{% endif %}.{% endif %}</p>
-<div class="list-actions">
-  <a class="button button-primary" href="/environments/new"><i class="fa-solid fa-plus" aria-hidden="true"></i>New environment</a>
-  <a class="button" href="/environments/new?kind=flights"><i class="fa-solid fa-paper-plane" aria-hidden="true"></i>New flights environment</a>
-  {% if environments %}<a class="button" href="/environments/reconcile"><i class="fa-solid fa-scale-balanced" aria-hidden="true"></i>Reconcile with MotherDuck</a>{% endif %}
-</div>
+{% set settings_tab = "/admin/projects" %}{% include "admin/_settings_header.html" %}
+{% if request.query_params.get("saved") %}<p class="flash" role="status">Saved.</p>{% endif %}
+<header class="page-header">
+  <h1>{{ project.name }}</h1>
+  <a class="button" href="/admin/projects/{{ project.slug }}/edit"><i class="fa-solid fa-pen" aria-hidden="true"></i>Edit</a>
+</header>
+
+<section class="panel">
+  <h2>Settings</h2>
+  <dl class="details">
+    <dt>Repository</dt><dd><code>{{ project.repo_url }}</code></dd>
+    <dt>dbt project directory</dt><dd><code>{{ project.dbt_project_dir }}</code></dd>
+  </dl>
+</section>
+
+<section class="panel" id="environments">
+  <header class="panel-header">
+    <h2>Environments</h2>
+    <div class="header-actions">
+      <a class="button" href="{{ ctx.environments_path(project.slug) }}/new"><i class="fa-solid fa-plus" aria-hidden="true"></i>New environment</a>
+      <a class="button" href="{{ ctx.environments_path(project.slug) }}/new?kind=flights"><i class="fa-solid fa-paper-plane" aria-hidden="true"></i>New flights environment</a>
+      {% if environments %}<a class="button" href="{{ ctx.environments_path(project.slug) }}/reconcile"><i class="fa-solid fa-scale-balanced" aria-hidden="true"></i>Reconcile</a>{% endif %}
+    </div>
+  </header>
+  <p class="panel-intro">An environment ties a git ref of {{ project.name }} to a connection, and to the databases dbt builds or flights write to.</p>
 {% if plan and plan.status == "ready" %}
 {% set waiting = plan.findings|rejectattr("kind", "equalto", "read_error")|rejectattr("adopted")|list %}
 {% set unread = plan.findings|selectattr("kind", "equalto", "read_error")|list %}
@@ -17,7 +35,7 @@
   {%- if plan.operations %} {{ plan.operations|length }} change{{ "s" if plan.operations|length != 1 }} planned{% endif %}
   {%- if waiting %}{{ "," if plan.operations }} {{ waiting|length }} not recorded{% endif %}
   {%- if unread %}{{ "," if plan.operations or waiting }} {{ unread|length }} connection{{ "s" if unread|length != 1 }} couldn't be read{% endif %}.
-  <a href="/environments/reconcile">Review the plan</a></p>
+  <a href="{{ ctx.environments_path(project.slug) }}/reconcile">Review the plan</a></p>
 {% endif %}
 {% endif %}
 
@@ -39,10 +57,7 @@
   </tbody>
 </table>
 {% else %}
-<section class="empty-state">
-  <h2>No environments yet</h2>
-  <p>An environment ties a git ref to a MotherDuck service account and the databases it builds.</p>
-  {% if ctx.can("admin") %}<a class="button button-primary" href="/environments/new"><i class="fa-solid fa-plus" aria-hidden="true"></i>Create the first one</a>{% endif %}
-</section>
+<p class="muted">No environments yet.</p>
 {% endif %}
+</section>
 {% endblock %}

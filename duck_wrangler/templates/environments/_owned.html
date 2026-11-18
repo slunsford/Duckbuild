@@ -30,7 +30,7 @@
 <div id="owned" class="owned">
   <section class="panel">
     <h2>Databases it owns</h2>
-    <p class="panel-intro">Reconcile creates any that are missing, as <code>{{ env.service_account }}</code>. Removing one here doesn't drop it: the drop waits on the <a href="/environments/reconcile">reconcile plan</a> until someone ticks it.</p>
+    <p class="panel-intro">Reconcile creates any that are missing, as <code>{{ env.service_account }}</code>. Removing one here doesn't drop it: the drop waits on the <a href="{{ ctx.environments_path(env.project_slug) }}/reconcile">reconcile plan</a> until someone ticks it.</p>
     <table class="data-table">
       <thead><tr><th>Database</th><th><span class="visually-hidden">Status</span></th><th><span class="visually-hidden">Actions</span></th></tr></thead>
       <tbody>
@@ -152,23 +152,32 @@
     <p class="muted">No shares yet.</p>
     {% endfor %}
 
-    <form class="inline-form new-share" method="post" action="{{ base }}/shares" hx-post="{{ base }}/shares" hx-target="#owned" hx-swap="outerHTML">
-      <div class="field">
-        <label for="share_name">New share</label>
-        <input id="share_name" name="share_name" required value="{{ form.get('share_name', '') }}" placeholder="{{ env.target_database }}_marts">
-      </div>
-      <div class="field">
-        <label for="share_database">From</label>
-        <select id="share_database" name="database">
-          {% for name in [env.target_database] + owned.databases|rejectattr("removed")|map(attribute="name")|list %}
-          <option value="{{ name }}" {% if form.get("database") == name %}selected{% endif %}>{{ name }}</option>
-          {% endfor %}
-        </select>
-      </div>
-      {{ share_settings(form if "share_name" in form else {}, "new_") }}
-      <button class="button"><i class="fa-solid fa-plus" aria-hidden="true"></i>Add share</button>
-    </form>
-    <p class="field-hint">A share for the whole organization is always discoverable; one anyone with its link can attach is always hidden.</p>
+    {#- Closed until asked for, so the form isn't mistaken for a share that already exists. #}
+    {% set adding = error and error_in == "shares" and "share_name" in form %}
+    {% set databases = [env.target_database] + owned.databases|rejectattr("removed")|map(attribute="name")|list %}
+    <details class="add-share"{% if adding %} open{% endif %}>
+      <summary class="button"><i class="fa-solid fa-plus" aria-hidden="true"></i>New share</summary>
+      <form class="inline-form new-share" method="post" action="{{ base }}/shares" hx-post="{{ base }}/shares" hx-target="#owned" hx-swap="outerHTML">
+        <div class="field">
+          <label for="share_database">From</label>
+          <select id="share_database" name="database">
+            {% for name in databases %}
+            <option value="{{ name }}" {% if form.get("database") == name %}selected{% endif %}>{{ name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label for="share_name">Name</label>
+          <input id="share_name" name="share_name" value="{{ form.get('share_name', '') }}" placeholder="{{ form.get('database') or databases[0] }}" data-placeholder-from="database">
+        </div>
+        {{ share_settings(form if "share_name" in form else {}, "new_") }}
+        <div class="form-actions">
+          <button class="button button-primary">Add share</button>
+          <button type="button" class="button" data-close-details>Cancel</button>
+        </div>
+      </form>
+      <p class="field-hint">A share for the whole organization is always discoverable; one anyone with its link can attach is always hidden.</p>
+    </details>
     {% if error and error_in == "shares" %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
   </section>
 </div>

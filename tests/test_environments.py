@@ -14,7 +14,7 @@ ENV = {
 
 def test_create_environment(admin, sql):
     browser, _ = admin
-    response = browser.post("/environments", data=ENV, follow_redirects=False)
+    response = browser.post("/admin/projects/main/environments", data=ENV, follow_redirects=False)
     assert response.status_code == 303, response.text
     assert response.headers["location"] == "/prod"
 
@@ -40,7 +40,7 @@ def test_new_connection_from_the_environment_form_joins_the_shared_list(admin, s
         "new_service_account": "acme_sa",
         "new_token": "md_acme_token_wxyz",
     }
-    response = browser.post("/environments", data={**ENV, **new}, follow_redirects=False)
+    response = browser.post("/admin/projects/main/environments", data={**ENV, **new}, follow_redirects=False)
     assert response.status_code == 303, response.text
     row = sql.execute(
         "select c.name, c.organization, s.sealed from connections c join secrets s on s.id = c.token_secret_id"
@@ -52,7 +52,10 @@ def test_new_connection_from_the_environment_form_joins_the_shared_list(admin, s
 
     # Another environment picks it from the list instead of entering it again.
     other = sql.execute("select id from connections where name = 'Acme prod'").fetchone()["id"]
-    browser.post("/environments", data={**ENV, "slug": "stage", "name": "Stage", "connection_id": str(other)})
+    browser.post(
+        "/admin/projects/main/environments",
+        data={**ENV, "slug": "stage", "name": "Stage", "connection_id": str(other)},
+    )
     assert (
         sql.execute("select count(*) as n from environments where connection_id = %s", (other,)).fetchone()[
             "n"
@@ -61,7 +64,7 @@ def test_new_connection_from_the_environment_form_joins_the_shared_list(admin, s
     )
 
     # A new connection with a name that's taken saves nothing, not even the environment.
-    clash = browser.post("/environments", data={**ENV, **new, "slug": "third"})
+    clash = browser.post("/admin/projects/main/environments", data={**ENV, **new, "slug": "third"})
     assert clash.status_code == 422 and "Another connection uses this name." in clash.text
     assert sql.execute("select count(*) as n from environments").fetchone()["n"] == 2
 
@@ -72,7 +75,7 @@ def test_unsealable_new_token_saves_nothing(app, admin, sql):
     browser, _ = admin
     app.client.app.state.settings = replace(app.client.app.state.settings, secrets_public_key=None)
     bad = browser.post(
-        "/environments",
+        "/admin/projects/main/environments",
         data={
             **ENV,
             "connection_id": "new",
@@ -88,7 +91,7 @@ def test_unsealable_new_token_saves_nothing(app, admin, sql):
 def test_invalid_environment_is_rejected(admin, sql):
     browser, _ = admin
     bad = {**ENV, "slug": "Prod!", "ref_kind": "branch", "ref_name": "", "dbt_version": "latest"}
-    response = browser.post("/environments", data=bad)
+    response = browser.post("/admin/projects/main/environments", data=bad)
     assert response.status_code == 422
     assert "Enter a branch or tag name." in response.text
     assert "A version such as 2.0.11, or leave it empty." in response.text
@@ -97,15 +100,15 @@ def test_invalid_environment_is_rejected(admin, sql):
 
 def test_duplicate_slug(admin):
     browser, _ = admin
-    browser.post("/environments", data=ENV)
-    response = browser.post("/environments", data=ENV)
+    browser.post("/admin/projects/main/environments", data=ENV)
+    response = browser.post("/admin/projects/main/environments", data=ENV)
     assert response.status_code == 422
     assert "Another environment in this project uses this slug." in response.text
 
 
 def test_edit_records_changes(admin, sql):
     browser, _ = admin
-    browser.post("/environments", data=ENV)
+    browser.post("/admin/projects/main/environments", data=ENV)
     browser.post("/main/prod", data={**ENV, "target_database": "analytics_main"})
     entry = sql.execute("select detail from audit_log where action = 'environment.update'").fetchone()
     assert entry["detail"] == {"target_database": {"from": "analytics_prod", "to": "analytics_main"}}
@@ -113,7 +116,7 @@ def test_edit_records_changes(admin, sql):
 
 def test_attachments_via_htmx(admin, sql):
     browser, _ = admin
-    browser.post("/environments", data=ENV)
+    browser.post("/admin/projects/main/environments", data=ENV)
     htmx = {"HX-Request": "true"}
     share = "md:_share/ingest/0b8a3c9e-6f0f-4d4e-9a52-3f1d0c2b7a11"
 
@@ -136,7 +139,7 @@ def test_attachments_via_htmx(admin, sql):
 
 def test_delete_requires_typed_slug(admin, sql):
     browser, _ = admin
-    browser.post("/environments", data=ENV)
+    browser.post("/admin/projects/main/environments", data=ENV)
     browser.post("/main/prod/delete", data={"confirm": "nope"})
     assert sql.execute("select count(*) as n from environments").fetchone()["n"] == 1
     browser.post("/main/prod/delete", data={"confirm": "prod"})
@@ -173,7 +176,7 @@ def test_environment_page_only_shows_and_editing_has_tabs(app, admin, sql):
     from tests.test_runs_web import make_viewer
 
     browser, _ = admin
-    browser.post("/environments", data=ENV)
+    browser.post("/admin/projects/main/environments", data=ENV)
     browser.post("/main/prod/attachments", data={"alias": "ingest", "source": "md:raw"})
     browser.post("/main/prod/recipients", data={"email": "team@example.com"})
 
@@ -203,7 +206,7 @@ def test_environment_page_only_shows_and_editing_has_tabs(app, admin, sql):
 
 def test_schema_is_optional_and_checked(admin, sql):
     browser, _ = admin
-    browser.post("/environments", data=ENV)
+    browser.post("/admin/projects/main/environments", data=ENV)
     assert sql.execute("select dbt_schema from environments").fetchone()["dbt_schema"] is None
     assert "(dbt's default schema)" in browser.get("/main/prod").text
 

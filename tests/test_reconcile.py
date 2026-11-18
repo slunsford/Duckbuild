@@ -202,7 +202,7 @@ def test_share_settings_follow_motherducks_rules():
 
 
 def setup_environment(browser):
-    response = browser.post("/environments", data=ENV, follow_redirects=False)
+    response = browser.post("/admin/projects/main/environments", data=ENV, follow_redirects=False)
     assert response.status_code == 303, response.text
     owned = "/prod/owned"
     assert browser.post(f"{owned}/databases", data={"name": "analytics_marts"}).status_code == 200
@@ -241,6 +241,22 @@ def test_editing_what_an_environment_owns(admin, sql):
         },
     )
     assert bad.status_code == 422 and "always discoverable" in bad.text
+
+    # Without a name of its own, a share of a whole database is named after it.
+    unnamed = browser.post(
+        f"{owned}/shares",
+        data={
+            "share_name": "",
+            "database": "analytics_prod",
+            "access": "restricted",
+            "visibility": "hidden",
+            "update_mode": "automatic",
+        },
+    )
+    assert unnamed.status_code == 200, unnamed.text
+    assert sql.execute(
+        "select 1 from environment_shares where name = 'analytics_prod' and database_name = 'analytics_prod'"
+    ).fetchone()
 
     # A share with grants can't stop being restricted until they're gone.
     widen = browser.post(
@@ -282,14 +298,16 @@ def test_check_then_apply(admin, sql, worker):
     worker.read_account = lambda token, work_dir, username=None: observed
     worker.run_statements = lambda token, statements, work_dir: ran.append((token, statements))
 
-    page = browser.get("/environments/reconcile")
+    page = browser.get("/admin/projects/main/environments/reconcile")
     assert "Not checked yet" in page.text and "Prod writer" in page.text
 
-    assert browser.post("/environments/reconcile", follow_redirects=False).status_code == 303
+    assert (
+        browser.post("/admin/projects/main/environments/reconcile", follow_redirects=False).status_code == 303
+    )
     # A second request while one is under way doesn't queue another.
-    busy = browser.post("/environments/reconcile", follow_redirects=False)
+    busy = browser.post("/admin/projects/main/environments/reconcile", follow_redirects=False)
     assert busy.headers["location"].endswith("notice=busy")
-    assert "every 2s" in browser.get("/environments/reconcile/plan").text
+    assert "every 2s" in browser.get("/admin/projects/main/environments/reconcile/plan").text
 
     assert worker.process_reconcile() == 1
     plan = sql.execute("select * from reconcile_plans").fetchone()
@@ -306,7 +324,7 @@ def test_check_then_apply(admin, sql, worker):
         "Create share marts from analytics_marts (restricted, hidden, automatic updates)",
         "Grant read on marts to role analysts",
     ]
-    page = browser.get("/environments/reconcile").text
+    page = browser.get("/admin/projects/main/environments/reconcile").text
     assert "Recorded on first read" in page and "Apply 3 changes" in page and "every 2s" not in page
 
     # Mark one of the imported databases removed, so the next plan has a drop that needs confirming.
@@ -315,17 +333,22 @@ def test_check_then_apply(admin, sql, worker):
     assert sql.execute("select status from reconcile_plans where id = %s", (plan["id"],)).fetchone()[
         "status"
     ] == ("superseded")
-    stale = browser.post(f"/environments/reconcile/{plan['id']}/apply", follow_redirects=False)
+    stale = browser.post(
+        f"/admin/projects/main/environments/reconcile/{plan['id']}/apply", follow_redirects=False
+    )
     assert stale.headers["location"].endswith("notice=stale")
 
-    browser.post("/environments/reconcile")
+    browser.post("/admin/projects/main/environments/reconcile")
     worker.process_reconcile()
     plan = sql.execute("select * from reconcile_plans order by id desc limit 1").fetchone()
     drop = next(o for o in plan["operations"] if o["action"] == "drop_database")
-    assert drop["confirm"] and "Needs your confirmation" in browser.get("/environments/reconcile").text
+    assert (
+        drop["confirm"]
+        and "Needs your confirmation" in browser.get("/admin/projects/main/environments/reconcile").text
+    )
 
     # Applied without ticking the drop: everything else runs, the drop doesn't.
-    browser.post(f"/environments/reconcile/{plan['id']}/apply")
+    browser.post(f"/admin/projects/main/environments/reconcile/{plan['id']}/apply")
     worker.process_reconcile()
     assert [s for _, s in ran] == [
         ['create database if not exists "analytics_marts"'],
@@ -344,12 +367,12 @@ def test_check_then_apply(admin, sql, worker):
     # Ticked, the drop runs, and the removed record goes with it.
     observed["databases"].append("analytics_marts")
     observed["shares"].append(seen_share("marts", "analytics_marts", [("role", "analysts")]))
-    browser.post("/environments/reconcile")
+    browser.post("/admin/projects/main/environments/reconcile")
     worker.process_reconcile()
     plan = sql.execute("select * from reconcile_plans order by id desc limit 1").fetchone()
     assert [o["action"] for o in plan["operations"]] == ["drop_database"]
     ran.clear()
-    browser.post(f"/environments/reconcile/{plan['id']}/apply", data={"confirm": "1"})
+    browser.post(f"/admin/projects/main/environments/reconcile/{plan['id']}/apply", data={"confirm": "1"})
     worker.process_reconcile()
     assert ran == [("md_secret_token_abcd", ['drop database "stale_db"'])]
     assert not sql.execute("select 1 from environment_databases where id = %s", (stale_id,)).fetchone()
@@ -379,15 +402,15 @@ def test_failed_operations_are_reported_and_the_rest_still_run(admin, sql, worke
             raise RunError("Permission denied")
 
     worker.run_statements = run
-    browser.post("/environments/reconcile")
+    browser.post("/admin/projects/main/environments/reconcile")
     worker.process_reconcile()
     plan_id = sql.execute("select id from reconcile_plans").fetchone()["id"]
-    browser.post(f"/environments/reconcile/{plan_id}/apply")
+    browser.post(f"/admin/projects/main/environments/reconcile/{plan_id}/apply")
     worker.process_reconcile()
     plan = sql.execute("select * from reconcile_plans").fetchone()
     assert plan["status"] == "failed"
     assert [o["outcome"] for o in plan["operations"]] == ["failed", "done"]
-    page = browser.get("/environments/reconcile").text
+    page = browser.get("/admin/projects/main/environments/reconcile").text
     assert "Permission denied" in page and "some operations failed" in page
 
 
@@ -400,16 +423,17 @@ def test_adopting_what_no_environment_records(admin, sql, worker):
         "databases": ["analytics_prod", "analytics_marts", "scratch"],
         "shares": [seen_share("marts", "analytics_marts")],
     }
-    browser.post("/environments/reconcile")
+    browser.post("/admin/projects/main/environments/reconcile")
     worker.process_reconcile()
     plan = sql.execute("select * from reconcile_plans").fetchone()
     assert [(f["kind"], f["name"]) for f in plan["findings"]] == [("unrecorded_database", "scratch")]
     env_id = sql.execute("select id from environments").fetchone()["id"]
     browser.post(
-        f"/environments/reconcile/{plan['id']}/adopt", data={"finding": "0", "environment_id": str(env_id)}
+        f"/admin/projects/main/environments/reconcile/{plan['id']}/adopt",
+        data={"finding": "0", "environment_id": str(env_id)},
     )
     assert sql.execute("select 1 from environment_databases where name = 'scratch'").fetchone()
-    assert "Recorded for Production" in browser.get("/environments/reconcile").text
+    assert "Recorded for Production" in browser.get("/admin/projects/main/environments/reconcile").text
     assert "The last check found MotherDuck differs" not in browser.get("/environments").text
 
 
@@ -420,7 +444,7 @@ def test_the_environments_list_says_when_motherduck_differs(admin, sql, worker):
         "databases": ["analytics_prod"],
         "shares": [],
     }
-    browser.post("/environments/reconcile")
+    browser.post("/admin/projects/main/environments/reconcile")
     worker.process_reconcile()
     page = browser.get("/environments").text
     assert "The last check found MotherDuck differs: 2 changes planned." in " ".join(page.split())
@@ -430,7 +454,7 @@ def test_scheduler_checks_each_project_for_drift(admin, sql, settings):
     browser, _ = admin
     scheduler = Scheduler(settings)
     assert scheduler.check_drift(sql) == 0  # No environment, nothing to read.
-    browser.post("/environments", data=ENV)
+    browser.post("/admin/projects/main/environments", data=ENV)
     assert scheduler.check_drift(sql) == 1
     assert scheduler.check_drift(sql) == 0  # Not again until it's due.
     plan = sql.execute("select kind, requested_by from reconcile_plans").fetchone()

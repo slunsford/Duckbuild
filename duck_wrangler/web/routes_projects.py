@@ -10,6 +10,7 @@ from psycopg import errors
 from duck_wrangler import audit, connections
 from duck_wrangler.web.context import PROJECT_COOKIE, Admin, Ctx, NotFound, Viewer
 from duck_wrangler.web.paths import RESERVED_SLUGS
+from duck_wrangler.web.routes_environments import project_environments
 
 router = APIRouter()
 
@@ -115,6 +116,14 @@ async def create_project(ctx: Admin) -> Response:
 
 
 @router.get("/admin/projects/{slug}")
+def show_project(slug: str, ctx: Admin) -> Response:
+    """The project's settings, read-only, and its environments."""
+    ctx.use_project(slug)
+    project = _project(ctx, slug)
+    return ctx.render("admin/project.html", project=project, **project_environments(ctx, project["id"]))
+
+
+@router.get("/admin/projects/{slug}/edit")
 def edit_project(slug: str, ctx: Admin) -> Response:
     project = _project(ctx, slug)
     return ctx.render("admin/project_form.html", project=project, values=project, errors={})
@@ -142,14 +151,14 @@ async def update_project(slug: str, ctx: Admin) -> Response:
     if changed:
         assert ctx.user is not None
         audit.record(ctx.conn, ctx.user["id"], "project.update", "project", values["slug"], changed)
-    return RedirectResponse("/admin/projects?saved=1", status_code=303)
+    return RedirectResponse(f"/admin/projects/{values['slug']}?saved=1", status_code=303)
 
 
 @router.post("/admin/projects/{slug}/delete")
 def delete_project(slug: str, ctx: Admin, confirm: Annotated[str, Form()] = "") -> Response:
     project = _project(ctx, slug)
     if confirm != slug:
-        return RedirectResponse(f"/admin/projects/{slug}", status_code=303)
+        return RedirectResponse(f"/admin/projects/{slug}/edit", status_code=303)
     if project["environment_count"]:
         return ctx.render(
             "admin/project_form.html",

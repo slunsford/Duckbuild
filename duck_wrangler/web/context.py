@@ -48,6 +48,24 @@ class Ctx:
             return f"/{environment_slug}"
         return f"/{project_slug}/{environment_slug}"
 
+    def project_path(self, project_slug: str | None = None) -> str:
+        """A project's page in Settings, which lists its environments: the current project's, unless another is
+        named."""
+        slug = project_slug or (self.project["slug"] if self.project else None)
+        return f"/admin/projects/{slug}" if slug else "/admin/projects"
+
+    def environments_path(self, project_slug: str | None = None) -> str:
+        """Where a project's environments are created; /new and /reconcile hang off it."""
+        return f"{self.project_path(project_slug)}/environments"
+
+    def use_project(self, slug: str) -> dict[str, Any]:
+        """Show the project a page's path names, in the nav too. Raises NotFound if there isn't one."""
+        project = next((p for p in self.projects if p["slug"] == slug), None)
+        if project is None:
+            raise NotFound()
+        self.project = project
+        return project
+
     @property
     def project_id(self) -> int | None:
         return self.project["id"] if self.project else None

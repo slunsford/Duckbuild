@@ -1,8 +1,10 @@
 {% from "_status.html" import job_type %}
+{% from "_macros.html" import job_breadcrumbs with context %}
+{% if ctx.can("admin") %}{{ job_breadcrumbs(job, "Edit") }}{% endif %}
 <header class="page-header">
   <div>
     <h1>Edit {{ job.name }}</h1>
-    <p class="page-subtitle">in {% if ctx.can("admin") %}<a href="{{ env_url(job.project_slug, job.slug) }}">{{ job.environment_name }}</a>{% else %}{{ job.environment_name }}{% endif %} {{ job_type(job) }}</p>
+    <p class="page-subtitle">{% if not ctx.can("admin") %}in {{ job.environment_name }} {% endif %}{{ job_type(job) }}</p>
   </div>
   <div class="header-actions"><a class="button" href="/jobs/{{ job.id }}">Done</a></div>
 </header>

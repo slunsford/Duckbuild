@@ -38,6 +38,6 @@
 {% elif environments %}
 <p class="empty-state">No jobs yet.{% if ctx.can("admin") %} Choose an environment above and add one.{% endif %}</p>
 {% else %}
-<p class="empty-state">Create an <a href="/environments">environment</a> first; each job runs in one.</p>
+<p class="empty-state">Create an <a href="{{ ctx.project_path() }}#environments">environment</a> first; each job runs in one.</p>
 {% endif %}
 {% endblock %}

@@ -86,8 +86,20 @@
     .field { margin: 0; }
     .button { justify-self: start; }
   }
-  .new-share { padding-top: 1rem; border-top: 1px solid var(--border); }
-  .new-share + .field-hint { margin-top: 0.5rem; }
+  /* A New share button, and the form under it once it's pressed. */
+  .add-share {
+    margin-top: 1rem;
+
+    > summary {
+      list-style: none;
+      width: fit-content;
+      cursor: pointer;
+      &::-webkit-details-marker { display: none; }
+    }
+    &[open] > summary { display: none; }
+    &[open] { padding-top: 1rem; border-top: 1px solid var(--border); }
+    .field-hint { margin-top: 0.5rem; }
+  }
 }
 
 .list-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 1rem; }

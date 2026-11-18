@@ -16,7 +16,7 @@
   "taken": "An environment already records that name.",
 } %}
 {% macro check_button(label) -%}
-<form method="post" action="/environments/reconcile">
+<form method="post" action="{{ page }}">
   <button class="button {{ 'button-primary' if label == 'Check MotherDuck' }}"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>{{ label }}</button>
 </form>
 {%- endmacro %}
@@ -38,14 +38,14 @@
   </div>
 </li>
 {%- endmacro %}
-<div id="plan" class="reconcile-plan" {% if in_progress %}hx-get="/environments/reconcile/plan" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %} aria-live="polite">
+<div id="plan" class="reconcile-plan" {% if in_progress %}hx-get="{{ page }}/plan" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %} aria-live="polite">
   {% if notice in notices %}<p class="notice-line" role="status">{{ notices[notice] }}</p>{% endif %}
 
   {% if not environments %}
   <section class="empty-state">
     <h2>No environments yet</h2>
     <p>Reconcile reads each environment's connection. Create an environment first.</p>
-    <a class="button button-primary" href="/environments/new"><i class="fa-solid fa-plus" aria-hidden="true"></i>New environment</a>
+    <a class="button button-primary" href="{{ ctx.environments_path() }}/new"><i class="fa-solid fa-plus" aria-hidden="true"></i>New environment</a>
   </section>
 
   {% elif plan is none %}
@@ -110,7 +110,7 @@
     <ul class="operation-list">{% for o in plan.operations %}{{ operation(o, true) }}{% endfor %}</ul>
   </section>
   {% elif plan.operations %}
-  <form id="apply-plan" method="post" action="/environments/reconcile/{{ plan.id }}/apply"></form>
+  <form id="apply-plan" method="post" action="{{ page }}/{{ plan.id }}/apply"></form>
   {% if plain_ops %}
   <section class="panel">
     <h2>Changes</h2>
@@ -162,7 +162,7 @@
             {% if f.adopted %}
             <span class="status status-ok"><i class="fa-solid fa-check" aria-hidden="true"></i>Recorded for {{ f.adopted }}</span>
             {% elif f.candidates %}
-            <form class="adopt-form" method="post" action="/environments/reconcile/{{ plan.id }}/adopt">
+            <form class="adopt-form" method="post" action="{{ page }}/{{ plan.id }}/adopt">
               <input type="hidden" name="finding" value="{{ loop.index0 }}">
               <label class="visually-hidden" for="adopt-{{ loop.index0 }}">Environment</label>
               <select id="adopt-{{ loop.index0 }}" name="environment_id">

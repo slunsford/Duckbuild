@@ -49,7 +49,7 @@
     <details class="project-picker">
       <summary><i class="fa-brands fa-git-alt" aria-hidden="true"></i>{{ ctx.project.name }}<i class="fa-solid fa-chevron-down" aria-hidden="true"></i></summary>
       <form method="post" action="/projects/switch">
-        <input type="hidden" name="next" value="{{ path if path in ('/', '/runs', '/jobs', '/environments') else '/' }}">
+        <input type="hidden" name="next" value="{{ path if path in ('/', '/runs', '/jobs') else '/' }}">
         {% for p in ctx.projects %}<button name="project" value="{{ p.slug }}" {% if p.id == ctx.project.id %}aria-current="true"{% endif %}>{{ p.name }}</button>{% endfor %}
       </form>
     </details>

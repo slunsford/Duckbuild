@@ -1,9 +1,10 @@
 {% extends "base.html" %}
-{% from "_macros.html" import datetime, secret_status %}
+{% from "_macros.html" import datetime, secret_status, environment_breadcrumbs with context %}
 {% from "_status.html" import run_status %}
 {% block title %}{{ env.name }}{% endblock %}
 {% block content %}
-{% if ctx.can("admin") %}{% set settings_tab = "/environments" %}{% include "admin/_settings_header.html" %}{% endif %}
+{% if ctx.can("admin") %}{% set settings_tab = "/admin/projects" %}{% include "admin/_settings_header.html" %}{% endif %}
+{{ environment_breadcrumbs(env) }}
 <header class="page-header">
   <div>
     <h1>{{ env.name }}</h1>
@@ -16,7 +17,6 @@
   <h2>Settings</h2>
   <dl class="details">
     <dt>Follows</dt><dd>{{ ref_kinds[env.ref_kind] }}{% if env.ref_name %} <code>{{ env.ref_name }}</code>{% endif %}</dd>
-    <dt>Project</dt><dd>{{ env.project_name }}</dd>
     <dt>Connection</dt><dd>{% if ctx.can("admin") %}<a href="/admin/connections/{{ env.connection_id }}">{{ env.connection_name }}</a>{% else %}{{ env.connection_name }}{% endif %}{% if env.organization %} <span class="muted">in {{ env.organization }}</span>{% endif %}</dd>
     <dt>Service account</dt><dd><code>{{ env.service_account }}</code></dd>
     {% if env.kind == "flights" %}

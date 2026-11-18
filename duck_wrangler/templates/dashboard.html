@@ -63,7 +63,7 @@
 </div>
 
 <section class="panel">
-  <header class="panel-header"><h2>Environments</h2>{% if ctx.can("admin") %}<a href="/environments">All environments</a>{% endif %}</header>
+  <header class="panel-header"><h2>Environments</h2>{% if ctx.can("admin") %}<a href="{{ ctx.project_path() }}#environments">All environments</a>{% endif %}</header>
   {% if environments %}
   <table class="data-table">
     <thead><tr><th>Environment</th><th>Follows</th><th>Last run</th><th>Last success</th></tr></thead>

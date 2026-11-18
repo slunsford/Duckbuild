@@ -11,7 +11,7 @@
   <tbody>
     {% for p in rows %}
     <tr>
-      <td><a href="/admin/projects/{{ p.slug }}">{{ p.name }}</a> <code>{{ p.slug }}</code></td>
+      <td><a href="/admin/projects/{{ p.slug }}">{{ p.name }}</a></td>
       <td><code>{{ p.repo_url }}</code></td>
       <td><code>{{ p.dbt_project_dir }}</code></td>
       <td>{{ p.environment_count }}</td>
