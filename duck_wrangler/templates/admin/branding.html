@@ -23,7 +23,7 @@
     <input id="accent_color" name="accent_color" type="color" value="{{ values.accent_color }}" data-css-var="--accent"
            hx-post="/admin/branding/accent" hx-trigger="change" hx-target="next .color-status" hx-swap="innerHTML">
     <code>{{ values.accent_color }}</code>
-    <button class="button button-small" type="button" data-color-reset="accent_color" data-default="#3b6fd8"{% if values.accent_color|lower == "#3b6fd8" %} hidden{% endif %}><i class="fa-solid fa-rotate-left" aria-hidden="true"></i>Reset to default</button>
+    <button class="button button-small" type="button" data-color-reset="accent_color" data-default="#0d7f7a"{% if values.accent_color|lower == "#3b6fd8" %} hidden{% endif %}><i class="fa-solid fa-rotate-left" aria-hidden="true"></i>Reset to default</button>
     <span class="color-status" role="status" aria-live="polite"></span>
   </div>
   {% if errors.get('accent_color') %}<p class="field-error">{{ errors.accent_color }}</p>{% endif %}
@@ -31,7 +31,7 @@
 
 <p class="muted">The email sender address is set under <a href="/admin/email">Email settings</a>.</p>
 
-{% with kind="logo", label="Logo", hint="Shown in the header next to the name. PNG, JPEG, WebP, GIF or SVG, up to 5 MB.", accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml", current=instance.logo_url, pending=pending.get("logo"), check=checks.get("logo"), upload_errors=upload_errors.get("logo", []) %}
+{% with kind="logo", label="Logo", hint="Shown above the name in the sidebar and on the sign-in page. Without a logo, and in the phone top bar, the favicon goes beside the name instead. PNG, JPEG, WebP, GIF or SVG, up to 5 MB.", accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml", current=instance.logo_url, pending=pending.get("logo"), check=checks.get("logo"), upload_errors=upload_errors.get("logo", []) %}
 {% include "admin/_brand_image.html" %}
 {% endwith %}
 {% with kind="favicon", label="Favicon", hint="One image makes the browser favicon, a .ico and the touch icon for phone home screens. Use a square PNG at 512×512 or larger.", accept="image/png,image/jpeg,image/webp,image/gif,image/x-icon", current=instance.favicon_url, pending=pending.get("favicon"), check=checks.get("favicon"), upload_errors=upload_errors.get("favicon", []) %}

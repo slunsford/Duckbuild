@@ -155,15 +155,16 @@ def _median(values: list[float]) -> float | None:
 
 
 def duration(seconds: float | None) -> str:
-    """4m 12s, 38s, 1h 5m."""
+    """38s, 4m, 1h 5m: seconds only under a minute, then to the nearest minute, never more than two units."""
     if seconds is None:
         return "—"
     s = round(seconds)
     if s < 60:
         return f"{s}s"
-    if s < 3600:
-        return f"{s // 60}m {s % 60:02d}s"
-    return f"{s // 3600}h {(s % 3600) // 60:02d}m"
+    hours, minutes = divmod(round(s / 60), 60)
+    if not hours:
+        return f"{minutes}m"
+    return f"{hours}h {minutes}m" if minutes else f"{hours}h"
 
 
 def run_name(run) -> str:

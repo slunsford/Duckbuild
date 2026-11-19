@@ -83,7 +83,7 @@ async def save_accent(ctx: Admin, accent_color: Annotated[str, Form()]) -> Respo
     """Saved as soon as it's set, from the color input itself; the reply is the note shown beside it."""
     color = accent_color.strip().lower()
     if not HEX_COLOR.match(color):
-        return Response("A hex color such as #3b6fd8.", status_code=422)
+        return Response("A hex color such as #0d7f7a.", status_code=422)
     if color != ctx.instance["accent_color"]:
         ctx.conn.execute("update instance set accent_color = %s", (color,))
         assert ctx.user is not None
@@ -345,6 +345,7 @@ SERVED = {
     "favicon.png": "favicon_png",
     "favicon.ico": "favicon_ico",
     "apple-touch-icon.png": "touch_icon",
+    "icon.png": "favicon",  # The source, up to 1024px: the sidebar draws it beside the name, sharp at any density.
 }
 
 

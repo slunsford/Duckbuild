@@ -335,7 +335,7 @@ RUN_COLUMNS = (
     " r.queued_at, r.started_at, r.finished_at, r.exit_code, r.error, r.cancel_requested, r.defer_run_id,"
     " r.kind, r.pr_number, r.schema_override, r.database_override,"
     " (select p.url from pull_requests p where p.project_id = r.project_id and p.number = r.pr_number) as pr_url,"
-    " r.dbt_version, r.duckdb_version, e.slug, pr.slug as project_slug, e.name as environment_name,"
+    " r.dbt_version, r.duckdb_version, e.slug, pr.slug as project_slug, pr.repo_url, e.name as environment_name,"
     " j.id as job_id, j.name as job_name,"
     " u.display_name as triggered_by_name"
 )

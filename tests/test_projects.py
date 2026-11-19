@@ -57,7 +57,7 @@ def test_project_with_environments_cannot_be_deleted(admin, sql):
 def test_picker_shows_with_several_projects_and_pages_follow_it(admin, sql):
     browser, _ = admin
     browser.post("/admin/projects/main/environments", data=ENV)
-    assert 'class="project-picker"' not in browser.get("/environments").text
+    assert 'class="project-picker ' not in browser.get("/environments").text
 
     add_project(browser)
     other = ENV | {"slug": "fin", "name": "Finance prod"}
@@ -65,7 +65,7 @@ def test_picker_shows_with_several_projects_and_pages_follow_it(admin, sql):
 
     # The first project by name is Finance, so its environment is what shows until another is picked.
     page = browser.get("/environments").text
-    assert 'class="project-picker"' in page and "Finance prod" in page and "Production" not in page
+    assert 'class="project-picker ' in page and "Finance prod" in page and "Production" not in page
 
     response = browser.post(
         "/projects/switch", data={"project": "main", "next": "/environments"}, follow_redirects=False

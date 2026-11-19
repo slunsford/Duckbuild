@@ -48,11 +48,11 @@
   <tbody>
     {% for env in environments %}
     <tr>
-      <td><a href="{{ env_url(env.project_slug, env.slug) }}">{{ env.name }}</a>{% if env.kind == "flights" %} <span class="status status-type"><i class="fa-solid fa-paper-plane" aria-hidden="true"></i>Flights</span>{% endif %}</td>
-      <td>{{ ref_kinds[env.ref_kind] }}{% if env.ref_name %} <code>{{ env.ref_name }}</code>{% endif %}</td>
-      <td><code>{{ env.target_database }}</code>{% if env.reads %}<br><span class="muted">reads <code>{{ env.reads.source_name }}</code> from {{ env.reads.name }}</span>{% endif %}</td>
-      <td>{{ env.connection_name }} <span class="muted"><code>{{ env.service_account }}</code></span></td>
-      <td>{% if env.has_token %}<span class="status status-ok"><i class="fa-solid fa-check" aria-hidden="true"></i>Set</span>{% else %}<span class="status status-warn"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>Missing</span>{% endif %}</td>
+      <td class="card-head"><a href="{{ env_url(env.project_slug, env.slug) }}">{{ env.name }}</a>{% if env.kind == "flights" %} <span class="status status-type"><i class="fa-solid fa-paper-plane" aria-hidden="true"></i>Flights</span>{% endif %}</td>
+      <td data-label="Follows">{{ ref_kinds[env.ref_kind] }}{% if env.ref_name %} <code>{{ env.ref_name }}</code>{% endif %}</td>
+      <td data-label="Database"><code>{{ env.target_database }}</code>{% if env.reads %}<br><span class="muted">reads <code>{{ env.reads.source_name }}</code> from {{ env.reads.name }}</span>{% endif %}</td>
+      <td data-label="Connection">{{ env.connection_name }} <span class="muted"><code>{{ env.service_account }}</code></span></td>
+      <td data-label="Token">{% if env.has_token %}<span class="status status-ok"><i class="fa-solid fa-check" aria-hidden="true"></i>Set</span>{% else %}<span class="status status-warn"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>Missing</span>{% endif %}</td>
     </tr>
     {% endfor %}
   </tbody>

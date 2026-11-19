@@ -1,12 +1,13 @@
 {% from "_status.html" import job_type %}
 {% from "_macros.html" import job_breadcrumbs with context %}
+{#- Each tab saves with its own button, so there's no Done here: the way back is the breadcrumbs, or for someone
+    who can't open the environment's page, a link in the subtitle. #}
 {% if ctx.can("admin") %}{{ job_breadcrumbs(job, "Edit") }}{% endif %}
 <header class="page-header">
   <div>
     <h1>Edit {{ job.name }}</h1>
-    <p class="page-subtitle">{% if not ctx.can("admin") %}in {{ job.environment_name }} {% endif %}{{ job_type(job) }}</p>
+    <p class="page-subtitle">{% if not ctx.can("admin") %}in {{ job.environment_name }} {% endif %}{{ job_type(job) }}{% if not ctx.can("admin") %} · <a href="/jobs/{{ job.id }}">Back to job</a>{% endif %}</p>
   </div>
-  <div class="header-actions"><a class="button" href="/jobs/{{ job.id }}">Done</a></div>
 </header>
 <nav class="tabs" aria-label="Job settings">
   {% if ctx.can("admin") %}<a href="/jobs/{{ job.id }}/edit" {% if tab == "job" %}aria-current="page"{% endif %}>Job</a>{% endif %}

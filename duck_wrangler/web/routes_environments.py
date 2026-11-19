@@ -301,7 +301,8 @@ def show_environment(project: str, slug: str, ctx: Admin) -> Response:
         "select r.id, r.status::text as status, r.queued_at, r.git_sha,"
         " (select array_to_string(s.args, ' ') from run_steps s where s.run_id = r.id and s.position = 1)"
         " as first_step,"
-        " j.name as job_name from runs r left join jobs j on j.id = r.job_id"
+        " j.name as job_name, p.repo_url from runs r left join jobs j on j.id = r.job_id"
+        " join environments e on e.id = r.environment_id join projects p on p.id = e.project_id"
         " where r.environment_id = %s order by r.id desc limit 10",
         (env["id"],),
     ).fetchall()

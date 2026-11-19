@@ -1,24 +1,49 @@
 *, *::before, *::after { box-sizing: border-box; }
 
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+
 body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: 15px/1.5 var(--font-sans);
+  font: 15px/1.55 var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
 }
 
-h1, h2, h3 { line-height: 1.25; margin: 0 0 0.5em; }
-h1 { font-size: 1.6rem; }
-h2 { font-size: 1.15rem; }
+h1, h2, h3 { line-height: 1.25; margin: 0 0 0.5em; font-weight: 650; }
+h1 { font-size: 1.75rem; letter-spacing: -0.022em; font-weight: 700; }
+h2 { font-size: 1.05rem; letter-spacing: -0.011em; }
+h3 { font-size: 0.95rem; }
 p { margin: 0 0 1em; }
 
+/* Links read as links by color; underlines are kept for links inside running text. */
 a {
   color: var(--accent-strong);
-  &:hover { text-decoration-thickness: 2px; }
+  text-decoration: none;
+  text-underline-offset: 0.2em;
+  text-decoration-thickness: 1px;
+
+  &:hover { text-decoration: underline; }
+  &:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+}
+:is(p:not(.page-subtitle), .page-intro, .panel-intro, .field-hint) a:not(.button) {
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklab, currentColor, transparent 60%);
+  &:hover { text-decoration-color: currentColor; }
 }
 
-code, pre { font-family: var(--font-mono); font-size: 0.9em; }
+code, pre { font-family: var(--font-mono); font-size: 0.86em; }
 code { overflow-wrap: anywhere; }
+/* Inline code sits on a faint chip; code in a block, a field or a status doesn't. */
+:not(pre, .status, .copy-row) > code {
+  padding: 0.1em 0.35em;
+  background: color-mix(in oklab, var(--text), transparent 94%);
+  border-radius: 4px;
+}
+
+::selection { background: color-mix(in oklab, var(--accent), transparent 70%); }
 
 .muted { color: var(--text-muted); }
 .visually-hidden {
@@ -31,23 +56,43 @@ code { overflow-wrap: anywhere; }
 }
 
 .status {
+  --tone: var(--text-muted);
   display: inline-flex;
   align-items: center;
-  gap: 0.35em;
-  padding: 0.05em 0.55em;
+  gap: 0.4em;
+  padding: 0.12em 0.6em;
   border-radius: 999px;
-  font-size: 0.85em;
-  font-weight: 500;
-  &.status-ok { color: var(--ok); background: color-mix(in oklab, var(--ok), transparent 88%); }
-  &.status-warn { color: var(--warn); background: color-mix(in oklab, var(--warn), transparent 88%); }
-  &.status-muted { color: var(--text-muted); background: var(--border); }
-  &.status-type { color: var(--accent); background: var(--accent-soft); }
-  &.status-danger { color: var(--danger); background: color-mix(in oklab, var(--danger), transparent 88%); }
+  font-size: 0.8rem;
+  font-weight: 550;
+  line-height: 1.5;
+  white-space: nowrap;
+  vertical-align: 0.05em;
+  color: var(--tone);
+  background: color-mix(in oklab, var(--tone), transparent 89%);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--tone), transparent 80%);
+
+  i { font-size: 0.85em; }
+  &.status-ok { --tone: var(--ok); }
+  &.status-warn { --tone: var(--warn); }
+  &.status-muted { --tone: var(--text-muted); }
+  &.status-type { --tone: var(--accent-strong); }
+  &.status-danger { --tone: var(--danger); }
 }
 
+/* A chip after a name (a job's type, Failing) sits a little apart from it. */
+a + .status, a + .status + .status { margin-left: 0.45rem; }
+
 .flash {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
   margin: 0 0 1.5rem;
-  padding: 0.6rem 0.9rem;
+  padding: 0.65rem 0.9rem;
+  color: var(--ok);
+  background: color-mix(in oklab, var(--ok), transparent 90%);
+  border: 1px solid color-mix(in oklab, var(--ok), transparent 75%);
   border-radius: var(--radius);
-  background: var(--accent-soft);
+  font-weight: 500;
+
+  &::before { content: "\f00c"; font: var(--fa-font-solid); }
 }

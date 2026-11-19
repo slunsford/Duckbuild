@@ -61,8 +61,8 @@
       {% for d in deliveries %}
       <tr>
         <td><code>{{ d.event }}</code></td>
-        <td>{{ datetime(d.received_at) }}</td>
-        <td><span class="status delivery-{{ {'done': 'sent', 'ignored': 'sent', 'pending': 'pending'}.get(d.status, 'failed') }}">{{ d.status|capitalize }}</span>
+        <td data-label="Received">{{ datetime(d.received_at) }}</td>
+        <td data-label="Result"><span class="status delivery-{{ {'done': 'sent', 'ignored': 'sent', 'pending': 'pending'}.get(d.status, 'failed') }}">{{ d.status|capitalize }}</span>
           {% if d.note %}<br><span class="muted">{{ d.note }}</span>{% endif %}</td>
       </tr>
       {% endfor %}

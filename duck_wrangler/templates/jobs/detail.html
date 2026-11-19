@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import datetime, job_breadcrumbs with context %}
+{% from "_macros.html" import commit, datetime, job_breadcrumbs with context %}
 {% from "_status.html" import run_status, job_type %}
 {% block title %}{{ job.name }}{% endblock %}
 {# A small pen after a fact's value (after the first line, for a list), straight to the tab that edits it;
@@ -65,11 +65,11 @@
     <tbody>
       {% for r in recent_runs %}
       <tr>
-        <td><a href="/runs/{{ r.id }}">#{{ r.id }}</a></td>
-        <td>{{ run_status(r.status) }}</td>
-        <td>{{ r.trigger }}</td>
-        <td>{% if r.git_sha %}<code>{{ r.git_sha[:8] }}</code>{% endif %}</td>
-        <td>{{ datetime(r.queued_at) }}</td>
+        <td class="card-head"><a href="/runs/{{ r.id }}">#{{ r.id }}</a></td>
+        <td class="card-head">{{ run_status(r.status) }}</td>
+        <td data-label="Trigger">{{ r.trigger }}</td>
+        <td data-label="Commit">{% if r.git_sha %}{{ commit(r) }}{% endif %}</td>
+        <td data-label="Queued">{{ datetime(r.queued_at) }}</td>
       </tr>
       {% endfor %}
     </tbody>
@@ -88,9 +88,9 @@
       {% for t in triggers %}
       <tr>
         <td>{{ datetime(t.at) }}</td>
-        <td>{{ t.kind }}</td>
-        <td>{% if t.run_id %}<a href="/runs/{{ t.run_id }}">Queued #{{ t.run_id }}</a>{% else %}<span class="status status-warn">{{ t.outcome|capitalize }}</span>{% endif %}</td>
-        <td>{{ t.reason or "" }}</td>
+        <td data-label="Trigger">{{ t.kind }}</td>
+        <td data-label="Outcome">{% if t.run_id %}<a href="/runs/{{ t.run_id }}">Queued #{{ t.run_id }}</a>{% else %}<span class="status status-warn">{{ t.outcome|capitalize }}</span>{% endif %}</td>
+        <td data-label="Reason">{{ t.reason or "" }}</td>
       </tr>
       {% endfor %}
     </tbody>

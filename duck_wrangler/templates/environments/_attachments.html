@@ -6,14 +6,14 @@
       {% if derived %}
       <tr>
         <td><code>{{ derived.alias }}</code></td>
-        <td><code>{{ derived.source }}</code> <span class="muted">raw data from {{ derived.flights.name }}, attached for you</span></td>
+        <td data-label="Source"><code>{{ derived.source }}</code> <span class="muted">raw data from {{ derived.flights.name }}, attached for you</span></td>
         {% if ctx.can("admin") %}<td></td>{% endif %}
       </tr>
       {% endif %}
       {% for a in attachments %}
       <tr>
         <td><code>{{ a.alias }}</code></td>
-        <td><code>{{ a.source }}</code></td>
+        <td data-label="Source"><code>{{ a.source }}</code></td>
         {% if ctx.can("admin") %}
         <td class="row-actions">
           <form method="post" action="{{ env_url(env.project_slug, env.slug) }}/attachments/{{ a.id }}/delete"

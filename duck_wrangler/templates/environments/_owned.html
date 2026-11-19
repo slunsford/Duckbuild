@@ -35,14 +35,14 @@
       <thead><tr><th>Database</th><th><span class="visually-hidden">Status</span></th><th><span class="visually-hidden">Actions</span></th></tr></thead>
       <tbody>
         <tr>
-          <td><code>{{ env.target_database }}</code></td>
-          <td class="muted">Target database</td>
+          <td class="card-head"><code>{{ env.target_database }}</code></td>
+          <td class="muted card-head">Target database</td>
           <td></td>
         </tr>
         {% for d in owned.databases %}
         <tr {% if d.removed %}class="removed"{% endif %}>
-          <td><code>{{ d.name }}</code></td>
-          <td>{% if d.removed %}<span class="status status-danger"><i class="fa-regular fa-trash-can" aria-hidden="true"></i>Removed; drop waits for confirmation</span>{% endif %}</td>
+          <td class="card-head"><code>{{ d.name }}</code></td>
+          <td class="card-head">{% if d.removed %}<span class="status status-danger"><i class="fa-regular fa-trash-can" aria-hidden="true"></i>Removed; drop waits for confirmation</span>{% endif %}</td>
           <td class="row-actions">
             {% set action = base ~ "/databases/" ~ d.id ~ ("/restore" if d.removed else "/remove") %}
             <form method="post" action="{{ action }}" hx-post="{{ action }}" hx-target="#owned" hx-swap="outerHTML">

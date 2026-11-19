@@ -12,6 +12,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable
 from typing import Any
+from urllib.parse import urlsplit
 
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
@@ -35,6 +36,24 @@ def repo_full_name(repo_url: str | None) -> str | None:
     """`owner/name` for a GitHub repository URL, lowercased for comparing; None for anything else."""
     match = GITHUB_REPO.match(repo_url or "")
     return "/".join(match.groups()).lower() if match else None
+
+
+def commit_url(repo_url: str | None, sha: str | None) -> str | None:
+    """A commit's page: on GitHub for a GitHub repository, else the https URL with /commit/<sha> (GitLab, Gitea and
+    Bitbucket all answer that); None for an ssh URL off GitHub, which has no web address to derive."""
+    if not repo_url or not sha:
+        return None
+    match = GITHUB_REPO.match(repo_url)
+    if match:
+        owner, name = match.groups()
+        return f"https://github.com/{owner}/{name}/commit/{sha}"
+    parts = urlsplit(repo_url)
+    if parts.scheme != "https" or not parts.hostname:
+        return None
+    # Any credentials in the URL stay out of the link.
+    host = parts.hostname + (f":{parts.port}" if parts.port else "")
+    path = parts.path.rstrip("/").removesuffix(".git")
+    return f"https://{host}{path}/commit/{sha}"
 
 
 def verify_signature(secret: str, body: bytes, header: str | None) -> bool:

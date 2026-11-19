@@ -1,10 +1,38 @@
 {%- set brand = instance.name if instance else "Duck Wrangler" -%}
+{%- macro brand_link(with_logo) -%}
+{#- Where there's room, the logo sits above the name. Otherwise (no logo, or the phone top bar) the favicon goes
+    beside the name, or, without one, the name's first letter on an accent tile. #}
+{%- set show_logo = with_logo and instance and instance.logo_url %}
+<a class="brand{{ ' has-logo' if show_logo }}" href="/">
+  {%- if show_logo %}<img class="brand-logo" src="{{ instance.logo_url }}" alt="">{% endif %}
+  <span class="brand-line">
+    {#- With a logo, the favicon or letter is still here for the collapsed rail, which has no room for the logo. #}
+    {%- if instance and instance.favicon_url %}<img class="brand-icon{{ ' rail-only' if show_logo }}" src="{{ '/brand/icon.png?v=' ~ instance.favicon_url.split('v=')[-1] if instance.favicon_url.startswith('/brand/') else instance.favicon_url }}" alt="">
+    {%- else %}<span class="brand-mark{{ ' rail-only' if show_logo }}" aria-hidden="true">{{ brand[:1] }}</span>{% endif %}
+    <span class="brand-name">{{ brand }}</span>
+  </span>
+</a>
+{%- endmacro -%}
 {%- set path = request.url.path -%}
+{#- The project switcher: in the sidebar on wide screens, on the right of the top bar on narrow ones. #}
+{%- macro project_picker(place) %}
+{%- if ctx and ctx.projects|length > 1 %}
+<details class="project-picker {{ place }}">
+  {#- The project's first letter on a tile, its name, and a chevron: the same everywhere. The phone top bar hides the
+      name (it stays for screen readers) and the collapsed rail fades it, leaving the tile and chevron. #}
+  <summary><span class="project-mark" aria-hidden="true">{{ ctx.project.name[:1]|upper }}</span><span class="project-picker-name">{{ ctx.project.name }}</span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></summary>
+  <form method="post" action="/projects/switch">
+    <input type="hidden" name="next" value="{{ path if path in ('/', '/runs', '/jobs') else '/' }}">
+    {% for p in ctx.projects %}<button name="project" value="{{ p.slug }}" {% if p.id == ctx.project.id %}aria-current="true"{% endif %}>{{ p.name }}</button>{% endfor %}
+  </form>
+</details>
+{%- endif %}
+{%- endmacro -%}
 <!doctype html>
-<html lang="en">
+<html lang="en"{% if request.cookies.get("dw_rail") == "1" %} class="rail"{% endif %}>
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>{% block title %}{% endblock %} · {{ brand }}</title>
   {#- The icon fonts are fetched alongside the stylesheets instead of after them; the URLs match the ones in the CSS. #}
   {%- for font in ("solid-900", "regular-400", "brands-400") %}
@@ -37,37 +65,64 @@
   <script src="{{ asset('js/color-reset.js') }}" defer></script>
   <script src="{{ asset('js/dropzone.js') }}" defer></script>
   <script src="{{ asset('js/image-drop.js') }}" defer></script>
+  <script src="{{ asset('js/nav.js') }}" defer></script>
+  <script src="{{ asset('js/jump.js') }}" defer></script>
 </head>
-<body>
-  <header class="site-header">
-    <a class="brand" href="/">
-      {% if instance and instance.logo_url %}<img class="brand-logo" src="{{ instance.logo_url }}" alt="">{% endif %}
-      <span class="brand-name">{{ brand }}</span>
-    </a>
-    {% if user %}
-    {%- if ctx and ctx.projects|length > 1 %}
-    <details class="project-picker">
-      <summary><i class="fa-brands fa-git-alt" aria-hidden="true"></i>{{ ctx.project.name }}<i class="fa-solid fa-chevron-down" aria-hidden="true"></i></summary>
-      <form method="post" action="/projects/switch">
-        <input type="hidden" name="next" value="{{ path if path in ('/', '/runs', '/jobs') else '/' }}">
-        {% for p in ctx.projects %}<button name="project" value="{{ p.slug }}" {% if p.id == ctx.project.id %}aria-current="true"{% endif %}>{{ p.name }}</button>{% endfor %}
-      </form>
-    </details>
-    {%- endif %}
+<body class="{{ 'has-sidebar' if user else 'no-sidebar' }}">
+  {% if user %}
+  {#- Phones and narrow windows get a top bar (brand, project, search) and a tab bar along the bottom in place of the
+      sidebar. Wide screens show the sidebar. #}
+  <header class="topbar">
+    {{ brand_link(false) }}
+    {{ project_picker('topbar-picker') }}
+    <button class="jump-button" type="button" data-jump-open aria-label="Go to…"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i></button>
+  </header>
+  <aside class="sidebar" id="sidebar" aria-label="Main menu">
+    <div class="sidebar-head">
+      {{ brand_link(true) }}
+    </div>
+    <button class="jump-field" type="button" data-jump-open title="Go to…"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><span>Go to…</span><kbd class="jump-shortcut"></kbd></button>
+    {{ project_picker('sidebar-picker') }}
     <nav class="site-nav" aria-label="Main">
-      <a href="/" {% if path == '/' %}aria-current="page"{% endif %}><i class="fa-solid fa-gauge-high" aria-hidden="true"></i>Dashboard</a>
-      <a href="/runs" {% if path.startswith('/runs') %}aria-current="page"{% endif %}><i class="fa-solid fa-play" aria-hidden="true"></i>Runs</a>
-      <a href="/jobs" {% if path.startswith('/jobs') %}aria-current="page"{% endif %}><i class="fa-solid fa-list-check" aria-hidden="true"></i>Jobs</a>
+      <a href="/" title="Dashboard" {% if path == '/' %}aria-current="page"{% endif %}><i class="fa-solid fa-gauge-high" aria-hidden="true"></i><span>Dashboard</span></a>
+      <a href="/runs" title="Runs" {% if path.startswith('/runs') %}aria-current="page"{% endif %}><i class="fa-solid fa-play" aria-hidden="true"></i><span>Runs</span></a>
+      <a href="/jobs" title="Jobs" {% if path.startswith('/jobs') %}aria-current="page"{% endif %}><i class="fa-solid fa-list-check" aria-hidden="true"></i><span>Jobs</span></a>
       {% if user.role == "admin" %}
-      <a href="/admin/users" {% if path.startswith('/admin') or path.startswith('/environments') or (ctx and path.split('/')[1] in ctx.projects|map(attribute='slug')) %}aria-current="page"{% endif %}><i class="fa-solid fa-gear" aria-hidden="true"></i>Settings</a>
+      <a href="/admin/users" title="Settings" {% if path.startswith('/admin') or path.startswith('/environments') or (ctx and path.split('/')[1] in ctx.projects|map(attribute='slug')) %}aria-current="page"{% endif %}><i class="fa-solid fa-gear" aria-hidden="true"></i><span>Settings</span></a>
       {% endif %}
     </nav>
+    <button class="rail-toggle" type="button" data-rail-toggle title="Collapse or expand the sidebar"><i class="fa-solid fa-angles-left" aria-hidden="true"></i><span>Collapse</span></button>
     <div class="account-menu">
-      <a href="/account"><i class="fa-regular fa-user" aria-hidden="true"></i>{{ user.display_name }}</a>
-      <form method="post" action="/logout"><button class="link-button"><i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i>Sign out</button></form>
+      <a class="account-link" href="/account" title="Account" {% if path.startswith('/account') %}aria-current="page"{% endif %}>
+        <span class="avatar" aria-hidden="true">{{ user.display_name[:1]|upper }}</span>
+        <span class="account-name">{{ user.display_name }}<span class="account-role">{{ user.role|capitalize }}</span></span>
+      </a>
+      <form method="post" action="/logout"><button class="icon-button" aria-label="Sign out" title="Sign out"><i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i></button></form>
     </div>
+  </aside>
+  <nav class="tab-bar" aria-label="Main">
+    <a href="/" title="Dashboard" {% if path == '/' %}aria-current="page"{% endif %}><i class="fa-solid fa-gauge-high" aria-hidden="true"></i><span>Dashboard</span></a>
+    <a href="/runs" title="Runs" {% if path.startswith('/runs') %}aria-current="page"{% endif %}><i class="fa-solid fa-play" aria-hidden="true"></i><span>Runs</span></a>
+    <a href="/jobs" title="Jobs" {% if path.startswith('/jobs') %}aria-current="page"{% endif %}><i class="fa-solid fa-list-check" aria-hidden="true"></i><span>Jobs</span></a>
+    {% if user.role == "admin" %}
+    <a href="/admin/users" title="Settings" {% if path.startswith('/admin') or path.startswith('/environments') or (ctx and path.split('/')[1] in ctx.projects|map(attribute='slug')) %}aria-current="page"{% endif %}><i class="fa-solid fa-gear" aria-hidden="true"></i><span>Settings</span></a>
     {% endif %}
+    <a href="/account" title="Account" {% if path.startswith('/account') %}aria-current="page"{% endif %}><i class="fa-regular fa-circle-user" aria-hidden="true"></i><span>Account</span></a>
+  </nav>
+  {#- The jump menu (⌘K or Ctrl+K): its entries load from /jump the first time it opens. #}
+  <dialog class="jump" id="jump" aria-label="Go to">
+    <div class="jump-search">
+      <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+      <input type="search" placeholder="Go to a page, job or project…" aria-label="Go to" autocomplete="off" spellcheck="false" aria-controls="jump-results">
+      <button class="jump-close" type="button" data-jump-close aria-label="Close"><kbd>esc</kbd><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+    </div>
+    <div class="jump-results" id="jump-results" data-src="/jump"></div>
+  </dialog>
+  {% else %}
+  <header class="site-header">
+    {{ brand_link(true) }}
   </header>
+  {% endif %}
   <main class="page {% block page_class %}{% endblock %}">
     {% block content %}{% endblock %}
   </main>

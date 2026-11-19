@@ -6,7 +6,6 @@
     <h1>Edit {{ env.name }}</h1>
     <p class="page-subtitle"><code>{{ env.slug }}</code></p>
   </div>
-  <div class="header-actions"><a class="button" href="{{ env_url(env.project_slug, env.slug) }}">Done</a></div>
 </header>
 <nav class="tabs" aria-label="Environment settings">
   {% if ctx.can("admin") %}

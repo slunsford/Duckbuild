@@ -2,17 +2,26 @@
 :is(input:not([type="checkbox"], [type="radio"], [type="color"], [type="hidden"]), select, textarea) {
   box-sizing: border-box;
   min-height: 2.5rem;
-  padding: 0.5rem 0.65rem;
+  padding: 0.5rem 0.7rem;
   font: inherit;
   color: var(--text);
-  background-color: var(--bg);
-  border: 1px solid var(--border);
+  background-color: var(--surface);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+  transition: border-color 120ms, box-shadow 120ms;
 
-  &:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-  &::placeholder { color: var(--text-muted); opacity: 0.8; }
+  &:hover { border-color: color-mix(in oklab, var(--border-strong), var(--text) 15%); }
+  &:focus-visible, &:focus { outline: none; border-color: var(--accent); box-shadow: var(--focus-ring); }
+  &::placeholder { color: var(--text-faint); opacity: 1; }
+  &[readonly] { background-color: var(--surface-sunken); box-shadow: none; }
 }
 :is(input:not([type="checkbox"], [type="radio"], [type="color"], [type="hidden"]), select) { height: 2.5rem; }
+
+/* Phones zoom into any field under 16px when it takes focus, so fields are 16px there. */
+@media (width < 48rem) {
+  :is(input:not([type="checkbox"], [type="radio"], [type="color"], [type="hidden"]), select, textarea) { font-size: 16px; }
+}
 
 /* Dropdowns drop the native chrome, which ignores padding, and draw their own chevron. */
 select {
@@ -93,7 +102,7 @@ input[type="checkbox"] {
   width: 1.1rem;
   height: 1.1rem;
   margin: 0;
-  background: var(--bg) no-repeat center / 0.75rem;
+  background: var(--surface) no-repeat center / 0.75rem;
   border: 1px solid color-mix(in oklab, var(--text-muted), transparent 30%);
   border-radius: 4px;
   cursor: pointer;
@@ -116,13 +125,18 @@ input[type="radio"] { width: 1rem; height: 1rem; margin: 0; accent-color: var(--
 
   fieldset {
     margin: 0 0 1.5rem;
-    padding: 1.25rem;
+    padding: 1.25rem 1.5rem;
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: var(--radius);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow);
   }
 
-  legend { padding: 0 0.35rem; font-weight: 600; }
+  /* The legend sits as a heading at the top of its box rather than notched into the border. */
+  fieldset:not(.day-picker) > legend { float: left; width: 100%; margin: 0 0 0.9rem; padding: 0; font-weight: 650; font-size: 1.05rem; letter-spacing: -0.011em; }
+  fieldset:not(.day-picker) > legend + * { clear: both; }
+
+  @media (width < 48rem) { fieldset { padding: 1rem; border-radius: var(--radius); } }
 
   /* A field after a hint paragraph needs air; the last field's own margin would double the padding. */
   .field-hint + .field { margin-top: 1rem; }
@@ -134,7 +148,7 @@ input[type="radio"] { width: 1rem; height: 1rem; margin: 0; accent-color: var(--
   gap: 0.3rem;
   margin-bottom: 1rem;
 
-  label { font-weight: 500; }
+  label { font-weight: 550; font-size: 0.925rem; }
 
   input, select { width: 100%; }
 
@@ -157,43 +171,78 @@ input[type="radio"] { width: 1rem; height: 1rem; margin: 0; accent-color: var(--
   .field-wide { flex-basis: 20rem; }
 }
 
-.form-actions { display: flex; gap: 0.75rem; }
+.form-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; }
 
 .form-error {
   color: var(--danger);
   &[hidden] { display: none; }
 }
 
+/* Buttons are lit from above: a soft gloss, a bright top edge, a darker bottom one. Filled buttons also catch a
+   sheen that sweeps left to right on hover. The gloss and sheen are image layers over a fixed color, so hovering
+   only moves the sheen and nudges the color; nothing is swapped, so nothing flashes. */
 .button {
+  --gloss: linear-gradient(to bottom, rgb(255 255 255 / 0.25), rgb(255 255 255 / 0) 55%);
+  --sheen: linear-gradient(105deg, transparent 40%, rgb(255 255 255 / 0) 42%, rgb(255 255 255 / 0.32) 50%, rgb(255 255 255 / 0) 58%, transparent 60%);
+  --edges: inset 0 1px 0 rgb(255 255 255 / 0.7), inset 0 -1px 0 rgb(0 0 0 / 0.04);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 0.5em;
-  padding: 0.5rem 1rem;
+  min-height: 2.25rem;
+  padding: 0.4rem 0.95rem;
   font: inherit;
-  font-weight: 500;
+  font-size: 0.925rem;
+  font-weight: 550;
+  line-height: 1.3;
+  white-space: nowrap;
   color: var(--text);
   text-decoration: none;
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background-color: var(--surface);
+  background-image: none, var(--gloss);
+  background-size: 250% 100%, 100% 100%;
+  background-position: 100% 0, 0 0;
+  background-repeat: no-repeat;
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius);
+  box-shadow: var(--edges), var(--shadow-sm);
   cursor: pointer;
+  transition: background-color 150ms, border-color 150ms, box-shadow 150ms, transform 60ms;
 
-  &:hover { border-color: var(--text-muted); }
-  &:disabled { opacity: 0.6; cursor: progress; }
+  i { font-size: 0.9em; }
+  &:hover { text-decoration: none; background-color: var(--surface-sunken); border-color: color-mix(in oklab, var(--border-strong), var(--text) 18%); }
+  &:active { transform: translateY(0.5px); }
+  &:focus-visible { outline: none; box-shadow: var(--edges), var(--focus-ring); border-color: var(--accent); }
+  &:disabled { opacity: 0.6; cursor: progress; transform: none; }
 
-  &.button-primary {
+  &:is(.button-primary, .button-danger) {
+    --tone: var(--accent);
+    --gloss: linear-gradient(to bottom, rgb(255 255 255 / 0.1), rgb(255 255 255 / 0) 50%, rgb(0 0 0 / 0.03));
+    --edges: inset 0 1px 0 rgb(255 255 255 / 0.3), inset 0 -1px 0 rgb(0 0 0 / 0.15);
     color: var(--on-accent);
-    background: var(--accent);
-    border-color: var(--accent);
-    &:hover { background: var(--accent-strong); }
-  }
+    background-color: var(--tone);
+    background-image: var(--sheen), var(--gloss);
+    border-color: color-mix(in oklab, var(--tone), black 22%);
+    box-shadow: var(--edges), 0 1px 2px color-mix(in oklab, var(--tone), transparent 55%), 0 4px 12px -4px color-mix(in oklab, var(--tone), transparent 45%);
+    /* Leaving hover, the sheen jumps back off the left edge rather than sweeping backwards. */
+    transition: background-color 150ms, border-color 150ms, box-shadow 150ms, transform 60ms, background-position 0s;
 
-  &.button-danger {
-    color: white;
-    background: var(--danger);
-    border-color: var(--danger);
+    &:hover {
+      background-color: color-mix(in oklab, var(--tone), white 7%);
+      background-position: 0% 0, 0 0;
+      transition: background-color 150ms, border-color 150ms, box-shadow 150ms, transform 60ms, background-position 700ms cubic-bezier(0.3, 0.6, 0.3, 1);
+    }
+    &:focus-visible { box-shadow: var(--edges), var(--focus-ring); }
   }
+  &.button-danger { --tone: var(--danger); color: white; }
+}
+@media (prefers-color-scheme: dark) {
+  /* In the dark a white gloss turns gray; neutral buttons keep only a faint top edge. */
+  .button { --gloss: linear-gradient(to bottom, rgb(255 255 255 / 0.02), rgb(255 255 255 / 0) 60%); --edges: inset 0 1px 0 rgb(255 255 255 / 0.06), inset 0 -1px 0 rgb(0 0 0 / 0.2); }
+  .button:is(.button-primary, .button-danger) { --edges: inset 0 1px 0 rgb(255 255 255 / 0.35), inset 0 -1px 0 rgb(0 0 0 / 0.2); border-color: color-mix(in oklab, var(--tone), white 20%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .button:is(.button-primary, .button-danger) { background-image: var(--gloss); }
 }
 
 .link-button {
@@ -216,16 +265,28 @@ input[type="radio"] { width: 1rem; height: 1rem; margin: 0; accent-color: var(--
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  input[type="color"] { width: 3rem; height: 2.25rem; padding: 0.15rem; }
+  /* The swatch drawn ourselves: a rounded well with the color filling it, the same on every browser (iOS otherwise
+     draws an oval inside a rainbow ring). */
+  input[type="color"] {
+    width: 3rem;
+    height: 2.25rem;
+    padding: 3px;
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    cursor: pointer;
+    -webkit-appearance: none;
+    appearance: none;
+    &::-webkit-color-swatch-wrapper { padding: 0; }
+    &::-webkit-color-swatch { border: 0; border-radius: 5px; }
+    &::-moz-color-swatch { border: 0; border-radius: 5px; }
+    &:focus-visible { outline: none; border-color: var(--accent); box-shadow: var(--focus-ring); }
+  }
 }
 
 .copy-field {
   width: 100%;
-  padding: 0.5rem 0.65rem;
   font-family: var(--font-mono);
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
 }
 
 .copy-row {
@@ -244,7 +305,7 @@ input[type="radio"] { width: 1rem; height: 1rem; margin: 0; accent-color: var(--
   margin-bottom: 0.6rem;
 }
 
-.button.button-small { padding: 0.3rem 0.6rem; font-size: 0.875em; }
+.button.button-small { min-height: 2rem; padding: 0.25rem 0.65rem; font-size: 0.85rem; }
 
 .form:has(.steps-editor) { max-width: 60rem; }
 
@@ -277,17 +338,8 @@ input[type="radio"] { width: 1rem; height: 1rem; margin: 0; accent-color: var(--
     .field-error { grid-column: 2 / -1; margin: 0; color: var(--danger); font-size: 0.875em; }
     &.is-dragging { opacity: 0.6; }
 
-    input {
-      min-width: 0;
-      padding: 0.5rem 0.65rem;
-      font: inherit;
-      font-family: var(--font-mono);
-      color: var(--text);
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      &:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-    }
+    /* The shared field look, in monospace. */
+    input { min-width: 0; font-family: var(--font-mono); }
     &.has-error input { border-color: var(--danger); }
   }
 }
@@ -314,7 +366,8 @@ details.rotate {
 .code-block {
   position: relative;
 
-  pre { padding-right: 3rem; }
+  /* Tall enough for its buttons even while it's empty. */
+  pre { min-height: 3rem; padding-right: 3rem; }
   &:has(.code-actions > :nth-child(2)) pre { padding-right: 5.5rem; }
   /* A scrolling block keeps clear of its scrollbar. */
   &:has(.run-log) .code-actions { right: 1.25rem; }
@@ -399,4 +452,27 @@ details.rotate {
 
   &.is-error { color: var(--danger); }
   &:empty { margin: 0; }
+}
+
+/* A form that opens over the page from a button (a popover), like Invite on People. */
+.sheet {
+  width: min(28rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 4rem);
+  margin: 12vh auto auto;
+  padding: 1.5rem;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  overflow-y: auto;
+
+  &::backdrop { background: rgb(0 0 0 / 0.35); backdrop-filter: blur(2px); }
+  h2 { margin-bottom: 1rem; font-size: 1.15rem; }
+  .field { margin-bottom: 1rem; }
+  :is(input, select) { width: 100%; }
+  .role-help { margin: 0 0 1.25rem; }
+}
+@media (width < 48rem) {
+  .sheet { margin-top: calc(1rem + env(safe-area-inset-top)); }
 }

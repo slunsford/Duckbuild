@@ -32,6 +32,7 @@ RESERVED_SLUGS = frozenset(
         "healthz",
         "invite",
         "jobs",
+        "jump",
         "login",
         "logout",
         "passkeys",

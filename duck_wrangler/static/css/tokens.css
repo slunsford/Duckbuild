@@ -1,25 +1,43 @@
 :root {
   color-scheme: light dark;
 
-  --accent: #3b6fd8;
+  --accent: #0d7f7a;
   --accent-strong: color-mix(in oklab, var(--accent), black 18%);
   --accent-soft: color-mix(in oklab, var(--accent), transparent 88%);
+  --accent-ring: color-mix(in oklab, var(--accent), transparent 70%);
   --on-accent: white;
 
-  --bg: #f7f7f5;
+  /* Neutrals: the page, the sidebar beside it, and the raised surfaces on it. */
+  --bg: #f6f6f4;
+  --sidebar-bg: color-mix(in oklab, #efefec, var(--accent) 7%);
+  /* Raised things in the sidebar (the current page, the Go to field) keep a touch of the same tint. */
+  --sidebar-raised: color-mix(in oklab, var(--surface), var(--accent) 5%);
   --surface: #ffffff;
-  --text: #1d1d1b;
-  --text-muted: #67675f;
-  --border: #e2e1dc;
+  --surface-sunken: #fafaf8;
+  --hover: color-mix(in oklab, var(--text), transparent 95%);
+  --text: #1b1b19;
+  --text-muted: #6b6b64;
+  --text-faint: #9a9a92;
+  --border: #e6e5e0;
+  --border-strong: #d4d3cc;
   --ok: #1f7a46;
   --warn: #9a6100;
   --danger: #b42318;
 
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --radius-sm: 6px;
   --radius: 8px;
+  --radius-lg: 12px;
   --gap: 1rem;
   --page-width: 72rem;
+  --sidebar-width: 15rem;
+  --gutter: 1rem;
+
+  --shadow-sm: 0 1px 2px rgb(24 24 20 / 0.05);
+  --shadow: 0 1px 2px rgb(24 24 20 / 0.04), 0 2px 8px rgb(24 24 20 / 0.04);
+  --shadow-lg: 0 2px 4px rgb(24 24 20 / 0.04), 0 12px 32px rgb(24 24 20 / 0.12);
+  --focus-ring: 0 0 0 3px var(--accent-ring);
 
   /* Logs and SQL are shown on a dark panel in both themes, like a terminal. */
   --log-fg: #e6e6e1;
@@ -46,14 +64,23 @@
   :root {
     --accent-strong: color-mix(in oklab, var(--accent), white 22%);
     --accent-soft: color-mix(in oklab, var(--accent), transparent 80%);
-    --bg: #161615;
-    --surface: #1f1f1d;
+    --accent-ring: color-mix(in oklab, var(--accent), transparent 55%);
+    --bg: #131312;
+    --sidebar-bg: color-mix(in oklab, #0c0c0b, var(--accent) 9%);
+    --sidebar-raised: color-mix(in oklab, var(--surface), var(--accent) 14%);
+    --surface: #1b1b1a;
+    --surface-sunken: #171716;
     --text: #ecece8;
     --text-muted: #a3a39b;
-    --border: #34342f;
+    --text-faint: #75756e;
+    --border: #2c2c29;
+    --border-strong: #3a3a36;
     --ok: #4cc17f;
     --warn: #e0a640;
     --danger: #f2756a;
+    --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.3);
+    --shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 2px 8px rgb(0 0 0 / 0.2);
+    --shadow-lg: 0 2px 4px rgb(0 0 0 / 0.3), 0 12px 32px rgb(0 0 0 / 0.5);
 
     /* The same hues stepped for the dark surface, validated against it. */
     --series-1: #3987e5;

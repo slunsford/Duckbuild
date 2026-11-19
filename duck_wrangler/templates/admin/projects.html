@@ -12,9 +12,9 @@
     {% for p in rows %}
     <tr>
       <td><a href="/admin/projects/{{ p.slug }}">{{ p.name }}</a></td>
-      <td><code>{{ p.repo_url }}</code></td>
-      <td><code>{{ p.dbt_project_dir }}</code></td>
-      <td>{{ p.environment_count }}</td>
+      <td data-label="Repository"><code>{{ p.repo_url }}</code></td>
+      <td data-label="dbt directory"><code>{{ p.dbt_project_dir }}</code></td>
+      <td data-label="Environments">{{ p.environment_count }}</td>
     </tr>
     {% endfor %}
   </tbody>

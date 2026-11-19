@@ -14,37 +14,18 @@
 {% endif %}
 
 <section class="panel">
-  <h2>Invite someone</h2>
-  <form class="inline-form" method="post" action="/admin/users/invite">
-    <div class="field field-wide">
-      <label for="email">Email address</label>
-      <input id="email" name="email" type="email" required>
-    </div>
-    <div class="field">
-      <label for="role">Role</label>
-      <select id="role" name="role">
-        {% for role in roles %}<option value="{{ role }}">{{ role|capitalize }}</option>{% endfor %}
-      </select>
-    </div>
-    <button class="button button-primary">Create invite</button>
-  </form>
-  <ul class="role-help">
-    <li><strong>Viewer</strong> reads the docs and sees runs, logs and diffs.</li>
-    <li><strong>Operator</strong> also triggers and cancels runs, and edits schedules and alert recipients.</li>
-    <li><strong>Admin</strong> also manages environments, tokens, databases, shares, grants and people.</li>
-  </ul>
-</section>
-
-<section class="panel">
-  <h2>Accounts</h2>
+  <header class="panel-header">
+    <h2>Accounts</h2>
+    <button class="button button-primary button-small" type="button" popovertarget="invite"><i class="fa-solid fa-user-plus" aria-hidden="true"></i>Invite</button>
+  </header>
   <table class="data-table">
     <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Last sign-in</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
     <tbody>
       {% for u in users %}
       <tr {% if u.disabled_at %}class="is-disabled"{% endif %}>
-        <td>{{ u.display_name }}{% if u.disabled_at %} <span class="status status-muted"><i class="fa-solid fa-pause" aria-hidden="true"></i>Disabled</span>{% endif %}</td>
-        <td>{{ u.email }}</td>
-        <td>
+        <td class="card-head">{{ u.display_name }}{% if u.disabled_at %} <span class="status status-muted"><i class="fa-solid fa-pause" aria-hidden="true"></i>Disabled</span>{% endif %}</td>
+        <td data-label="Email">{{ u.email }}</td>
+        <td data-label="Role">
           <form class="role-form" method="post" action="/admin/users/{{ u.id }}/role">
             <select name="role" aria-label="Role for {{ u.display_name }}" onchange="this.form.requestSubmit()">
               {% for role in roles %}<option value="{{ role }}" {% if u.role == role %}selected{% endif %}>{{ role|capitalize }}</option>{% endfor %}
@@ -52,7 +33,7 @@
             <noscript><button class="link-button">Change</button></noscript>
           </form>
         </td>
-        <td>{{ datetime(u.last_sign_in) }}</td>
+        <td data-label="Last sign-in">{{ datetime(u.last_sign_in) }}</td>
         <td class="row-actions">
           {% if u.id != user.id %}
           <form method="post" action="/admin/users/{{ u.id }}/{{ 'enable' if u.disabled_at else 'disable' }}">
@@ -74,7 +55,7 @@
     <tbody>
       {% for i in invites %}
       <tr>
-        <td>{{ i.email }}</td><td>{{ i.role|capitalize }}</td><td>{{ datetime(i.expires_at) }}</td>
+        <td>{{ i.email }}</td><td data-label="Role">{{ i.role|capitalize }}</td><td data-label="Expires">{{ datetime(i.expires_at) }}</td>
         <td class="row-actions">
           <form method="post" action="/admin/invites/{{ i.id }}/revoke"><button class="link-button danger">Revoke</button></form>
         </td>
@@ -84,4 +65,29 @@
   </table>
 </section>
 {% endif %}
+{#- A popover, so it opens without script and closes on Escape or a tap outside. #}
+<div class="sheet" id="invite" popover>
+  <h2>Invite someone</h2>
+  <form method="post" action="/admin/users/invite">
+    <div class="field">
+      <label for="email">Email address</label>
+      <input id="email" name="email" type="email" required autocomplete="off">
+    </div>
+    <div class="field">
+      <label for="role">Role</label>
+      <select id="role" name="role">
+        {% for role in roles %}<option value="{{ role }}">{{ role|capitalize }}</option>{% endfor %}
+      </select>
+    </div>
+    <ul class="role-help">
+      <li><strong>Viewer</strong> reads the docs and sees runs, logs and diffs.</li>
+      <li><strong>Operator</strong> also triggers and cancels runs, and edits schedules and alert recipients.</li>
+      <li><strong>Admin</strong> also manages environments, tokens, databases, shares, grants and people.</li>
+    </ul>
+    <div class="form-actions">
+      <button class="button button-primary">Create invite</button>
+      <button class="button" type="button" popovertarget="invite" popovertargetaction="hide">Cancel</button>
+    </div>
+  </form>
+</div>
 {% endblock %}

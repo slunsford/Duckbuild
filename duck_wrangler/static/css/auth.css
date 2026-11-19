@@ -3,7 +3,11 @@
   background: var(--surface);
   border: 1px solid var(--border);
   border-top: 3px solid var(--accent);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+
+  h1 { font-size: 1.4rem; }
+  @media (width < 48rem) { padding: 1.5rem; }
 
   .button { width: 100%; }
   .auth-help { margin: 1.25rem 0 0; color: var(--text-muted); font-size: 0.9em; }

@@ -70,10 +70,10 @@
     <tbody>
       {% for e in environments %}
       <tr>
-        <td>{% if ctx.can("admin") %}<a href="{{ env_url(e.project_slug, e.slug) }}">{{ e.name }}</a>{% else %}{{ e.name }}{% endif %}</td>
-        <td>{{ ref_kinds[e.ref_kind] }}{% if e.ref_name %} <code>{{ e.ref_name }}</code>{% endif %}</td>
-        <td>{% if e.last_id %}<a href="/runs/{{ e.last_id }}">{{ run_status(e.last_status) }}</a>{% else %}<span class="muted">Never</span>{% endif %}</td>
-        <td>{{ datetime(e.last_success) }}</td>
+        <td class="card-head">{% if ctx.can("admin") %}<a href="{{ env_url(e.project_slug, e.slug) }}">{{ e.name }}</a>{% else %}{{ e.name }}{% endif %}</td>
+        <td data-label="Follows">{{ ref_kinds[e.ref_kind] }}{% if e.ref_name %} <code>{{ e.ref_name }}</code>{% endif %}</td>
+        <td data-label="Last run">{% if e.last_id %}<a href="/runs/{{ e.last_id }}">{{ run_status(e.last_status) }}</a>{% else %}<span class="muted">Never</span>{% endif %}</td>
+        <td data-label="Last success">{{ datetime(e.last_success) }}</td>
       </tr>
       {% endfor %}
     </tbody>
@@ -90,10 +90,10 @@
     <tbody>
       {% for r in recent_runs %}
       <tr>
-        <td><a href="/runs/{{ r.id }}">#{{ r.id }}</a></td>
-        <td>{{ run_status(r.status) }}</td>
+        <td class="card-head"><a href="/runs/{{ r.id }}">#{{ r.id }}</a></td>
+        <td class="card-head">{{ run_status(r.status) }}</td>
         <td>{{ r|run_name }} <span class="muted">· {{ r.environment_name }} · {{ r.trigger }}</span></td>
-        <td>{{ datetime(r.finished_at or r.queued_at) }}</td>
+        <td class="muted">{{ datetime(r.finished_at or r.queued_at) }}</td>
       </tr>
       {% endfor %}
     </tbody>
@@ -141,7 +141,7 @@
       </div>
       <details class="chart-table"><summary>Show as a table</summary>
         <table class="data-table"><thead><tr><th>Day</th><th>Succeeded</th><th>Failed</th></tr></thead><tbody>
-          {% for d in t.per_day|reverse %}{% if d.success or d.failed %}<tr><td>{{ d.day }}</td><td>{{ d.success }}</td><td>{{ d.failed }}</td></tr>{% endif %}{% endfor %}
+          {% for d in t.per_day|reverse %}{% if d.success or d.failed %}<tr><td>{{ d.day }}</td><td data-label="Succeeded">{{ d.success }}</td><td data-label="Failed">{{ d.failed }}</td></tr>{% endif %}{% endfor %}
         </tbody></table>
       </details>
     </figure>
@@ -158,7 +158,7 @@
       </div>
       <details class="chart-table"><summary>Show as a table</summary>
         <table class="data-table"><thead><tr><th>Day</th>{% for s in t.run_time %}<th>{{ s.name }}</th>{% endfor %}</tr></thead><tbody>
-          {% for row in t.run_time_rows %}<tr><td>{{ row.day }}</td>{% for v in row["values"] %}<td>{{ v|duration }}</td>{% endfor %}</tr>{% endfor %}
+          {% for row in t.run_time_rows %}<tr><td>{{ row.day }}</td>{% for v in row["values"] %}<td data-label="{{ t.run_time[loop.index0].name }}">{{ v|duration }}</td>{% endfor %}</tr>{% endfor %}
         </tbody></table>
       </details>
     </figure>
@@ -171,7 +171,7 @@
       </div>
       <details class="chart-table"><summary>Show as a table</summary>
         <table class="data-table"><thead><tr><th>Job</th><th>Failures</th><th>Runs</th></tr></thead><tbody>
-          {% for j in t.failures %}<tr><td><a href="/jobs/{{ j.id }}">{{ j.label }}</a></td><td>{{ j.value }}</td><td>{{ j.runs }}</td></tr>{% endfor %}
+          {% for j in t.failures %}<tr><td><a href="/jobs/{{ j.id }}">{{ j.label }}</a></td><td data-label="Failures">{{ j.value }}</td><td data-label="Runs">{{ j.runs }}</td></tr>{% endfor %}
         </tbody></table>
       </details>
       {% else %}
@@ -186,7 +186,7 @@
       </div>
       <details class="chart-table"><summary>Show as a table</summary>
         <table class="data-table"><thead><tr><th>Job</th><th>Median</th><th>90th percentile</th><th>Runs</th></tr></thead><tbody>
-          {% for j in t.slowest %}<tr><td><a href="/jobs/{{ j.id }}">{{ j.label }}</a></td><td>{{ j.value|duration }}</td><td>{{ j.p90|duration }}</td><td>{{ j.runs }}</td></tr>{% endfor %}
+          {% for j in t.slowest %}<tr><td><a href="/jobs/{{ j.id }}">{{ j.label }}</a></td><td data-label="Median">{{ j.value|duration }}</td><td data-label="90th percentile">{{ j.p90|duration }}</td><td data-label="Runs">{{ j.runs }}</td></tr>{% endfor %}
         </tbody></table>
       </details>
     </figure>

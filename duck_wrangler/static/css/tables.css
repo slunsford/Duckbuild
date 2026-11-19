@@ -1,28 +1,170 @@
+/* A table on its own sits in a rounded box; inside a panel it runs flush with the panel's content. */
 .data-table {
   width: 100%;
-  border-collapse: collapse;
-  background: var(--surface);
+  border-collapse: separate;
+  border-spacing: 0;
+  font-variant-numeric: tabular-nums;
 
   th, td {
-    padding: 0.6rem 0.75rem;
+    padding: 0.7rem 0.85rem;
     text-align: left;
     vertical-align: top;
     border-bottom: 1px solid var(--border);
   }
 
-  th { font-size: 0.85em; font-weight: 600; color: var(--text-muted); white-space: nowrap; }
+  th {
+    padding-block: 0.55rem;
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    white-space: nowrap;
+  }
+
+  tbody tr:last-child td { border-bottom: 0; }
+  tbody tr { transition: background-color 100ms; }
+  tbody tr:hover td { background: color-mix(in oklab, var(--text), transparent 98%); }
   tr.is-disabled td { color: var(--text-muted); }
   tr.is-editing td { background: var(--accent-soft); }
+  td > a:first-child:not(.button, .link-button) { font-weight: 550; }
+  /* Times and short codes stay whole; a long code (a repository URL) still breaks rather than widen the table. */
+  time { white-space: nowrap; }
+  code { overflow-wrap: break-word; }
 
   .row-actions {
     text-align: right;
     white-space: nowrap;
     form { margin-block: 0; display: inline; }
     > * + * { margin-left: 1rem; }
+    /* A small button sits in the row's text line without making the row taller. */
+    .button-small { margin-block: -0.3rem; }
   }
 }
 
-/* Tables scroll sideways on narrow screens rather than widening the page. */
-@media (width < 40rem) {
-  .data-table { display: block; overflow-x: auto; }
+/* Inside a panel, the first and last columns line up with the panel's text. */
+.panel .data-table {
+  th:first-child, td:first-child { padding-left: 0; }
+  th:last-child, td:last-child { padding-right: 0; }
+  th { border-bottom-color: var(--border); }
+}
+
+/* On its own: a box with a tinted header row. */
+.data-table:not(.panel .data-table, .chart-table .data-table) {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+
+  th { background: var(--surface-sunken); }
+  thead tr:first-child th:first-child { border-top-left-radius: var(--radius-lg); }
+  thead tr:first-child th:last-child { border-top-right-radius: var(--radius-lg); }
+}
+
+/* Phones: each row becomes a card. Its first cell (or the cells marked .card-head) is the title line; the rest are
+   rows of label and value, the label coming from the cell's data-label; actions go along the bottom. */
+@media (width < 48rem) {
+  .data-table {
+    &, tbody, tr, td { display: block; }
+    thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+    tr {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.25rem 0.5rem;
+      padding: 0.85rem 1rem;
+    }
+    tbody tr:hover td { background: none; }
+
+    td {
+      position: relative;
+      flex: 1 1 100%;
+      min-width: 0;
+      padding: 0.1rem 0;
+      border: 0;
+      overflow-wrap: anywhere;
+    }
+    td:empty { display: none; }
+
+    /* A label beside the value, in a column of its own; the value keeps flowing as text. */
+    td[data-label] {
+      padding-left: min(38%, 8.5rem);
+      &::before {
+        content: attr(data-label);
+        position: absolute;
+        left: 0;
+        top: 0.2rem;
+        width: calc(min(38%, 8.5rem) - 0.75rem);
+        font-size: 0.8rem;
+        color: var(--text-muted);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+    }
+
+    /* The title line: the marked cells side by side, or else the first cell alone. */
+    td.card-head, tr:not(:has(.card-head)) > td:first-child {
+      flex: 0 1 auto;
+      padding: 0 0 0.3rem;
+      font-weight: 600;
+      &::before { content: none; }
+    }
+    td.card-head:not(:has(+ td.card-head)) { flex-grow: 1; }
+    /* Badges after a title (a job's type, Failing) go to the card's upper right. */
+    td.card-head:has(> :not(.status) + .status) {
+      display: flex;
+      align-items: flex-start;
+      gap: 0.35rem;
+      > :first-child { flex: 1 1 auto; min-width: 0; margin-right: 0.5rem; }
+      > .status { flex: none; margin-top: 0.1rem; margin-left: 0; }
+    }
+    /* A title cell's labelled value can't use the label column. */
+    td.card-head[data-label], tr:not(:has(.card-head)) > td[data-label]:first-child { padding-left: 0; }
+
+    .row-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem 1.25rem;
+      margin-top: 0.4rem;
+      text-align: left;
+      > * + * { margin-left: 0; }
+      .button-small { margin-block: 0; }
+    }
+    .row-actions:not(:has(*)) { display: none; }
+
+    /* A row that's just a message, like "No runs yet". */
+    td[colspan] { padding: 0; color: var(--text-muted); }
+  }
+
+  /* Cards on their own are separate boxes. */
+  .data-table:not(.panel .data-table, .chart-table .data-table) {
+    background: none;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    overflow: visible;
+
+    tr {
+      margin-bottom: 0.6rem;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow);
+    }
+    tr.is-editing { background: var(--accent-soft); }
+    tr.is-editing td { background: none; }
+  }
+
+  /* In a panel they're rows of a list, divided by rules. */
+  :is(.panel, .chart-table) .data-table {
+    tr { padding-inline: 0; border-bottom: 1px solid var(--border); }
+    tr:first-child { padding-top: 0.25rem; }
+    tr:last-child { border-bottom: 0; padding-bottom: 0.25rem; }
+    td:first-child, td:last-child { padding-left: 0; padding-right: 0; }
+    td[data-label] { padding-left: min(38%, 8.5rem); }
+    td.card-head[data-label], tr:not(:has(.card-head)) > td[data-label]:first-child { padding-left: 0; }
+  }
 }

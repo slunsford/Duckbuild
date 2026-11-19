@@ -188,7 +188,7 @@
         {% for f in plan.findings %}{% if f.kind in ("unrecorded_database", "unrecorded_share") %}
         <tr>
           <td><i class="fa-solid {{ 'fa-database' if f.kind == 'unrecorded_database' else 'fa-share-nodes' }}" aria-hidden="true"></i> <code>{{ f.name }}</code>{% if f.share %} <span class="muted">from <code>{{ f.share.database }}</code></span>{% endif %}</td>
-          <td>{{ f.connection }}</td>
+          <td data-label="Owned by">{{ f.connection }}</td>
           <td class="row-actions">
             {% if f.adopted %}
             <span class="status status-ok"><i class="fa-solid fa-check" aria-hidden="true"></i>Recorded for {{ f.adopted }}</span>

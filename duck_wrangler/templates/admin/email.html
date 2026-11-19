@@ -58,9 +58,9 @@
       {% for d in deliveries %}
       <tr>
         <td>{{ d.subject }}<br><span class="muted">{{ datetime(d.created_at) }}{% if d.run_id %} · <a href="/runs/{{ d.run_id }}">run #{{ d.run_id }}</a>{% endif %}</span></td>
-        <td>{{ d.email }}</td>
-        <td><span class="status delivery-{{ d.status }}">{{ d.status|capitalize }}</span></td>
-        <td>
+        <td data-label="To">{{ d.email }}</td>
+        <td data-label="Status"><span class="status delivery-{{ d.status }}">{{ d.status|capitalize }}</span></td>
+        <td data-label="Detail">
           {% if d.status == "sent" %}{{ datetime(d.sent_at) }}
           {% elif d.status == "pending" and d.attempts %}{{ d.last_error }}<br><span class="muted">Attempt {{ d.attempts }}; retrying at {{ datetime(d.next_attempt_at) }}</span>
           {% else %}{{ d.last_error or "" }}{% endif %}

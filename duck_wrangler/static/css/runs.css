@@ -1,11 +1,10 @@
 .run-status {
   vertical-align: middle;
-  font-size: 0.8rem;
 
-  &.run-status-queued, &.run-status-cancelled { color: var(--text-muted); background: var(--border); }
-  &.run-status-running { color: var(--accent-strong); background: var(--accent-soft); }
-  &.run-status-success { color: var(--ok); background: color-mix(in oklab, var(--ok), transparent 88%); }
-  &.run-status-failed, &.run-status-error { color: var(--danger); background: color-mix(in oklab, var(--danger), transparent 88%); }
+  &.run-status-queued, &.run-status-cancelled { --tone: var(--text-muted); }
+  &.run-status-running { --tone: var(--accent-strong); }
+  &.run-status-success { --tone: var(--ok); }
+  &.run-status-failed, &.run-status-error { --tone: var(--danger); }
 }
 
 .node-status {
@@ -204,5 +203,4 @@
     background: var(--log-bg);
     border-radius: var(--radius);
   }
-}
 }

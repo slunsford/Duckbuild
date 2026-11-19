@@ -1,0 +1,52 @@
+{#- The jump menu's entries. Each carries the words it matches in data-terms; jump.js filters and ranks them. -#}
+{%- macro entry(href, label, glyph, hint="", terms="") -%}
+<li><a class="jump-item" href="{{ href }}" data-terms="{{ label }} {{ hint }} {{ terms }}"><i class="{{ glyph }}" aria-hidden="true"></i><span class="jump-label">{{ label }}</span>{% if hint %}<span class="jump-hint">{{ hint }}</span>{% endif %}</a></li>
+{%- endmacro -%}
+<div class="jump-groups">
+  <section class="jump-group" aria-label="Pages">
+    <h2>Pages</h2>
+    <ul>
+      {% for href, label, glyph, terms in pages %}{{ entry(href, label, glyph, terms=terms) }}{% endfor %}
+    </ul>
+  </section>
+  {% if several %}
+  {#- Every project but the one showing. #}
+  <section class="jump-group" aria-label="Switch project">
+    <h2>Switch project</h2>
+    <form method="post" action="/projects/switch">
+      <input type="hidden" name="next" value="/">
+      <ul>
+        {% for p in ctx.projects if p.id != ctx.project_id %}
+        <li><button class="jump-item" name="project" value="{{ p.slug }}" data-terms="{{ p.name }} {{ p.slug }} project switch"><i class="fa-solid fa-arrow-right-arrow-left" aria-hidden="true"></i><span class="jump-label">{{ p.name }}</span></button></li>
+        {% endfor %}
+      </ul>
+    </form>
+  </section>
+  {% endif %}
+  {% if jobs %}
+  <section class="jump-group" aria-label="Jobs">
+    <h2>Jobs</h2>
+    <ul>
+      {% for j in jobs %}{{ entry("/jobs/" ~ j.id, j.name, "fa-solid fa-list-check", (j.project_name ~ " · " if several else "") ~ j.environment_name, "job") }}{% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+  {% if environments %}
+  <section class="jump-group" aria-label="Environments">
+    <h2>Environments</h2>
+    <ul>
+      {% for e in environments %}{{ entry(ctx.env_path(e.project_slug, e.slug), e.name, "fa-solid fa-layer-group", e.project_name if several else "", e.slug ~ " environment") }}{% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+  {% if settings %}
+  <section class="jump-group" aria-label="Settings">
+    <h2>Settings</h2>
+    <ul>
+      {% for href, label, glyph, terms in settings %}{{ entry(href, label, glyph, "Settings", "admin " ~ terms) }}{% endfor %}
+      {% if several %}{% for p in ctx.projects %}{{ entry(ctx.project_path(p.slug), p.name, "fa-brands fa-git-alt", "Project settings", "project " ~ p.slug) }}{% endfor %}{% endif %}
+    </ul>
+  </section>
+  {% endif %}
+  <p class="jump-empty" hidden>Nothing matches.</p>
+</div>

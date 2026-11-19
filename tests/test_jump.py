@@ -1,0 +1,38 @@
+from tests.test_environments import ENV
+from tests.test_projects import add_project
+from tests.test_runs_web import make_viewer
+
+
+def test_jump_menu_lists_pages_jobs_environments_and_projects(admin, sql):
+    browser, _ = admin
+    browser.post("/admin/projects/main/environments", data=ENV)
+    browser.post("/main/prod/jobs", data={"name": "Nightly build", "steps": ["build"], "enabled": "on"})
+    add_project(browser)
+
+    page = browser.get("/jobs").text
+    assert 'id="jump"' in page and "data-jump-open" in page
+
+    menu = browser.get("/jump").text
+    job_id = sql.execute("select id from jobs").fetchone()["id"]
+    assert f'href="/jobs/{job_id}"' in menu and "Nightly build" in menu
+    assert 'href="/main/prod"' in menu  # Environments, by their full path once there are two projects.
+    assert 'action="/projects/switch"' in menu and 'value="main"' in menu and 'value="finance"' not in menu  # Not the current one.
+    assert 'href="/admin/branding"' in menu
+
+
+def test_jump_menu_leaves_out_what_a_viewer_cannot_open(app, admin):
+    browser, _ = admin
+    browser.post("/admin/projects/main/environments", data=ENV)
+    browser.post("/prod/jobs", data={"name": "Nightly build", "steps": ["build"], "enabled": "on"})
+    viewer = make_viewer(app, browser)
+    menu = viewer.get("/jump").text
+    assert "Nightly build" in menu and 'href="/runs"' in menu
+    assert "/admin/" not in menu and 'href="/prod"' not in menu
+
+
+def test_settings_pages_carry_the_settings_on_them_as_terms(admin):
+    browser, _ = admin
+    menu = browser.get("/jump").text
+    branding = menu.split('href="/admin/branding"')[1].split(">")[0]
+    assert "logo" in branding and "favicon" in branding and "accent" in branding
+

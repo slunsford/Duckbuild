@@ -14,7 +14,7 @@ from fastapi.templating import Jinja2Templates
 from jinja2 import pass_context
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from duck_wrangler import auth, db, job_types
+from duck_wrangler import auth, db, github, job_types
 from duck_wrangler.settings import Settings, get_settings
 from duck_wrangler.web import (
     ansi,
@@ -24,6 +24,7 @@ from duck_wrangler.web import (
     routes_dashboard,
     routes_environments,
     routes_github,
+    routes_jump,
     routes_projects,
     routes_reconcile,
     routes_runs,
@@ -130,6 +131,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.templates.env.filters["log_line"] = ansi.log_line
     app.state.templates.env.filters["run_name"] = trends.run_name
     app.state.templates.env.globals["job_type_label"] = job_types.label
+    app.state.templates.env.globals["commit_url"] = github.commit_url
     app.state.templates.env.globals["merge_name"] = job_types.merge_name
     app.state.templates.env.globals["merge_word"] = job_types.merge_word
     app.state.templates.env.globals["env_url"] = _env_url
@@ -159,6 +161,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(routes_admin.router)
     app.include_router(routes_admin.public)
     app.include_router(routes_github.router)
+    app.include_router(routes_jump.router)
     # Last: /<project>/<environment>/… would otherwise shadow fixed paths such as /runs/{id}.
     app.include_router(routes_reconcile.scoped)
     app.include_router(routes_environments.scoped)

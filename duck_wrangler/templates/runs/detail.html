@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import copy_button, datetime %}
+{% from "_macros.html" import commit, copy_button, datetime %}
 {% from "_status.html" import run_status %}
 {% block title %}Run #{{ run.id }}{% endblock %}
 {% block content %}
@@ -23,7 +23,7 @@
 
 <section class="panel">
   <dl class="details">
-    <dt>Commit</dt><dd>{% if run.git_sha %}<code>{{ run.git_ref }}</code> at <code>{{ run.git_sha[:12] }}</code>{% else %}—{% endif %}</dd>
+    <dt>Commit</dt><dd>{% if run.git_sha %}<code>{{ run.git_ref }}</code> at {{ commit(run, 12) }}{% else %}—{% endif %}</dd>
     {% if run.pr_number %}<dt>Pull request</dt><dd>{% if run.pr_url %}<a href="{{ run.pr_url }}">#{{ run.pr_number }}</a>{% else %}#{{ run.pr_number }}{% endif %}{% if run.database_override %} · database <code>{{ run.database_override }}</code>{% elif run.schema_override %} · schema <code>{{ run.schema_override }}</code>{% endif %}</dd>{% endif %}
     {% if run.defer_run_id %}<dt>Deferred to</dt><dd><a href="/runs/{{ run.defer_run_id }}">Run #{{ run.defer_run_id }}</a></dd>{% endif %}
     <dt>Versions</dt><dd>{% if run.dbt_version %}dbt {{ run.dbt_version }}, DuckDB {{ run.duckdb_version }}{% else %}—{% endif %}</dd>
@@ -40,7 +40,7 @@
     <li class="step step-{{ s.status }}">
       <code>dbt {{ s.args|join(" ") }}</code>
       <span class="node-status node-status-{{ s.status }}">{{ s.status }}</span>
-      {% if s.started_at and s.finished_at %}<span class="muted">{{ "%.0f"|format((s.finished_at - s.started_at).total_seconds()) }}s</span>{% endif %}
+      {% if s.started_at and s.finished_at %}<span class="muted">{{ (s.finished_at - s.started_at).total_seconds()|duration }}</span>{% endif %}
     </li>
     {% endfor %}
   </ol>

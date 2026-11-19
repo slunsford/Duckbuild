@@ -8,7 +8,7 @@
 
 .run-feed {
   display: grid;
-  gap: 0.6rem;
+  gap: 0;
 
   li { line-height: 1.5; }
   /* When and since: always its own line, so nothing dangles when the first line wraps. */
@@ -18,7 +18,9 @@
 .setup-checklist {
   border-color: color-mix(in oklab, var(--accent), transparent 50%);
 
+  background: linear-gradient(to bottom right, var(--accent-soft), transparent 60%), var(--surface);
   .checklist { margin: 0; padding-left: 1.5rem; display: grid; gap: 0.4rem; }
+  .checklist li::marker { color: var(--text-muted); font-variant-numeric: tabular-nums; }
   .is-done { color: var(--text-muted); text-decoration: line-through; }
 }
 
@@ -29,14 +31,22 @@
   margin-bottom: 1rem;
 
   a {
-    padding: 0.3rem 0.75rem;
+    flex: none;
+    padding: 0.3rem 0.8rem;
+    font-size: 0.875rem;
+    font-weight: 500;
     color: var(--text-muted);
+    white-space: nowrap;
     text-decoration: none;
+    background: var(--surface);
     border: 1px solid var(--border);
     border-radius: 999px;
+    box-shadow: var(--shadow-sm);
+    transition: color 120ms, border-color 120ms;
 
-    &:hover { color: var(--text); }
-    &[aria-current="page"] { color: var(--text); border-color: var(--accent); background: var(--accent-soft); }
+    &:hover { color: var(--text); border-color: var(--border-strong); text-decoration: none; }
+    &:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+    &[aria-current="page"] { color: var(--accent-strong); border-color: color-mix(in oklab, var(--accent), transparent 50%); background: var(--accent-soft); box-shadow: none; }
   }
 }
 
@@ -76,12 +86,19 @@ form.header-actions {
   padding: 1rem 1.25rem;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
 
   p { margin: 0; }
-  .stat-label { color: var(--text-muted); font-size: 0.875rem; }
-  .stat-value { margin-top: 0.25rem; font-size: 1.75rem; font-weight: 600; }
-  .stat-note { margin-top: 0.15rem; color: var(--text-muted); font-size: 0.8rem; }
+  .stat-label { color: var(--text-muted); font-size: 0.72rem; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; }
+  .stat-value { margin-top: 0.35rem; font-size: 1.85rem; font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .stat-note { margin-top: 0.3rem; color: var(--text-muted); font-size: 0.8rem; }
+}
+
+@media (width < 48rem) {
+  .stat-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem; }
+  .stat-tile { padding: 0.85rem 1rem; .stat-value { font-size: 1.5rem; } }
+  .filter-row { display: grid; gap: 0.5rem; }
 }
 
 .chart-grid {

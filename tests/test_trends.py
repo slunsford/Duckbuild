@@ -52,7 +52,15 @@ def test_trends(sql, keys):
 
 
 def test_duration_format():
-    assert [trends.duration(s) for s in (None, 38, 252, 3900)] == ["—", "38s", "4m 12s", "1h 05m"]
+    assert [trends.duration(s) for s in (None, 38, 252, 3570, 3600, 3900, 5532)] == [
+        "—",
+        "38s",
+        "4m",
+        "1h",
+        "1h",
+        "1h 5m",
+        "1h 32m",
+    ]
 
 
 def test_dashboard_renders_trends(app, admin, sql, keys):

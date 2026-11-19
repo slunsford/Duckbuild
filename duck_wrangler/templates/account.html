@@ -3,8 +3,11 @@
 {% block title %}Your account{% endblock %}
 {% block content %}
 <header class="page-header">
-  <h1>{{ user.display_name }}</h1>
-  <p class="page-subtitle">{{ user.email }} · {{ user.role }}</p>
+  <div>
+    <h1>{{ user.display_name }}</h1>
+    <p class="page-subtitle">{{ user.email }} · {{ user.role }}</p>
+  </div>
+  <form class="header-actions" method="post" action="/logout"><button class="button"><i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i>Sign out</button></form>
 </header>
 
 <section class="panel">
@@ -18,8 +21,8 @@
       {% for key in passkeys %}
       <tr>
         <td>{{ key.label }}</td>
-        <td>{{ datetime(key.created_at) }}</td>
-        <td>{{ datetime(key.last_used_at) }}</td>
+        <td data-label="Added">{{ datetime(key.created_at) }}</td>
+        <td data-label="Last used">{{ datetime(key.last_used_at) }}</td>
         <td class="row-actions">
           {% if passkeys|length > 1 %}
           <form method="post" action="/account/passkeys/{{ key.id }}/delete">

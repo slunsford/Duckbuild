@@ -1,109 +1,338 @@
-.site-header {
-  position: sticky;
-  top: 0;
-  z-index: 10;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 1.5rem;
-  padding: 0.75rem max(1rem, calc((100vw - var(--page-width)) / 2));
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
-  border-top: 3px solid var(--accent);
-}
+/* The app shell: a sidebar beside the page on wide screens; below 64rem, a top bar (brand, project, search) and a
+   tab bar along the bottom with the same destinations as the sidebar. */
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.6rem;
+  min-width: 0;
   color: var(--text);
   font-weight: 650;
+  letter-spacing: -0.01em;
   text-decoration: none;
 
-  .brand-logo { height: 1.75rem; width: auto; }
+  &:hover { text-decoration: none; }
+  .brand-line { display: flex; align-items: center; gap: 0.6rem; min-width: 0; }
+  .brand-icon { flex: none; width: 1.75rem; height: 1.75rem; object-fit: contain; border-radius: 6px; }
+  .brand-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* The logo, larger, above the favicon and name. */
+  &.has-logo {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.75rem;
+  }
+  .brand-logo { display: block; height: auto; max-height: 3.5rem; width: auto; max-width: 100%; object-fit: contain; }
+}
+.site-header .brand.has-logo { align-items: center; }
+
+/* Without a logo, the brand's first letter on an accent tile. */
+.brand-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 1.75rem;
+  height: 1.75rem;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--on-accent);
+  background: linear-gradient(160deg, color-mix(in oklab, var(--accent), white 15%), var(--accent-strong));
+  border-radius: 7px;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), 0 1px 2px rgb(0 0 0 / 0.15);
 }
 
+/* Signed out: just the brand, centered above the page. */
+.site-header {
+  display: flex;
+  justify-content: center;
+  padding: 2.5rem var(--gutter) 0;
+}
+
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  height: calc(3.25rem + env(safe-area-inset-top));
+  padding: env(safe-area-inset-top) max(var(--gutter), env(safe-area-inset-right)) 0 max(var(--gutter), env(safe-area-inset-left));
+  background: color-mix(in oklab, var(--bg), transparent 15%);
+  backdrop-filter: saturate(1.6) blur(14px);
+  -webkit-backdrop-filter: saturate(1.6) blur(14px);
+  border-bottom: 1px solid var(--border);
+
+  .brand { flex: 0 1 auto; min-width: 0; }
+  .topbar-picker { flex: none; margin-left: auto; }
+}
+
+.sidebar {
+  display: none;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 1rem 0.5rem;
+  color: var(--text);
+  background: var(--sidebar-bg);
+
+  .sidebar-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    position: relative;
+    min-height: 2.5rem;
+    padding: 0 0.25rem 0 0.75rem;
+    overflow: hidden;
+    &:has(.has-logo) { align-items: flex-start; }
+    /* The logo keeps its full-width size as the column narrows (it fades rather than shrinks). */
+    .brand-logo { max-width: calc(15rem - 2.25rem); }
+  }
+}
+
+/* Which project the pages show: a select-like button (tile, name, chevron) whose projects drop down beneath it. */
 .project-picker {
   position: relative;
 
   summary {
-    display: inline-flex;
+    display: flex;
     align-items: center;
-    gap: 0.45em;
-    padding: 0.3rem 0.65rem;
+    padding: 0.2rem 0.4rem 0.2rem 0.2rem;
+    background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius);
+    box-shadow: var(--shadow-sm);
     cursor: pointer;
     list-style: none;
-    font-weight: 600;
 
     &::-webkit-details-marker { display: none; }
-    .fa-chevron-down { font-size: 0.7em; color: var(--text-muted); }
+    &:hover { border-color: var(--border-strong); }
+    &:focus-visible { outline: none; box-shadow: var(--focus-ring); border-color: var(--accent); }
+    > .fa-chevron-down { flex: none; margin-left: 0.3rem; font-size: 0.65em; color: var(--text-muted); transition: transform 150ms; }
+  }
+  &[open] summary > .fa-chevron-down { transform: rotate(180deg); }
+  .sidebar & summary { background: var(--sidebar-raised); }
+
+  .project-mark {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 1.6rem;
+    height: 1.6rem;
+    font-size: 0.85rem;
+    font-weight: 700;
+    line-height: 1;
+    color: var(--accent-strong);
+    background: var(--accent-soft);
+    border-radius: 6px;
+  }
+  .project-picker-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding-left: 0.55rem;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   form {
     position: absolute;
-    top: calc(100% + 0.25rem);
+    top: calc(100% + 0.35rem);
     left: 0;
+    right: 0;
     z-index: 20;
     display: grid;
     min-width: 12rem;
-    padding: 0.25rem;
+    padding: 0.3rem;
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius);
-    box-shadow: 0 4px 16px rgb(0 0 0 / 0.12);
+    box-shadow: var(--shadow-lg);
 
     button {
-      padding: 0.4rem 0.65rem;
+      padding: 0.45rem 0.65rem;
       border: 0;
-      border-radius: var(--radius);
+      border-radius: var(--radius-sm);
       background: none;
       color: var(--text);
+      font: inherit;
       text-align: left;
       cursor: pointer;
 
-      &:hover { background: var(--bg); }
-      &[aria-current="true"] { color: var(--accent-strong); background: var(--accent-soft); }
+      &:hover { background: var(--hover); }
+      &[aria-current="true"] { color: var(--accent-strong); background: var(--accent-soft); font-weight: 550; }
     }
+  }
+
+  /* In the top bar the name is hidden (kept for screen readers), so a long one never crowds the brand; the list
+     opens beneath, from the right. */
+  &.topbar-picker {
+    summary { box-shadow: none; background: color-mix(in oklab, var(--surface), transparent 30%); }
+    .project-picker-name { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+    form { left: auto; width: max-content; max-width: calc(100vw - 2 * var(--gutter)); }
   }
 }
 
+/* Every icon in the sidebar is centred 2.125rem from its left edge, the middle of the collapsed rail, so collapsing
+   only narrows the column and fades the labels: nothing moves. */
 .site-nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem;
+  display: grid;
+  gap: 0.2rem;
 
   a {
-    display: inline-flex;
+    display: flex;
     align-items: center;
-    gap: 0.45em;
-    padding: 0.3rem 0.65rem;
+    gap: 0.75rem;
+    padding: 0.55rem 0.75rem 0.55rem 1rem;
+    overflow: hidden;
+    white-space: nowrap;
     border-radius: var(--radius);
+    font-weight: 500;
     color: var(--text-muted);
     text-decoration: none;
+    transition: color 120ms, background-color 120ms;
 
-    &:hover { color: var(--text); background: var(--bg); }
-    &[aria-current="page"] { color: var(--accent-strong); background: var(--accent-soft); }
+    i { flex: none; width: 1.25rem; text-align: center; font-size: 1.05rem; }
+    &:hover { color: var(--text); background: var(--hover); }
+    &:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+    &[aria-current="page"] {
+      color: var(--text);
+      background: var(--sidebar-raised);
+      box-shadow: var(--shadow-sm), inset 0 0 0 1px var(--border);
+      i { color: var(--accent); }
+    }
   }
 }
 
 .account-menu {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
-  margin-left: auto;
+  gap: 0.25rem;
+  margin-top: auto;
+  padding-top: 0.75rem;
+  overflow: hidden;
+  border-top: 1px solid var(--border);
 
-  form { margin: 0; }
-  a { display: inline-flex; align-items: center; gap: 0.4em; }
+  form { flex: none; margin: 0; }
+  .icon-button { width: 2.25rem; height: 2.25rem; background: none; border-color: transparent; }
+  .icon-button:hover { background: var(--hover); }
+}
+
+.account-link {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 0;
+  padding: 0.4rem 0.5rem 0.4rem 0.625rem;
+  color: var(--text);
+  border-radius: var(--radius);
+
+  &:hover { text-decoration: none; background: var(--hover); }
+  &[aria-current="page"] { background: var(--sidebar-raised); box-shadow: var(--shadow-sm), inset 0 0 0 1px var(--border); }
+  .account-name { display: grid; min-width: 0; font-weight: 550; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .account-role { font-size: 0.78rem; font-weight: 400; color: var(--text-muted); }
+}
+
+.avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+  font-size: 0.85rem;
+  font-weight: 650;
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+  border-radius: 50%;
+}
+
+/* Wide: the sidebar is a fixed column beside the page, and the top bar goes away. */
+@media (width >= 64rem) {
+  .topbar { display: none; }
+
+  .sidebar {
+    display: flex;
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: var(--sidebar-width);
+    height: 100dvh;
+    margin: 0;
+    overflow: visible;
+    border: 0;
+  }
+
+  /* Beside the sidebar, the page is a sheet inset from the window's edges, its content centered in it. */
+  body.has-sidebar { background: var(--sidebar-bg); }
+  .has-sidebar .page {
+    --inset: 0.5rem;
+    max-width: none;
+    min-height: calc(100dvh - 2 * var(--inset));
+    margin: var(--inset) var(--inset) var(--inset) var(--sidebar-width);
+    padding-inline: max(var(--gutter), (100vw - var(--sidebar-width) - var(--inset) - var(--page-width)) / 2);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    box-shadow: var(--shadow);
+  }
+}
+
+/* Narrow: a tab bar floating in a capsule above the bottom edge (and the home indicator); the page leaves room. */
+.tab-bar {
+  position: fixed;
+  left: 50%;
+  bottom: calc(0.6rem + env(safe-area-inset-bottom));
+  z-index: 10;
+  display: flex;
+  gap: 0.15rem;
+  width: min(22rem, calc(100vw - 2rem));
+  padding: 0.35rem;
+  translate: -50% 0;
+  background: color-mix(in oklab, var(--surface), transparent 18%);
+  backdrop-filter: saturate(1.8) blur(18px);
+  -webkit-backdrop-filter: saturate(1.8) blur(18px);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12), var(--shadow-lg);
+
+  /* Icons only; each label stays for screen readers and shows as a tooltip. */
+  a {
+    flex: 1 1 0;
+    display: grid;
+    place-items: center;
+    min-width: 0;
+    height: 2.9rem;
+    color: var(--text-muted);
+    text-decoration: none;
+    border-radius: 999px;
+    -webkit-tap-highlight-color: transparent;
+
+    i { font-size: 1.2rem; }
+    > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    &:hover { text-decoration: none; color: var(--text); }
+    &[aria-current="page"] { color: var(--accent-strong); background: var(--accent-soft); }
+    &:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  }
+}
+@media (width < 64rem) {
+  .has-sidebar .page { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
+}
+/* Declared after the tab bar, so it wins: wide screens have the sidebar instead. */
+@media (width >= 64rem) {
+  .tab-bar { display: none; }
 }
 
 .page {
-  max-width: var(--page-width);
-  margin: 0 auto;
-  padding: 1.5rem 1rem 4rem;
+  max-width: calc(var(--page-width) + 2 * var(--gutter));
+  margin-inline: auto;
+  padding: 2rem max(var(--gutter), env(safe-area-inset-right)) 4rem max(var(--gutter), env(safe-area-inset-left));
 
-  &.page-narrow { max-width: 28rem; padding-top: 4rem; }
+  &.page-narrow { max-width: 28rem; margin-inline: auto; padding-top: 2rem; }
+}
+
+@media (width >= 64rem) {
+  :root { --gutter: 2.5rem; }
+  .page { padding-top: 2.25rem; }
 }
 
 .page-header {
@@ -111,61 +340,72 @@
   flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
-  gap: var(--gap);
-  margin-bottom: 1.5rem;
+  gap: 0.75rem var(--gap);
+  margin-bottom: 1.75rem;
 
-  h1 { margin: 0; }
-  .page-subtitle { margin: 0.25rem 0 0; color: var(--text-muted); }
+  > div:first-child { min-width: 0; }
+  h1 { margin: 0; overflow-wrap: anywhere; }
+  h1 .status { margin-left: 0.25rem; font-size: 0.8rem; vertical-align: 0.35em; }
+  .page-subtitle { margin: 0.35rem 0 0; color: var(--text-muted); }
+  > form { margin: 0; }
 }
 
 .panel {
   margin-bottom: 1.5rem;
-  padding: 1.25rem;
+  padding: 1.25rem 1.5rem;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
 
-  .panel-intro { color: var(--text-muted); }
+  > h2 { margin-bottom: 0.9rem; }
+  .panel-intro { max-width: 46rem; color: var(--text-muted); }
 }
 
 .empty-state, .notice {
   padding: 3rem 1.5rem;
   text-align: center;
-  background: var(--surface);
-  border: 1px dashed var(--border);
-  border-radius: var(--radius);
+  color: var(--text-muted);
+  background: color-mix(in oklab, var(--surface), transparent 40%);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-lg);
+
+  h1, h2 { color: var(--text); }
+  p:last-child { margin-bottom: 0; }
 }
 
 .details {
   display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 0.5rem 1.5rem;
+  grid-template-columns: minmax(8rem, max-content) 1fr;
+  gap: 0;
   margin: 0;
 
-  dt { color: var(--text-muted); }
-  dd { margin: 0; }
-}
-
-@media (width < 40rem) {
-  .details { grid-template-columns: 1fr; gap: 0.1rem; }
-  .details dd { margin-bottom: 0.6rem; }
-  .account-menu { margin-left: 0; }
+  dt, dd { padding: 0.6rem 0; border-top: 1px solid var(--border); }
+  dt:first-of-type, dt:first-of-type + dd { border-top: 0; padding-top: 0.15rem; }
+  dt { padding-right: 1.5rem; color: var(--text-muted); }
+  dd { margin: 0; min-width: 0; }
+  dt:last-of-type, dt:last-of-type + dd { padding-bottom: 0.15rem; }
 }
 
 .panel-header {
   display: flex;
-  align-items: baseline;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
-  gap: var(--gap);
-  margin-bottom: 0.75rem;
+  gap: 0.5rem var(--gap);
+  margin-bottom: 0.9rem;
+
   h2 { margin: 0; }
+  > a:not(.button) { font-size: 0.9rem; font-weight: 500; }
+  form { margin: 0; }
 }
 
-.page-intro { max-width: 40rem; color: var(--text-muted); }
+.page-intro { max-width: 44rem; color: var(--text-muted); }
 
 .header-actions {
   display: flex;
-  gap: 0.75rem;
+  flex-wrap: wrap;
+  gap: 0.5rem;
   form { margin: 0; }
 }
 
@@ -174,54 +414,69 @@
   padding: 0;
   list-style: none;
 
-  li { padding: 0.4rem 0; border-bottom: 1px solid var(--border); }
+  li { padding: 0.5rem 0; border-bottom: 1px solid var(--border); }
+  li:last-child { border-bottom: 0; }
   form.inline { display: inline; margin-left: 0.75rem; }
 }
 
-/* Tabs between the parts of an editor or of Settings: one row, the current one underlined in the accent. */
+/* Strips of links that scroll sideways when they don't fit, never down: the tabs between the parts of an editor or
+   of Settings, and the filter pills. nav.js fades whichever edge has more past it and brings the current one into
+   view. */
+.tabs, .filter-bar {
+  --fade: 2rem;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+
+  &::-webkit-scrollbar { display: none; }
+  &.has-more-after { mask-image: linear-gradient(to right, black calc(100% - var(--fade)), transparent); }
+  &.has-more-before { mask-image: linear-gradient(to right, transparent, black var(--fade)); }
+  &.has-more-before.has-more-after { mask-image: linear-gradient(to right, transparent, black var(--fade), black calc(100% - var(--fade)), transparent); }
+}
+
+/* The current tab is underlined in the accent; the strip's rule is drawn inside it, so nothing pokes out below
+   and starts a vertical scroll. */
 .tabs {
   display: flex;
   gap: 0.25rem;
-  margin: -0.5rem 0 1.5rem;
-  overflow-x: auto;
-  border-bottom: 1px solid var(--border);
-  scrollbar-width: none;
+  margin: -0.5rem 0 1.75rem;
+  box-shadow: inset 0 -1px 0 var(--border);
 
   a {
     position: relative;
     flex: none;
     display: inline-flex;
     align-items: center;
-    gap: 0.45em;
-    padding: 0.6rem 0.85rem;
+    gap: 0.5em;
+    padding: 0.65rem 0.8rem;
     font-weight: 500;
     color: var(--text-muted);
     text-decoration: none;
-    border-radius: var(--radius) var(--radius) 0 0;
-    transition: color 120ms, background-color 120ms;
+    white-space: nowrap;
+    transition: color 120ms;
 
-    &:hover { color: var(--text); background: color-mix(in oklab, var(--text), transparent 95%); }
-    &:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-
-    &[aria-current="page"] {
-      color: var(--text);
-
-      &::after {
-        content: "";
-        position: absolute;
-        inset: auto 0.5rem -1px;
-        height: 2px;
-        background: var(--accent);
-        border-radius: 2px 2px 0 0;
-      }
+    i { font-size: 0.9em; }
+    &::after {
+      content: "";
+      position: absolute;
+      inset: auto 0.55rem 0;
+      height: 2px;
+      border-radius: 2px 2px 0 0;
+      background: transparent;
+      transition: background-color 120ms;
     }
+    &:hover { color: var(--text); text-decoration: none; &::after { background: var(--border-strong); } }
+    &:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; border-radius: var(--radius); }
+    &[aria-current="page"] { color: var(--text); i { color: var(--accent); } &::after { background: var(--accent); } }
   }
 }
 
 /* The trail above a page's header, from its project down: Analytics › Environments › Production. */
 .breadcrumbs {
-  margin: 0 0 0.5rem;
-  font-size: 0.9em;
+  margin: 0 0 0.6rem;
+  font-size: 0.85rem;
 
   ol {
     display: flex;
@@ -232,12 +487,102 @@
   }
 
   li + li::before {
-    content: "›";
-    margin: 0 0.5em;
-    color: var(--text-muted);
+    content: "\f054";
+    margin: 0 0.55em;
+    font: var(--fa-font-solid);
+    font-size: 0.6em;
+    vertical-align: 0.15em;
+    color: var(--text-faint);
   }
 
-  a { color: var(--text-muted); text-decoration: none; }
-  a:hover { color: var(--text); text-decoration: underline; }
-  [aria-current="page"] { color: var(--text); }
+  a { color: var(--text-muted); }
+  a:hover { color: var(--text); }
+  [aria-current="page"] { color: var(--text); font-weight: 500; }
+}
+
+/* Phones: tighter page, smaller headings, and strips that run to the screen's edges so they read as scrollable. */
+@media (width < 48rem) {
+  .page { padding-top: 1.25rem; }
+  h1 { font-size: 1.45rem; }
+  .page-header { margin-bottom: 1.25rem; }
+  .panel { padding: 1rem; border-radius: var(--radius); }
+  .tabs, .filter-bar {
+    flex-wrap: nowrap;
+    margin-inline: calc(-1 * var(--gutter));
+    padding-inline: var(--gutter);
+    scroll-padding-inline: var(--gutter);
+  }
+  .filter-bar > * { flex: none; }
+  .details {
+    grid-template-columns: 1fr;
+    dt { padding: 0.6rem 0 0.1rem; font-size: 0.85rem; }
+    dd { padding-top: 0; border-top: 0; }
+    dt:first-of-type + dd { padding-top: 0; }
+  }
+}
+
+/* The toggle sits at the foot of the sidebar, above the account. */
+.rail-toggle + .account-menu { margin-top: 0; }
+
+/* The rail: the sidebar collapsed to its icons on wide screens (the html element's .rail class, kept in a cookie so
+   the server renders it). The column narrows and the labels fade; every icon stays where it was. */
+.rail-only { display: none; }
+.rail-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: auto;
+  padding: 0.5rem 0.75rem 0.5rem 1rem;
+  overflow: hidden;
+  white-space: nowrap;
+  font: inherit;
+  font-size: 0.85rem;
+  color: var(--text-faint);
+  background: none;
+  border: 0;
+  border-radius: var(--radius);
+  cursor: pointer;
+
+  i { flex: none; width: 1.25rem; text-align: center; }
+  &:hover { color: var(--text); background: var(--hover); }
+  &:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+}
+
+@media (width >= 64rem) {
+  :root.rail { --sidebar-width: 4.25rem; }
+
+  /* With a logo, the favicon or letter waits where the logo starts, and fades in as the logo fades out. */
+  .sidebar .rail-only { display: grid; position: absolute; top: 0; left: 0.75rem; opacity: 0; }
+
+  /* Everything animates only while collapsing or expanding (nav.js sets the class for the length of it). Left on all
+     the time, these transitions would also run as a page's styles first apply, sliding labels in on every load,
+     and a window resize would animate the page. */
+  .rail-animating {
+    .sidebar { transition: width 220ms cubic-bezier(0.3, 0.7, 0.3, 1); }
+    .has-sidebar .page { transition: margin 220ms cubic-bezier(0.3, 0.7, 0.3, 1), padding 220ms cubic-bezier(0.3, 0.7, 0.3, 1); }
+    .sidebar :is(.brand-name, .brand-logo, .jump-field > span, .jump-field kbd, .project-picker-name, .site-nav a > span,
+        .rail-toggle > span, .account-name, .account-menu form, .rail-only) {
+      transition: opacity 160ms, padding 220ms;
+    }
+    .sidebar :is(.rail-toggle i, .project-picker summary > .fa-chevron-down) { transition: rotate 220ms, transform 150ms; }
+  }
+
+  .rail .sidebar {
+    :is(.brand-name, .brand-logo, .jump-field > span, .jump-field kbd, .project-picker-name, .site-nav a > span,
+        .rail-toggle > span, .account-name, .account-menu form) {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .project-picker-name { padding-left: 0; }
+    .rail-only { opacity: 1; }
+    .rail-toggle i { rotate: 180deg; }
+    /* The project list opens beside the rail rather than beneath it, so the chevron turns sideways: right while
+       closed, flipping left (the same half-turn as below) once open. */
+    .project-picker form { top: 0; left: calc(100% + 0.6rem); right: auto; }
+    .project-picker summary > .fa-chevron-down { rotate: -90deg; }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rail-animating :is(.sidebar, .page) { transition: none !important; }
 }

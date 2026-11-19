@@ -23,10 +23,14 @@ function svgEl(name, attrs = {}, parent = null) {
 
 function formatDuration(seconds) {
   if (seconds == null) return "—";
+  // Matches trends.duration: seconds only under a minute, then the nearest minute, never more than two units.
   const s = Math.round(seconds);
   if (s < 60) return `${s}s`;
-  if (s < 3600) return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
-  return `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}m`;
+  const total = Math.round(s / 60);
+  const hours = Math.floor(total / 60);
+  const minutes = total % 60;
+  if (!hours) return `${minutes}m`;
+  return minutes ? `${hours}h ${minutes}m` : `${hours}h`;
 }
 
 function formatAxisDuration(seconds) {
