@@ -9,7 +9,7 @@
     <label for="name">Instance name</label>
     <div class="save-row">
       <input id="name" name="name" value="{{ values.name or '' }}" required aria-describedby="name-help">
-      <button class="button button-primary">Save</button>
+      <button class="button">Save</button>
     </div>
     {% if errors.get('name') %}<p class="field-error" id="name-help">{{ errors.name }}</p>
     {% else %}<p class="field-hint" id="name-help">Shown in the header, page titles and email.</p>{% endif %}
