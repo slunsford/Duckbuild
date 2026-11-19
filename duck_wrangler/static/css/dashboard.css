@@ -78,12 +78,13 @@ form.header-actions {
 .stat-row {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
-  gap: 1rem;
+  /* The same gap and padding as the chart cards below, so four tiles line up with two charts. */
+  gap: 1.5rem;
   margin-bottom: 1.5rem;
 }
 
 .stat-tile {
-  padding: 1rem 1.25rem;
+  padding: 1.25rem 1.5rem;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
@@ -97,7 +98,7 @@ form.header-actions {
 
 @media (width < 48rem) {
   .stat-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem; }
-  .stat-tile { padding: 0.85rem 1rem; .stat-value { font-size: 1.5rem; } }
+  .stat-tile { padding: 1rem; .stat-value { font-size: 1.5rem; } }
   .filter-row { display: grid; gap: 0.5rem; }
 }
 
