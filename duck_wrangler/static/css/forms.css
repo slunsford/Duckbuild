@@ -178,13 +178,21 @@ input[type="radio"] { width: 1rem; height: 1rem; margin: 0; accent-color: var(--
   &[hidden] { display: none; }
 }
 
-/* Buttons are lit from above: a soft gloss, a bright top edge, a darker bottom one. Filled buttons also catch a
-   sheen that sweeps left to right on hover. The gloss and sheen are image layers over a fixed color, so hovering
-   only moves the sheen and nudges the color; nothing is swapped, so nothing flashes. */
+/* How strongly a button's highlight shows: registered as a number so it can fade. */
+@property --shine {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+/* Buttons are lit from above: a soft gloss, a bright top edge, a darker bottom one. On hover a soft highlight
+   fades in where the pointer is and follows it (shine.js sets --mx and --my). The highlight and gloss are image
+   layers over a fixed color, so hovering only fades the highlight and nudges the color; nothing flashes. */
 .button {
   --gloss: linear-gradient(to bottom, rgb(255 255 255 / 0.25), rgb(255 255 255 / 0) 55%);
-  --sheen: linear-gradient(105deg, transparent 40%, rgb(255 255 255 / 0) 42%, rgb(255 255 255 / 0.32) 50%, rgb(255 255 255 / 0) 58%, transparent 60%);
   --edges: inset 0 1px 0 rgb(255 255 255 / 0.7), inset 0 -1px 0 rgb(0 0 0 / 0.04);
+  --shine-color: 255 255 255;
+  --shine-max: 0.9;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -199,50 +207,41 @@ input[type="radio"] { width: 1rem; height: 1rem; margin: 0; accent-color: var(--
   color: var(--text);
   text-decoration: none;
   background-color: var(--surface);
-  background-image: none, var(--gloss);
-  background-size: 250% 100%, 100% 100%;
-  background-position: 100% 0, 0 0;
+  background-image:
+    radial-gradient(circle 5rem at var(--mx, 50%) var(--my, 0%), rgb(var(--shine-color) / calc(var(--shine) * var(--shine-max))), rgb(var(--shine-color) / 0)),
+    var(--gloss);
   background-repeat: no-repeat;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
   box-shadow: var(--edges), var(--shadow-sm);
   cursor: pointer;
-  transition: background-color 150ms, border-color 150ms, box-shadow 150ms, transform 60ms;
+  transition: background-color 150ms, border-color 150ms, box-shadow 150ms, transform 60ms, --shine 250ms;
 
   i { font-size: 0.9em; }
-  &:hover { text-decoration: none; background-color: var(--surface-sunken); border-color: color-mix(in oklab, var(--border-strong), var(--text) 18%); }
+  &:hover { --shine: 1; text-decoration: none; background-color: var(--surface-sunken); border-color: color-mix(in oklab, var(--border-strong), var(--text) 18%); }
   &:active { transform: translateY(0.5px); }
   &:focus-visible { outline: none; box-shadow: var(--edges), var(--focus-ring); border-color: var(--accent); }
-  &:disabled { opacity: 0.6; cursor: progress; transform: none; }
+  &:disabled { opacity: 0.6; cursor: progress; transform: none; --shine: 0; }
 
   &:is(.button-primary, .button-danger) {
     --tone: var(--accent);
     --gloss: linear-gradient(to bottom, rgb(255 255 255 / 0.1), rgb(255 255 255 / 0) 50%, rgb(0 0 0 / 0.03));
     --edges: inset 0 1px 0 rgb(255 255 255 / 0.3), inset 0 -1px 0 rgb(0 0 0 / 0.15);
+    --shine-max: 0.3;
     color: var(--on-accent);
     background-color: var(--tone);
-    background-image: var(--sheen), var(--gloss);
     border-color: color-mix(in oklab, var(--tone), black 22%);
     box-shadow: var(--edges), 0 1px 2px color-mix(in oklab, var(--tone), transparent 55%), 0 4px 12px -4px color-mix(in oklab, var(--tone), transparent 45%);
-    /* Leaving hover, the sheen jumps back off the left edge rather than sweeping backwards. */
-    transition: background-color 150ms, border-color 150ms, box-shadow 150ms, transform 60ms, background-position 0s;
 
-    &:hover {
-      background-color: color-mix(in oklab, var(--tone), white 7%);
-      background-position: 0% 0, 0 0;
-      transition: background-color 150ms, border-color 150ms, box-shadow 150ms, transform 60ms, background-position 700ms cubic-bezier(0.3, 0.6, 0.3, 1);
-    }
+    &:hover { background-color: color-mix(in oklab, var(--tone), white 7%); }
     &:focus-visible { box-shadow: var(--edges), var(--focus-ring); }
   }
-  &.button-danger { --tone: var(--danger); color: white; }
+  &.button-danger { --tone: var(--danger-fill); color: white; }
 }
 @media (prefers-color-scheme: dark) {
-  /* In the dark a white gloss turns gray; neutral buttons keep only a faint top edge. */
-  .button { --gloss: linear-gradient(to bottom, rgb(255 255 255 / 0.02), rgb(255 255 255 / 0) 60%); --edges: inset 0 1px 0 rgb(255 255 255 / 0.06), inset 0 -1px 0 rgb(0 0 0 / 0.2); }
-  .button:is(.button-primary, .button-danger) { --edges: inset 0 1px 0 rgb(255 255 255 / 0.35), inset 0 -1px 0 rgb(0 0 0 / 0.2); border-color: color-mix(in oklab, var(--tone), white 20%); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .button:is(.button-primary, .button-danger) { background-image: var(--gloss); }
+  /* In the dark a white gloss turns gray; neutral buttons keep only a faint top edge and a faint highlight. */
+  .button { --gloss: linear-gradient(to bottom, rgb(255 255 255 / 0.02), rgb(255 255 255 / 0) 60%); --edges: inset 0 1px 0 rgb(255 255 255 / 0.06), inset 0 -1px 0 rgb(0 0 0 / 0.2); --shine-max: 0.08; }
+  .button:is(.button-primary, .button-danger) { --edges: inset 0 1px 0 rgb(255 255 255 / 0.35), inset 0 -1px 0 rgb(0 0 0 / 0.2); border-color: color-mix(in oklab, var(--tone), white 20%); --shine-max: 0.3; }
 }
 
 .link-button {

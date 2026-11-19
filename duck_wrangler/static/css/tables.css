@@ -37,6 +37,8 @@
     white-space: nowrap;
     form { margin-block: 0; display: inline; }
     > * + * { margin-left: 1rem; }
+    /* Buttons side by side sit closer than links do. */
+    > :is(.button, form:has(> .button)) + :is(.button, form:has(> .button)) { margin-left: 0.5rem; }
     /* A small button sits in the row's text line without making the row taller. */
     .button-small { margin-block: -0.3rem; }
   }
@@ -135,6 +137,8 @@
       .button-small { margin-block: 0; }
     }
     .row-actions:not(:has(*)) { display: none; }
+    /* Buttons side by side sit as close as they do on wide screens: 0.5rem, against the row's 1.25rem gap. */
+    .row-actions > :is(.button, form:has(> .button)) + :is(.button, form:has(> .button)) { margin-left: -0.75rem; }
 
     /* A row that's just a message, like "No runs yet". */
     td[colspan] { padding: 0; color: var(--text-muted); }

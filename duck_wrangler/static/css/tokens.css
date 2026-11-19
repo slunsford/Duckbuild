@@ -23,6 +23,8 @@
   --ok: #1f7a46;
   --warn: #9a6100;
   --danger: #b42318;
+  /* A red button's fill: dark enough for white text in both themes (the dark theme's --danger is for text). */
+  --danger-fill: #b42318;
 
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -78,6 +80,7 @@
     --ok: #4cc17f;
     --warn: #e0a640;
     --danger: #f2756a;
+    --danger-fill: #c4372b;
     --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.3);
     --shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 2px 8px rgb(0 0 0 / 0.2);
     --shadow-lg: 0 2px 4px rgb(0 0 0 / 0.3), 0 12px 32px rgb(0 0 0 / 0.5);
