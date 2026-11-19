@@ -38,7 +38,7 @@
     form { margin-block: 0; display: inline; }
     > * + * { margin-left: 1rem; }
     /* Buttons side by side sit closer than links do. */
-    > :is(.button, form:has(> .button)) + :is(.button, form:has(> .button)) { margin-left: 0.5rem; }
+    > :is(.button, .swap, form:has(> .button)) + :is(.button, .swap, form:has(> .button)) { margin-left: 0.5rem; }
     /* A small button sits in the row's text line without making the row taller. */
     .button-small { margin-block: -0.3rem; }
   }
@@ -138,7 +138,10 @@
     }
     .row-actions:not(:has(*)) { display: none; }
     /* Buttons side by side sit as close as they do on wide screens: 0.5rem, against the row's 1.25rem gap. */
-    .row-actions > :is(.button, form:has(> .button)) + :is(.button, form:has(> .button)) { margin-left: -0.75rem; }
+    .row-actions > :is(.button, .swap, form:has(> .button)) + :is(.button, .swap, form:has(> .button)) { margin-left: -0.75rem; }
+    /* A red button keeps to the right edge, so it stays put when the button beside it changes (Rename to Cancel). */
+    .row-actions > :is(.button, .swap, form:has(> .button)) + form:has(> .button-danger),
+    .row-actions > form:has(> .button-danger) { margin-left: auto; }
 
     /* A row that's just a message, like "No runs yet". */
     td[colspan] { padding: 0; color: var(--text-muted); }

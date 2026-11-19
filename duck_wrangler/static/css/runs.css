@@ -32,7 +32,7 @@
   /* A terminal palette for dbt's colors. The log is dark in both themes, so one set serves both. */
   --log-muted: #9a9a92;
   --ansi-black: #6e6e68;
-  --ansi-red: #f2766b;
+  --ansi-red: #ff453a;
   --ansi-green: #6fcf8a;
   --ansi-yellow: #e8c15a;
   --ansi-blue: #79a8f2;

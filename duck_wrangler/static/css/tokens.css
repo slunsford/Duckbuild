@@ -64,7 +64,10 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --accent-strong: color-mix(in oklab, var(--accent), white 22%);
+    /* Links and accent text: the accent at a fixed lightness, keeping its hue and chroma, so any brand color reads
+       clearly on the dark surface (about 8:1 for the default teal). Mixing with white instead washes it out. */
+    --accent-strong: color-mix(in oklab, var(--accent), white 40%);
+    --accent-strong: oklch(from var(--accent) 0.75 c h);
     --accent-soft: color-mix(in oklab, var(--accent), transparent 80%);
     --accent-ring: color-mix(in oklab, var(--accent), transparent 55%);
     --bg: #131312;
@@ -79,7 +82,7 @@
     --border-strong: #3a3a36;
     --ok: #4cc17f;
     --warn: #e0a640;
-    --danger: #f2756a;
+    --danger: #ff453a;
     --danger-fill: #c4372b;
     --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.3);
     --shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 2px 8px rgb(0 0 0 / 0.2);
@@ -95,7 +98,7 @@
     --series-7: #9085e9;
     --series-8: #e66767;
     --series-success: #3987e5;
-    --series-failure: #e66767;
+    --series-failure: #ff453a;
     --chart-grid: #2c2c2a;
     --chart-baseline: #45453f;
   }

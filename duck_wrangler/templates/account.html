@@ -63,10 +63,19 @@
         <td data-label="Added">{{ datetime(key.created_at) }}</td>
         <td data-label="Last used">{{ datetime(key.last_used_at) }}</td>
         <td class="row-actions">
-          {% if key.id != renaming %}<a class="button button-small" href="/account?rename={{ key.id }}#passkey-{{ key.id }}"><i class="fa-regular fa-pen-to-square" aria-hidden="true"></i>Rename</a>{% endif %}
+          {#- Remove asks first (confirm.js): it reads Confirm, with Cancel in Rename's place. Each pair shares one
+              slot as wide as the wider of the two, so nothing in the row moves when they swap. #}
+          {% if key.id != renaming and passkeys|length > 1 %}
+          <span class="swap">
+            <a class="button button-small" href="/account?rename={{ key.id }}#passkey-{{ key.id }}"><i class="fa-regular fa-pen-to-square" aria-hidden="true"></i>Rename</a>
+            <button type="button" class="button button-small" data-confirm-cancel><i class="fa-solid fa-xmark" aria-hidden="true"></i>Cancel</button>
+          </span>
+          {% elif key.id != renaming %}
+          <a class="button button-small" href="/account?rename={{ key.id }}#passkey-{{ key.id }}"><i class="fa-regular fa-pen-to-square" aria-hidden="true"></i>Rename</a>
+          {% endif %}
           {% if passkeys|length > 1 %}
-          <form method="post" action="/account/passkeys/{{ key.id }}/delete">
-            <button class="button button-small button-danger"><i class="fa-regular fa-trash-can" aria-hidden="true"></i>Remove</button>
+          <form method="post" action="/account/passkeys/{{ key.id }}/delete" data-confirm>
+            <button class="button button-small button-danger"><i class="fa-regular fa-trash-can" aria-hidden="true"></i><span class="swap"><span>Remove</span><span>Confirm</span></span></button>
           </form>
           {% endif %}
         </td>

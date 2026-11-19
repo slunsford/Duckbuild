@@ -2,6 +2,9 @@
 
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 
+/* hidden always hides, even on an element whose own rule sets display (a .button is inline-flex). */
+[hidden] { display: none !important; }
+
 body {
   margin: 0;
   background: var(--bg);

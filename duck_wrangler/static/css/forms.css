@@ -475,3 +475,16 @@ details.rotate {
 @media (width < 48rem) {
   .sheet { margin-top: calc(1rem + env(safe-area-inset-top)); }
 }
+
+/* Two things in one place, one showing at a time: the first normally, the second while its row of actions is
+   confirming (confirm.js). Both stay in the layout, so the slot is as wide as the wider and nothing moves. */
+.swap {
+  display: inline-grid;
+  > * { grid-area: 1 / 1; }
+  > :last-child { visibility: hidden; }
+}
+.is-confirming .swap {
+  > :first-child { visibility: hidden; }
+  > :last-child { visibility: visible; }
+}
+.button .swap { text-align: center; }
