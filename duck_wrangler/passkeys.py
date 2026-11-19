@@ -4,9 +4,13 @@ A ceremony's challenge is kept in Postgres under a random id that the browser
 holds in a short-lived cookie, so any web process can finish what another began.
 """
 
+import json
 import secrets
+import uuid
 from collections.abc import Sequence
 from datetime import timedelta
+from functools import cache
+from pathlib import Path
 from typing import Any
 
 import webauthn
@@ -24,6 +28,8 @@ from duck_wrangler.settings import Settings
 
 CEREMONY_COOKIE = "duck_wrangler_ceremony"
 CEREMONY_LIFETIME = timedelta(minutes=5)
+LABEL_MAX = 64
+DEFAULT_LABEL = "Passkey"
 
 
 class PasskeyError(Exception):
@@ -97,11 +103,38 @@ def finish_registration(settings: Settings, ceremony: dict[str, Any], credential
         raise PasskeyError("That passkey couldn't be verified.") from e
 
 
+@cache
+def _providers() -> dict[str, dict[str, str]]:
+    # Refreshed by bin/update-passkey-providers.
+    return json.loads((Path(__file__).parent / "passkey_providers.json").read_text())
+
+
+def provider(aaguid: uuid.UUID | str | None) -> dict[str, str] | None:
+    """The name, and for well-known ones light and dark icons, of what made a passkey. None when unknown,
+    including the all-zero AAGUID some authenticators report to stay anonymous."""
+    return _providers().get(str(aaguid).lower()) if aaguid else None
+
+
+def clean_label(label: str) -> str:
+    return " ".join(label.split())[:LABEL_MAX]
+
+
 def save_passkey(conn: Conn, user_id: int, verified, transports: list[str]) -> None:
+    # Named for its provider to begin with, so two passkeys can be told apart before anyone renames them.
+    aaguid = uuid.UUID(verified.aaguid) if verified.aaguid else None
+    known = provider(aaguid)
     conn.execute(
-        "insert into passkeys (user_id, credential_id, public_key, sign_count, transports)"
-        " values (%s, %s, %s, %s, %s)",
-        (user_id, verified.credential_id, verified.credential_public_key, verified.sign_count, transports),
+        "insert into passkeys (user_id, credential_id, public_key, sign_count, transports, aaguid, label)"
+        " values (%s, %s, %s, %s, %s, %s, %s)",
+        (
+            user_id,
+            verified.credential_id,
+            verified.credential_public_key,
+            verified.sign_count,
+            transports,
+            aaguid,
+            clean_label(known["name"]) if known else DEFAULT_LABEL,
+        ),
     )
 
 

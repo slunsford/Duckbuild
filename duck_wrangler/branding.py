@@ -19,6 +19,7 @@ LOGO_MAX = (640, 256)  # Shown at 1.75rem tall; this leaves room for 4x screens.
 FAVICON_MIN = 32
 TOUCH_SIZE = 180
 ICO_SIZES = [(16, 16), (32, 32), (48, 48)]
+PHOTO_SIDE = 256  # Shown at up to 4rem; this covers 4x screens at the sidebar's size and 2x at the largest.
 
 Image.MAX_IMAGE_PIXELS = MAX_SIDE * MAX_SIDE
 
@@ -178,4 +179,21 @@ def check_favicon(data: bytes) -> Checked:
     source = square if edge <= 1024 else square.resize((1024, 1024), Image.Resampling.LANCZOS)
     result.renditions.append(Rendition("favicon", "image/png", _png(source), source.width, source.height))
     result.facts.append("Makes a 32px favicon, a multi-size .ico (16, 32, 48px) and a 180px touch icon.")
+    return result
+
+
+def check_photo(data: bytes) -> Checked:
+    """A profile photo: any raster image, cropped to a centered square and stored as a small WebP."""
+    result = Checked()
+    if data.lstrip()[:1] == b"<":
+        result.errors.append("SVG isn't supported for photos. Use PNG, JPEG, WebP, GIF or ICO.")
+        return result
+    opened = _open(data, result)
+    if opened is None:
+        return result
+    image, _ = opened
+    square = ImageOps.fit(image, (PHOTO_SIDE, PHOTO_SIDE), Image.Resampling.LANCZOS)
+    out = io.BytesIO()
+    square.save(out, "WEBP", quality=85, method=6)
+    result.renditions.append(Rendition("photo", "image/webp", out.getvalue(), PHOTO_SIDE, PHOTO_SIDE))
     return result

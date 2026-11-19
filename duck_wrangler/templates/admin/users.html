@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import copy_field, datetime %}
+{% from "_macros.html" import copy_field, datetime, avatar %}
 {% block title %}People{% endblock %}
 {% block content %}
 {% include "admin/_settings_header.html" %}
@@ -23,7 +23,7 @@
     <tbody>
       {% for u in users %}
       <tr {% if u.disabled_at %}class="is-disabled"{% endif %}>
-        <td class="card-head">{{ u.display_name }}{% if u.disabled_at %} <span class="status status-muted"><i class="fa-solid fa-pause" aria-hidden="true"></i>Disabled</span>{% endif %}</td>
+        <td class="card-head"><span class="person">{{ avatar(u, "avatar-small") }}{{ u.display_name }}</span>{% if u.disabled_at %} <span class="status status-muted"><i class="fa-solid fa-pause" aria-hidden="true"></i>Disabled</span>{% endif %}</td>
         <td data-label="Email">{{ u.email }}</td>
         <td data-label="Role">
           <form class="role-form" method="post" action="/admin/users/{{ u.id }}/role">

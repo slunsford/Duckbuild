@@ -1,13 +1,14 @@
 """First-install setup, sign-in with passkeys, invites and the account page."""
 
+import hashlib
 import json
 import secrets
 from typing import Annotated
 
-from fastapi import APIRouter, Form, Request
+from fastapi import APIRouter, Form, Request, UploadFile
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
-from duck_wrangler import audit, auth, passkeys
+from duck_wrangler import audit, auth, branding, passkeys
 from duck_wrangler.passkeys import CEREMONY_COOKIE, PasskeyError
 from duck_wrangler.web.context import Ctx, NotFound, Public, Viewer
 
@@ -246,14 +247,89 @@ def logout(request: Request, ctx: Public) -> Response:
 # Account
 
 
-@router.get("/account")
-def account_page(ctx: Viewer) -> Response:
+def _account_page(ctx: Ctx, *, rename: int | None = None, photo_errors=(), status: int = 200) -> Response:
     assert ctx.user is not None
     keys = ctx.conn.execute(
-        "select id, label, created_at, last_used_at from passkeys where user_id = %s order by created_at",
+        "select id, label, aaguid, created_at, last_used_at from passkeys where user_id = %s order by created_at",
         (ctx.user["id"],),
     ).fetchall()
-    return ctx.render("account.html", passkeys=keys)
+    for key in keys:
+        key["provider"] = passkeys.provider(key["aaguid"])
+    return ctx.render(
+        "account.html", passkeys=keys, renaming=rename, photo_errors=list(photo_errors), status_code=status
+    )
+
+
+@router.get("/account")
+def account_page(ctx: Viewer, rename: int | None = None) -> Response:
+    return _account_page(ctx, rename=rename)
+
+
+# A profile photo, shown wherever the person is: the sidebar, the tab bar, People.
+
+
+@router.post("/account/photo")
+async def upload_photo(file: UploadFile, ctx: Viewer) -> Response:
+    assert ctx.user is not None
+    result = branding.check_photo(await file.read(branding.MAX_UPLOAD_BYTES + 1))
+    if not result.ok:
+        return _account_page(ctx, photo_errors=result.errors, status=422)
+    photo = result.renditions[0]
+    ctx.conn.execute(
+        "insert into user_photos (user_id, content_type, data) values (%s, %s, %s)"
+        " on conflict (user_id) do update set content_type = excluded.content_type, data = excluded.data,"
+        " updated_at = now()",
+        (ctx.user["id"], photo.content_type, photo.data),
+    )
+    version = hashlib.sha256(photo.data).hexdigest()[:10]
+    ctx.conn.execute("update users set photo_version = %s where id = %s", (version, ctx.user["id"]))
+    audit.record(ctx.conn, ctx.user["id"], "user.photo", "user", ctx.user["id"])
+    return RedirectResponse("/account", status_code=303)
+
+
+@router.post("/account/photo/remove")
+def remove_photo(ctx: Viewer) -> Response:
+    assert ctx.user is not None
+    ctx.conn.execute("delete from user_photos where user_id = %s", (ctx.user["id"],))
+    ctx.conn.execute("update users set photo_version = null where id = %s", (ctx.user["id"],))
+    audit.record(ctx.conn, ctx.user["id"], "user.photo_remove", "user", ctx.user["id"])
+    return RedirectResponse("/account", status_code=303)
+
+
+@router.get("/avatars/{user_id}")
+def photo(user_id: int, ctx: Viewer) -> Response:
+    row = ctx.conn.execute(
+        "select content_type, data from user_photos where user_id = %s", (user_id,)
+    ).fetchone()
+    if row is None:
+        raise NotFound()
+    # Linked with ?v=<hash of the photo>, so a new photo is a new URL; only signed-in people may load it.
+    return Response(
+        bytes(row["data"]),
+        media_type=row["content_type"],
+        headers={
+            "Cache-Control": "private, max-age=31536000, immutable",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.post("/account/passkeys/{passkey_id}/rename")
+def rename_passkey(passkey_id: int, ctx: Viewer, label: Annotated[str, Form()] = "") -> Response:
+    assert ctx.user is not None
+    key = ctx.conn.execute(
+        "select aaguid from passkeys where id = %s and user_id = %s", (passkey_id, ctx.user["id"])
+    ).fetchone()
+    if key is None:
+        raise NotFound()
+    # A blank name goes back to the provider's, or to "Passkey" when the provider isn't known.
+    known = passkeys.provider(key["aaguid"])
+    label = passkeys.clean_label(label) or (
+        passkeys.clean_label(known["name"]) if known else passkeys.DEFAULT_LABEL
+    )
+    ctx.conn.execute("update passkeys set label = %s where id = %s", (label, passkey_id))
+    audit.record(ctx.conn, ctx.user["id"], "passkey.rename", "user", ctx.user["id"], {"label": label})
+    return RedirectResponse("/account", status_code=303)
 
 
 @router.post("/account/passkeys/{passkey_id}/delete")

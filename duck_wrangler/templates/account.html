@@ -1,14 +1,34 @@
 {% extends "base.html" %}
-{% from "_macros.html" import datetime %}
+{% from "_macros.html" import avatar, datetime %}
 {% block title %}Your account{% endblock %}
 {% block content %}
 <header class="page-header">
-  <div>
-    <h1>{{ user.display_name }}</h1>
-    <p class="page-subtitle">{{ user.email }} · {{ user.role }}</p>
+  <div class="account-identity">
+    {#- The photo is its own control: click it to choose a file, or drop an image on it (photo.js). #}
+    <div class="photo-field">
+      <form method="post" action="/account/photo" enctype="multipart/form-data" data-photo-drop>
+        <label class="photo-zone {{ 'has-photo' if user.photo_version }}" title="{{ 'Change photo' if user.photo_version else 'Add a photo' }}">
+          {% if user.photo_version %}{{ avatar(user, "avatar-large") }}
+          {% else %}<span class="avatar avatar-large photo-placeholder" aria-hidden="true"><i class="fa-solid fa-camera"></i></span>{% endif %}
+          <span class="photo-hover" aria-hidden="true"><i class="fa-solid fa-camera"></i></span>
+          <input class="visually-hidden" type="file" name="file" accept="image/png,image/jpeg,image/webp,image/gif"
+                 aria-label="{{ 'Change photo' if user.photo_version else 'Add a photo' }}" onchange="this.form.requestSubmit()">
+        </label>
+      </form>
+      {% if user.photo_version %}
+      <form class="photo-remove" method="post" action="/account/photo/remove">
+        <button aria-label="Remove photo" title="Remove photo"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+      </form>
+      {% endif %}
+    </div>
+    <div>
+      <h1>{{ user.display_name }}</h1>
+      <p class="page-subtitle">{{ user.email }} · {{ user.role }}</p>
+    </div>
   </div>
   <form class="header-actions" method="post" action="/logout"><button class="button"><i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i>Sign out</button></form>
 </header>
+{% for error in photo_errors %}<p class="form-error photo-error" role="alert">{{ error }}</p>{% endfor %}
 
 <section class="panel">
   <h2>Passkeys</h2>
@@ -19,11 +39,31 @@
     <thead><tr><th>Passkey</th><th>Added</th><th>Last used</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
     <tbody>
       {% for key in passkeys %}
-      <tr>
-        <td>{{ key.label }}</td>
+      {% set p = key.provider %}
+      <tr id="passkey-{{ key.id }}">
+        <td><div class="passkey-name">
+          {%- if p and p.icon_light %}
+          <picture class="passkey-icon">
+            <source srcset="{{ p.icon_dark }}" media="(prefers-color-scheme: dark)">
+            <img src="{{ p.icon_light }}" alt="" width="20" height="20">
+          </picture>
+          {%- else %}
+          <span class="passkey-icon"><i class="fa-solid fa-key" aria-hidden="true"></i></span>
+          {%- endif %}
+          {% if key.id == renaming %}
+          <form class="passkey-rename" method="post" action="/account/passkeys/{{ key.id }}/rename">
+            <input name="label" value="{{ key.label }}" maxlength="64" aria-label="Passkey name" placeholder="{{ p.name if p else 'Passkey' }}" autofocus>
+            <button class="button button-small button-primary">Save</button>
+            <a class="button button-small" href="/account">Cancel</a>
+          </form>
+          {% else %}
+          <span class="passkey-label">{{ key.label }}{% if p and p.name != key.label %}<span class="passkey-provider">{{ p.name }}</span>{% endif %}</span>
+          {% endif %}
+        </div></td>
         <td data-label="Added">{{ datetime(key.created_at) }}</td>
         <td data-label="Last used">{{ datetime(key.last_used_at) }}</td>
         <td class="row-actions">
+          {% if key.id != renaming %}<a class="button button-small" href="/account?rename={{ key.id }}#passkey-{{ key.id }}"><i class="fa-regular fa-pen-to-square" aria-hidden="true"></i>Rename</a>{% endif %}
           {% if passkeys|length > 1 %}
           <form method="post" action="/account/passkeys/{{ key.id }}/delete">
             <button class="link-button danger"><i class="fa-regular fa-trash-can" aria-hidden="true"></i>Remove</button>

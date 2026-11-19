@@ -1,3 +1,4 @@
+{% from "_macros.html" import avatar %}
 {%- set brand = instance.name if instance else "Duck Wrangler" -%}
 {%- macro brand_link(with_logo) -%}
 {#- Where there's room, the logo sits above the name. Otherwise (no logo, or the phone top bar) the favicon goes
@@ -63,6 +64,7 @@
   <script src="{{ asset('js/charts.js') }}" defer></script>
   <script src="{{ asset('js/copy.js') }}" defer></script>
   <script src="{{ asset('js/color-reset.js') }}" defer></script>
+  <script src="{{ asset('js/photo.js') }}" defer></script>
   <script src="{{ asset('js/dropzone.js') }}" defer></script>
   <script src="{{ asset('js/image-drop.js') }}" defer></script>
   <script src="{{ asset('js/nav.js') }}" defer></script>
@@ -94,7 +96,7 @@
     <button class="rail-toggle" type="button" data-rail-toggle title="Collapse or expand the sidebar"><i class="fa-solid fa-angles-left" aria-hidden="true"></i><span>Collapse</span></button>
     <div class="account-menu">
       <a class="account-link" href="/account" title="Account" {% if path.startswith('/account') %}aria-current="page"{% endif %}>
-        <span class="avatar" aria-hidden="true">{{ user.display_name[:1]|upper }}</span>
+        {{ avatar(user) }}
         <span class="account-name">{{ user.display_name }}<span class="account-role">{{ user.role|capitalize }}</span></span>
       </a>
     </div>
@@ -106,7 +108,7 @@
     {% if user.role == "admin" %}
     <a href="/admin/projects" title="Settings" {% if path.startswith('/admin') or path.startswith('/environments') or (ctx and path.split('/')[1] in ctx.projects|map(attribute='slug')) %}aria-current="page"{% endif %}><i class="fa-solid fa-gear" aria-hidden="true"></i><span>Settings</span></a>
     {% endif %}
-    <a href="/account" title="Account" {% if path.startswith('/account') %}aria-current="page"{% endif %}><i class="fa-regular fa-circle-user" aria-hidden="true"></i><span>Account</span></a>
+    <a href="/account" title="Account" {% if path.startswith('/account') %}aria-current="page"{% endif %}>{% if user.photo_version %}{{ avatar(user, "tab-avatar") }}{% else %}<i class="fa-regular fa-circle-user" aria-hidden="true"></i>{% endif %}<span>Account</span></a>
   </nav>
   {#- The jump menu (⌘K or Ctrl+K): its entries load from /jump the first time it opens. #}
   <dialog class="jump" id="jump" aria-label="Go to">

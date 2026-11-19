@@ -83,7 +83,7 @@ def user_for_session(conn: Conn, token: str | None) -> dict[str, Any] | None:
     if not token:
         return None
     return conn.execute(
-        "select u.id, u.email, u.display_name, u.role::text as role"
+        "select u.id, u.email, u.display_name, u.role::text as role, u.photo_version"
         " from sessions s join users u on u.id = s.user_id"
         " where s.token_hash = %s and s.expires_at > now() and u.disabled_at is null",
         (token_hash(token),),

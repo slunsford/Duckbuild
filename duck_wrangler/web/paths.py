@@ -25,6 +25,7 @@ RESERVED_SLUGS = frozenset(
         "account",
         "admin",
         "apple-touch-icon",
+        "avatars",
         "blackouts",
         "brand",
         "environments",

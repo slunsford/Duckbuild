@@ -79,3 +79,11 @@
 {%- if url %}<a class="commit-link" href="{{ url }}" target="_blank" rel="noopener"><code>{{ run.git_sha[:length] }}</code></a>
 {%- else %}<code>{{ run.git_sha[:length] }}</code>{% endif -%}
 {%- endmacro %}
+
+{#- A person's photo, or the first letter of their name on a tint. Decorative: their name is always beside it. #}
+{% macro avatar(person, class="") -%}
+<span class="avatar {{ class }}" aria-hidden="true">
+  {%- if person.photo_version %}<img src="/avatars/{{ person.id }}?v={{ person.photo_version }}" alt="">
+  {%- else %}{{ person.display_name[:1]|upper }}{% endif -%}
+</span>
+{%- endmacro %}

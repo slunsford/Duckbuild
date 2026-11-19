@@ -264,6 +264,11 @@
   color: var(--accent-strong);
   background: var(--accent-soft);
   border-radius: 50%;
+  overflow: hidden;
+
+  img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  &.avatar-small { width: 1.6rem; height: 1.6rem; font-size: 0.72rem; }
+  &.avatar-large { width: 4rem; height: 4rem; font-size: 1.6rem; }
 }
 
 /* Wide: the sidebar is a fixed column beside the page, and the top bar goes away. */
@@ -327,11 +332,14 @@
     -webkit-tap-highlight-color: transparent;
 
     i { font-size: 1.2rem; }
-    > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    > span:not(.avatar) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     &:hover { text-decoration: none; color: var(--text); }
     &[aria-current="page"] { color: var(--accent-strong); background: var(--accent-soft); }
     &:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   }
+  /* With a photo, Account shows it in place of the icon, ringed in the accent while current. */
+  .tab-avatar { width: 1.6rem; height: 1.6rem; }
+  [aria-current="page"] .tab-avatar { box-shadow: 0 0 0 2px var(--accent); }
 }
 @media (width < 64rem) {
   .has-sidebar .page { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }

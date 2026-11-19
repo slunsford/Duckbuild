@@ -33,8 +33,9 @@ class Passkey:
 
 
 class Authenticator:
-    def __init__(self, origin: str):
+    def __init__(self, origin: str, aaguid: bytes = bytes(16)):
         self.origin = origin
+        self.aaguid = aaguid
         self.passkeys: list[Passkey] = []
 
     def _client_data(self, kind: str, challenge: str) -> bytes:
@@ -53,7 +54,7 @@ class Authenticator:
             hashlib.sha256(rp_id.encode()).digest()
             + bytes([UP | UV | AT])
             + struct.pack(">I", 0)
-            + bytes(16)
+            + self.aaguid
             + struct.pack(">H", len(pk.credential_id))
             + pk.credential_id
             + cose_key

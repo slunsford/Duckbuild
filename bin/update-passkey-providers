@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""Refresh duck_wrangler/passkey_providers.json: passkey providers' names and icons, by AAGUID.
+
+A passkey's AAGUID says what made it (Apple Passwords, 1Password, a YubiKey 5). This comes from the
+community-kept list at github.com/passkeydeveloper/passkey-authenticator-aaguids. Names cover its whole list,
+which merges its own entries with the FIDO Metadata Service. Icons, light and dark, come only from its own
+entries, the password managers and platforms people mostly use; the hardware keys' icons would add megabytes.
+
+    bin/update-passkey-providers
+"""
+
+from __future__ import annotations  # macOS's own python3 is 3.9
+
+import json
+import urllib.request
+from pathlib import Path
+
+BASE = "https://raw.githubusercontent.com/passkeydeveloper/passkey-authenticator-aaguids/main"
+OUT = Path(__file__).resolve().parent.parent / "duck_wrangler" / "passkey_providers.json"
+
+
+def fetch(name: str) -> dict:
+    with urllib.request.urlopen(f"{BASE}/{name}", timeout=60) as response:
+        return json.load(response)
+
+
+def icon(value) -> str | None:
+    # Only images as data URIs; anything else in the list is dropped rather than put in a page.
+    return value if isinstance(value, str) and value.startswith("data:image/") else None
+
+
+providers = {}
+for aaguid, entry in fetch("combined_aaguid.json").items():
+    name = (entry.get("name") or "").strip()
+    if name:
+        providers[aaguid.lower()] = {"name": name}
+for aaguid, entry in fetch("aaguid.json").items():
+    provider = providers.get(aaguid.lower())
+    if provider is None:
+        continue
+    light, dark = icon(entry.get("icon_light")), icon(entry.get("icon_dark"))
+    if light or dark:
+        provider["icon_light"] = light or dark
+        provider["icon_dark"] = dark or light
+
+OUT.write_text(json.dumps(dict(sorted(providers.items())), indent=0, ensure_ascii=False) + "\n")
+with_icons = sum("icon_light" in p for p in providers.values())
+print(f"{len(providers)} providers, {with_icons} with icons, written to {OUT}")
