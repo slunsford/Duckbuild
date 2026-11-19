@@ -5,7 +5,10 @@
 {% if request.query_params.get("saved") %}<p class="flash" role="status">Saved.</p>{% endif %}
 <header class="page-header">
   <h1>{{ project.name }}</h1>
-  <a class="button" href="/admin/projects/{{ project.slug }}/edit"><i class="fa-solid fa-pen" aria-hidden="true"></i>Edit</a>
+  <div class="header-actions">
+    <a class="button" href="/admin/projects/{{ project.slug }}/export" download title="Download this project's settings, without tokens, to import here or on another instance"><i class="fa-solid fa-file-export" aria-hidden="true"></i>Export</a>
+    <a class="button" href="/admin/projects/{{ project.slug }}/edit"><i class="fa-solid fa-pen" aria-hidden="true"></i>Edit</a>
+  </div>
 </header>
 
 <section class="panel">

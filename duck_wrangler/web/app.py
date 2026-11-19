@@ -25,6 +25,7 @@ from duck_wrangler.web import (
     routes_environments,
     routes_github,
     routes_jump,
+    routes_portable,
     routes_projects,
     routes_reconcile,
     routes_runs,
@@ -156,6 +157,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(routes_runs.router)
     app.include_router(routes_schedules.router)
     app.include_router(routes_alerts.router)
+    app.include_router(routes_portable.router)
     app.include_router(routes_projects.router)
     app.include_router(routes_reconcile.router)
     app.include_router(routes_admin.router)
@@ -170,7 +172,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/admin")
     def settings_home() -> Response:
-        return RedirectResponse("/admin/users", status_code=303)
+        return RedirectResponse("/admin/projects", status_code=303)
 
     @app.get("/healthz")
     def healthz() -> PlainTextResponse:

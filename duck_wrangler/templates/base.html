@@ -88,7 +88,7 @@
       <a href="/runs" title="Runs" {% if path.startswith('/runs') %}aria-current="page"{% endif %}><i class="fa-solid fa-play" aria-hidden="true"></i><span>Runs</span></a>
       <a href="/jobs" title="Jobs" {% if path.startswith('/jobs') %}aria-current="page"{% endif %}><i class="fa-solid fa-list-check" aria-hidden="true"></i><span>Jobs</span></a>
       {% if user.role == "admin" %}
-      <a href="/admin/users" title="Settings" {% if path.startswith('/admin') or path.startswith('/environments') or (ctx and path.split('/')[1] in ctx.projects|map(attribute='slug')) %}aria-current="page"{% endif %}><i class="fa-solid fa-gear" aria-hidden="true"></i><span>Settings</span></a>
+      <a href="/admin/projects" title="Settings" {% if path.startswith('/admin') or path.startswith('/environments') or (ctx and path.split('/')[1] in ctx.projects|map(attribute='slug')) %}aria-current="page"{% endif %}><i class="fa-solid fa-gear" aria-hidden="true"></i><span>Settings</span></a>
       {% endif %}
     </nav>
     <button class="rail-toggle" type="button" data-rail-toggle title="Collapse or expand the sidebar"><i class="fa-solid fa-angles-left" aria-hidden="true"></i><span>Collapse</span></button>
@@ -105,7 +105,7 @@
     <a href="/runs" title="Runs" {% if path.startswith('/runs') %}aria-current="page"{% endif %}><i class="fa-solid fa-play" aria-hidden="true"></i><span>Runs</span></a>
     <a href="/jobs" title="Jobs" {% if path.startswith('/jobs') %}aria-current="page"{% endif %}><i class="fa-solid fa-list-check" aria-hidden="true"></i><span>Jobs</span></a>
     {% if user.role == "admin" %}
-    <a href="/admin/users" title="Settings" {% if path.startswith('/admin') or path.startswith('/environments') or (ctx and path.split('/')[1] in ctx.projects|map(attribute='slug')) %}aria-current="page"{% endif %}><i class="fa-solid fa-gear" aria-hidden="true"></i><span>Settings</span></a>
+    <a href="/admin/projects" title="Settings" {% if path.startswith('/admin') or path.startswith('/environments') or (ctx and path.split('/')[1] in ctx.projects|map(attribute='slug')) %}aria-current="page"{% endif %}><i class="fa-solid fa-gear" aria-hidden="true"></i><span>Settings</span></a>
     {% endif %}
     <a href="/account" title="Account" {% if path.startswith('/account') %}aria-current="page"{% endif %}><i class="fa-regular fa-circle-user" aria-hidden="true"></i><span>Account</span></a>
   </nav>

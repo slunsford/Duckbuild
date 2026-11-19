@@ -114,3 +114,23 @@
   align-items: baseline;
   gap: 0.25rem 1rem;
 }
+
+/* Importing a project: why a file was turned down, and what to do after it's in. */
+.import-problems {
+  margin: 0 0 1.5rem;
+  padding: 0.85rem 1rem;
+  background: color-mix(in oklab, var(--danger), transparent 92%);
+  border: 1px solid color-mix(in oklab, var(--danger), transparent 70%);
+  border-radius: var(--radius);
+
+  h2 { margin: 0 0 0.5rem; font-size: 1rem; color: var(--danger); }
+  ul { margin: 0; padding-left: 1.2rem; }
+  li + li { margin-top: 0.25rem; }
+}
+
+.next-steps {
+  margin: 0;
+  padding-left: 1.3rem;
+  > li + li { margin-top: 0.75rem; }
+  ul { margin: 0.4rem 0 0; padding-left: 1.1rem; }
+}

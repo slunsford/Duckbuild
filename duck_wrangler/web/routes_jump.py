@@ -15,9 +15,9 @@ PAGES = [
     ("/account", "Account", "fa-regular fa-circle-user", "profile display name passkeys sign out"),
 ]
 SETTINGS = [
-    ("/admin/users", "People", "fa-solid fa-users", "users accounts invite invites roles admin operator viewer email address"),
     ("/admin/projects", "Projects", "fa-brands fa-git-alt", "repository repo git dbt directory branch"),
     ("/admin/connections", "Connections", "fa-solid fa-plug", "motherduck token service account organization database"),
+    ("/admin/users", "People", "fa-solid fa-users", "users accounts invite invites roles admin operator viewer email address"),
     ("/admin/github", "GitHub", "fa-brands fa-github", "app webhook secret deliveries pull requests ci"),
     ("/admin/email", "Email", "fa-regular fa-envelope", "resend api key sender address alerts deliveries"),
     ("/admin/branding", "Branding", "fa-solid fa-palette", "instance name logo favicon accent color theme"),

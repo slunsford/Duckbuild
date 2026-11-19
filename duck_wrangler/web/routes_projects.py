@@ -18,6 +18,8 @@ SLUG = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
 REPO_URL = re.compile(r"^(https://[^\s]+|ssh://[^\s]+|git@[\w.-]+:[^\s]+|file:///[^\s]+)$")
 PROJECT_DIR = re.compile(r"^(\.|(?!/)(?!.*(^|/)\.\.(/|$))[\w./-]{1,200})$")
 PROJECT_FIELDS = ("slug", "name", "repo_url", "dbt_project_dir")
+# Pages under /admin/projects/ that a project's own page would hide.
+PROJECT_PAGES = frozenset({"new", "import"})
 # Pages the picker can return to: lists of the current project. A detail page belongs to one project.
 SWITCH_TARGETS = {"/", "/runs", "/jobs", "/environments"}
 
@@ -63,7 +65,7 @@ def validate_project(form: dict[str, str]) -> tuple[dict[str, Any], dict[str, st
     errs: dict[str, str] = {}
     if not SLUG.match(values["slug"]):
         errs["slug"] = "Lowercase letters, digits, - and _, starting with a letter."
-    elif values["slug"] in RESERVED_SLUGS:
+    elif values["slug"] in RESERVED_SLUGS or values["slug"] in PROJECT_PAGES:
         errs["slug"] = "This word is used by one of the app's own pages, so it can't be a slug."
     if not 1 <= len(values["name"]) <= 60:
         errs["name"] = "Between 1 and 60 characters."

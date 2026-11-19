@@ -4,7 +4,8 @@
 {% include "admin/_settings_header.html" %}
 {% if request.query_params.get("saved") %}<p class="flash" role="status">Saved.</p>{% endif %}
 <p class="page-intro">A project is one dbt repository: the dbt project, <code>flights/</code>, <code>guides/</code> and curated docs pages. Its environments each choose which branch, tag or release to follow, and which connection to run as.</p>
-<p><a class="button button-primary" href="/admin/projects/new"><i class="fa-solid fa-plus" aria-hidden="true"></i>New project</a></p>
+<p class="header-actions"><a class="button button-primary" href="/admin/projects/new"><i class="fa-solid fa-plus" aria-hidden="true"></i>New project</a>
+  <a class="button" href="/admin/projects/import"><i class="fa-solid fa-file-import" aria-hidden="true"></i>Import</a></p>
 {% if rows %}
 <table class="data-table">
   <thead><tr><th>Project</th><th>Repository</th><th>dbt directory</th><th>Environments</th></tr></thead>

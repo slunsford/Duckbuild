@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% from "_macros.html" import breadcrumbs %}
+{% block title %}Imported {{ project.name }}{% endblock %}
+{% block content %}
+{% set settings_tab = "/admin/projects" %}{% include "admin/_settings_header.html" %}
+{{ breadcrumbs([("Projects", "/admin/projects"), (project.name, "/admin/projects/" ~ project.slug), ("Imported", None)]) }}
+<p class="flash" role="status">Imported {{ project.name }}, with {{ environment_count }} environment{{ "s" if environment_count != 1 }} and {{ job_count }} job{{ "s" if job_count != 1 }}.</p>
+
+<section class="panel">
+  <h2>Before it runs</h2>
+  <ol class="next-steps">
+    {% if added %}
+    <li>Set a token for each connection the import added:
+      <ul>{% for c in added %}<li><a href="/admin/connections/{{ c.id }}">{{ c.name }}</a> <span class="muted"><code>{{ c.service_account }}</code></span></li>{% endfor %}</ul>
+    </li>
+    {% endif %}
+    {% set reused = plan.connections|selectattr("existing")|list %}
+    {% if reused %}
+    <li>These connections were here already, and the environments use them as they are:
+      <ul>{% for c in reused %}<li><a href="/admin/connections/{{ c.existing.id }}">{{ c.name }}</a>{% if not c.existing.has_token %} <span class="status status-warn"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>No token</span>{% endif %}</li>{% endfor %}</ul>
+    </li>
+    {% endif %}
+    {% for w in warnings %}<li>{{ w }}</li>{% endfor %}
+    <li><a href="/admin/projects/{{ project.slug }}/environments/reconcile">Check the project against MotherDuck</a>: the plan shows the databases and shares it would make, and nothing happens until you apply it.</li>
+  </ol>
+</section>
+<p><a class="button button-primary" href="/admin/projects/{{ project.slug }}">Go to {{ project.name }}</a></p>
+{% endblock %}
