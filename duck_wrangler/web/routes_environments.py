@@ -147,6 +147,71 @@ def _validate_local(form: dict[str, str], values: dict[str, Any], errs: dict[str
         values["default_target"] = "md"
 
 
+def read_attachments(
+    data, conn: Conn, values: dict[str, Any], kind: str, project_id: int, errs: dict[str, str]
+):
+    """The databases and shares the form attaches, as {alias, source} rows. Blank rows are skipped; problems go
+    into errs["attachments"], all at once. A flights environment attaches nothing."""
+    if kind == "flights":
+        values["attachments"] = []
+        return
+    aliases = [str(a).strip() for a in data.getlist("attach_alias")]
+    sources = [str(v).strip() for v in data.getlist("attach_source")]
+    rows = [{"alias": a, "source": v} for a, v in zip(aliases, sources, strict=False) if a or v]
+    values["attachments"] = rows
+    problems: list[str] = []
+    seen: set[str] = set()
+    raw = ingest.reads_from(conn, {**values, "kind": kind, "project_id": project_id})
+    for row in rows:
+        alias, source = row["alias"], row["source"]
+        if not ALIAS.match(alias):
+            problems.append(f"{alias or 'A row'} needs an alias of lowercase letters, digits and _.")
+        elif alias in seen:
+            problems.append(f"{alias} is used twice.")
+        elif raw and alias == raw["source_name"]:
+            problems.append(f"{alias} is where this environment reads {raw['name']}'s data.")
+        if not ATTACH_SOURCE.match(source):
+            problems.append(f"{alias or 'A row'}: use md:<database> or a share URL, md:_share/<name>/<id>.")
+        seen.add(alias)
+    if problems:
+        errs["attachments"] = " ".join(problems)
+
+
+def save_attachments(conn: Conn, env: dict[str, Any], rows: list[dict[str, str]], actor_id: int) -> bool:
+    """Make the environment attach exactly these rows. Returns whether anything changed."""
+    have = {a["alias"]: a for a in _attachments(conn, env["id"])}
+    want = {r["alias"]: r["source"] for r in rows}
+    changed = False
+    for alias, row in have.items():
+        if want.get(alias) != row["source"]:
+            conn.execute("delete from environment_attachments where id = %s", (row["id"],))
+            audit.record(
+                conn,
+                actor_id,
+                "environment.detach",
+                "environment",
+                env["slug"],
+                {"alias": alias, "source": row["source"]},
+            )
+            changed = True
+    for alias, source in want.items():
+        if alias not in have or have[alias]["source"] != source:
+            conn.execute(
+                "insert into environment_attachments (environment_id, alias, source) values (%s, %s, %s)",
+                (env["id"], alias, source),
+            )
+            audit.record(
+                conn,
+                actor_id,
+                "environment.attach",
+                "environment",
+                env["slug"],
+                {"alias": alias, "source": source},
+            )
+            changed = True
+    return changed
+
+
 def _connections(conn: Conn) -> list[dict[str, Any]]:
     return conn.execute(
         "select c.id, c.name, c.organization, c.service_account, c.token_secret_id is not null as has_token"
@@ -303,6 +368,7 @@ def new_environment(project: str, ctx: Admin) -> Response:
         **LOCAL_DEFAULTS,
         "md_target_on": True,
         "file_target_on": True,
+        "attachments": [],
     }
     if defaults["kind"] == "local":
         defaults.update(name="Local development", slug="local", target_database="dbt_dev")
@@ -312,13 +378,15 @@ def new_environment(project: str, ctx: Admin) -> Response:
 @router.post("")
 async def create_environment(project: str, ctx: Admin) -> Response:
     current = ctx.use_project(project)
-    form = {k: str(v) for k, v in (await ctx.request.form()).items()}
+    data = await ctx.request.form()
+    form = {k: str(v) for k, v in data.items()}
     kind = form.get("kind", "dbt")
     values, errs = validate(form, kind if kind in ingest.KINDS else "dbt")
     values["kind"] = kind
     if kind not in ingest.KINDS:
         errs["kind"] = "Choose what this environment is for."
     check_reads_from(ctx.conn, values, errs)
+    read_attachments(data, ctx.conn, values, kind, current["id"], errs)
     picked = _resolve_connection(ctx, form, values, errs, kind)
     env = None
     if not errs and picked is not None:
@@ -334,6 +402,8 @@ async def create_environment(project: str, ctx: Admin) -> Response:
                     ).fetchone()
                     assert env is not None
                     saved(ctx.conn, env, env["project_id"])
+                    assert ctx.user is not None
+                    save_attachments(ctx.conn, env, values["attachments"], ctx.user["id"])
         except errors.UniqueViolation:
             errs["slug"] = "Another environment in this project uses this slug."
     if errs or env is None:
@@ -345,7 +415,11 @@ async def create_environment(project: str, ctx: Admin) -> Response:
         "environment.create",
         "environment",
         env["slug"],
-        {**values, "kind": kind, "project_id": current["id"]},
+        {
+            **{k: v for k, v in values.items() if k != "attachments"},
+            "kind": kind,
+            "project_id": current["id"],
+        },
     )
     return RedirectResponse(ctx.env_path(project, env["slug"]), status_code=303)
 
@@ -410,6 +484,7 @@ def edit_environment(project: str, slug: str, ctx: Admin) -> Response:
         "file_target": env["file_target"] or LOCAL_DEFAULTS["file_target"],
         "md_target_on": env["md_target"] is not None,
         "file_target_on": env["file_target"] is not None,
+        "attachments": _attachments(ctx.conn, env["id"]),
     }
     return _form_page(ctx, env, values, {})
 
@@ -421,7 +496,6 @@ def edit_databases(project: str, slug: str, ctx: Admin) -> Response:
         "environments/databases.html",
         env=env,
         tab="databases",
-        attachments=_attachments(ctx.conn, env["id"]),
         derived=ingest.attachment(ctx.conn, env),
         owned=reconcile.owned(ctx.conn, env) if env["kind"] != "local" else None,
         developers=ingest.developers(ctx.conn, env["id"]),
@@ -446,10 +520,12 @@ def edit_alerts(project: str, slug: str, ctx: Admin) -> Response:
 @scoped.post("/{slug}")
 async def update_environment(project: str, slug: str, ctx: Admin) -> Response:
     env = _load(ctx.conn, project, slug)
-    form = {k: str(v) for k, v in (await ctx.request.form()).items()}
+    data = await ctx.request.form()
+    form = {k: str(v) for k, v in data.items()}
     # What an environment is for is fixed when it's created.
     values, errs = validate(form, env["kind"])
     check_reads_from(ctx.conn, values, errs)
+    read_attachments(data, ctx.conn, values, env["kind"], env["project_id"], errs)
     picked = _resolve_connection(ctx, form, values, errs, env["kind"])
     before = ingest.reads_from(ctx.conn, env)
     if not errs and picked is not None:
@@ -464,6 +540,8 @@ async def update_environment(project: str, slug: str, ctx: Admin) -> Response:
                     )
                     values["connection_id"] = connection_id
                     saved(ctx.conn, {**env, **values}, env["project_id"])
+                    assert ctx.user is not None
+                    save_attachments(ctx.conn, {**env, **values}, values["attachments"], ctx.user["id"])
                     if before:
                         reconcile.supersede(ctx.conn, before["project_id"])
         except errors.UniqueViolation:
@@ -488,77 +566,6 @@ def delete_environment(project: str, slug: str, ctx: Admin, confirm: Annotated[s
     ctx.conn.execute("delete from environments where id = %s", (env["id"],))
     audit.record(ctx.conn, ctx.user["id"], "environment.delete", "environment", slug)
     return RedirectResponse(ctx.environments_path(project), status_code=303)
-
-
-# Attachments: returned as a partial so htmx can swap the list in place.
-
-
-def _attachments_partial(ctx: Ctx, env: dict[str, Any], error: str | None = None, form=None) -> Response:
-    return ctx.render(
-        "environments/_attachments.html",
-        env=env,
-        attachments=_attachments(ctx.conn, env["id"]),
-        derived=ingest.attachment(ctx.conn, env),
-        error=error,
-        form=form or {},
-        status_code=422 if error else 200,
-    )
-
-
-@scoped.post("/{slug}/attachments")
-def add_attachment(
-    project: str,
-    slug: str,
-    alias: Annotated[str, Form()],
-    source: Annotated[str, Form()],
-    ctx: Admin,
-) -> Response:
-    env = _load(ctx.conn, project, slug)
-    alias, source = alias.strip(), source.strip()
-    form = {"alias": alias, "source": source}
-    if not ALIAS.match(alias):
-        return _attachments_partial(ctx, env, "Aliases are lowercase letters, digits and _.", form)
-    derived = ingest.attachment(ctx.conn, env)
-    if derived and derived["alias"] == alias:
-        return _attachments_partial(
-            ctx, env, f"{alias} is where this environment reads {derived['flights']['name']}'s data.", form
-        )
-    if not ATTACH_SOURCE.match(source):
-        return _attachments_partial(
-            ctx, env, "Use md:<database> or a share URL, md:_share/<name>/<id>.", form
-        )
-    try:
-        with ctx.conn.transaction():
-            ctx.conn.execute(
-                "insert into environment_attachments (environment_id, alias, source) values (%s, %s, %s)",
-                (env["id"], alias, source),
-            )
-    except errors.UniqueViolation:
-        return _attachments_partial(ctx, env, f"The alias {alias} is already in use.", form)
-    assert ctx.user is not None
-    _touch(ctx, env)
-    audit.record(ctx.conn, ctx.user["id"], "environment.attach", "environment", slug, form)
-    return _attachments_partial(ctx, env)
-
-
-@scoped.post("/{slug}/attachments/{attachment_id}/delete")
-def remove_attachment(project: str, slug: str, attachment_id: int, ctx: Admin) -> Response:
-    env = _load(ctx.conn, project, slug)
-    row = ctx.conn.execute(
-        "delete from environment_attachments where id = %s and environment_id = %s returning alias, source",
-        (attachment_id, env["id"]),
-    ).fetchone()
-    if row is None:
-        raise NotFound()
-    assert ctx.user is not None
-    _touch(ctx, env)
-    audit.record(ctx.conn, ctx.user["id"], "environment.detach", "environment", slug, row)
-    return _attachments_partial(ctx, env)
-
-
-def _touch(ctx: Ctx, env: dict[str, Any]) -> None:
-    """Note that what an environment's profile is built from changed, so a local one's page says when."""
-    ctx.conn.execute("update environments set updated_at = now() where id = %s", (env["id"],))
 
 
 # A local environment: the profile developers download, and the MotherDuck users and roles they have.

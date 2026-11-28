@@ -116,20 +116,45 @@
       "dbt": "Leave empty to use the newest installed dbt whose DuckDB MotherDuck supports, or pin one, e.g. 2.0.11. DuckDB comes with dbt.",
       "local": "The version developers should install, shown next to the download, e.g. 2.0.11. Leave empty to show what the deployed environments use.",
     }) }}
+  </fieldset>
+
+  <fieldset data-for="dbt local">
+    <legend>Reads data from</legend>
     {% set project_id = env.project_id if env else values.get('project_id') %}
     {% set own = flights|selectattr("project_id", "equalto", project_id)|list %}
     <div class="field {% if errors.get('reads_from') %}has-error{% endif %}">
-      <label for="reads_from">Reads raw data from</label>
+      <label for="reads_from">Raw data</label>
       <select id="reads_from" name="reads_from">
-        <option value="" {% if not values.get('reads_from') %}selected{% endif %}>{% if own|length == 1 %}This project's flights environment, {{ own[0].name }}{% else %}This project's flights environment, once it has exactly one{% endif %}</option>
+        <option value="" {% if not values.get('reads_from') %}selected{% endif %}>{% if own|length == 1 %}This project's flights environment, {{ own[0].name }}{% else %}This project's flights environment{% endif %}</option>
         {% for f in flights %}
         <option value="{{ f.id }}" {% if values.get('reads_from') == f.id|string %}selected{% endif %}>{% if f.project_id != project_id %}{{ f.project_name }} · {% endif %}{{ f.name }} ({{ f.target_database }})</option>
         {% endfor %}
         <option value="none" {% if values.get('reads_from') == 'none' %}selected{% endif %}>Nothing</option>
       </select>
+      {% if own|length != 1 %}<p class="field-hint">The project's flights environment is used once the project has exactly one.</p>{% endif %}
       <p class="field-hint" data-for="dbt">Its database's share is granted to this environment's service account and attached under the name its dbt sources use, so you don't add either by hand.</p>
       <p class="field-hint" data-for="local">Its database's share is granted to the developers' MotherDuck users and roles, which you list on the Databases tab, and the profile attaches it by URL under the name dbt sources use.</p>
       {% if errors.get('reads_from') %}<p class="field-error">{{ errors.reads_from }}</p>{% endif %}
+    </div>
+
+    {#- Any other database or share, each attached under an alias. The rows grow and shrink (forms.js); with no
+        script, the blank row still adds one. #}
+    {% set rows = values.get('attachments') or [] %}
+    <div class="field attachment-rows {% if errors.get('attachments') %}has-error{% endif %}" data-rows>
+      <span class="field-title">Other databases and shares</span>
+      <div class="attachment-head" aria-hidden="true"><span>Alias</span><span>Database or share</span></div>
+      <ol data-row-list>
+        {% for a in rows + ([{}] if not rows else []) %}
+        <li class="attachment-row">
+          <input name="attach_alias" value="{{ a.get('alias', '') }}" placeholder="lookups" aria-label="Alias" autocomplete="off">
+          <input name="attach_source" value="{{ a.get('source', '') }}" placeholder="md:_share/lookups/…" aria-label="Database or share" autocomplete="off">
+          <button type="button" class="icon-button" data-remove-row aria-label="Remove" title="Remove"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+        </li>
+        {% endfor %}
+      </ol>
+      <button type="button" class="button button-small" data-add-row><i class="fa-solid fa-plus" aria-hidden="true"></i>Add a database or share</button>
+      {% if errors.get('attachments') %}<p class="field-error">{{ errors.attachments }}</p>
+      {% else %}<p class="field-hint">Each is attached under its alias, so sources that declare a <code>database:</code> resolve the same way here as elsewhere. Give a database as <code>md:&lt;name&gt;</code>, or a share by its URL, <code>md:_share/&lt;name&gt;/&lt;id&gt;</code>.<span data-for="local"> A developer's account hasn't attached a service account's shares, so give a share by its URL, or by the name of one Duck Wrangler records.</span></p>{% endif %}
     </div>
   </fieldset>
 

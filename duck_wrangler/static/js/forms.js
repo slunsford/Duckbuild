@@ -129,3 +129,29 @@ document.addEventListener("keydown", (event) => {
     if (button) button.closest("details").open = false;
   });
 })();
+
+// Repeating rows of fields, e.g. an environment's databases and shares: <div data-rows> holds <ol data-row-list>
+// of rows, a [data-add-row] button, and a [data-remove-row] button in each row. Adding copies the last row,
+// emptied; removing the last row only empties it, so there's always one to type into.
+(() => {
+  document.addEventListener("click", (event) => {
+    const rows = event.target.closest("[data-rows]");
+    if (!rows) return;
+    const list = rows.querySelector("[data-row-list]");
+    if (event.target.closest("[data-add-row]")) {
+      const row = list.lastElementChild.cloneNode(true);
+      for (const input of row.querySelectorAll("input")) input.value = "";
+      list.append(row);
+      row.querySelector("input")?.focus();
+    } else if (event.target.closest("[data-remove-row]")) {
+      const row = event.target.closest("li");
+      if (list.children.length === 1) {
+        for (const input of row.querySelectorAll("input")) input.value = "";
+        row.querySelector("input")?.focus();
+      } else {
+        (row.nextElementSibling || row.previousElementSibling).querySelector("input")?.focus();
+        row.remove();
+      }
+    }
+  });
+})();

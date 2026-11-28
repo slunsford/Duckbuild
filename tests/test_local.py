@@ -106,9 +106,10 @@ def test_the_profile_follows_the_settings(admin, sql, worker, keys):
             "dbt_schema": "dev",
             "dbt_version": "2.0.11",
             "default_target": "md",
+            "attach_alias": "lookups",
+            "attach_source": "md:ingest",
         },
     )
-    browser.post("/local/attachments", data={"alias": "lookups", "source": "md:ingest"})
     env = env_row(sql, "local")
     assert (env["md_target"], env["default_target"]) == (None, "file")
     built = local.build(sql, env)

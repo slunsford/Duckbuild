@@ -95,7 +95,7 @@ def test_a_dbt_environment_reads_the_projects_flights_environment(admin, sql):
     assert "attached as <code>ingest</code>" in page
 
     # The alias belongs to the raw data, so it can't also be attached by hand.
-    clash = browser.post("/prod/attachments", data={"alias": "ingest", "source": "md:other"})
+    clash = browser.post("/prod", data={**ENV, "attach_alias": "ingest", "attach_source": "md:other"})
     assert clash.status_code == 422 and "reads Ingest" in clash.text
 
     # Turning reading off removes the attachment and the grant.

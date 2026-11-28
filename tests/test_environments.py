@@ -114,27 +114,47 @@ def test_edit_records_changes(admin, sql):
     assert entry["detail"] == {"target_database": {"from": "analytics_prod", "to": "analytics_main"}}
 
 
-def test_attachments_via_htmx(admin, sql):
+def test_attachments_are_set_on_the_environment_form(admin, sql):
     browser, _ = admin
-    browser.post("/projects/main/environments", data=ENV)
-    htmx = {"HX-Request": "true"}
     share = "md:_share/ingest/0b8a3c9e-6f0f-4d4e-9a52-3f1d0c2b7a11"
-
-    response = browser.post("/main/prod/attachments", data={"alias": "ingest", "source": share}, headers=htmx)
-    assert response.status_code == 200
-    assert 'id="attachments"' in response.text and "<html" not in response.text
-
-    duplicate = browser.post(
-        "/main/prod/attachments", data={"alias": "ingest", "source": "md:other"}, headers=htmx
+    # On a new environment, rows with nothing in them are skipped.
+    created = browser.post(
+        "/projects/main/environments",
+        data={**ENV, "attach_alias": ["ingest", ""], "attach_source": [share, ""]},
+        follow_redirects=False,
     )
-    assert duplicate.status_code == 422 and "already in use" in duplicate.text
+    assert created.status_code == 303, created.text
+    rows = sql.execute("select alias, source from environment_attachments").fetchall()
+    assert rows == [{"alias": "ingest", "source": share}]
+    form = browser.get("/main/prod/edit").text
+    assert 'name="attach_alias" value="ingest"' in form and f'value="{share}"' in form
 
-    bad = browser.post("/main/prod/attachments", data={"alias": "x", "source": "s3://bucket"}, headers=htmx)
-    assert bad.status_code == 422
+    # Every problem is listed at once, and nothing is saved.
+    bad = browser.post(
+        "/main/prod",
+        data={
+            **ENV,
+            "attach_alias": ["ingest", "ingest", "Bad"],
+            "attach_source": [share, "md:other", "s3://x"],
+        },
+    )
+    assert bad.status_code == 422 and "ingest is used twice" in bad.text and "Bad needs an alias" in bad.text
+    assert "use md:&lt;database&gt; or a share URL" in bad.text
+    assert sql.execute("select count(*) as n from environment_attachments").fetchone()["n"] == 1
 
-    attachment = sql.execute("select id from environment_attachments").fetchone()
-    browser.post(f"/main/prod/attachments/{attachment['id']}/delete", headers=htmx)
+    # Saving the form makes the environment attach exactly its rows: added, changed and removed.
+    browser.post("/main/prod", data={**ENV, "attach_alias": ["lookups"], "attach_source": ["md:lookups"]})
+    rows = sql.execute("select alias, source from environment_attachments").fetchall()
+    assert rows == [{"alias": "lookups", "source": "md:lookups"}]
+    browser.post("/main/prod", data=ENV)
     assert sql.execute("select count(*) as n from environment_attachments").fetchone()["n"] == 0
+    actions = [
+        r["action"]
+        for r in sql.execute("select action from audit_log where action like 'environment.%tach' order by id")
+    ]
+    assert actions == ["environment.attach", "environment.detach", "environment.attach", "environment.detach"]
+    # The Databases tab no longer edits them.
+    assert 'name="attach_alias"' not in browser.get("/main/prod/edit/databases").text
 
 
 def test_delete_requires_typed_slug(admin, sql):
@@ -151,11 +171,7 @@ def test_delete_requires_typed_slug(admin, sql):
 def test_signed_out_and_htmx_redirects(app):
     browser = app.browser()
     assert browser.get("/main/prod", follow_redirects=False).headers["location"] == "/login?next=/main/prod"
-    response = browser.post(
-        "/main/prod/attachments",
-        data={"alias": "a", "source": "md:b"},
-        headers={"HX-Request": "true"},
-    )
+    response = browser.post("/main/prod", data={"name": "x"}, headers={"HX-Request": "true"})
     assert response.status_code == 401 and response.headers["HX-Redirect"].startswith("/login")
 
 
@@ -177,7 +193,7 @@ def test_environment_page_only_shows_and_editing_has_tabs(app, admin, sql):
 
     browser, _ = admin
     browser.post("/projects/main/environments", data=ENV)
-    browser.post("/main/prod/attachments", data={"alias": "ingest", "source": "md:raw"})
+    browser.post("/main/prod", data={**ENV, "attach_alias": "ingest", "attach_source": "md:raw"})
     browser.post("/main/prod/recipients", data={"email": "team@example.com"})
 
     page = browser.get("/main/prod").text
@@ -188,7 +204,7 @@ def test_environment_page_only_shows_and_editing_has_tabs(app, admin, sql):
 
     for tab, marker in [
         ("edit", 'action="/prod"'),
-        ("edit/databases", 'action="/prod/attachments"'),
+        ("edit/databases", 'action="/prod/owned/databases"'),
         ("edit/alerts", 'action="/prod/recipients"'),
     ]:
         response = browser.get(f"/main/prod/{tab}")

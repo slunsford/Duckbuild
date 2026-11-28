@@ -15,7 +15,7 @@ def build_project(browser, sql) -> None:
     owned = setup_environment(browser)
     share = sql.execute("select id from environment_shares where name = 'marts'").fetchone()["id"]
     browser.post(f"{owned}/shares/{share}/grants", data={"grantee_type": "role", "grantee": "analysts"})
-    browser.post("/main/prod/attachments", data={"alias": "lookups", "source": "md:lookups"})
+    browser.post("/main/prod", data={**ENV, "attach_alias": "lookups", "attach_source": "md:lookups"})
     browser.post("/main/prod/recipients", data={"email": "team@example.com"})
     browser.post(
         "/projects/main/environments",

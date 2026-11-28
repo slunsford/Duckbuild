@@ -11,11 +11,4 @@
 {% else %}
 {% include "environments/_owned.html" %}
 {% endif %}
-{% if env.kind in ("dbt", "local") %}
-<section class="panel">
-  <h2>Attached databases and shares</h2>
-  <p class="panel-intro">Each is attached under its alias, so sources that declare a <code>database:</code> resolve the same way here as {% if env.kind == "local" %}in the deployed environments{% else %}locally{% endif %}.{% if env.kind == "local" %} A developer's account hasn't attached a service account's shares, so give a share by its URL, <code>md:_share/…</code>, or by the name of one Duck Wrangler records.{% endif %}</p>
-  {% include "environments/_attachments.html" %}
-</section>
-{% endif %}
 {% endblock %}
