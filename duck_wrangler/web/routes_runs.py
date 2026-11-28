@@ -212,13 +212,15 @@ async def create_job(project: str, slug: str, ctx: Admin) -> Response:
     values, errs = validate_job(form, env["id"])
     check_same_project(ctx.conn, env["project_id"], values, errs)
     kind = job_types.normalize(str(form.get("job_type", "")))
-    schedule_form = {k: str(v) for k, v in form.items() if k != "days"}
-    schedule_form["days"] = [str(d) for d in form.getlist("days")]
+    # What the schedule picker posted, to show again if the form has errors; its days are a list.
+    days = [str(d) for d in form.getlist("days")]
+    picked = {k: str(v) for k, v in form.items() if k != "days"}
+    schedule_form: dict[str, Any] = {**picked, "days": days}
     schedule = None
     if form.get("add_schedule") == "on":
         try:
-            cron = schedules.build_cron(schedule_form, schedule_form["days"])
-            timezone = schedule_form.get("timezone", "").strip()
+            cron = schedules.build_cron(picked, days)
+            timezone = picked.get("timezone", "").strip()
             schedules.zone(timezone)
             next_at = schedules.next_run(cron, timezone, datetime.now(UTC))
             if next_at is None:

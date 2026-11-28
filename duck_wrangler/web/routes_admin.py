@@ -6,6 +6,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Form, UploadFile
 from fastapi.responses import RedirectResponse, Response
+from psycopg import sql
 
 from duck_wrangler import audit, auth, branding
 from duck_wrangler.web.context import Admin, Ctx, NotFound, Public
@@ -189,7 +190,7 @@ def remove_image(kind: str, ctx: Admin) -> Response:
 def _set_image_url(ctx: Ctx, kind: str, url: str | None) -> None:
     column = IMAGE_KINDS[kind]
     before = ctx.instance[column]
-    ctx.conn.execute(f"update instance set {column} = %s", (url,))
+    ctx.conn.execute(sql.SQL("update instance set {} = %s").format(sql.Identifier(column)), (url,))
     assert ctx.user is not None
     audit.record(
         ctx.conn, ctx.user["id"], f"instance.{kind}", "instance", None, {column: {"from": before, "to": url}}

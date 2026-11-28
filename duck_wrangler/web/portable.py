@@ -13,6 +13,8 @@ import json
 from datetime import UTC, datetime, time
 from typing import Any
 
+from psycopg import sql
+
 from duck_wrangler import audit, connections, ingest, reconcile, schedules, steps
 from duck_wrangler.db import Conn
 from duck_wrangler.schedules import DAY_SETS, ScheduleError
@@ -146,7 +148,10 @@ def _recipients(conn: Conn, column: str, row_id: int) -> list[str]:
     return [
         r["email"]
         for r in conn.execute(
-            f"select email from alert_recipients where {column} = %s order by lower(email)", (row_id,)
+            sql.SQL("select email from alert_recipients where {} = %s order by lower(email)").format(
+                sql.Identifier(column)
+            ),
+            (row_id,),
         )
     ]
 
@@ -635,4 +640,9 @@ def _fill_environment(conn: Conn, env: dict[str, Any], env_ids: dict[str, int]) 
 
 def _add_recipients(conn: Conn, column: str, row_id: int, emails: list[str]) -> None:
     for email in emails:
-        conn.execute(f"insert into alert_recipients ({column}, email) values (%s, %s)", (row_id, email))
+        conn.execute(
+            sql.SQL("insert into alert_recipients ({}, email) values (%s, %s)").format(
+                sql.Identifier(column)
+            ),
+            (row_id, email),
+        )

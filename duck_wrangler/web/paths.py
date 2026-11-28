@@ -84,7 +84,7 @@ def resolve(conn: Conn, first: str, cookie_project: str | None, signed_in: bool)
     if len(owners) == 1:
         return "redirect", owners[0]
     # The same slug in several projects: the one picked in the nav, if it has one.
-    return ("redirect", cookie_project) if cookie_project in owners else None
+    return ("redirect", cookie_project) if cookie_project and cookie_project in owners else None
 
 
 class EnvironmentPathMiddleware:

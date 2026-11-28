@@ -590,7 +590,7 @@ class Worker:
                 if state
                 else None
             )
-            if manifest_path is None or not manifest_path.is_file():
+            if state is None or manifest_path is None or not manifest_path.is_file():
                 out[str(env["id"])] = {"unchecked": "It has no successful run to compare with yet."}
                 continue
             try:

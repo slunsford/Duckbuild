@@ -66,7 +66,13 @@ def test_duration_format():
 def test_dashboard_renders_trends(app, admin, sql, keys):
     browser, _ = admin
     job = make_job(sql, make_env(sql, keys))
-    finished(sql, job, "success", 0, 90)
+    # The page counts back from the real date, not the fixed one the other tests use.
+    run_id = runs.enqueue_job(sql, job, "manual")
+    sql.execute(
+        "update runs set status = 'success', started_at = now() - interval '2 minutes', finished_at = now()"
+        " where id = %s",
+        (run_id,),
+    )
     page = browser.get("/?range=7").text
     assert 'data-chart="stacked-days"' in page and "Show as a table" in page
     assert browser.get("/?range=999").status_code == 200  # Unknown ranges fall back to 30 days.
