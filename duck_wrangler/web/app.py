@@ -18,6 +18,7 @@ from starlette.routing import Route
 from duck_wrangler import auth, db, github, job_types
 from duck_wrangler.api import http as api_http
 from duck_wrangler.api import mcp_server
+from duck_wrangler.api import reference as api_reference
 from duck_wrangler.settings import Settings, get_settings
 from duck_wrangler.web import (
     ansi,
@@ -142,6 +143,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.templates.env.filters["duration"] = trends.duration
     app.state.templates.env.filters["log_line"] = ansi.log_line
     app.state.templates.env.filters["run_name"] = trends.run_name
+    app.state.templates.env.filters["prose"] = api_reference.prose
     app.state.templates.env.globals["job_type_label"] = job_types.label
     app.state.templates.env.globals["commit_url"] = github.commit_url
     app.state.templates.env.globals["merge_name"] = job_types.merge_name

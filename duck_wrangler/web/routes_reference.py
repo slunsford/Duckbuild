@@ -16,10 +16,12 @@ router = APIRouter()
 def api_reference(ctx: Viewer) -> Response:
     assert ctx.user is not None
     base = ctx.settings.base_url
+    urls = {"mcp_url": f"{base}{MCP_PATH}", "api_url": f"{base}/api/v1"}
+    data = reference.build(base)
     return ctx.render(
         "api_reference.html",
-        mcp_url=f"{base}{MCP_PATH}",
-        api_url=f"{base}/api/v1",
         my_scopes=tokens.scopes_for(ctx.user["role"]),
-        **reference.build(base),
+        markdown=reference.markdown(data, **urls),
+        **urls,
+        **data,
     )

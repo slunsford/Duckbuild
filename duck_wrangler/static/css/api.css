@@ -17,6 +17,15 @@
   }
 }
 
+/* The reference as Markdown, kept off-screen for the copy button to read. */
+.reference-markdown {
+  position: absolute;
+  left: -9999px;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
 .api-reference {
   h3 { margin: 1.75rem 0 0.6rem; font-size: 1rem; }
   h4 { margin: 1.25rem 0 0.5rem; font-size: 0.9rem; color: var(--text-muted); }

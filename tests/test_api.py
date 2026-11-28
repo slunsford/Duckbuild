@@ -493,6 +493,15 @@ def test_the_reference_page_lists_every_tool(app, admin):
     assert app.browser().get("/api", follow_redirects=False).status_code == 303
     assert 'href="/api"' in browser.get("/account").text
 
+    # The same reference, as Markdown for the copy button: every tool, its route, and untrusted fields marked.
+    markdown = page.text.split('class="reference-markdown"')[1].split("</textarea>")[0]
+    assert "# Duck Wrangler API" in markdown and "Copy as Markdown" in page.text
+    for name in registry.REGISTRY:
+        assert f"MCP tool `{name}`" in markdown, name
+    assert "`GET /api/v1/projects/{project}/runs`" in markdown and "`lines[].text` (untrusted)" in markdown
+    # Backticks in a description are code on the page and stay backticks in the Markdown.
+    assert "<code>next</code>" in page.text and "Pass the returned `next`" in markdown
+
 
 def test_the_json_api_names_resources_by_path(app, admin, sql):
     browser, _ = admin

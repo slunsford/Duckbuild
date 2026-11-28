@@ -5,9 +5,15 @@
 <header class="page-header">
   <div>
     <h1>API reference</h1>
-    <p class="page-subtitle">The JSON API and the MCP server do the same things: each route below is also an MCP tool.</p>
+    <p class="page-subtitle">Each route of the JSON API is also an MCP tool.</p>
   </div>
-  <a class="button" href="/account#api-tokens"><i class="fa-solid fa-key" aria-hidden="true"></i>Your tokens</a>
+  <div class="header-actions" data-copy-scope>
+    {#- The reference as Markdown, for an agent's context or a README. Off-screen rather than hidden, so the
+        copy still works where the clipboard API doesn't, by selecting it. #}
+    <textarea class="reference-markdown" readonly tabindex="-1" aria-hidden="true">{{ markdown }}</textarea>
+    <button type="button" class="button" data-copy-target=".reference-markdown"><i class="fa-brands fa-markdown" aria-hidden="true"></i>Copy as Markdown</button>
+    <a class="button" href="/account#api-tokens"><i class="fa-solid fa-key" aria-hidden="true"></i>Your tokens</a>
+  </div>
 </header>
 
 <div class="api-reference">
@@ -87,7 +93,7 @@
     <dt>JSON API</dt><dd><code><span class="http-method">{{ t.method }}</span> {{ t.path }}</code></dd>
     <dt>MCP tool</dt><dd><code>{{ t.name }}</code></dd>
   </dl>
-  <p>{{ t.description }}</p>
+  <p>{{ t.description|prose }}</p>
 
   <h4>Arguments</h4>
   {% if t.arguments %}
@@ -99,7 +105,7 @@
         <td class="card-head"><code>{{ a.name }}</code>{% if a.required %} <span class="status status-type">Required</span>{% endif %}</td>
         <td data-label="In">{{ a.where }}</td>
         <td data-label="Type">{{ a.type }}</td>
-        <td data-label="About">{{ a.description }}</td>
+        <td data-label="About">{{ a.description|prose }}</td>
       </tr>
       {% endfor %}
     </tbody>
@@ -123,7 +129,7 @@
         <tr>
           <td class="card-head"><code>{{ f.path }}</code>{% if f.untrusted %} <span class="status status-warn">Untrusted</span>{% endif %}</td>
           <td data-label="Type">{{ f.type }}</td>
-          <td data-label="About">{{ f.description }}</td>
+          <td data-label="About">{{ f.description|prose }}</td>
         </tr>
         {% endfor %}
       </tbody>
