@@ -171,24 +171,24 @@ def _form_page(
     )
 
 
-def _check_reads_from(ctx: Ctx, values: dict[str, Any], errs: dict[str, str]) -> None:
-    """A dbt environment can read from any flights environment, in its project or another."""
+def check_reads_from(conn: Conn, values: dict[str, Any], errs: dict[str, str]) -> None:
+    """A dbt or local environment can read from any flights environment, in its project or another."""
     if (
         values.get("reads_from_id")
-        and not ctx.conn.execute(
+        and not conn.execute(
             "select 1 from environments where id = %s and kind = 'flights'", (values["reads_from_id"],)
         ).fetchone()
     ):
         errs["reads_from"] = "Choose a flights environment."
 
 
-def _saved(ctx: Ctx, env: dict[str, Any], project_id: int) -> None:
+def saved(conn: Conn, env: dict[str, Any], project_id: int) -> None:
     """After an environment is saved: keep a flights environment's share, and make ready plans out of date."""
-    ingest.ensure_managed_share(ctx.conn, env)
-    reconcile.supersede(ctx.conn, project_id)
+    ingest.ensure_managed_share(conn, env)
+    reconcile.supersede(conn, project_id)
     # A dbt environment reading from another project's flights environment changes that project's grants.
-    if flights := ingest.reads_from(ctx.conn, env):
-        reconcile.supersede(ctx.conn, flights["project_id"])
+    if flights := ingest.reads_from(conn, env):
+        reconcile.supersede(conn, flights["project_id"])
 
 
 def _resolve_connection(
@@ -318,7 +318,7 @@ async def create_environment(project: str, ctx: Admin) -> Response:
     values["kind"] = kind
     if kind not in ingest.KINDS:
         errs["kind"] = "Choose what this environment is for."
-    _check_reads_from(ctx, values, errs)
+    check_reads_from(ctx.conn, values, errs)
     picked = _resolve_connection(ctx, form, values, errs, kind)
     env = None
     if not errs and picked is not None:
@@ -333,7 +333,7 @@ async def create_environment(project: str, ctx: Admin) -> Response:
                         [*(values[k] for k in SAVED), kind, current["id"], connection_id],
                     ).fetchone()
                     assert env is not None
-                    _saved(ctx, env, env["project_id"])
+                    saved(ctx.conn, env, env["project_id"])
         except errors.UniqueViolation:
             errs["slug"] = "Another environment in this project uses this slug."
     if errs or env is None:
@@ -449,7 +449,7 @@ async def update_environment(project: str, slug: str, ctx: Admin) -> Response:
     form = {k: str(v) for k, v in (await ctx.request.form()).items()}
     # What an environment is for is fixed when it's created.
     values, errs = validate(form, env["kind"])
-    _check_reads_from(ctx, values, errs)
+    check_reads_from(ctx.conn, values, errs)
     picked = _resolve_connection(ctx, form, values, errs, env["kind"])
     before = ingest.reads_from(ctx.conn, env)
     if not errs and picked is not None:
@@ -463,7 +463,7 @@ async def update_environment(project: str, slug: str, ctx: Admin) -> Response:
                         [*(values[k] for k in SAVED), connection_id, env["id"]],
                     )
                     values["connection_id"] = connection_id
-                    _saved(ctx, {**env, **values}, env["project_id"])
+                    saved(ctx.conn, {**env, **values}, env["project_id"])
                     if before:
                         reconcile.supersede(ctx.conn, before["project_id"])
         except errors.UniqueViolation:

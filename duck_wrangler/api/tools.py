@@ -1,0 +1,1347 @@
+"""The tools: reading Duck Wrangler's settings and runs, operating jobs, and (with an admin token) changing them.
+
+Each takes a project and an environment by slug, or just the environment while there's one project, and returns
+JSON with the human-readable fields first. Writes go through the same code as the UI (`operations`, and the forms'
+own validation), and are recorded in the audit log with the token that made them.
+
+Not here yet: the semantic layer's query tools (list_metrics, query_metrics, …), which arrive with the MetricFlow
+service; get_data_diff, which arrives with CI's data diff; and get_run_artifacts, since the web app doesn't read
+artifact files.
+"""
+
+import time
+from typing import Any
+
+from psycopg import errors
+from starlette.datastructures import FormData, UploadFile
+
+from duck_wrangler import alerts, ci, ingest, job_types, local, operations, reconcile, runs, schedules
+from duck_wrangler.api.registry import Call, ToolError, tool
+from duck_wrangler.schedules import ScheduleError
+from duck_wrangler.web import ansi, results
+from duck_wrangler.web import routes_environments as environments
+from duck_wrangler.web.routes_runs import check_same_project, validate_job
+
+PROJECT = {
+    "type": "string",
+    "description": "The project's slug. May be left out while the instance has one project.",
+}
+ENVIRONMENT = {"type": "string", "description": "The environment's slug, e.g. prod."}
+JOB_ID = {"type": "integer", "description": "The job's id, from list_jobs."}
+RUN_ID = {"type": "integer", "description": "The run's id, from list_runs."}
+LIMIT = {"type": "integer", "description": "How many to return, 1 to 100. Default 20."}
+
+FOLLOWS = {
+    "release": "latest release",
+    "prerelease": "latest release or prerelease",
+    "branch": "branch",
+    "tag": "tag",
+}
+
+
+# Looking things up
+
+
+def _project(call: Call, slug: str | None) -> dict[str, Any]:
+    """A project by slug, or the only one. A token limited to some projects sees no others, not even their names."""
+    projects = [
+        p
+        for p in call.conn.execute(
+            "select id, slug, name, repo_url, dbt_project_dir from projects order by slug"
+        ).fetchall()
+        if call.identity.sees(p["id"])
+    ]
+    if slug:
+        found = next((p for p in projects if p["slug"] == slug), None)
+        if found is None:
+            raise ToolError("not_found", f"There's no project {slug}. list_projects shows them.")
+        return found
+    if len(projects) == 1:
+        return projects[0]
+    if not projects:
+        raise ToolError("not_found", "There are no projects yet.")
+    raise ToolError("invalid", f"Name the project: one of {', '.join(p['slug'] for p in projects)}.")
+
+
+def _environment(call: Call, kinds: tuple[str, ...] | None = None) -> dict[str, Any]:
+    project = _project(call, call.text("project"))
+    slug = call.text("environment")
+    env = call.conn.execute(
+        "select e.*, e.ref_kind::text as ref_kind, p.slug as project_slug, p.name as project_name,"
+        " c.name as connection_name, c.service_account, s.hint as token_hint"
+        " from environments e join projects p on p.id = e.project_id left join connections c on c.id = e.connection_id"
+        " left join secrets s on s.id = c.token_secret_id where e.project_id = %s and e.slug = %s",
+        (project["id"], slug),
+    ).fetchone()
+    if env is None:
+        raise ToolError(
+            "not_found", f"{project['name']} has no environment {slug}. list_environments shows them."
+        )
+    if kinds and env["kind"] not in kinds:
+        raise ToolError(
+            "invalid", f"{env['name']} is a {env['kind']} environment; this needs {' or '.join(kinds)}."
+        )
+    return env
+
+
+def _job(call: Call, job_id: int) -> dict[str, Any]:
+    job = call.conn.execute(
+        "select j.*, e.slug as environment_slug, e.name as environment_name, e.project_id, e.ref_kind::text as ref_kind,"
+        " p.slug as project_slug, d.slug as defer_slug"
+        " from jobs j join environments e on e.id = j.environment_id join projects p on p.id = e.project_id"
+        " left join environments d on d.id = j.defer_environment_id where j.id = %s",
+        (job_id,),
+    ).fetchone()
+    if job is None or not call.identity.sees(job["project_id"]):
+        raise ToolError("not_found", f"There's no job {job_id}. list_jobs shows them.")
+    return job
+
+
+def _run(call: Call, run_id: int) -> dict[str, Any]:
+    run = call.conn.execute(
+        "select r.*, r.status::text as status, e.slug as environment_slug, e.name as environment_name,"
+        " p.slug as project_slug, j.name as job_name, u.display_name as triggered_by_name"
+        " from runs r join environments e on e.id = r.environment_id join projects p on p.id = e.project_id"
+        " left join jobs j on j.id = r.job_id left join users u on u.id = r.triggered_by where r.id = %s",
+        (run_id,),
+    ).fetchone()
+    if run is None or not call.identity.sees(run["project_id"]):
+        raise ToolError("not_found", f"There's no run {run_id}. list_runs shows them.")
+    return run
+
+
+def _url(call: Call, path: str) -> str:
+    return f"{call.settings.base_url}{path}"
+
+
+def _follows(env: dict[str, Any]) -> str | None:
+    if env["kind"] == "local":
+        return None
+    return f"{FOLLOWS[env['ref_kind']]} {env['ref_name']}" if env["ref_name"] else FOLLOWS[env["ref_kind"]]
+
+
+def _limit(call: Call) -> int:
+    return call.number("limit", 20, 1, 100) or 20
+
+
+# Projects, environments and connections
+
+
+@tool(
+    "list_projects",
+    "read",
+    "List projects",
+    "Every project on the instance: one dbt repository each, with its environments counted.",
+    read_only=True,
+)
+def list_projects(call: Call) -> dict[str, Any]:
+    rows = [
+        {k: v for k, v in r.items() if k != "id"}
+        for r in call.conn.execute(
+            "select p.id, p.name, p.slug, p.repo_url as repository, p.dbt_project_dir,"
+            " (select count(*) from environments e where e.project_id = p.id) as environments"
+            " from projects p order by lower(p.name)"
+        ).fetchall()
+        if call.identity.sees(r["id"])
+    ]
+    return {"projects": rows, "total": len(rows)}
+
+
+@tool(
+    "list_environments",
+    "read",
+    "List environments",
+    "A project's environments: dbt environments that build with jobs, flights environments that hold raw data,"
+    " and local environments that describe developers' own setup.",
+    {"project": PROJECT},
+    read_only=True,
+)
+def list_environments(call: Call) -> dict[str, Any]:
+    project = _project(call, call.text("project"))
+    rows = call.conn.execute(
+        "select e.*, e.ref_kind::text as ref_kind, c.name as connection_name, c.service_account,"
+        " c.token_secret_id is not null as token_set"
+        " from environments e left join connections c on c.id = e.connection_id where e.project_id = %s"
+        " order by e.kind = 'flights' desc, e.kind = 'local', lower(e.name)",
+        (project["id"],),
+    ).fetchall()
+    out = []
+    for e in rows:
+        reads = ingest.reads_from(call.conn, e)
+        out.append(
+            {
+                "name": e["name"],
+                "slug": e["slug"],
+                "kind": e["kind"],
+                "follows": _follows(e),
+                "database": e["target_database"],
+                "schema": e["dbt_schema"],
+                "connection": e["connection_name"],
+                "service_account": e["service_account"],
+                "token_set": e["token_set"] if e["kind"] != "local" else None,
+                "reads_raw_data_from": (
+                    reads["slug"] if call.identity.sees(reads["project_id"]) else "another project"
+                )
+                if reads
+                else None,
+                "url": _url(call, f"/{project['slug']}/{e['slug']}"),
+            }
+        )
+    return {"project": project["slug"], "environments": out, "total": len(out)}
+
+
+@tool(
+    "get_environment",
+    "read",
+    "Get an environment",
+    "An environment's settings: what it follows, its connection (never the token, only its last four characters),"
+    " where it builds, its dbt target and version, what it attaches, the raw data it reads, its alert recipients"
+    " and its jobs.",
+    {"project": PROJECT, "environment": ENVIRONMENT},
+    ("environment",),
+    read_only=True,
+)
+def get_environment(call: Call) -> dict[str, Any]:
+    env = _environment(call)
+    reads = ingest.attachment(call.conn, env)
+    out: dict[str, Any] = {
+        "name": env["name"],
+        "slug": env["slug"],
+        "project": env["project_slug"],
+        "kind": env["kind"],
+        "follows": _follows(env),
+        "database": env["target_database"],
+        "schema": env["dbt_schema"],
+    }
+    if env["kind"] != "local":
+        out["connection"] = {
+            "name": env["connection_name"],
+            "service_account": env["service_account"],
+            "token": f"••••{env['token_hint']}" if env["token_hint"] else None,
+        }
+    if env["kind"] == "dbt":
+        out |= {
+            "dbt_target": env["dbt_target"],
+            "dbt_version": env["dbt_version"] or "newest MotherDuck supports",
+        }
+    if env["kind"] == "flights":
+        out["dbt_sources_call_it"] = env["source_name"]
+    if env["kind"] == "local":
+        out |= {
+            "targets": {"md": env["md_target"], "file": env["file_target"], "default": env["default_target"]},
+            "threads": env["threads"],
+            "dbt_version": env["dbt_version"],
+            "developers": [
+                {"type": d["grantee_type"], "name": d["grantee"]}
+                for d in ingest.developers(call.conn, env["id"])
+            ],
+        }
+    # A flights environment in a project the token can't see is named only by the alias it's attached under.
+    out["reads_raw_data_from"] = (
+        {
+            "environment": reads["flights"]["slug"],
+            "project": reads["flights"]["project_slug"],
+            "alias": reads["alias"],
+        }
+        if reads and call.identity.sees(reads["flights"]["project_id"])
+        else {"alias": reads["alias"]}
+        if reads
+        else None
+    )
+    out["attachments"] = call.conn.execute(
+        "select alias, source from environment_attachments where environment_id = %s order by alias",
+        (env["id"],),
+    ).fetchall()
+    out["alert_recipients"] = [
+        r["email"]
+        for r in call.conn.execute(
+            "select email from alert_recipients where environment_id = %s order by lower(email)", (env["id"],)
+        )
+    ]
+    out["jobs"] = call.conn.execute(
+        "select id, name, enabled from jobs where environment_id = %s order by name", (env["id"],)
+    ).fetchall()
+    out["url"] = _url(call, f"/{env['project_slug']}/{env['slug']}")
+    return out
+
+
+@tool(
+    "get_local_profile",
+    "read",
+    "Get a developer's dbt profile",
+    "The profiles.yml a local environment generates for developing on your own machine, and how to set it up:"
+    " where the file goes, the MOTHERDUCK_TOKEN variable it reads, the CREATE DATABASE for the MotherDuck target,"
+    " the targets and which is the default, and the dbt version to install. `entry` is the profile alone, to merge"
+    " into an existing profiles.yml instead of overwriting one that holds other projects. Holds no secret. Leave"
+    " out environment when the project has one local environment.",
+    {"project": PROJECT, "environment": ENVIRONMENT},
+    read_only=True,
+)
+def get_local_profile(call: Call) -> dict[str, Any]:
+    if call.text("environment"):
+        env = _environment(call, ("local",))
+    else:
+        project = _project(call, call.text("project"))
+        found = local.environments(call.conn, project["id"])
+        if len(found) != 1:
+            names = ", ".join(e["slug"] for e in found) or "none"
+            raise ToolError("invalid", f"Name the local environment. {project['name']} has: {names}.")
+        env = found[0]
+    built = local.build(call.conn, env)
+    return {
+        "environment": env["slug"],
+        "profile_name": built["profile_name"],
+        "path": built["path"],
+        "token_variable": built["token_variable"],
+        "default_target": built["default_target"],
+        "targets": built["targets"],
+        "create_database": built["create_database"],
+        "dbt_version": built["dbt_version"],
+        "deployed_dbt_versions": built["deployed"],
+        "notes": built["notes"],
+        "gitignore": "*.duckdb" if built["file_target"] else None,
+        "settings_changed_at": built["changed_at"],
+        "entry": built["entry"],
+        "file": built["file"],
+    }
+
+
+@tool(
+    "list_connections",
+    "read",
+    "List connections",
+    "MotherDuck service accounts environments run as, by name, organization and service account, with whether a"
+    " token is set. Never the token.",
+    read_only=True,
+)
+def list_connections(call: Call) -> dict[str, Any]:
+    """Connections are shared across projects; a token limited to some projects sees only the ones they use."""
+    projects = None if call.identity.projects is None else list(call.identity.projects)
+    rows = call.conn.execute(
+        "select c.name, c.organization, c.service_account, c.token_secret_id is not null as token_set,"
+        " (select count(*) from environments e where e.connection_id = c.id"
+        "   and (%(p)s::bigint[] is null or e.project_id = any(%(p)s))) as environments"
+        " from connections c where %(p)s::bigint[] is null or exists (select 1 from environments e"
+        "   where e.connection_id = c.id and e.project_id = any(%(p)s))"
+        " order by lower(c.organization) nulls last, lower(c.name)",
+        {"p": projects},
+    ).fetchall()
+    return {"connections": rows, "total": len(rows)}
+
+
+# Jobs
+
+
+def _schedules(call: Call, job: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
+        {
+            "id": s["id"],
+            "description": schedules.describe(s["cron"]),
+            "cron": s["cron"],
+            "timezone": s["timezone"],
+            "paused": not s["enabled"],
+            "next_run_at": s["next_run_at"] if s["enabled"] and not job["schedules_paused"] else None,
+        }
+        for s in call.conn.execute("select * from job_schedules where job_id = %s order by id", (job["id"],))
+    ]
+
+
+@tool(
+    "list_jobs",
+    "read",
+    "List jobs",
+    "A project's jobs, optionally in one environment, with when each runs next and how it last went.",
+    {"project": PROJECT, "environment": ENVIRONMENT},
+    read_only=True,
+)
+def list_jobs(call: Call) -> dict[str, Any]:
+    project = _project(call, call.text("project"))
+    rows = call.conn.execute(
+        "select j.*, e.slug as environment_slug, e.name as environment_name, e.ref_kind::text as ref_kind,"
+        " (select min(s.next_run_at) from job_schedules s where s.job_id = j.id and s.enabled"
+        "   and not j.schedules_paused) as next_run_at,"
+        " last.id as last_run_id, last.status as last_run_status"
+        " from jobs j join environments e on e.id = j.environment_id"
+        " left join lateral (select id, status::text as status from runs r where r.job_id = j.id"
+        "   order by id desc limit 1) last on true"
+        " where e.project_id = %(p)s and (%(env)s::text is null or e.slug = %(env)s) order by e.name, j.name",
+        {"p": project["id"], "env": call.text("environment")},
+    ).fetchall()
+    jobs = [
+        {
+            "id": j["id"],
+            "name": j["name"],
+            "environment": j["environment_slug"],
+            "type": job_types.label(j) or "Custom",
+            "enabled": j["enabled"],
+            "failing": j["alert_state"] == "failing",
+            "next_run_at": j["next_run_at"] if j["enabled"] else None,
+            "last_run": {"id": j["last_run_id"], "status": j["last_run_status"]}
+            if j["last_run_id"]
+            else None,
+        }
+        for j in rows
+    ]
+    return {"project": project["slug"], "jobs": jobs, "total": len(jobs)}
+
+
+@tool(
+    "get_job",
+    "read",
+    "Get a job",
+    "A job's steps, triggers, schedules, blackout windows, alert state and recipients, and its trigger log with the"
+    " reason for every skipped trigger.",
+    {"job_id": JOB_ID},
+    ("job_id",),
+    read_only=True,
+)
+def get_job(call: Call) -> dict[str, Any]:
+    job = _job(call, call.required_number("job_id"))
+    blackouts = [
+        schedules.Blackout(b["timezone"], b["days"], b["starts_at"], b["ends_at"]).label()
+        for b in call.conn.execute(
+            "select timezone, days::text as days, starts_at, ends_at from job_blackouts where job_id = %s"
+            " order by starts_at",
+            (job["id"],),
+        )
+    ]
+    recipients = [
+        r["email"]
+        for r in call.conn.execute(
+            "select email from alert_recipients where job_id = %s order by lower(email)", (job["id"],)
+        )
+    ]
+    inherited = [
+        r["email"]
+        for r in call.conn.execute(
+            "select email from alert_recipients where environment_id = %s order by lower(email)",
+            (job["environment_id"],),
+        )
+    ]
+    log = call.conn.execute(
+        "select at, kind, outcome, reason, run_id, due_at from trigger_log where job_id = %s order by id desc limit 30",
+        (job["id"],),
+    ).fetchall()
+    return {
+        "id": job["id"],
+        "name": job["name"],
+        "environment": job["environment_slug"],
+        "project": job["project_slug"],
+        "type": job_types.label(job) or "Custom",
+        "enabled": job["enabled"],
+        "steps": [f"dbt {s}" for s in job["steps"]],
+        "defers_to": job["defer_slug"],
+        "triggers": {
+            "pull_requests": job["on_pull_request"],
+            "pull_request_builds_into": job["pr_isolation"] if job["on_pull_request"] else None,
+            "ref_moves": job["on_ref_move"],
+        },
+        "schedules_paused": job["schedules_paused"],
+        "schedules": _schedules(call, job),
+        "blackout_windows": blackouts,
+        "alerts": {
+            "state": job["alert_state"],
+            "recipients": recipients,
+            "environment_recipients": inherited,
+        },
+        "trigger_log": log,
+        "url": _url(call, f"/jobs/{job['id']}"),
+    }
+
+
+# Runs
+
+
+def _run_summary(call: Call, r: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": r["id"],
+        "status": r["status"],
+        "job": r["job_name"],
+        "job_id": r["job_id"],
+        "environment": r["environment_slug"],
+        "trigger": r["trigger"],
+        "pull_request": r["pr_number"],
+        "git_sha": r["git_sha"],
+        "queued_at": r["queued_at"],
+        "started_at": r["started_at"],
+        "finished_at": r["finished_at"],
+        "url": _url(call, f"/runs/{r['id']}"),
+    }
+
+
+@tool(
+    "list_runs",
+    "read",
+    "List runs",
+    "A project's runs, newest first, filtered by environment, job, status or pull request. Pass the returned"
+    " `next` as `before` for the page after.",
+    {
+        "project": PROJECT,
+        "environment": ENVIRONMENT,
+        "job_id": JOB_ID,
+        "status": {
+            "type": "string",
+            "enum": ["queued", "running", "success", "failed", "error", "cancelled"],
+        },
+        "pull_request": {"type": "integer", "description": "A pull request's number."},
+        "before": {"type": "integer", "description": "Only runs older than this run id."},
+        "limit": LIMIT,
+    },
+    read_only=True,
+    untrusted=("runs[].job",),
+)
+def list_runs(call: Call) -> dict[str, Any]:
+    project = _project(call, call.text("project"))
+    limit = _limit(call)
+    status = call.text("status")
+    if status and status not in ("queued", "running", *runs.FINISHED):
+        raise ToolError("invalid", "status should be queued, running, success, failed, error or cancelled.")
+    where = (
+        " where e.project_id = %(p)s and (%(env)s::text is null or e.slug = %(env)s)"
+        " and (%(job)s::bigint is null or r.job_id = %(job)s) and (%(status)s::text is null or r.status::text = %(status)s)"
+        " and (%(pr)s::int is null or r.pr_number = %(pr)s)"
+    )
+    params = {
+        "p": project["id"],
+        "env": call.text("environment"),
+        "job": call.number("job_id"),
+        "status": status,
+        "pr": call.number("pull_request"),
+        "before": call.number("before"),
+        "limit": limit,
+    }
+    base = (
+        " from runs r join environments e on e.id = r.environment_id left join jobs j on j.id = r.job_id"
+        + where
+    )
+    rows = call.conn.execute(
+        "select r.*, r.status::text as status, e.slug as environment_slug, j.name as job_name"
+        + base
+        + " and (%(before)s::bigint is null or r.id < %(before)s) order by r.id desc limit %(limit)s",
+        params,
+    ).fetchall()
+    total = call.conn.execute("select count(*) as n" + base, params).fetchone()
+    return {
+        "runs": [_run_summary(call, r) for r in rows],
+        "total": total["n"] if total else 0,
+        "next": rows[-1]["id"] if len(rows) == limit else None,
+    }
+
+
+def _steps(call: Call, run_id: int) -> list[dict[str, Any]]:
+    return [
+        {
+            "position": s["position"],
+            "command": "dbt " + " ".join(s["args"]),
+            "status": s["status"],
+            "exit_code": s["exit_code"],
+            "started_at": s["started_at"],
+            "finished_at": s["finished_at"],
+        }
+        for s in call.conn.execute(
+            "select position, args, status::text as status, exit_code, started_at, finished_at from run_steps"
+            " where run_id = %s order by position",
+            (run_id,),
+        )
+    ]
+
+
+def _fingerprint(call: Call, run_id: int) -> tuple:
+    """What changes as a run moves along: its status and each step's."""
+    with call.pool.connection() as conn:
+        rows = conn.execute(
+            "select r.status::text as status, r.cancel_requested, r.project_id,"
+            " array(select status::text from run_steps where run_id = r.id order by position) as steps"
+            " from runs r where r.id = %s",
+            (run_id,),
+        ).fetchone()
+    if rows is None or not call.identity.sees(rows["project_id"]):
+        return ()
+    return (rows["status"], rows["cancel_requested"], tuple(rows["steps"]))
+
+
+@tool(
+    "get_run",
+    "read",
+    "Get a run",
+    "A run's status, trigger, git ref and commit, dbt and DuckDB versions, timings and each step's status; a running"
+    " run reports its current step. With wait_seconds (up to 30), it waits for the run's status or a step's to change"
+    " before answering, so a run can be followed without polling in a tight loop.",
+    {"run_id": RUN_ID, "wait_seconds": {"type": "integer", "description": "0 to 30. Default 0."}},
+    ("run_id",),
+    read_only=True,
+    untrusted=("error", "job"),
+)
+def get_run(call: Call) -> dict[str, Any]:
+    run_id = call.required_number("run_id")
+    wait = call.number("wait_seconds", 0, 0, 30) or 0
+    if wait:
+        # Polls with a short connection each time, so a waiting agent doesn't hold one for half a minute.
+        start = _fingerprint(call, run_id)
+        if not start:
+            raise ToolError("not_found", f"There's no run {run_id}.")
+        deadline = time.monotonic() + wait
+        while start[0] not in runs.FINISHED and time.monotonic() < deadline:
+            time.sleep(1)
+            if _fingerprint(call, run_id) != start:
+                break
+    run = _run(call, run_id)
+    steps = _steps(call, run_id)
+    current = next((s for s in steps if s["status"] == "running"), None)
+    return {
+        "id": run["id"],
+        "status": run["status"],
+        "finished": run["status"] in runs.FINISHED,
+        "job": run["job_name"],
+        "job_id": run["job_id"],
+        "environment": run["environment_slug"],
+        "project": run["project_slug"],
+        "trigger": run["trigger"],
+        "triggered_by": run["triggered_by_name"],
+        "pull_request": run["pr_number"],
+        "git_ref": run["git_ref"],
+        "git_sha": run["git_sha"],
+        "dbt_version": run["dbt_version"],
+        "duckdb_version": run["duckdb_version"],
+        "queued_at": run["queued_at"],
+        "started_at": run["started_at"],
+        "finished_at": run["finished_at"],
+        "error": run["error"],
+        "cancel_requested": run["cancel_requested"],
+        "current_step": current["position"] if current else None,
+        "steps": steps,
+        "url": _url(call, f"/runs/{run['id']}"),
+    }
+
+
+@tool(
+    "get_run_log",
+    "read",
+    "Get a run's log",
+    "A run's log as plain text lines, in pages: from a line number onward (after), or the last lines (tail)."
+    " Secrets are masked before the log is stored.",
+    {
+        "run_id": RUN_ID,
+        "after": {"type": "integer", "description": "Only lines after this line number."},
+        "tail": {"type": "integer", "description": "Only the last this many lines, up to 2000."},
+        "limit": {"type": "integer", "description": "Lines per page, 1 to 2000. Default 500."},
+    },
+    ("run_id",),
+    read_only=True,
+    untrusted=("lines[].text",),
+)
+def get_run_log(call: Call) -> dict[str, Any]:
+    run = _run(call, call.required_number("run_id"))
+    limit = call.number("limit", 500, 1, 2000) or 500
+    tail = call.number("tail", None, 1, 2000)
+    after = call.number("after", 0) or 0
+    total = call.conn.execute(
+        "select count(*) as n, max(seq) as last from run_logs where run_id = %s", (run["id"],)
+    ).fetchone()
+    if tail:
+        rows = list(
+            reversed(
+                call.conn.execute(
+                    "select seq, line from run_logs where run_id = %s order by seq desc limit %s",
+                    (run["id"], tail),
+                ).fetchall()
+            )
+        )
+    else:
+        rows = call.conn.execute(
+            "select seq, line from run_logs where run_id = %s and seq > %s order by seq limit %s",
+            (run["id"], after, limit),
+        ).fetchall()
+    last = rows[-1]["seq"] if rows else after
+    return {
+        "run_id": run["id"],
+        "status": run["status"],
+        "finished": run["status"] in runs.FINISHED,
+        "lines": [{"number": r["seq"], "text": ansi.strip(r["line"])} for r in rows],
+        "total_lines": total["n"] if total else 0,
+        # Pass as `after` for the next page; while the run goes on, more lines keep arriving after it.
+        "next": last if total and total["last"] and last < total["last"] else None,
+    }
+
+
+def _node(n: dict[str, Any], step_commands: dict[int, str]) -> dict[str, Any]:
+    view = results.detail_view(n)
+    detail = view["d"]
+    return {
+        "name": results.short_name(n["unique_id"]),
+        "unique_id": n["unique_id"],
+        "type": n["resource_type"],
+        "status": n["status"],
+        "step": step_commands.get(n["step"]),
+        "finding": view["explanation"],
+        "message": (n["message"] or "").strip() or None,
+        "failures": n["failures"],
+        "checks": view["check"],
+        "severity": view["severity"],
+        "file": detail.get("path") or detail.get("original_file_path"),
+        "sql": detail.get("sql"),
+        "depends_on": view["depends_on"],
+        "seconds": n["execution_time"],
+    }
+
+
+@tool(
+    "get_run_results",
+    "read",
+    "Get a run's results",
+    "A run's results grouped as on its page: failures and warnings in full, each with dbt's message, the test's"
+    " finding in plain words, its SQL and the file it's defined in; passing and skipped results as counts by type."
+    " With name, that one result in full, whatever its outcome.",
+    {
+        "run_id": RUN_ID,
+        "name": {"type": "string", "description": "A result's name or unique id, e.g. orders."},
+    },
+    ("run_id",),
+    read_only=True,
+    untrusted=("needs_attention[].message", "needs_attention[].sql", "result.message", "result.sql"),
+)
+def get_run_results(call: Call) -> dict[str, Any]:
+    run = _run(call, call.required_number("run_id"))
+    nodes = call.conn.execute(
+        "select step, unique_id, resource_type, status, execution_time, message, failures, detail from run_nodes"
+        " where run_id = %s order by step, unique_id",
+        (run["id"],),
+    ).fetchall()
+    commands = {s["position"]: s["command"] for s in _steps(call, run["id"])}
+    name = call.text("name")
+    if name:
+        match = [n for n in nodes if name in (n["unique_id"], results.short_name(n["unique_id"]))]
+        if not match:
+            raise ToolError("not_found", f"Run {run['id']} has no result named {name}.")
+        return {"run_id": run["id"], "result": _node(match[-1], commands)}
+    buckets = results.group(nodes, commands)
+    attention = [row for b in buckets if b.key in results.ATTENTION for row in b.rows]
+    return {
+        "run_id": run["id"],
+        "status": run["status"],
+        "summary": {b.label.lower(): {t.label: t.count for t in b.types} for b in buckets},
+        "needs_attention": [_node(n, commands) for n in attention],
+        "total": len(nodes),
+    }
+
+
+@tool(
+    "get_ci_report",
+    "read",
+    "Get a pull request's CI report",
+    "For a pull request: each CI job's latest run, with the result its check run and comment show and the failing"
+    " nodes with dbt's messages.",
+    {"project": PROJECT, "pull_request": {"type": "integer", "description": "The pull request's number."}},
+    ("pull_request",),
+    read_only=True,
+    untrusted=("title", "jobs[].summary", "jobs[].failing"),
+)
+def get_ci_report(call: Call) -> dict[str, Any]:
+    project = _project(call, call.text("project"))
+    number = call.required_number("pull_request")
+    pr = call.conn.execute(
+        "select number, title, head_sha, url from pull_requests where project_id = %s and number = %s",
+        (project["id"], number),
+    ).fetchone()
+    if pr is None:
+        raise ToolError("not_found", f"{project['name']} has no CI runs for pull request #{number}.")
+    latest = call.conn.execute(
+        "select distinct on (r.job_id) r.id, r.status::text as status, r.pr_number, r.pr_sha, r.error,"
+        " r.schema_override, r.database_override, j.name as job_name"
+        " from runs r join jobs j on j.id = r.job_id where r.project_id = %s and r.pr_number = %s and r.kind = 'dbt'"
+        " order by r.job_id, r.id desc",
+        (project["id"], number),
+    ).fetchall()
+    jobs = []
+    for run in sorted(latest, key=lambda r: r["job_name"]):
+        title, summary, text = ci.summarize(call.conn, call.settings.base_url, run)
+        jobs.append(
+            {
+                "job": run["job_name"],
+                "run_id": run["id"],
+                "status": run["status"],
+                "result": title,
+                "summary": summary,
+                "failing": text or None,
+                "url": _url(call, f"/runs/{run['id']}"),
+            }
+        )
+    return {
+        "pull_request": number,
+        "title": pr["title"],
+        "head_sha": pr["head_sha"],
+        "url": pr["url"],
+        "jobs": jobs,
+    }
+
+
+# Operating
+
+
+@tool(
+    "run_job",
+    "operate",
+    "Run a job",
+    "Queue a run of a job as it's defined. It waits in its environment's queue like any other run, and writes to"
+    " MotherDuck as the environment's service account. Returns the run's id; follow it with get_run.",
+    {"job_id": JOB_ID},
+    ("job_id",),
+    read_only=False,
+    open_world=True,
+)
+def run_job(call: Call) -> dict[str, Any]:
+    job = _job(call, call.required_number("job_id"))
+    run_id = operations.start_job(call.conn, job["id"], call.actor_id, call.via)
+    return {"run_id": run_id, "status": "queued", "job": job["name"], "url": _url(call, f"/runs/{run_id}")}
+
+
+@tool(
+    "cancel_run",
+    "operate",
+    "Cancel a run",
+    "Cancel a queued run, or stop a running one. A finished run is left as it is.",
+    {"run_id": RUN_ID},
+    ("run_id",),
+    read_only=False,
+    destructive=True,
+    idempotent=True,
+)
+def cancel_run(call: Call) -> dict[str, Any]:
+    run = _run(call, call.required_number("run_id"))
+    outcome = operations.cancel_run(call.conn, run["id"], call.actor_id, call.via)
+    return {
+        "run_id": run["id"],
+        "result": {"cancelled": "Cancelled before it started.", "requested": "Asked to stop."}.get(
+            outcome or "", f"Nothing to do: it had already finished ({run['status']})."
+        ),
+    }
+
+
+def _toggle(call: Call, done: bool, now: str, already: str) -> dict[str, Any]:
+    return {"result": now if done else already}
+
+
+@tool(
+    "pause_job",
+    "operate",
+    "Pause a job",
+    "Stop a job from starting new runs, from any trigger: schedules, git and pull requests. Runs already queued or"
+    " running carry on.",
+    {"job_id": JOB_ID},
+    ("job_id",),
+    read_only=False,
+    destructive=True,
+    idempotent=True,
+)
+def pause_job(call: Call) -> dict[str, Any]:
+    job = _job(call, call.required_number("job_id"))
+    done = operations.set_job_enabled(call.conn, job, False, call.actor_id, call.via)
+    return {
+        "job_id": job["id"],
+        **_toggle(call, done, f"{job['name']} is paused.", f"{job['name']} was already paused."),
+    }
+
+
+@tool(
+    "resume_job",
+    "operate",
+    "Resume a job",
+    "Let a paused job start runs again.",
+    {"job_id": JOB_ID},
+    ("job_id",),
+    read_only=False,
+    destructive=True,
+    idempotent=True,
+)
+def resume_job(call: Call) -> dict[str, Any]:
+    job = _job(call, call.required_number("job_id"))
+    done = operations.set_job_enabled(call.conn, job, True, call.actor_id, call.via)
+    return {
+        "job_id": job["id"],
+        **_toggle(call, done, f"{job['name']} runs again.", f"{job['name']} wasn't paused."),
+    }
+
+
+@tool(
+    "pause_schedules",
+    "operate",
+    "Pause a job's schedules",
+    "Pause all of a job's schedules at once, keeping each one. Runs from git, pull requests and by hand still start.",
+    {"job_id": JOB_ID},
+    ("job_id",),
+    read_only=False,
+    destructive=True,
+    idempotent=True,
+)
+def pause_schedules(call: Call) -> dict[str, Any]:
+    job = _job(call, call.required_number("job_id"))
+    done = operations.set_schedules_paused(call.conn, job, True, call.actor_id, call.via)
+    return {
+        "job_id": job["id"],
+        **_toggle(call, done, "Its schedules are paused.", "They were already paused."),
+    }
+
+
+@tool(
+    "resume_schedules",
+    "operate",
+    "Resume a job's schedules",
+    "Resume a job's paused schedules. Each starts from its next time after now, not the times it missed.",
+    {"job_id": JOB_ID},
+    ("job_id",),
+    read_only=False,
+    destructive=True,
+    idempotent=True,
+)
+def resume_schedules(call: Call) -> dict[str, Any]:
+    job = _job(call, call.required_number("job_id"))
+    done = operations.set_schedules_paused(call.conn, job, False, call.actor_id, call.via)
+    return {"job_id": job["id"], **_toggle(call, done, "Its schedules run again.", "They weren't paused.")}
+
+
+def _schedule(call: Call) -> tuple[dict[str, Any], dict[str, Any]]:
+    schedule_id = call.required_number("schedule_id")
+    s = call.conn.execute("select * from job_schedules where id = %s", (schedule_id,)).fetchone()
+    if s is None:
+        raise ToolError("not_found", f"There's no schedule {schedule_id}. get_job lists a job's schedules.")
+    return s, _job(call, s["job_id"])
+
+
+SCHEDULE_ID = {"type": "integer", "description": "The schedule's id, from get_job."}
+
+
+@tool(
+    "pause_schedule",
+    "operate",
+    "Pause one schedule",
+    "Pause one of a job's schedules.",
+    {"schedule_id": SCHEDULE_ID},
+    ("schedule_id",),
+    read_only=False,
+    destructive=True,
+    idempotent=True,
+)
+def pause_schedule(call: Call) -> dict[str, Any]:
+    s, job = _schedule(call)
+    done = operations.set_schedule_paused(call.conn, s, job, True, call.actor_id, call.via)
+    return {"schedule_id": s["id"], **_toggle(call, done, "Paused.", "It was already paused.")}
+
+
+@tool(
+    "resume_schedule",
+    "operate",
+    "Resume one schedule",
+    "Resume one of a job's schedules, from its next time after now.",
+    {"schedule_id": SCHEDULE_ID},
+    ("schedule_id",),
+    read_only=False,
+    destructive=True,
+    idempotent=True,
+)
+def resume_schedule(call: Call) -> dict[str, Any]:
+    s, job = _schedule(call)
+    done = operations.set_schedule_paused(call.conn, s, job, False, call.actor_id, call.via)
+    return {"schedule_id": s["id"], **_toggle(call, done, "Runs again.", "It wasn't paused.")}
+
+
+# Changing jobs and environments (admin)
+
+JOB_PROPERTIES = {
+    "name": {"type": "string", "description": "Up to 80 characters."},
+    "steps": {
+        "type": "array",
+        "items": {"type": "string"},
+        "description": 'dbt commands in order, as typed after `dbt`, e.g. ["seed", "build --select tag:daily"].',
+    },
+    "enabled": {"type": "boolean"},
+    "defer_to": {
+        "type": ["string", "null"],
+        "description": "An environment's slug in the same project, or null.",
+    },
+    "on_pull_request": {"type": "boolean", "description": "Run on pull requests (CI)."},
+    "pull_request_builds_into": {"type": "string", "enum": ["database", "schema"]},
+    "on_ref_move": {
+        "type": "boolean",
+        "description": "Run when the environment's ref moves (merge or release).",
+    },
+}
+SCHEDULE_ITEM = {
+    "type": "object",
+    "properties": {
+        "cron": {"type": "string", "description": "A five-field cron expression, e.g. 0 6 * * 1-5."},
+        "timezone": {"type": "string", "description": "An IANA zone, e.g. Europe/Paris. Default UTC."},
+    },
+    "required": ["cron"],
+}
+
+
+def _job_form(call: Call, current: dict[str, Any], environment_id: int, project_id: int) -> FormData:
+    """The job form, as the UI would post it: current values with the call's changes on top."""
+    get = call.args.get
+    defer = get("defer_to", current.get("defer_slug"))
+    defer_id = ""
+    if defer:
+        row = call.conn.execute(
+            "select id from environments where project_id = %s and slug = %s", (project_id, defer)
+        ).fetchone()
+        if row is None:
+            raise ToolError("invalid", f"defer_to: there's no environment {defer} in this project.")
+        defer_id = str(row["id"])
+    steps = get("steps", current.get("steps") or [])
+    if not isinstance(steps, list) or not all(isinstance(s, str) for s in steps):
+        raise ToolError("invalid", "steps should be a list of dbt commands.")
+    pairs: list[tuple[str, str | UploadFile]] = [
+        ("environment_id", str(environment_id)),
+        ("name", str(get("name", current.get("name", "")))),
+        ("defer_environment_id", defer_id),
+        ("pr_isolation", str(get("pull_request_builds_into", current.get("pr_isolation", "database")))),
+        *[("steps", s) for s in steps],
+    ]
+    for key, column in (
+        ("enabled", "enabled"),
+        ("on_pull_request", "on_pull_request"),
+        ("on_ref_move", "on_ref_move"),
+    ):
+        if get(key, current.get(column, key == "enabled")):
+            pairs.append((column, "on"))
+    return FormData(pairs)
+
+
+def _form_errors(errs: dict[str, Any]) -> ToolError:
+    parts = []
+    for key, message in errs.items():
+        if key == "step_errors":
+            parts += [f"step {i + 1}: {m}" for i, m in sorted(message.items())]
+        else:
+            parts.append(f"{key.replace('_', ' ')}: {message}")
+    return ToolError("invalid", "; ".join(parts))
+
+
+def _schedule_items(call: Call, key: str) -> list[dict[str, Any]]:
+    items = call.args.get(key) or []
+    if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
+        raise ToolError("invalid", f"{key} should be a list of objects.")
+    return items
+
+
+@tool(
+    "create_job",
+    "admin",
+    "Create a job",
+    "Add a job to a dbt environment: its steps, triggers and schedules. Returns the new job.",
+    {
+        "project": PROJECT,
+        "environment": ENVIRONMENT,
+        **JOB_PROPERTIES,
+        "schedules": {"type": "array", "items": SCHEDULE_ITEM, "description": "Schedules to add."},
+    },
+    ("environment", "name", "steps"),
+    read_only=False,
+    destructive=True,
+)
+def create_job(call: Call) -> dict[str, Any]:
+    env = _environment(call, ("dbt",))
+    form = _job_form(call, {}, env["id"], env["project_id"])
+    values, errs = validate_job(form, env["id"])
+    check_same_project(call.conn, env["project_id"], values, errs)
+    if errs:
+        raise _form_errors(errs)
+    try:
+        with call.conn.transaction():
+            job_id = operations.create_job(call.conn, values, None, call.actor_id, call.via, env["slug"])
+            for item in _schedule_items(call, "schedules"):
+                operations.add_schedule(
+                    call.conn,
+                    job_id,
+                    str(item.get("cron", "")),
+                    str(item.get("timezone") or "UTC"),
+                    call.actor_id,
+                    call.via,
+                )
+    except errors.UniqueViolation:
+        raise ToolError("conflict", f"{env['name']} already has a job named {values['name']}.") from None
+    except ScheduleError as e:
+        raise ToolError("invalid", f"schedules: {e}") from None
+    call.args = {"job_id": job_id}
+    return {"changed": "Created.", **get_job(call)}
+
+
+@tool(
+    "update_job",
+    "admin",
+    "Change a job",
+    "Change a job's name, steps, triggers, what it defers to, or which environment it's in (in the same project),"
+    " and add, change or remove its schedules. Only what's given changes. Returns what changed.",
+    {
+        "job_id": JOB_ID,
+        "environment": {"type": "string", "description": "Move it to this environment of its project."},
+        **JOB_PROPERTIES,
+        "add_schedules": {"type": "array", "items": SCHEDULE_ITEM},
+        "update_schedules": {
+            "type": "array",
+            "items": {
+                **SCHEDULE_ITEM,
+                "properties": {**SCHEDULE_ITEM["properties"], "id": SCHEDULE_ID},
+                "required": ["id", "cron"],
+            },
+        },
+        "remove_schedules": {"type": "array", "items": {"type": "integer"}, "description": "Schedule ids."},
+    },
+    ("job_id",),
+    read_only=False,
+    destructive=True,
+)
+def update_job(call: Call) -> dict[str, Any]:
+    job = _job(call, call.required_number("job_id"))
+    environment_id = job["environment_id"]
+    if call.text("environment"):
+        row = call.conn.execute(
+            "select id from environments where project_id = %s and slug = %s",
+            (job["project_id"], call.text("environment")),
+        ).fetchone()
+        if row is None:
+            raise ToolError(
+                "invalid", f"environment: there's no environment {call.text('environment')} in this project."
+            )
+        environment_id = row["id"]
+    values, errs = validate_job(
+        _job_form(call, job, environment_id, job["project_id"]), job["environment_id"]
+    )
+    check_same_project(call.conn, job["project_id"], values, errs)
+    if errs:
+        raise _form_errors(errs)
+    changes: list[str] = []
+    try:
+        with call.conn.transaction():
+            changed = operations.update_job(call.conn, job, values, call.actor_id, call.via)
+            changes += [f"{k.replace('_', ' ')}: {v['from']} → {v['to']}" for k, v in changed.items()]
+            for item in _schedule_items(call, "add_schedules"):
+                s = operations.add_schedule(
+                    call.conn,
+                    job["id"],
+                    str(item.get("cron", "")),
+                    str(item.get("timezone") or "UTC"),
+                    call.actor_id,
+                    call.via,
+                )
+                changes.append(f"added schedule {s['id']}: {s['cron']} {s['timezone']}")
+            fresh = _job(call, job["id"])
+            for item in _schedule_items(call, "update_schedules"):
+                s = call.conn.execute(
+                    "select * from job_schedules where id = %s and job_id = %s", (item.get("id"), job["id"])
+                ).fetchone()
+                if s is None:
+                    raise ToolError("not_found", f"The job has no schedule {item.get('id')}.")
+                operations.update_schedule(
+                    call.conn,
+                    s,
+                    fresh,
+                    str(item.get("cron", "")),
+                    str(item.get("timezone") or s["timezone"]),
+                    call.actor_id,
+                    call.via,
+                )
+                changes.append(f"changed schedule {s['id']}")
+            for schedule_id in call.args.get("remove_schedules") or []:
+                s = call.conn.execute(
+                    "select * from job_schedules where id = %s and job_id = %s", (schedule_id, job["id"])
+                ).fetchone()
+                if s is None:
+                    raise ToolError("not_found", f"The job has no schedule {schedule_id}.")
+                operations.delete_schedule(call.conn, s, call.actor_id, call.via)
+                changes.append(f"removed schedule {schedule_id}")
+    except errors.UniqueViolation:
+        raise ToolError("conflict", f"That environment already has a job named {values['name']}.") from None
+    except ScheduleError as e:
+        raise ToolError("invalid", f"schedules: {e}") from None
+    call.args = {"job_id": job["id"]}
+    return {"changed": changes or ["Nothing: it already was that way."], **get_job(call)}
+
+
+ENVIRONMENT_CHANGES = {
+    "follows": {"type": "string", "enum": ["release", "prerelease", "branch", "tag"]},
+    "ref_name": {"type": "string", "description": "The branch or tag, when it follows one."},
+    "database": {"type": "string", "description": "Where it builds, or where its flights write."},
+    "schema": {
+        "type": ["string", "null"],
+        "description": "The schema dbt builds into; null for dbt's default.",
+    },
+    "dbt_target": {"type": "string"},
+    "dbt_version": {"type": ["string", "null"], "description": "A pinned version, e.g. 2.0.11, or null."},
+    "threads": {"type": "integer", "description": "A local environment's threads."},
+    "reads_from": {
+        "type": ["string", "null"],
+        "description": "The flights environment it reads raw data from, as project/environment or just environment"
+        ' in this project; "none" to read nothing; null for the project\'s only flights environment.',
+    },
+    "add_attachments": {
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": {"alias": {"type": "string"}, "source": {"type": "string"}},
+            "required": ["alias", "source"],
+        },
+    },
+    "remove_attachments": {"type": "array", "items": {"type": "string"}, "description": "Aliases."},
+    "alert_recipients": {
+        "type": "array",
+        "items": {"type": "string"},
+        "description": "The environment's alert recipients: the whole list, replacing what's there.",
+    },
+}
+
+
+def _reads_from(call: Call, env: dict[str, Any]) -> str:
+    value = call.args["reads_from"]
+    if value is None:
+        return ""
+    if value == "none":
+        return "none"
+    project, _, slug = value.rpartition("/")
+    row = call.conn.execute(
+        "select e.id, e.project_id from environments e join projects p on p.id = e.project_id"
+        " where p.slug = %s and e.slug = %s and e.kind = 'flights'",
+        (project or env["project_slug"], slug),
+    ).fetchone()
+    if row is None or not call.identity.sees(row["project_id"]):
+        raise ToolError("invalid", f"reads_from: there's no flights environment {value}.")
+    return str(row["id"])
+
+
+@tool(
+    "update_environment",
+    "admin",
+    "Change an environment",
+    "Change an environment's ref, database, schema, dbt target and version, the raw data it reads, its attachments"
+    " and its alert recipients. Only what's given changes. Its connection and token can only be changed in the UI."
+    " Returns what changed.",
+    {"project": PROJECT, "environment": ENVIRONMENT, **ENVIRONMENT_CHANGES},
+    ("environment",),
+    read_only=False,
+    destructive=True,
+)
+def update_environment(call: Call) -> dict[str, Any]:
+    env = _environment(call)
+    a = call.args
+    form = {
+        "slug": env["slug"],
+        "name": env["name"],
+        "ref_kind": a.get("follows", env["ref_kind"]),
+        "ref_name": a.get("ref_name", env["ref_name"]) or "",
+        "target_database": a.get("database", env["target_database"]),
+        "dbt_target": a.get("dbt_target", env["dbt_target"]) or "",
+        "dbt_schema": (a["schema"] or "") if "schema" in a else env["dbt_schema"] or "",
+        "dbt_version": (a["dbt_version"] or "") if "dbt_version" in a else env["dbt_version"] or "",
+        "source_name": env["source_name"] or "",
+        "threads": str(a.get("threads", env["threads"])),
+        "md_target": env["md_target"] or "",
+        "file_target": env["file_target"] or "",
+        "default_target": env["default_target"] or "",
+        "reads_from": _reads_from(call, env)
+        if "reads_from" in a
+        else ("none" if env["reads_nothing"] else str(env["reads_from_id"] or "")),
+    }
+    values, errs = environments.validate(form, env["kind"])
+    environments.check_reads_from(call.conn, values, errs)
+    if errs:
+        raise _form_errors(errs)
+    changed = {k: {"from": env[k], "to": values[k]} for k in environments.SAVED if env[k] != values[k]}
+    changes = [f"{k.replace('_', ' ')}: {v['from']} → {v['to']}" for k, v in changed.items()]
+    before = ingest.reads_from(call.conn, env)
+    if changed:
+        call.conn.execute(
+            f"update environments set {', '.join(f'{k} = %s' for k in environments.SAVED)}, updated_at = now()"
+            " where id = %s",
+            [*(values[k] for k in environments.SAVED), env["id"]],
+        )
+        environments.saved(call.conn, {**env, **values}, env["project_id"])
+        if before:
+            reconcile.supersede(call.conn, before["project_id"])
+        operations.record(
+            call.conn, call.actor_id, "environment.update", "environment", env["slug"], changed, call.via
+        )
+    for alias in a.get("remove_attachments") or []:
+        row = call.conn.execute(
+            "delete from environment_attachments where environment_id = %s and alias = %s returning alias, source",
+            (env["id"], alias),
+        ).fetchone()
+        if row is None:
+            raise ToolError("not_found", f"{env['name']} attaches nothing as {alias}.")
+        operations.record(
+            call.conn, call.actor_id, "environment.detach", "environment", env["slug"], row, call.via
+        )
+        changes.append(f"detached {alias}")
+    derived = ingest.attachment(call.conn, {**env, **values})
+    for item in a.get("add_attachments") or []:
+        alias, source = str(item.get("alias", "")).strip(), str(item.get("source", "")).strip()
+        if not environments.ALIAS.match(alias):
+            raise ToolError(
+                "invalid", f"attachment {alias or '(no alias)'}: aliases are lowercase letters, digits and _."
+            )
+        if derived and derived["alias"] == alias:
+            raise ToolError(
+                "invalid", f"attachment {alias}: that's where it reads {derived['flights']['name']}'s data."
+            )
+        if not environments.ATTACH_SOURCE.match(source):
+            raise ToolError(
+                "invalid", f"attachment {alias}: use md:<database> or a share URL, md:_share/<name>/<id>."
+            )
+        try:
+            with call.conn.transaction():
+                call.conn.execute(
+                    "insert into environment_attachments (environment_id, alias, source) values (%s, %s, %s)",
+                    (env["id"], alias, source),
+                )
+        except errors.UniqueViolation:
+            raise ToolError("conflict", f"The alias {alias} is already in use.") from None
+        operations.record(
+            call.conn,
+            call.actor_id,
+            "environment.attach",
+            "environment",
+            env["slug"],
+            {"alias": alias, "source": source},
+            call.via,
+        )
+        changes.append(f"attached {source} as {alias}")
+    if "alert_recipients" in a:
+        wanted = [str(e).strip().lower() for e in a["alert_recipients"] or []]
+        bad = [e for e in wanted if not alerts.valid_email(e)]
+        if bad:
+            raise ToolError("invalid", f"alert_recipients: {', '.join(bad)} isn't an email address.")
+        have = {
+            r["email"]: r["id"]
+            for r in call.conn.execute(
+                "select id, email from alert_recipients where environment_id = %s", (env["id"],)
+            )
+        }
+        for email in sorted(set(wanted) - set(have)):
+            call.conn.execute(
+                "insert into alert_recipients (environment_id, email) values (%s, %s)", (env["id"], email)
+            )
+            operations.record(
+                call.conn,
+                call.actor_id,
+                "alert_recipient.add",
+                "environment",
+                env["id"],
+                {"email": email},
+                call.via,
+            )
+            changes.append(f"alerts go to {email}")
+        for email in sorted(set(have) - set(wanted)):
+            call.conn.execute("delete from alert_recipients where id = %s", (have[email],))
+            operations.record(
+                call.conn,
+                call.actor_id,
+                "alert_recipient.remove",
+                "environment",
+                env["id"],
+                {"email": email},
+                call.via,
+            )
+            changes.append(f"alerts no longer go to {email}")
+    if changes:
+        call.conn.execute("update environments set updated_at = now() where id = %s", (env["id"],))
+    call.args = {"project": env["project_slug"], "environment": env["slug"]}
+    return {"changed": changes or ["Nothing: it already was that way."], **get_environment(call)}

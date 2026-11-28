@@ -1,0 +1,401 @@
+"""The API and MCP server: tokens, scopes, the tools, and the MCP protocol on top."""
+
+import re
+from datetime import UTC, datetime, timedelta
+
+import httpx2
+import pytest
+from fastapi.testclient import TestClient
+
+from duck_wrangler import runs
+from duck_wrangler.api import registry
+from tests.conftest import ORIGIN
+from tests.test_environments import ENV
+from tests.test_local import LOCAL, with_raw_data
+from tests.test_runs_web import make_viewer
+
+
+@pytest.fixture(autouse=True)
+def fresh_limits():
+    registry.LIMITER.reset()
+    yield
+    registry.LIMITER.reset()
+
+
+def make_token(browser, label="Claude Code", scope="read", expires="90") -> str:
+    page = browser.post("/account/tokens", data={"label": label, "control_scope": scope, "expires": expires})
+    assert page.status_code == 200, page.text
+    match = re.search(r'value="(dw_[^"]+)"', page.text)
+    assert match, "the new token is shown once"
+    return match.group(1)
+
+
+def agent(app, token: str) -> TestClient:
+    """A client the way an agent calls: a bearer token, no cookies and no Origin header."""
+    return TestClient(app.client.app, base_url=ORIGIN, headers={"Authorization": f"Bearer {token}"})
+
+
+def call(client: TestClient, tool: str, **args):
+    return client.post(f"/api/v1/{tool}", json=args)
+
+
+def setup(browser, sql):
+    browser.post("/projects/main/environments", data=ENV)
+    browser.post("/prod/jobs", data={"name": "Nightly", "steps": ["build"], "enabled": "on"})
+    return sql.execute("select id from jobs").fetchone()["id"]
+
+
+def test_tokens_are_shown_once_kept_as_a_hash_and_can_be_revoked(admin, sql):
+    browser, _ = admin
+    token = make_token(browser, "Laptop agent")
+    row = sql.execute("select * from api_tokens").fetchone()
+    assert row["hint"] == token[-4:] and token.encode() not in bytes(row["token_hash"])
+    assert row["control_scope"] == "read" and row["expires_at"] > datetime.now(UTC) + timedelta(days=89)
+    page = browser.get("/account").text
+    assert "Laptop agent" in page and token not in page and f"••••{token[-4:]}" in page
+
+    browser.post(f"/account/tokens/{row['id']}/revoke")
+    assert sql.execute("select revoked_at from api_tokens").fetchone()["revoked_at"] is not None
+    assert "Laptop agent" not in browser.get("/account").text
+    actions = [
+        r["action"] for r in sql.execute("select action from audit_log where action like 'api_token%'")
+    ]
+    assert actions == ["api_token.create", "api_token.revoke"]
+
+
+def test_a_role_caps_the_scopes_its_tokens_can_have(app, admin, sql):
+    browser, _ = admin
+    viewer = make_viewer(app, browser)
+    refused = viewer.post("/account/tokens", data={"label": "x", "control_scope": "operate", "expires": "30"})
+    assert refused.status_code == 422 and "Your role caps it" in refused.text
+    assert 'value="operate"' not in viewer.get("/account").text
+    assert 'value="admin"' in browser.get("/account").text
+
+
+def test_the_api_needs_a_valid_token(app, admin, sql):
+    browser, _ = admin
+    assert app.browser().get("/api/v1").status_code == 401  # A session cookie isn't enough.
+    assert browser.get("/api/v1").status_code == 401
+    bad = agent(app, "dw_nope").get("/api/v1")
+    assert bad.status_code == 401 and bad.headers["www-authenticate"].startswith("Bearer")
+
+    token = make_token(browser, expires="30")
+    client = agent(app, token)
+    assert client.get("/api/v1").status_code == 200
+    sql.execute("update api_tokens set expires_at = now() - interval '1 minute'")
+    assert "expired" in client.get("/api/v1").json()["error"]["message"]
+    sql.execute("update api_tokens set expires_at = null")
+    sql.execute("update users set disabled_at = now() where email = 'ada@example.com'")
+    assert client.get("/api/v1").status_code == 401
+
+
+def test_a_token_sees_and_calls_only_what_its_scope_allows(app, admin, sql):
+    browser, _ = admin
+    job = setup(browser, sql)
+    read = agent(app, make_token(browser, "Reader"))
+    listed = read.get("/api/v1").json()
+    names = {t["name"] for t in listed["tools"]}
+    assert {"list_environments", "get_run", "get_local_profile"} <= names
+    assert not names & {"run_job", "cancel_run", "create_job", "update_environment"}
+    assert listed["token"]["scopes"] == ["read"]
+    refused = call(read, "run_job", job_id=job)
+    assert refused.status_code == 403 and "don't allow run_job" in refused.json()["error"]["message"]
+
+    operate = agent(app, make_token(browser, "Operator", "operate"))
+    started = call(operate, "run_job", job_id=job)
+    assert started.status_code == 200, started.text
+    run_id = started.json()["run_id"]
+    assert sql.execute("select trigger from runs where id = %s", (run_id,)).fetchone()["trigger"] == "manual"
+    # The audit log says it came through the API, with which token and tool.
+    entry = sql.execute("select detail from audit_log where action = 'run.start'").fetchone()["detail"]
+    assert entry == {"job": job, "via": "api", "token": "Operator", "tool": "run_job"}
+    assert call(operate, "create_job", environment="prod", name="x", steps=["build"]).status_code == 403
+
+    # Demoting the owner narrows their tokens at once.
+    sql.execute("update users set role = 'viewer' where email = 'ada@example.com'")
+    assert call(operate, "run_job", job_id=job).status_code == 403
+    assert agent(app, make_token(browser, "Later")).get("/api/v1").json()["token"]["scopes"] == ["read"]
+
+
+def test_reading_projects_environments_and_jobs(app, admin, sql):
+    browser, _ = admin
+    job = setup(browser, sql)
+    client = agent(app, make_token(browser))
+    assert [p["slug"] for p in call(client, "list_projects").json()["projects"]] == ["main"]
+    envs = call(client, "list_environments").json()["environments"]
+    assert envs[0]["slug"] == "prod" and envs[0]["follows"] == "latest release" and envs[0]["token_set"]
+    env = call(client, "get_environment", environment="prod").json()
+    assert env["connection"]["token"] == "••••abcd" and "md_secret_token" not in str(env)
+    assert env["jobs"] == [{"id": job, "name": "Nightly", "enabled": True}]
+    assert call(client, "get_environment", environment="nope").status_code == 404
+    assert call(client, "get_environment").status_code == 400  # environment is required.
+    assert call(client, "get_environment", environment="prod", bogus=1).status_code == 400
+
+    jobs = call(client, "list_jobs").json()["jobs"]
+    assert jobs[0]["name"] == "Nightly" and jobs[0]["type"] == "Custom"
+    detail = call(client, "get_job", job_id=job).json()
+    assert detail["steps"] == ["dbt build"] and detail["url"].endswith(f"/jobs/{job}")
+    assert call(client, "list_connections").json()["connections"][0]["token_set"] is True
+
+
+def test_following_a_run(app, admin, sql):
+    browser, _ = admin
+    job = setup(browser, sql)
+    client = agent(app, make_token(browser))
+    run_id = runs.enqueue_job(sql, job, "manual")
+    sql.execute(
+        "insert into run_logs (run_id, seq, line) select %s, n, 'line ' || n || ' \x1b[32mok\x1b[0m'"
+        " from generate_series(1, 30) n",
+        (run_id,),
+    )
+    run = call(client, "get_run", run_id=run_id).json()
+    assert run["status"] == "queued" and run["steps"][0]["command"] == "dbt build" and not run["finished"]
+
+    page = call(client, "get_run_log", run_id=run_id, limit=10).json()
+    assert [line["number"] for line in page["lines"]] == list(range(1, 11)) and page["next"] == 10
+    assert page["lines"][0]["text"] == "line 1 ok"  # Colors stripped.
+    assert "lines[].text" in page["untrusted"]["fields"]
+    tail = call(client, "get_run_log", run_id=run_id, tail=2).json()
+    assert [line["number"] for line in tail["lines"]] == [29, 30] and tail["next"] is None
+
+    listed = call(client, "list_runs", job_id=job).json()
+    assert listed["total"] == 1 and listed["runs"][0]["id"] == run_id
+    assert call(client, "list_runs", status="bogus").status_code == 400
+
+    # Waiting returns as soon as the run moves, without waiting out the whole time.
+    sql.execute("update runs set status = 'success', finished_at = now() where id = %s", (run_id,))
+    done = call(client, "get_run", run_id=run_id, wait_seconds=5).json()
+    assert done["finished"]
+
+
+def test_results_lead_with_what_needs_a_look(app, admin, sql):
+    browser, _ = admin
+    job = setup(browser, sql)
+    client = agent(app, make_token(browser))
+    run_id = runs.enqueue_job(sql, job, "manual")
+    sql.execute(
+        "insert into run_nodes (run_id, step, unique_id, resource_type, status, message, failures) values"
+        " (%(r)s, 1, 'model.shop.orders', 'model', 'success', null, null),"
+        " (%(r)s, 1, 'test.shop.not_null_orders_id.abc1234567', 'test', 'fail', 'Got 2 results', 2)",
+        {"r": run_id},
+    )
+    out = call(client, "get_run_results", run_id=run_id).json()
+    assert [n["name"] for n in out["needs_attention"]] == ["not_null_orders_id"]
+    assert out["summary"]["passed"] == {"model": 1}
+    one = call(client, "get_run_results", run_id=run_id, name="orders").json()
+    assert one["result"]["status"] == "success"
+
+
+def test_operating_jobs_and_schedules(app, admin, sql):
+    browser, _ = admin
+    job = setup(browser, sql)
+    browser.post(f"/jobs/{job}/schedules", data={"every": "cron", "cron": "0 6 * * *", "timezone": "UTC"})
+    schedule = sql.execute("select id from job_schedules").fetchone()["id"]
+    client = agent(app, make_token(browser, scope="operate"))
+
+    assert call(client, "pause_job", job_id=job).json()["result"] == "Nightly is paused."
+    assert call(client, "pause_job", job_id=job).json()["result"] == "Nightly was already paused."
+    assert sql.execute("select enabled from jobs").fetchone()["enabled"] is False
+    call(client, "resume_job", job_id=job)
+    call(client, "pause_schedules", job_id=job)
+    assert sql.execute("select next_run_at from job_schedules").fetchone()["next_run_at"] is None
+    call(client, "resume_schedules", job_id=job)
+    call(client, "pause_schedule", schedule_id=schedule)
+    assert sql.execute("select enabled from job_schedules").fetchone()["enabled"] is False
+    call(client, "resume_schedule", schedule_id=schedule)
+    assert sql.execute("select next_run_at from job_schedules").fetchone()["next_run_at"] is not None
+
+    run_id = call(client, "run_job", job_id=job).json()["run_id"]
+    assert call(client, "cancel_run", run_id=run_id).json()["result"] == "Cancelled before it started."
+    assert "already finished" in call(client, "cancel_run", run_id=run_id).json()["result"]
+
+
+def test_an_admin_token_changes_jobs_and_environments(app, admin, sql):
+    browser, _ = admin
+    setup(browser, sql)
+    client = agent(app, make_token(browser, scope="admin"))
+    made = call(
+        client,
+        "create_job",
+        environment="prod",
+        name="Hourly",
+        steps=["build --select tag:hourly"],
+        schedules=[{"cron": "0 * * * *", "timezone": "Europe/Paris"}],
+    )
+    assert made.status_code == 200, made.text
+    job = made.json()
+    assert job["schedules"][0]["timezone"] == "Europe/Paris" and job["steps"] == [
+        "dbt build --select tag:hourly"
+    ]
+    # The form's own checks apply.
+    bad = call(client, "create_job", environment="prod", name="Bad", steps=["deps; rm -rf /"])
+    assert bad.status_code == 400 and "step 1" in bad.json()["error"]["message"]
+    dup = call(client, "create_job", environment="prod", name="Hourly", steps=["build"])
+    assert dup.status_code == 409
+
+    changed = call(
+        client,
+        "update_job",
+        job_id=job["id"],
+        steps=["seed", "build"],
+        on_pull_request=True,
+        remove_schedules=[job["schedules"][0]["id"]],
+    ).json()
+    assert changed["steps"] == ["dbt seed", "dbt build"] and changed["triggers"]["pull_requests"]
+    assert changed["schedules"] == [] and any("removed schedule" in c for c in changed["changed"])
+
+    env = call(
+        client,
+        "update_environment",
+        environment="prod",
+        schema="prod",
+        add_attachments=[{"alias": "lookups", "source": "md:lookups"}],
+        alert_recipients=["team@example.com"],
+    ).json()
+    assert env["schema"] == "prod" and env["attachments"] == [{"alias": "lookups", "source": "md:lookups"}]
+    assert env["alert_recipients"] == ["team@example.com"]
+    assert (
+        call(client, "update_environment", environment="prod", alert_recipients=[]).json()["alert_recipients"]
+        == []
+    )
+    assert call(client, "update_environment", environment="prod", database="bad name").status_code == 400
+    changes = sql.execute(
+        "select action, detail->>'via' as via from audit_log"
+        " where action in ('environment.update', 'environment.attach', 'alert_recipient.add')"
+    ).fetchall()
+    assert len(changes) == 3 and {c["via"] for c in changes} == {"api"}
+
+
+def test_a_developers_profile_for_agents(app, admin, sql):
+    browser, _ = admin
+    with_raw_data(browser, sql)
+    client = agent(app, make_token(browser))
+    profile = call(client, "get_local_profile").json()
+    assert profile["environment"] == LOCAL["slug"] and profile["token_variable"] == "MOTHERDUCK_TOKEN"
+    assert (
+        profile["entry"].startswith("main:")
+        and profile["create_database"] == 'create database if not exists "dbt_dev";'
+    )
+
+
+def test_calls_are_rate_limited_per_token(app, admin, monkeypatch):
+    browser, _ = admin
+    monkeypatch.setattr(registry, "LIMITER", registry.RateLimiter(limit=2))
+    client = agent(app, make_token(browser))
+    assert call(client, "list_projects").status_code == 200
+    assert call(client, "list_projects").status_code == 200
+    limited = call(client, "list_projects")
+    assert limited.status_code == 429 and int(limited.headers["retry-after"]) >= 1
+
+
+# MCP
+
+
+def mcp(app, token: str | None, steps):
+    """Run `steps(client)` against /mcp with the SDK's own client, in the app's event loop."""
+    from mcp import Client
+    from mcp.client.streamable_http import streamable_http_client
+
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+
+    async def go():
+        http = httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app.client.app), base_url=ORIGIN, headers=headers
+        )
+        async with http, Client(streamable_http_client(f"{ORIGIN}/mcp", http_client=http)) as client:
+            return await steps(client)
+
+    return app.client.portal.call(go)
+
+
+def test_mcp_lists_the_tokens_tools_and_calls_them(app, admin, sql):
+    browser, _ = admin
+    job = setup(browser, sql)
+
+    async def as_reader(client):
+        listed = await client.list_tools()
+        result = await client.call_tool("get_job", {"job_id": job})
+        refused = await client.call_tool("run_job", {"job_id": job})
+        return listed, result, refused
+
+    listed, result, refused = mcp(app, make_token(browser), as_reader)
+    tools = {t.name: t for t in listed.tools}
+    assert "get_job" in tools and "run_job" not in tools
+    assert tools["get_job"].annotations.read_only_hint is True
+    assert result.structured_content["name"] == "Nightly" and not result.is_error
+    assert refused.is_error and "don't allow run_job" in refused.content[0].text
+
+    async def as_operator(client):
+        tools = {t.name: t for t in (await client.list_tools()).tools}
+        return tools, await client.call_tool("run_job", {"job_id": job})
+
+    tools, started = mcp(app, make_token(browser, "Operator", "operate"), as_operator)
+    assert tools["cancel_run"].annotations.destructive_hint is True
+    assert (
+        tools["run_job"].annotations.destructive_hint is False
+        and tools["run_job"].annotations.open_world_hint
+    )
+    assert started.structured_content["status"] == "queued"
+
+
+def test_mcp_refuses_a_request_without_a_token(app, admin):
+    response = TestClient(app.client.app, base_url=ORIGIN).post(
+        "/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    )
+    assert response.status_code == 401 and response.headers["www-authenticate"].startswith("Bearer")
+
+
+def test_a_token_limited_to_some_projects_sees_nothing_of_the_others(app, admin, sql):
+    from tests.test_projects import add_project
+
+    browser, _ = admin
+    job = setup(browser, sql)
+    add_project(browser)
+    other = sql.execute("select id, slug from projects where slug <> 'main'").fetchone()
+    browser.post(
+        f"/projects/{other['slug']}/environments", data={**ENV, "slug": "fin", "target_database": "fin_prod"}
+    )
+    other_job = sql.execute(
+        "insert into jobs (environment_id, name, steps) select id, 'Theirs', '{build}' from environments"
+        " where slug = 'fin' returning id"
+    ).fetchone()["id"]
+    main = sql.execute("select id from projects where slug = 'main'").fetchone()["id"]
+
+    # Limiting it needs a project ticked.
+    unticked = browser.post(
+        "/account/tokens", data={"label": "x", "control_scope": "operate", "expires": "30", "reach": "some"}
+    )
+    assert unticked.status_code == 422 and "Choose the projects" in unticked.text
+    page = browser.post(
+        "/account/tokens",
+        data={
+            "label": "Main only",
+            "control_scope": "operate",
+            "expires": "30",
+            "reach": "some",
+            "projects": [main],
+        },
+    )
+    token = re.search(r'value="(dw_[^"]+)"', page.text).group(1)
+    client = agent(app, token)
+
+    assert [p["slug"] for p in call(client, "list_projects").json()["projects"]] == ["main"]
+    # With one project it can see, the project can be left out, as on a one-project instance.
+    assert [e["slug"] for e in call(client, "list_environments").json()["environments"]] == ["prod"]
+    assert call(client, "list_environments", project=other["slug"]).status_code == 404
+    assert call(client, "get_job", job_id=other_job).status_code == 404
+    assert call(client, "run_job", job_id=other_job).status_code == 404
+    assert call(client, "run_job", job_id=job).status_code == 200
+    run = runs.enqueue_job(sql, other_job, "manual")
+    assert call(client, "get_run", run_id=run).status_code == 404
+    assert call(client, "get_run", run_id=run, wait_seconds=1).status_code == 404
+    assert call(client, "cancel_run", run_id=run).status_code == 404
+    assert [r["id"] for r in call(client, "list_runs").json()["runs"]] != [run]
+    # Connections show only those its projects use: here both projects share one, so it's listed once.
+    assert [c["environments"] for c in call(client, "list_connections").json()["connections"]] == [1]
+
+    row = browser.get("/account").text.split("Main only")[1].split("</tr>")[0]
+    assert 'data-label="Reaches">Main<' in row
+    # Once its projects are gone it reaches nothing, never everything.
+    sql.execute("delete from api_token_projects")
+    assert call(client, "list_projects").json()["projects"] == []

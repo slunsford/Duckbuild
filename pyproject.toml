@@ -19,6 +19,7 @@ dependencies = [
     "cryptography>=50.0.2",
     "pillow>=13.0.0",
     "pytz>=2026.6",
+    "mcp>=2.3.0",
 ]
 
 [project.scripts]

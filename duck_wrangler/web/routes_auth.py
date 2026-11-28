@@ -8,7 +8,7 @@ from typing import Annotated
 from fastapi import APIRouter, Form, Request, UploadFile
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
-from duck_wrangler import audit, auth, branding, local, passkeys
+from duck_wrangler import audit, auth, branding, local, passkeys, tokens
 from duck_wrangler.passkeys import CEREMONY_COOKIE, PasskeyError
 from duck_wrangler.web.context import Ctx, NotFound, Public, Viewer
 
@@ -247,7 +247,16 @@ def logout(request: Request, ctx: Public) -> Response:
 # Account
 
 
-def _account_page(ctx: Ctx, *, rename: int | None = None, photo_errors=(), status: int = 200) -> Response:
+def _account_page(
+    ctx: Ctx,
+    *,
+    rename: int | None = None,
+    photo_errors=(),
+    status: int = 200,
+    token_form: dict | None = None,
+    token_errors: dict | None = None,
+    new_token: dict | None = None,
+) -> Response:
     assert ctx.user is not None
     keys = ctx.conn.execute(
         "select id, label, aaguid, created_at, last_used_at from passkeys where user_id = %s order by created_at",
@@ -255,8 +264,7 @@ def _account_page(ctx: Ctx, *, rename: int | None = None, photo_errors=(), statu
     ).fetchall()
     for key in keys:
         key["provider"] = passkeys.provider(key["aaguid"])
-    # The current project's local environments, so anyone can set up their machine from here: environment
-    # pages are for admins.
+    # The current project's local environments, so anyone can set up their machine from here.
     profiles = (
         [
             {"env": env, "profile": local.build(ctx.conn, env)}
@@ -271,8 +279,50 @@ def _account_page(ctx: Ctx, *, rename: int | None = None, photo_errors=(), statu
         renaming=rename,
         photo_errors=list(photo_errors),
         local_profiles=profiles,
+        api_tokens=tokens.for_user(ctx.conn, ctx.user["id"]),
+        token_scopes=tokens.scopes_for(ctx.user["role"]),
+        token_expiry=tokens.EXPIRY_DAYS,
+        token_form=token_form or {"control_scope": "read", "expires": "90", "reach": "all", "projects": []},
+        token_errors=token_errors or {},
+        new_token=new_token,
         status_code=status,
     )
+
+
+# API tokens, for agents and apps. A token is shown once, here, right after it's made.
+
+
+@router.post("/account/tokens")
+async def create_token(ctx: Viewer) -> Response:
+    assert ctx.user is not None
+    data = await ctx.request.form()
+    form = {k: str(v) for k, v in data.items()}
+    values, errs = tokens.validate(
+        form,
+        ctx.user["role"],
+        [str(v) for v in data.getlist("projects")],
+        {p["id"] for p in ctx.projects},
+    )
+    if errs:
+        return _account_page(ctx, token_form=values, token_errors=errs, status=422)
+    row, secret = tokens.create(
+        ctx.conn,
+        ctx.user["id"],
+        values["label"],
+        values["control_scope"],
+        int(values["expires"]) if values["expires"] else None,
+        values["projects"] or None,
+    )
+    # Rendered rather than redirected, so the token is never in a URL or a later page.
+    return _account_page(ctx, new_token={"secret": secret, **row})
+
+
+@router.post("/account/tokens/{token_id}/revoke")
+def revoke_token(token_id: int, ctx: Viewer) -> Response:
+    assert ctx.user is not None
+    if tokens.revoke(ctx.conn, ctx.user["id"], token_id) is None:
+        raise NotFound()
+    return RedirectResponse("/account#api-tokens", status_code=303)
 
 
 @router.get("/account")

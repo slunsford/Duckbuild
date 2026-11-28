@@ -135,3 +135,74 @@
   min-width: 0;
   vertical-align: middle;
 }
+
+/* API tokens on the account page: a new one shown once, the list, and the form to make one. */
+.api-tokens {
+  .new-token {
+    display: grid;
+    /* One column that can shrink below its content, so the long token and command scroll inside it. */
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.6rem;
+    > * { min-width: 0; }
+    /* Long URLs wrap rather than run past the box. */
+    :is(p, dt) code { overflow-wrap: anywhere; }
+
+    /* Each endpoint with what it does beside it, or under it where there's no room. */
+    .api-endpoints {
+      display: grid;
+      grid-template-columns: max-content 1fr;
+      gap: 0.35rem 1rem;
+      margin: 0;
+      font-size: 0.9em;
+      dt { min-width: 0; }
+      dd { margin: 0; color: var(--text-muted); }
+      @media (width < 48rem) {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0.15rem;
+        dd { margin-bottom: 0.5rem; }
+      }
+    }
+    margin-bottom: 1.25rem;
+    padding: 1rem 1.1rem;
+    background: color-mix(in oklab, var(--ok), transparent 92%);
+    border: 1px solid color-mix(in oklab, var(--ok), transparent 70%);
+    border-radius: var(--radius);
+    p { margin: 0; }
+    .field-hint { margin-top: 0.25rem; }
+    pre {
+      margin: 0;
+      /* Clear of the copy button in the block's corner. */
+      padding: 0.75rem 3.25rem 0.75rem 1rem;
+      overflow-x: auto;
+      font-size: 0.8rem;
+      line-height: 1.5;
+      color: var(--log-fg);
+      background: var(--log-bg);
+      border-radius: var(--radius);
+    }
+  }
+
+  .data-table { margin-bottom: 1.25rem; }
+
+  /* Name, scope and expiry side by side where there's room, then the button. */
+  .token-form {
+    display: grid;
+    grid-template-columns: minmax(12rem, 1.4fr) minmax(12rem, 1.4fr) minmax(9rem, 0.8fr);
+    gap: 0 1rem;
+    align-items: start;
+    .field { margin-bottom: 1rem; }
+    .button { grid-column: 1; justify-self: start; }
+
+    /* Which projects it reaches: every one, or the ticked ones, which show only when that's chosen. */
+    .token-reach {
+      grid-column: 1 / -1;
+      margin: 0 0 1rem;
+      padding: 0;
+      border: 0;
+      legend { margin-bottom: 0.4rem; padding: 0; font-weight: 500; }
+      .token-projects { display: none; flex-wrap: wrap; gap: 0 1.25rem; margin: 0 0 0.25rem 1.6rem; }
+      &:has(input[value="some"]:checked) .token-projects { display: flex; }
+    }
+    @media (width < 48rem) { grid-template-columns: 1fr; }
+  }
+}

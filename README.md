@@ -65,6 +65,16 @@ The first deploy fails at the restart step if the host has no `.env` yet, but th
 
 CI runs as a GitHub App. In **Settings → GitHub**, make a webhook secret, then [create the app](https://github.com/settings/apps/new) with the page's webhook URL, that secret, these repository permissions (Checks: read and write, Contents: read-only, Metadata: read-only, which is already set, Pull requests: read and write), and the Pull request, Push and Release events. Install it on each project's repository, then enter the app ID and its private key on the same page. Mark a job *Run on pull requests* in the environment whose build it should check. It builds each pull request into a database of its own and defers to that environment, so only what changed is built. Mark a job *Run when the ref moves* to run it after a merge to the environment's branch, a pushed tag, or a published release.
 
+## Connecting an agent
+
+Agents and apps use Duck Wrangler through its MCP server at `/mcp` or the same tools as a JSON API under `/api/v1`. Make a token on your **Account** page: name it, choose what it can do (read, operate, or for admins, admin; your role caps it) and when it expires. It's shown once, with the command that adds Duck Wrangler to Claude Code:
+
+```sh
+claude mcp add --transport http duck-wrangler https://<your host>/mcp --header "Authorization: Bearer <token>"
+```
+
+For the JSON API, `GET /api/v1` lists the tools the token may call and `POST /api/v1/<tool>` calls one with a JSON object of arguments, both with the token in an `Authorization: Bearer` header.
+
 ## Development
 
 Needs [uv](https://docs.astral.sh/uv/) and Postgres 18 (`brew install postgresql@18` on macOS; tests start their own throwaway server).

@@ -24,6 +24,7 @@ RESERVED_SLUGS = frozenset(
     {
         "account",
         "admin",
+        "api",
         "apple-touch-icon",
         "avatars",
         "blackouts",
@@ -36,6 +37,7 @@ RESERVED_SLUGS = frozenset(
         "jump",
         "login",
         "logout",
+        "mcp",
         "passkeys",
         "projects",
         "recipients",

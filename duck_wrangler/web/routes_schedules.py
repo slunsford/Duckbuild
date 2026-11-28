@@ -6,7 +6,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Form
 from fastapi.responses import RedirectResponse, Response
 
-from duck_wrangler import audit, schedules
+from duck_wrangler import audit, operations, schedules
 from duck_wrangler.schedules import DAY_SETS, ScheduleError
 from duck_wrangler.web.context import Ctx, NotFound, Operator, Viewer
 from duck_wrangler.web.routes_alerts import recipients_for
@@ -122,18 +122,8 @@ def edit_schedule(job_id: int, ctx: Operator, edit: int | None = None) -> Respon
 def toggle_job_schedules(job_id: int, ctx: Operator) -> Response:
     """Pause or resume all of a job's schedules at once, keeping each one and whether it's paused on its own."""
     job = _job(ctx.conn, job_id)
-    paused = not job["schedules_paused"]
-    ctx.conn.execute("update jobs set schedules_paused = %s where id = %s", (paused, job_id))
-    # Resuming starts from now, so the job doesn't run for the times it was paused.
-    for s in ctx.conn.execute(
-        "select id, cron, timezone from job_schedules where job_id = %s and enabled", (job_id,)
-    ).fetchall():
-        next_at = None if paused else schedules.next_run(s["cron"], s["timezone"], datetime.now(UTC))
-        ctx.conn.execute("update job_schedules set next_run_at = %s where id = %s", (next_at, s["id"]))
     assert ctx.user is not None
-    audit.record(
-        ctx.conn, ctx.user["id"], "schedules.pause" if paused else "schedules.resume", "job", job_id, {}
-    )
+    operations.set_schedules_paused(ctx.conn, job, not job["schedules_paused"], ctx.user["id"])
     return RedirectResponse(f"/jobs/{job_id}/edit/schedule", status_code=303)
 
 
@@ -163,26 +153,13 @@ async def _posted_schedule(ctx: Ctx) -> tuple[dict[str, Any], tuple[str, str, da
 
 @router.post("/jobs/{job_id}/schedules")
 async def add_schedule(job_id: int, ctx: Operator) -> Response:
-    job = _job(ctx.conn, job_id)
+    _job(ctx.conn, job_id)
     form_state, result = await _posted_schedule(ctx)
     if isinstance(result, ScheduleError):
         return _schedule_tab(ctx, job_id, errors={"schedule": str(result)}, form=form_state, status=422)
-    cron, timezone, next_at = result
-    if job["schedules_paused"]:
-        next_at = None
-    row = ctx.conn.execute(
-        "insert into job_schedules (job_id, cron, timezone, next_run_at) values (%s, %s, %s, %s) returning id",
-        (job_id, cron, timezone, next_at),
-    ).fetchone()
-    assert row is not None and ctx.user is not None
-    audit.record(
-        ctx.conn,
-        ctx.user["id"],
-        "schedule.create",
-        "job",
-        job_id,
-        {"schedule": row["id"], "cron": cron, "timezone": timezone},
-    )
+    cron, timezone, _ = result
+    assert ctx.user is not None
+    operations.add_schedule(ctx.conn, job_id, cron, timezone, ctx.user["id"])
     return RedirectResponse(f"/jobs/{job_id}/edit/schedule", status_code=303)
 
 
@@ -202,61 +179,26 @@ async def update_schedule(schedule_id: int, ctx: Operator) -> Response:
         return _schedule_tab(
             ctx, job["id"], editing=schedule_id, errors={"schedule": str(result)}, form=form_state, status=422
         )
-    cron, timezone, next_at = result
-    # A paused schedule, or one whose job's schedules are paused, stays paused with its new times.
-    if not s["enabled"] or job["schedules_paused"]:
-        next_at = None
-    ctx.conn.execute(
-        "update job_schedules set cron = %s, timezone = %s, next_run_at = %s where id = %s",
-        (cron, timezone, next_at, schedule_id),
-    )
+    cron, timezone, _ = result
     assert ctx.user is not None
-    audit.record(
-        ctx.conn,
-        ctx.user["id"],
-        "schedule.update",
-        "job",
-        job["id"],
-        {
-            "schedule": schedule_id,
-            "from": {"cron": s["cron"], "timezone": s["timezone"]},
-            "to": {"cron": cron, "timezone": timezone},
-        },
-    )
+    # A paused schedule, or one whose job's schedules are paused, stays paused with its new times.
+    operations.update_schedule(ctx.conn, s, job, cron, timezone, ctx.user["id"])
     return RedirectResponse(f"/jobs/{job['id']}/edit/schedule", status_code=303)
 
 
 @router.post("/schedules/{schedule_id}/toggle")
 def toggle_schedule(schedule_id: int, ctx: Operator) -> Response:
     s = _schedule(ctx, schedule_id)
-    enabled = not s["enabled"]
-    # Resuming starts from now, so a paused schedule doesn't fire for the time it was paused. While the
-    # job's schedules are paused it gets a next time when they resume.
-    running = enabled and not _job(ctx.conn, s["job_id"])["schedules_paused"]
-    next_at = schedules.next_run(s["cron"], s["timezone"], datetime.now(UTC)) if running else None
-    ctx.conn.execute(
-        "update job_schedules set enabled = %s, next_run_at = %s where id = %s",
-        (enabled, next_at, schedule_id),
-    )
     assert ctx.user is not None
-    action = "schedule.resume" if enabled else "schedule.pause"
-    audit.record(ctx.conn, ctx.user["id"], action, "job", s["job_id"], {"schedule": schedule_id})
+    operations.set_schedule_paused(ctx.conn, s, _job(ctx.conn, s["job_id"]), s["enabled"], ctx.user["id"])
     return RedirectResponse(f"/jobs/{s['job_id']}/edit/schedule", status_code=303)
 
 
 @router.post("/schedules/{schedule_id}/delete")
 def delete_schedule(schedule_id: int, ctx: Operator) -> Response:
     s = _schedule(ctx, schedule_id)
-    ctx.conn.execute("delete from job_schedules where id = %s", (schedule_id,))
     assert ctx.user is not None
-    audit.record(
-        ctx.conn,
-        ctx.user["id"],
-        "schedule.delete",
-        "job",
-        s["job_id"],
-        {"schedule": schedule_id, "cron": s["cron"]},
-    )
+    operations.delete_schedule(ctx.conn, s, ctx.user["id"])
     return RedirectResponse(f"/jobs/{s['job_id']}/edit/schedule", status_code=303)
 
 

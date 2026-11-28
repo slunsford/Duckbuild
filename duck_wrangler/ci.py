@@ -224,6 +224,44 @@ class Dispatcher:
 # Telling GitHub
 
 
+def summarize(conn: Conn, base_url: str, run: dict[str, Any]) -> tuple[str, str, str]:
+    """The check's title, a markdown summary, and the failing nodes."""
+    counts = conn.execute(
+        "select resource_type, count(*) as n from run_nodes where run_id = %s"
+        " and resource_type in ('model', 'test', 'seed', 'snapshot') group by 1 order by 1",
+        (run["id"],),
+    ).fetchall()
+    failing = conn.execute(
+        "select unique_id, message from run_nodes where run_id = %s and status = any(%s)"
+        " order by step, unique_id limit 21",
+        (run["id"], list(FAILING)),
+    ).fetchall()
+    warned = conn.execute(
+        "select count(*) as n from run_nodes where run_id = %s and status = 'warn'", (run["id"],)
+    ).fetchone()
+    warnings = warned["n"] if warned else 0
+    built = ", ".join(f"{c['n']} {c['resource_type']}{'' if c['n'] == 1 else 's'}" for c in counts)
+    status = run["status"]
+    if status == "success":
+        title = "Passed" + (f" with {warnings} warning{'s' if warnings != 1 else ''}" if warnings else "")
+    elif status == "failed":
+        title = f"{min(len(failing), 20)}{'+' if len(failing) > 20 else ''} failing" if failing else "Failed"
+    elif status == "error":
+        title = "Couldn't finish"
+    else:
+        title = "Cancelled" if not run["error"] else run["error"][:100]
+    link = f"{base_url}/runs/{run['id']}"
+    lines = [f"**{LABELS.get(status, status)}**" + (f" · {built}" if built else "")]
+    if run["error"]:
+        lines.append(run["error"])
+    if run["pr_sha"]:
+        lines.append(f"[View the run]({link}) · commit `{run['pr_sha'][:7]}` · {_built_into(run)}")
+    text = "\n".join(f"- `{n['unique_id']}`: {(n['message'] or '').strip()[:300]}" for n in failing[:20])
+    if len(failing) > 20:
+        text += f"\n- …and more; see [the run]({link})."
+    return title, "\n\n".join(lines), text
+
+
 class Reporter:
     """Check runs and the pull request comment. A failure here is logged, never allowed to fail a run."""
 
@@ -311,43 +349,7 @@ class Reporter:
             self.comment(run["pr_number"], run["installation_id"])
 
     def summarize(self, run: dict[str, Any]) -> tuple[str, str, str]:
-        """The check's title, a markdown summary, and the failing nodes."""
-        counts = self.conn.execute(
-            "select resource_type, count(*) as n from run_nodes where run_id = %s"
-            " and resource_type in ('model', 'test', 'seed', 'snapshot') group by 1 order by 1",
-            (run["id"],),
-        ).fetchall()
-        failing = self.conn.execute(
-            "select unique_id, message from run_nodes where run_id = %s and status = any(%s)"
-            " order by step, unique_id limit 21",
-            (run["id"], list(FAILING)),
-        ).fetchall()
-        warned = self.conn.execute(
-            "select count(*) as n from run_nodes where run_id = %s and status = 'warn'", (run["id"],)
-        ).fetchone()
-        warnings = warned["n"] if warned else 0
-        built = ", ".join(f"{c['n']} {c['resource_type']}{'' if c['n'] == 1 else 's'}" for c in counts)
-        status = run["status"]
-        if status == "success":
-            title = "Passed" + (f" with {warnings} warning{'s' if warnings != 1 else ''}" if warnings else "")
-        elif status == "failed":
-            title = (
-                f"{min(len(failing), 20)}{'+' if len(failing) > 20 else ''} failing" if failing else "Failed"
-            )
-        elif status == "error":
-            title = "Couldn't finish"
-        else:
-            title = "Cancelled" if not run["error"] else run["error"][:100]
-        link = f"{self.base_url}/runs/{run['id']}"
-        lines = [f"**{LABELS.get(status, status)}**" + (f" · {built}" if built else "")]
-        if run["error"]:
-            lines.append(run["error"])
-        if run["pr_sha"]:
-            lines.append(f"[View the run]({link}) · commit `{run['pr_sha'][:7]}` · {_built_into(run)}")
-        text = "\n".join(f"- `{n['unique_id']}`: {(n['message'] or '').strip()[:300]}" for n in failing[:20])
-        if len(failing) > 20:
-            text += f"\n- …and more; see [the run]({link})."
-        return title, "\n\n".join(lines), text
+        return summarize(self.conn, self.base_url, run)
 
     def comment(self, number: int, installation: int) -> None:
         """Create the pull request's comment, or update it in place."""

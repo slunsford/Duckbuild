@@ -9,7 +9,7 @@ from fastapi import APIRouter
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from psycopg import errors
 
-from duck_wrangler import audit, job_types, runs, schedules, steps
+from duck_wrangler import audit, job_types, operations, runs, schedules, steps
 from duck_wrangler.db import Conn
 from duck_wrangler.web import ansi, results
 from duck_wrangler.web.context import Admin, Ctx, NotFound, Operator, Viewer
@@ -18,16 +18,7 @@ router = APIRouter()
 # Environment-scoped job pages, at /<project>/<environment>/…; included after the other routers.
 scoped = APIRouter(prefix="/{project}")
 
-JOB_FIELDS = (
-    "environment_id",
-    "name",
-    "steps",
-    "defer_environment_id",
-    "enabled",
-    "on_pull_request",
-    "pr_isolation",
-    "on_ref_move",
-)
+JOB_FIELDS = operations.JOB_FIELDS
 STEP_EXAMPLES = (
     "build",
     "build --select tag:daily",
@@ -235,36 +226,21 @@ async def create_job(project: str, slug: str, ctx: Admin) -> Response:
             schedule = (cron, timezone, next_at)
         except schedules.ScheduleError as e:
             errs["schedule"] = str(e)
-    job = None
+    job_id = None
     if not errs:
+        assert ctx.user is not None
         try:
             with ctx.conn.transaction():
-                job = ctx.conn.execute(
-                    "insert into jobs (environment_id, name, steps, defer_environment_id, enabled, on_pull_request,"
-                    " pr_isolation, on_ref_move) values (%s, %s, %s, %s, %s, %s, %s, %s) returning id",
-                    tuple(values[k] for k in JOB_FIELDS),
-                ).fetchone()
-                if schedule is not None and job is not None:
-                    ctx.conn.execute(
-                        "insert into job_schedules (job_id, cron, timezone, next_run_at) values (%s, %s, %s, %s)",
-                        (job["id"], *schedule),
-                    )
+                job_id = operations.create_job(
+                    ctx.conn, values, schedule, ctx.user["id"], environment_slug=slug
+                )
         except errors.UniqueViolation:
             errs["name"] = "This environment already has a job with that name."
         except errors.ForeignKeyViolation:
             errs["environment_id"] = "Choose an environment."
     if errs:
         return _job_form(ctx, env, None, values, errs, 422, kind=kind, schedule_form=schedule_form)
-    assert job is not None and ctx.user is not None
-    audit.record(
-        ctx.conn,
-        ctx.user["id"],
-        "job.create",
-        "job",
-        job["id"],
-        {"environment": slug, **values, **({"schedule": schedule[0]} if schedule else {})},
-    )
-    return RedirectResponse(f"/jobs/{job['id']}", status_code=303)
+    return RedirectResponse(f"/jobs/{job_id}", status_code=303)
 
 
 @router.get("/jobs/{job_id}/edit")
@@ -279,31 +255,17 @@ async def update_job(job_id: int, ctx: Admin) -> Response:
     env = _environment(ctx.conn, job["project_slug"], job["slug"])
     values, errs = validate_job(await ctx.request.form(), job["environment_id"])
     check_same_project(ctx.conn, env["project_id"], values, errs)
-    # A job that deferred to the environment it was in keeps deferring to its own environment when moved.
-    if (
-        values["environment_id"] not in (None, job["environment_id"])
-        and values["defer_environment_id"] == job["environment_id"]
-    ):
-        values["defer_environment_id"] = values["environment_id"]
     if not errs:
+        assert ctx.user is not None
         try:
             with ctx.conn.transaction():
-                ctx.conn.execute(
-                    "update jobs set environment_id = %s, name = %s, steps = %s, defer_environment_id = %s, enabled = %s,"
-                    " on_pull_request = %s, pr_isolation = %s, on_ref_move = %s, updated_at = now()"
-                    " where id = %s",
-                    (*(values[k] for k in JOB_FIELDS), job_id),
-                )
+                operations.update_job(ctx.conn, job, values, ctx.user["id"])
         except errors.UniqueViolation:
             errs["name"] = "The environment already has a job with that name."
         except errors.ForeignKeyViolation:
             errs["environment_id"] = "Choose an environment."
     if errs:
         return _job_form(ctx, env, job, values, errs, 422)
-    changed = {k: {"from": job[k], "to": values[k]} for k in JOB_FIELDS if job[k] != values[k]}
-    if changed:
-        assert ctx.user is not None
-        audit.record(ctx.conn, ctx.user["id"], "job.update", "job", job_id, changed)
     return RedirectResponse(f"/jobs/{job_id}", status_code=303)
 
 
@@ -320,8 +282,7 @@ def delete_job(job_id: int, ctx: Admin) -> Response:
 def run_job(job_id: int, ctx: Operator) -> Response:
     _job(ctx.conn, job_id)
     assert ctx.user is not None
-    run_id = runs.enqueue_job(ctx.conn, job_id, "manual", ctx.user["id"])
-    audit.record(ctx.conn, ctx.user["id"], "run.start", "run", run_id, {"job": job_id})
+    run_id = operations.start_job(ctx.conn, job_id, ctx.user["id"])
     return RedirectResponse(f"/runs/{run_id}", status_code=303)
 
 
@@ -457,8 +418,6 @@ def run_log(run_id: int, ctx: Viewer, after: int = 0) -> Response:
 @router.post("/runs/{run_id}/cancel")
 def cancel_run(run_id: int, ctx: Operator) -> Response:
     _run(ctx.conn, run_id)
-    status = runs.request_cancel(ctx.conn, run_id)
-    if status:
-        assert ctx.user is not None
-        audit.record(ctx.conn, ctx.user["id"], "run.cancel", "run", run_id)
+    assert ctx.user is not None
+    operations.cancel_run(ctx.conn, run_id, ctx.user["id"])
     return RedirectResponse(f"/runs/{run_id}", status_code=303)

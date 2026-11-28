@@ -1,4 +1,4 @@
-"""The FastAPI application: UI pages, sign-in and (later) webhooks and the API."""
+"""The FastAPI application: UI pages, sign-in, webhooks, and the API and MCP server."""
 
 import hashlib
 import logging
@@ -13,8 +13,11 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from jinja2 import pass_context
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.routing import Route
 
 from duck_wrangler import auth, db, github, job_types
+from duck_wrangler.api import http as api_http
+from duck_wrangler.api import mcp_server
 from duck_wrangler.settings import Settings, get_settings
 from duck_wrangler.web import (
     ansi,
@@ -39,13 +42,17 @@ log = logging.getLogger(__name__)
 
 PACKAGE = Path(str(resources.files("duck_wrangler")))
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+# Paths that authenticate each request themselves, without the session cookie: GitHub's signed webhooks, and
+# the API and MCP server's bearer tokens.
+TOKEN_PATHS = ("/webhooks/", "/api/", mcp_server.PATH)
 
 
 class SameOriginMiddleware(BaseHTTPMiddleware):
     """Reject state-changing requests that come from another site.
 
     Session cookies are SameSite=Lax as well; this covers same-site subdomains
-    and browsers that don't honour SameSite.
+    and browsers that don't honour SameSite. The API and MCP server are left to their own checks: they take only a
+    bearer token, never a cookie, so another site can't borrow a signed-in browser to call them.
     """
 
     def __init__(self, app, origin: str):
@@ -53,7 +60,8 @@ class SameOriginMiddleware(BaseHTTPMiddleware):
         self.origin = origin
 
     async def dispatch(self, request: Request, call_next):
-        if request.method in UNSAFE_METHODS and not request.url.path.startswith("/webhooks/"):
+        path = request.url.path
+        if request.method in UNSAFE_METHODS and not path.startswith(TOKEN_PATHS):
             origin = request.headers.get("origin")
             fetch_site = request.headers.get("sec-fetch-site")
             if origin != self.origin and not (origin is None and fetch_site == "same-origin"):
@@ -121,12 +129,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if code:
             announce_setup_code(code, settings)
         try:
-            yield
+            async with mcp.session_manager.run():
+                yield
         finally:
             app.state.pool.close()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.settings = settings
+    mcp, mcp_app = mcp_server.build(app.state)
     app.state.templates = Jinja2Templates(directory=PACKAGE / "templates")
     app.state.templates.env.filters["duration"] = trends.duration
     app.state.templates.env.filters["log_line"] = ansi.log_line
@@ -150,6 +160,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.mount("/static", RevalidatedStaticFiles(directory=PACKAGE / "static"), name="static")
 
+    app.include_router(api_http.router)
+    # The exact path, so a client posting to /mcp isn't redirected to /mcp/.
+    app.router.routes.append(Route(mcp_server.PATH, mcp_app, methods=["GET", "POST", "DELETE"]))
     app.include_router(routes_auth.router)
     app.include_router(routes_dashboard.router)
     app.include_router(routes_environments.router)
