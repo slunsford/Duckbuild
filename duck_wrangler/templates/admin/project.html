@@ -16,52 +16,7 @@
   <dl class="details">
     <dt>Repository</dt><dd><code>{{ project.repo_url }}</code></dd>
     <dt>dbt project directory</dt><dd><code>{{ project.dbt_project_dir }}</code></dd>
+    <dt>Environments</dt><dd>{% if counts.environments %}<a href="{{ ctx.environments_path(project.slug) }}">{{ counts.environments }} environment{{ "s" if counts.environments != 1 }}</a>{% else %}None yet. <a href="{{ ctx.environments_path(project.slug) }}/new">Create one</a>{% endif %}</dd>
   </dl>
-</section>
-
-<section class="panel" id="environments">
-  <header class="panel-header">
-    <h2>Environments</h2>
-    <div class="header-actions">
-      <a class="button" href="{{ ctx.environments_path(project.slug) }}/new"><i class="fa-solid fa-plus" aria-hidden="true"></i>New environment</a>
-      <a class="button" href="{{ ctx.environments_path(project.slug) }}/new?kind=flights"><i class="fa-solid fa-paper-plane" aria-hidden="true"></i>New flights environment</a>
-      {% if environments %}<a class="button" href="{{ ctx.environments_path(project.slug) }}/reconcile"><i class="fa-solid fa-scale-balanced" aria-hidden="true"></i>Reconcile</a>{% endif %}
-    </div>
-  </header>
-  <p class="panel-intro">An environment ties a git ref of {{ project.name }} to a connection, and to the databases dbt builds or flights write to.</p>
-{% if plan and plan.status == "ready" %}
-{% set waiting = plan.findings|selectattr("kind", "in", ["unrecorded_database", "unrecorded_share"])|rejectattr("adopted")|list %}
-{% set unread = plan.findings|selectattr("kind", "equalto", "read_error")|list %}
-{% set planned = plan.operations|rejectattr("kept")|list %}
-{% if planned or waiting or unread %}
-<p class="notice-line" role="status"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
-  The last check found MotherDuck differs:
-  {%- if planned %} {{ planned|length }} change{{ "s" if planned|length != 1 }} planned{% endif %}
-  {%- if waiting %}{{ "," if planned }} {{ waiting|length }} not recorded{% endif %}
-  {%- if unread %}{{ "," if planned or waiting }} {{ unread|length }} connection{{ "s" if unread|length != 1 }} couldn't be read{% endif %}.
-  <a href="{{ ctx.environments_path(project.slug) }}/reconcile">Review the plan</a></p>
-{% endif %}
-{% endif %}
-
-{% if environments %}
-<table class="data-table">
-  <thead>
-    <tr><th>Environment</th><th>Follows</th><th>Database</th><th>Connection</th><th>Token</th></tr>
-  </thead>
-  <tbody>
-    {% for env in environments %}
-    <tr>
-      <td class="card-head"><a href="{{ env_url(env.project_slug, env.slug) }}">{{ env.name }}</a>{% if env.kind == "flights" %} <span class="status status-type"><i class="fa-solid fa-paper-plane" aria-hidden="true"></i>Flights</span>{% endif %}</td>
-      <td data-label="Follows">{{ ref_kinds[env.ref_kind] }}{% if env.ref_name %} <code>{{ env.ref_name }}</code>{% endif %}</td>
-      <td data-label="Database"><code>{{ env.target_database }}</code>{% if env.reads %}<br><span class="muted">reads <code>{{ env.reads.source_name }}</code> from {{ env.reads.name }}</span>{% endif %}</td>
-      <td data-label="Connection">{{ env.connection_name }} <span class="muted"><code>{{ env.service_account }}</code></span></td>
-      <td data-label="Token">{% if env.has_token %}<span class="status status-ok"><i class="fa-solid fa-check" aria-hidden="true"></i>Set</span>{% else %}<span class="status status-warn"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>Missing</span>{% endif %}</td>
-    </tr>
-    {% endfor %}
-  </tbody>
-</table>
-{% else %}
-<p class="muted">No environments yet.</p>
-{% endif %}
 </section>
 {% endblock %}

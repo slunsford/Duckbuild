@@ -1,5 +1,11 @@
 // The sidebar's collapse toggle, and the scrolling tab strips (which work without this; it only polishes them).
 (() => {
+  // Transitions are held off while the page loads (base.css), so nothing animates in from the browser's default
+  // colors. They come back once it has loaded and painted.
+  const loaded = () => requestAnimationFrame(() => document.documentElement.classList.remove("is-loading"));
+  if (document.readyState === "complete") loaded();
+  else window.addEventListener("load", loaded, { once: true });
+
   // Collapse the sidebar to a rail of icons, or expand it. A cookie keeps the choice, so the server renders the
   // page that way next time and nothing jumps on load.
   document.addEventListener("click", (event) => {

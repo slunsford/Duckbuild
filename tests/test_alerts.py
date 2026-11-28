@@ -251,7 +251,7 @@ def test_email_settings_and_recipients(app, admin, sql, keys):
     browser.post("/admin/email/test")
     assert [(d["email"], d["kind"]) for d in deliveries(sql)] == [("ada@example.com", "test")]
 
-    browser.post("/admin/projects/main/environments", data=ENV)
+    browser.post("/projects/main/environments", data=ENV)
     browser.post("/main/prod/recipients", data={"email": "Team@Example.com"})
     browser.post("/main/prod/recipients", data={"email": "team@example.com"})
     bad = browser.post("/main/prod/recipients", data={"email": "nope"}, follow_redirects=False)

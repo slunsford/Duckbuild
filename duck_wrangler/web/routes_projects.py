@@ -10,7 +10,6 @@ from psycopg import errors
 from duck_wrangler import audit, connections
 from duck_wrangler.web.context import PROJECT_COOKIE, Admin, Ctx, NotFound, Viewer
 from duck_wrangler.web.paths import RESERVED_SLUGS
-from duck_wrangler.web.routes_environments import project_environments
 
 router = APIRouter()
 
@@ -119,10 +118,15 @@ async def create_project(ctx: Admin) -> Response:
 
 @router.get("/admin/projects/{slug}")
 def show_project(slug: str, ctx: Admin) -> Response:
-    """The project's settings, read-only, and its environments."""
+    """The project's settings, read-only. Its environments are on the Jobs page's Environments tab."""
     ctx.use_project(slug)
     project = _project(ctx, slug)
-    return ctx.render("admin/project.html", project=project, **project_environments(ctx, project["id"]))
+    counts = ctx.conn.execute(
+        "select count(*) as environments, count(*) filter (where kind = 'dbt') as dbt from environments"
+        " where project_id = %s",
+        (project["id"],),
+    ).fetchone()
+    return ctx.render("admin/project.html", project=project, counts=counts)
 
 
 @router.get("/admin/projects/{slug}/edit")

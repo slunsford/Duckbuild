@@ -2,6 +2,11 @@
 
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 
+/* Nothing transitions until the page has loaded (nav.js takes the class off). WebKit can style the first frame
+   before every stylesheet applies, and would then animate the search field, links and buttons in from its own
+   default colors: a white flash on every page change. */
+.is-loading, .is-loading *, .is-loading *::before, .is-loading *::after { transition: none !important; }
+
 /* hidden always hides, even on an element whose own rule sets display (a .button is inline-flex). */
 [hidden] { display: none !important; }
 

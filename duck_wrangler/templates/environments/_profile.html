@@ -1,0 +1,73 @@
+{#- A local environment's profiles.yml and the steps to set up a machine with it. Needs `env` and `profile`
+    (local.build). Shown on the environment's page and on everyone's Account page. #}
+{% from "_macros.html" import copy_button, datetime %}
+{% set download = env_url(env.project_slug, env.slug) ~ "/profiles.yml" %}
+<section class="panel local-profile" id="profile-{{ env.slug }}">
+  <header class="panel-header">
+    <h2>{{ heading or "Set up your machine" }}</h2>
+    <a class="button button-primary" href="{{ download }}" download="profiles.yml"><i class="fa-solid fa-download" aria-hidden="true"></i>Download profiles.yml</a>
+  </header>
+  <p class="panel-intro">The profile is the same for everyone: it names no person, and you connect with your own MotherDuck token. It's built from the current settings each time it's downloaded, and they last changed {{ datetime(profile.changed_at) }}.</p>
+
+  {% for note in profile.notes %}
+  <p class="notice-line" role="status"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>{{ note }}</p>
+  {% endfor %}
+
+  <ol class="setup-steps">
+    <li>
+      <p>Install dbt
+        {%- if profile.dbt_version %} <code>{{ profile.dbt_version }}</code>.
+        {%- else %} v2, the open-source build.{% endif %}
+        {%- set used = profile.deployed|selectattr("version")|list %}
+        {%- if used %} The deployed environments use
+          {% for d in used %}<code>{{ d.version }}</code> in {{ d.name }}{% if d.pinned %} (pinned){% endif %}{{ ", " if not loop.last }}{% endfor %}.
+        {%- endif %}</p>
+    </li>
+    <li>
+      <p>Set <code>{{ profile.token_variable }}</code> to your own MotherDuck token in your shell. DuckDB reads it from there; the profile never holds one.</p>
+    </li>
+    {% if profile.create_database %}
+    <li>
+      <p>Create your database, once, as yourself in MotherDuck. A profile can't create one.</p>
+      <div class="code-block" data-copy-scope>
+        <div class="code-actions">{{ copy_button("Copy SQL", "pre") }}</div>
+        <pre><code>{{ profile.create_database }}</code></pre>
+      </div>
+    </li>
+    {% endif %}
+    <li>
+      <p>Save the download as <code>{{ profile.path }}</code>. If you already have one for other projects, add the <code>{{ profile.profile_name }}</code> entry below to it instead.</p>
+    </li>
+    {% if profile.file_target %}
+    <li>
+      <p>Make sure <code>*.duckdb</code> is in the project's <code>.gitignore</code>: the DuckDB file target writes its file where dbt runs.</p>
+    </li>
+    {% endif %}
+    <li>
+      <p>Check it with <code>dbt debug</code>{% if profile.targets|length > 1 %}, and choose a target with <code>--target</code>{% endif %}.</p>
+    </li>
+  </ol>
+
+  <table class="data-table profile-targets">
+    <thead><tr><th>Target</th><th>Builds into</th></tr></thead>
+    <tbody>
+      {% for t in profile.targets %}
+      <tr>
+        <td class="card-head"><code>{{ t.name }}</code>{% if t.default %} <span class="status status-type">Default</span>{% endif %}</td>
+        <td data-label="Builds into">{{ t.where }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <div class="profile-entry" data-copy-scope>
+    <p class="profile-entry-title">The <code>{{ profile.profile_name }}</code> entry{% if not profile.profile_known %}, named for the project until a run reads the name <code>dbt_project.yml</code> gives{% endif %}</p>
+    <div class="code-block">
+      <div class="code-actions">
+        {{ copy_button("Copy entry", "pre") }}
+        <a class="icon-button" href="{{ download }}" download="profiles.yml" aria-label="Download profiles.yml" title="Download profiles.yml"><i class="fa-solid fa-download" aria-hidden="true"></i></a>
+      </div>
+      <pre><code>{{ profile.entry }}</code></pre>
+    </div>
+  </div>
+</section>

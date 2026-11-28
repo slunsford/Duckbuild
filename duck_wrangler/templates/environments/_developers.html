@@ -1,0 +1,32 @@
+{#- The MotherDuck users and roles a local environment's developers have. Swapped in place by htmx. #}
+{% set base = env_url(env.project_slug, env.slug) ~ "/developers" %}
+<div id="developers" class="owned developers">
+  {% if developers %}
+  <ul class="grant-list">
+    {% for d in developers %}
+    <li>
+      <span>{{ d.grantee_type }} <code>{{ d.grantee }}</code></span>
+      <form method="post" action="{{ base }}/{{ d.id }}/delete" hx-post="{{ base }}/{{ d.id }}/delete" hx-target="#developers" hx-swap="outerHTML">
+        <button class="link-button danger" aria-label="Remove {{ d.grantee_type }} {{ d.grantee }}" title="Remove"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">No one yet.</p>
+  {% endif %}
+  <form class="inline-form" method="post" action="{{ base }}" hx-post="{{ base }}" hx-target="#developers" hx-swap="outerHTML">
+    <div class="field field-narrow">
+      <label for="developer-type">Type</label>
+      <select id="developer-type" name="grantee_type">
+        {% for t in grantee_types %}<option value="{{ t }}" {% if (form or {}).get('grantee_type', 'role') == t %}selected{% endif %}>{{ t|capitalize }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="field field-wide">
+      <label for="developer-name">MotherDuck name</label>
+      <input id="developer-name" name="grantee" required value="{{ (form or {}).get('grantee', '') }}" placeholder="developers">
+    </div>
+    <button class="button">Add</button>
+  </form>
+  {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
+</div>

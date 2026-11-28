@@ -1,5 +1,4 @@
 {% from "_macros.html" import environment_breadcrumbs with context %}
-{% if ctx.can("admin") %}{% set settings_tab = "/admin/projects" %}{% include "admin/_settings_header.html" %}{% endif %}
 {{ environment_breadcrumbs(env, "Edit") }}
 <header class="page-header">
   <div>

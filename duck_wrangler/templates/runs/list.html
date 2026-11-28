@@ -1,12 +1,15 @@
 {% extends "base.html" %}
-{% from "_macros.html" import commit, datetime %}
+{% from "_macros.html" import commit, datetime, jobs_header with context %}
 {% from "_status.html" import run_status %}
 {% block title %}Runs{% endblock %}
 {% block content %}
-<header class="page-header">
-  <h1>Runs{% if environment %} in <code>{{ environment }}</code>{% endif %}</h1>
-  {% if environment %}<a class="button" href="/runs">All environments</a>{% endif %}
-</header>
+{{ jobs_header("/runs") }}
+{% if environments|length > 1 %}
+<nav class="filter-bar" aria-label="Filter by environment">
+  <a href="/runs" {% if not environment %}aria-current="page"{% endif %}>All</a>
+  {% for e in environments %}<a href="/runs?environment={{ e.slug }}" {% if e.slug == environment %}aria-current="page"{% endif %}>{{ e.name }}</a>{% endfor %}
+</nav>
+{% endif %}
 <table class="data-table">
   <thead><tr><th>Run</th><th>Status</th><th>Environment</th><th>Job</th><th>Commit</th><th>Queued</th><th>Duration</th></tr></thead>
   <tbody>

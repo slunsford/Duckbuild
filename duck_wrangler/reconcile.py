@@ -81,7 +81,9 @@ def is_pr_database(name: str, targets: set[str]) -> bool:
 def load_environments(conn: Conn, project_id: int) -> list[dict[str, Any]]:
     """A project's environments with what each owns: its databases, its shares and their grants.
 
-    A flights environment's kept share also carries a grant for every dbt environment that reads from it.
+    A flights environment's kept share also carries a grant for every dbt environment that reads from it, and for
+    the developers of every local environment that does. Local environments themselves have no account to read,
+    so they aren't listed.
     """
     envs = conn.execute(
         "select e.id, e.slug, e.name, e.kind, e.project_id, e.target_database, e.imported_at, e.connection_id,"
@@ -282,7 +284,7 @@ def imports(
                         **settings,
                     }
                 )
-            readers = {("user", d["grantee"]) for d in share.get("derived", [])}
+            readers = {(d["grantee_type"], d["grantee"]) for d in share.get("derived", [])}
             if found["access"] == "restricted":
                 for kind, grantee in found["grants"]:
                     # A reader's own grant is Duck Wrangler's to keep, not one to record as made by hand.
@@ -548,7 +550,7 @@ def owned(conn: Conn, env: dict[str, Any]) -> dict[str, Any]:
             want = {(g["grantee_type"], g["grantee"]) for g in share["grants"]}
             covered = reader_grants(share, want, plan["observed"] if plan else {})
             for reader in share["derived"]:
-                reader["through"] = covered[("user", reader["grantee"])]
+                reader["through"] = covered[(reader["grantee_type"], reader["grantee"])]
     return {
         "databases": conn.execute(
             "select *, removed_at is not null as removed from environment_databases"
@@ -580,7 +582,8 @@ def reader_grants(
 
     A reader whose own account is in a role the share is granted to, like a `builder` role every dbt account
     holds, reads the share through that role. Its roles come from reading its account; when they couldn't be
-    read, it gets a grant of its own, which is harmless.
+    read, it gets a grant of its own, which is harmless. A local environment's developers have no account to read,
+    so a grant they need is always made, unless it's a role that's granted already.
     """
     roles = {grantee for kind, grantee in want if kind == "role"}
     out: dict[tuple[str, str], list[str]] = {}
@@ -588,7 +591,7 @@ def reader_grants(
         member_of: set[str] = set()
         for connection_id in reader["connection_ids"]:
             member_of |= set(observed.get(str(connection_id), {}).get("roles") or [])
-        out[("user", reader["grantee"])] = sorted(member_of & roles)
+        out[(reader["grantee_type"], reader["grantee"])] = sorted(member_of & roles)
     return out
 
 
@@ -686,6 +689,25 @@ def store_plan(
         " operations = %s, findings = %s where id = %s",
         (Jsonb(observed), Jsonb(adopted), Jsonb(ops), Jsonb(findings), plan_id),
     )
+
+
+def record_share_urls(conn: Conn, observed: dict[str, Any]) -> None:
+    """Remember each recorded share's URL as its owning account showed it.
+
+    A developer's profile attaches a share by its URL, since their own account hasn't attached it, and only the
+    owner can read it. Shares are matched by name within the account that owns them, in any project.
+    """
+    for key, seen in observed.items():
+        if not key.isdigit() or "error" in seen:
+            continue
+        for share in seen.get("shares", []):
+            if share.get("url"):
+                conn.execute(
+                    "update environment_shares s set url = %s from environments e"
+                    " where e.id = s.environment_id and e.connection_id = %s and s.name = %s"
+                    " and s.url is distinct from %s",
+                    (share["url"], int(key), share["name"], share["url"]),
+                )
 
 
 def forget_removed(conn: Conn, forget: list[dict[str, Any]]) -> None:

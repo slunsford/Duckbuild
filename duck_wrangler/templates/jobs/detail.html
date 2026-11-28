@@ -8,11 +8,11 @@
 {% if ctx.can("operator") %}<a class="fact-edit" href="{{ href }}" title="{{ label }}"><i class="fa-solid fa-pen" aria-hidden="true"></i><span class="visually-hidden">{{ label }}</span></a>{% endif %}
 {%- endmacro %}
 {% block content %}
-{% if ctx.can("admin") %}{{ job_breadcrumbs(job) }}{% endif %}
+{{ job_breadcrumbs(job) }}
 <header class="page-header">
   <div>
     <h1>{{ job.name }}{% if not job.enabled %} <span class="status status-muted"><i class="fa-solid fa-pause" aria-hidden="true"></i>Disabled</span>{% endif %}</h1>
-    <p class="page-subtitle">{% if not ctx.can("admin") %}in {{ job.environment_name }} {% endif %}{{ job_type(job) }}</p>
+    <p class="page-subtitle">in <a href="{{ env_url(job.project_slug, job.slug) }}">{{ job.environment_name }}</a> {{ job_type(job) }}</p>
   </div>
   <div class="header-actions">
     {% if ctx.can("operator") %}<form method="post" action="/jobs/{{ job.id }}/run"><button class="button button-primary"><i class="fa-solid fa-play" aria-hidden="true"></i>Run now</button></form>{% endif %}

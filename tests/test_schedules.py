@@ -232,7 +232,7 @@ def test_paused_job_schedules_dont_fire(scheduler, clock, sql, keys):
 def test_schedule_management(app, admin, sql):
     browser, _ = admin
     browser.post(
-        "/admin/projects/main/environments",
+        "/projects/main/environments",
         data={
             "name": "Production",
             "slug": "prod",
@@ -299,7 +299,7 @@ def test_schedule_management(app, admin, sql):
 
 def make_scheduled_job(browser, sql):
     browser.post(
-        "/admin/projects/main/environments",
+        "/projects/main/environments",
         data={
             "name": "Production",
             "slug": "prod",

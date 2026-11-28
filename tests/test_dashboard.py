@@ -9,7 +9,7 @@ def test_dashboard_setup_checklist_and_overview(app, admin, sql):
     # The admin fixture added a project and a connection with a token; the first environment is next.
     assert "Finish setting up" in page and 'href="/environments/new"' in page
 
-    browser.post("/admin/projects/main/environments", data=ENV)
+    browser.post("/projects/main/environments", data=ENV)
     browser.post("/main/prod/jobs", data={"name": "Nightly", "steps": ["build"], "enabled": "on"})
     job_id = sql.execute("select id from jobs").fetchone()["id"]
     browser.post(f"/jobs/{job_id}/schedules", data={"every": "daily", "at": "06:00", "timezone": "UTC"})
@@ -29,9 +29,9 @@ def test_dashboard_setup_checklist_and_overview(app, admin, sql):
 
 def test_jobs_page_lists_every_environment(app, admin, sql):
     browser, _ = admin
-    browser.post("/admin/projects/main/environments", data=ENV)
+    browser.post("/projects/main/environments", data=ENV)
     browser.post(
-        "/admin/projects/main/environments",
+        "/projects/main/environments",
         data={**ENV, "name": "Staging", "slug": "staging", "dbt_target": "staging"},
     )
     browser.post("/main/prod/jobs", data={"name": "Nightly", "steps": ["build"], "enabled": "on"})

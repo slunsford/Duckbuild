@@ -9,14 +9,20 @@
 
 /* The new-connection fields show only while "New connection…" is the chosen connection. */
 .new-connection { display: none; }
-/* A dbt environment's fields and a flights environment's, by what the environment is for. */
+/* Each part of the form shows only for the kinds of environment it names: data-for="dbt local". */
 .environment-form {
-  .when-flights { display: none; }
   /* The flights note reads as part of the branch field's hint above it. */
-  .field + .field-hint.when-flights { margin-top: -0.5rem; }
-  &:has(#kind option[value="flights"]:checked) {
-    .when-dbt { display: none; }
-    .when-flights { display: revert; }
+  .field + .field-hint[data-for="flights"] { margin-top: -0.5rem; }
+  &:has(#kind option[value="dbt"]:checked) [data-for]:not([data-for~="dbt"]),
+  &:has(#kind option[value="flights"]:checked) [data-for]:not([data-for~="flights"]),
+  &:has(#kind option[value="local"]:checked) [data-for]:not([data-for~="local"]) { display: none; }
+
+  /* A target's on switch, with its name indented under it. */
+  .field-hint + .target-option { margin-top: 0.75rem; }
+  .target-option {
+    margin-bottom: 1rem;
+    .field { margin-left: 1.6rem; }
+    &:has(input[type="checkbox"]:not(:checked)) .field { opacity: 0.55; }
   }
 }
 
@@ -186,3 +192,33 @@
     select { height: 2rem; min-height: 2rem; min-width: 10rem; padding-block: 0.2rem; }
   }
 }
+
+/* A local environment's profiles.yml: the steps to set up a machine, its targets, and the entry to copy. */
+.local-profile {
+  .notice-line { margin-bottom: 0.75rem; }
+
+  .setup-steps {
+    margin: 1rem 0 1.25rem;
+    padding-left: 1.4rem;
+    li { margin-bottom: 0.75rem; padding-left: 0.25rem; }
+    p { margin: 0; }
+    .code-block { margin-top: 0.5rem; }
+  }
+
+  .profile-targets { margin-bottom: 1.25rem; }
+  .profile-entry-title { margin: 0 0 0.35rem; color: var(--text-muted); font-size: 0.85em; }
+
+  pre {
+    margin: 0;
+    padding: 0.75rem 1rem;
+    overflow-x: auto;
+    font-size: 0.8rem;
+    line-height: 1.5;
+    color: var(--log-fg);
+    background: var(--log-bg);
+    border-radius: var(--radius);
+  }
+}
+
+/* The users and roles a local environment's developers have, as chips like a share's grants. */
+.developers .grant-list { margin: 0 0 0.75rem; }

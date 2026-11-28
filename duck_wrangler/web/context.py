@@ -55,8 +55,9 @@ class Ctx:
         return f"/admin/projects/{slug}" if slug else "/admin/projects"
 
     def environments_path(self, project_slug: str | None = None) -> str:
-        """Where a project's environments are created; /new and /reconcile hang off it."""
-        return f"{self.project_path(project_slug)}/environments"
+        """A project's environments, on the Jobs page's Environments tab; /new and /reconcile hang off it."""
+        slug = project_slug or (self.project["slug"] if self.project else None)
+        return f"/projects/{slug}/environments" if slug else "/environments"
 
     def use_project(self, slug: str) -> dict[str, Any]:
         """Show the project a page's path names, in the nav too. Raises NotFound if there isn't one."""

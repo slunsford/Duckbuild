@@ -83,7 +83,8 @@ def dashboard(ctx: Viewer, range: int = 30, environment: str | None = None) -> R
         "   order by id desc limit 1) last on true"
         " left join lateral (select finished_at from runs where environment_id = e.id and status = 'success'"
         "   order by id desc limit 1) ok on true"
-        " where e.project_id = %(p)s order by e.name",
+        # A local environment is never run, so it has no runs to show.
+        " where e.project_id = %(p)s and e.kind <> 'local' order by e.name",
         pid,
     ).fetchall()
     recent = conn.execute(
@@ -108,7 +109,8 @@ def dashboard(ctx: Viewer, range: int = 30, environment: str | None = None) -> R
         trend_ranges=trends.RANGES,
         trend_environment=environment or "",
         environment_options=conn.execute(
-            "select slug, name from environments where project_id = %s order by name", (ctx.project_id,)
+            "select slug, name from environments where project_id = %s and kind <> 'local' order by name",
+            (ctx.project_id,),
         ).fetchall(),
         setup=setup if any(not s["done"] for s in setup) else [],
     )

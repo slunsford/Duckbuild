@@ -26,16 +26,13 @@ def profile_name(project_dir: Path) -> str:
     return name
 
 
-def render(profile: str, env: dict[str, Any], attachments: list[dict[str, Any]], threads: int = 4) -> str:
-    output: dict[str, Any] = {
-        "type": "duckdb",
-        "path": f"md:{env['target_database']}",
-        "threads": threads,
-    }
-    if env.get("dbt_schema"):
-        output["schema"] = env["dbt_schema"]
+def output(path: str, schema: str | None, threads: int, attachments: list[dict[str, Any]]) -> dict[str, Any]:
+    """One of a profile's outputs: where dbt builds, and what it attaches under which alias."""
+    out: dict[str, Any] = {"type": "duckdb", "path": path, "threads": threads}
+    if schema:
+        out["schema"] = schema
     if attachments:
-        output["attach"] = [
+        out["attach"] = [
             {
                 "path": a["source"],
                 "alias": a["alias"],
@@ -44,6 +41,11 @@ def render(profile: str, env: dict[str, Any], attachments: list[dict[str, Any]],
             }
             for a in attachments
         ]
+    return out
+
+
+def render(profile: str, env: dict[str, Any], attachments: list[dict[str, Any]], threads: int = 4) -> str:
+    built = output(f"md:{env['target_database']}", env.get("dbt_schema"), threads, attachments)
     return yaml.safe_dump(
-        {profile: {"target": env["dbt_target"], "outputs": {env["dbt_target"]: output}}}, sort_keys=False
+        {profile: {"target": env["dbt_target"], "outputs": {env["dbt_target"]: built}}}, sort_keys=False
     )

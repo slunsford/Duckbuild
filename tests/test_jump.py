@@ -5,7 +5,7 @@ from tests.test_runs_web import make_viewer
 
 def test_jump_menu_lists_pages_jobs_environments_and_projects(admin, sql):
     browser, _ = admin
-    browser.post("/admin/projects/main/environments", data=ENV)
+    browser.post("/projects/main/environments", data=ENV)
     browser.post("/main/prod/jobs", data={"name": "Nightly build", "steps": ["build"], "enabled": "on"})
     add_project(browser)
 
@@ -22,12 +22,13 @@ def test_jump_menu_lists_pages_jobs_environments_and_projects(admin, sql):
 
 def test_jump_menu_leaves_out_what_a_viewer_cannot_open(app, admin):
     browser, _ = admin
-    browser.post("/admin/projects/main/environments", data=ENV)
+    browser.post("/projects/main/environments", data=ENV)
     browser.post("/prod/jobs", data={"name": "Nightly build", "steps": ["build"], "enabled": "on"})
     viewer = make_viewer(app, browser)
     menu = viewer.get("/jump").text
-    assert "Nightly build" in menu and 'href="/runs"' in menu
-    assert "/admin/" not in menu and 'href="/prod"' not in menu
+    assert "Nightly build" in menu and 'href="/runs"' in menu and 'href="/environments"' in menu
+    # Environments are for everyone to see; settings are for admins.
+    assert "/admin/" not in menu and 'href="/prod"' in menu
 
 
 def test_settings_pages_carry_the_settings_on_them_as_terms(admin):

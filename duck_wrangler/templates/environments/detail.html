@@ -3,14 +3,13 @@
 {% from "_status.html" import run_status %}
 {% block title %}{{ env.name }}{% endblock %}
 {% block content %}
-{% if ctx.can("admin") %}{% set settings_tab = "/admin/projects" %}{% include "admin/_settings_header.html" %}{% endif %}
 {{ environment_breadcrumbs(env) }}
 <header class="page-header">
   <div>
     <h1>{{ env.name }}</h1>
     <p class="page-subtitle"><code>{{ env.slug }}</code>{% if env.kind == "flights" %} · Flights environment{% endif %}</p>
   </div>
-  <a class="button" href="{{ env_url(env.project_slug, env.slug) }}/edit"><i class="fa-solid fa-pen" aria-hidden="true"></i>Edit</a>
+  {% if ctx.can("admin") %}<a class="button" href="{{ env_url(env.project_slug, env.slug) }}/edit"><i class="fa-solid fa-pen" aria-hidden="true"></i>Edit</a>{% endif %}
 </header>
 
 <section class="panel">
@@ -24,7 +23,7 @@
     <dt>dbt sources call it</dt><dd><code>{{ env.source_name }}</code></dd>
     <dt>Share</dt><dd>{% if flights and flights.share_name %}<code>{{ flights.share_name }}</code>, kept by Duck Wrangler{% else %}None yet{% endif %}</dd>
     <dt>Read by</dt>
-    <dd>{% if readers %}<ul class="plain-list">{% for r in readers %}<li><a href="{{ env_url(r.project_slug, r.slug) }}">{{ r.name }}</a>{% if r.project_slug != env.project_slug %} <span class="muted">in {{ r.project_name }}</span>{% endif %} <span class="muted">as <code>{{ r.service_account }}</code></span></li>{% endfor %}</ul>{% else %}No dbt environment yet{% endif %}</dd>
+    <dd>{% if readers %}<ul class="plain-list">{% for r in readers %}<li><a href="{{ env_url(r.project_slug, r.slug) }}">{{ r.name }}</a>{% if r.project_slug != env.project_slug %} <span class="muted">in {{ r.project_name }}</span>{% endif %} {% if r.kind == "local" %}<span class="muted">by developers{% if r.developers %}: {% for d in r.developers %}{{ d.grantee_type }} <code>{{ d.grantee }}</code>{{ ", " if not loop.last }}{% endfor %}{% else %}, none listed yet{% endif %}</span>{% else %}<span class="muted">as <code>{{ r.service_account }}</code></span>{% endif %}</li>{% endfor %}</ul>{% else %}No dbt or local environment yet{% endif %}</dd>
     {% else %}
     <dt>Builds into</dt><dd><code>{{ env.target_database }}.{{ env.dbt_schema or "main" }}</code>{% if not env.dbt_schema %} <span class="muted">(dbt's default schema)</span>{% endif %}</dd>
     <dt>dbt target</dt><dd><code>{{ env.dbt_target }}</code></dd>

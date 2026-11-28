@@ -15,6 +15,10 @@
 </a>
 {%- endmacro -%}
 {%- set path = request.url.path -%}
+{#- The Jobs page has tabs for jobs, runs and environments, and an environment's pages sit under it:
+    /<project>/<environment>/…, and /projects/<project>/environments/… for creating and reconciling them. -#}
+{%- set in_jobs = path.startswith(('/jobs', '/runs', '/environments', '/projects/'))
+    or (ctx is defined and ctx and path.split('/')[1] in ctx.projects|map(attribute='slug')) -%}
 {#- The project switcher: in the sidebar on wide screens, on the right of the top bar on narrow ones. #}
 {%- macro project_picker(place) %}
 {%- if ctx and ctx.projects|length > 1 %}
@@ -30,7 +34,8 @@
 {%- endif %}
 {%- endmacro -%}
 <!doctype html>
-<html lang="en"{% if request.cookies.get("dw_rail") == "1" %} class="rail"{% endif %}>
+{#- is-loading holds off transitions until the page has loaded (nav.js takes it off); see base.css. #}
+<html lang="en" class="is-loading{% if request.cookies.get("dw_rail") == "1" %} rail{% endif %}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -89,10 +94,9 @@
     {{ project_picker('sidebar-picker') }}
     <nav class="site-nav" aria-label="Main">
       <a href="/" title="Dashboard" {% if path == '/' %}aria-current="page"{% endif %}><i class="fa-solid fa-gauge-high" aria-hidden="true"></i><span>Dashboard</span></a>
-      <a href="/runs" title="Runs" {% if path.startswith('/runs') %}aria-current="page"{% endif %}><i class="fa-solid fa-play" aria-hidden="true"></i><span>Runs</span></a>
-      <a href="/jobs" title="Jobs" {% if path.startswith('/jobs') %}aria-current="page"{% endif %}><i class="fa-solid fa-list-check" aria-hidden="true"></i><span>Jobs</span></a>
+      <a href="/jobs" title="Jobs" {% if in_jobs %}aria-current="page"{% endif %}><i class="fa-solid fa-rocket" aria-hidden="true"></i><span>Jobs</span></a>
       {% if user.role == "admin" %}
-      <a href="/admin/projects" title="Settings" {% if path.startswith('/admin') or path.startswith('/environments') or (ctx and path.split('/')[1] in ctx.projects|map(attribute='slug')) %}aria-current="page"{% endif %}><i class="fa-solid fa-gear" aria-hidden="true"></i><span>Settings</span></a>
+      <a href="/admin/projects" title="Settings" {% if path.startswith('/admin') %}aria-current="page"{% endif %}><i class="fa-solid fa-gear" aria-hidden="true"></i><span>Settings</span></a>
       {% endif %}
     </nav>
     <button class="rail-toggle" type="button" data-rail-toggle title="Collapse or expand the sidebar"><i class="fa-solid fa-angles-left" aria-hidden="true"></i><span>Collapse</span></button>
@@ -105,10 +109,9 @@
   </aside>
   <nav class="tab-bar" aria-label="Main">
     <a href="/" title="Dashboard" {% if path == '/' %}aria-current="page"{% endif %}><i class="fa-solid fa-gauge-high" aria-hidden="true"></i><span>Dashboard</span></a>
-    <a href="/runs" title="Runs" {% if path.startswith('/runs') %}aria-current="page"{% endif %}><i class="fa-solid fa-play" aria-hidden="true"></i><span>Runs</span></a>
-    <a href="/jobs" title="Jobs" {% if path.startswith('/jobs') %}aria-current="page"{% endif %}><i class="fa-solid fa-list-check" aria-hidden="true"></i><span>Jobs</span></a>
+    <a href="/jobs" title="Jobs" {% if in_jobs %}aria-current="page"{% endif %}><i class="fa-solid fa-rocket" aria-hidden="true"></i><span>Jobs</span></a>
     {% if user.role == "admin" %}
-    <a href="/admin/projects" title="Settings" {% if path.startswith('/admin') or path.startswith('/environments') or (ctx and path.split('/')[1] in ctx.projects|map(attribute='slug')) %}aria-current="page"{% endif %}><i class="fa-solid fa-gear" aria-hidden="true"></i><span>Settings</span></a>
+    <a href="/admin/projects" title="Settings" {% if path.startswith('/admin') %}aria-current="page"{% endif %}><i class="fa-solid fa-gear" aria-hidden="true"></i><span>Settings</span></a>
     {% endif %}
     <a href="/account" title="Account" {% if path.startswith('/account') %}aria-current="page"{% endif %}>{% if user.photo_version %}{{ avatar(user, "tab-avatar") }}{% else %}<i class="fa-regular fa-circle-user" aria-hidden="true"></i>{% endif %}<span>Account</span></a>
   </nav>

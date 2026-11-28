@@ -2,8 +2,7 @@
 {% block title %}Reconcile with MotherDuck{% endblock %}
 {% from "_macros.html" import breadcrumbs %}
 {% block content %}
-{% set settings_tab = "/admin/projects" %}{% include "admin/_settings_header.html" %}
-{{ breadcrumbs([(ctx.project.name, "/admin/projects/" ~ ctx.project.slug), ("Reconcile", None)]) }}
+{{ breadcrumbs([("Environments", "/environments"), ("Reconcile", None)]) }}
 <header class="page-header">
   <h1>Reconcile with MotherDuck</h1>
 </header>

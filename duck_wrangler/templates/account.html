@@ -88,4 +88,11 @@
     <button class="button"><i class="fa-solid fa-key" aria-hidden="true"></i>Add a passkey</button>
   </form>
 </section>
+
+{#- Developing the current project on your own machine: the profiles.yml its local environments generate. #}
+{% for item in local_profiles %}
+{% with env = item.env, profile = item.profile, heading = "Develop " ~ item.env.project_name ~ " locally" ~ (": " ~ item.env.name if local_profiles|length > 1 else "") %}
+{% include "environments/_profile.html" %}
+{% endwith %}
+{% endfor %}
 {% endblock %}

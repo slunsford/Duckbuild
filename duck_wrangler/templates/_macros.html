@@ -55,22 +55,39 @@
 </nav>
 {%- endmacro %}
 
-{# The trail to one of a project's environments, or to a page of it when `page` is given. Only admins can open
-   project and environment pages, so only they get these trails. Import it `with context`. #}
+{# The trail to one of a project's environments, or to a page of it when `page` is given: they sit on the Jobs
+   page's Environments tab. Import it `with context`. #}
 {% macro environment_breadcrumbs(env, page=None) -%}
 {{ breadcrumbs([
-  (env.project_name, "/admin/projects/" ~ env.project_slug),
+  ("Environments", "/environments"),
   (env.name, env_url(env.project_slug, env.slug) if page else None),
 ] + ([(page, None)] if page else [])) }}
 {%- endmacro %}
 
-{# The trail to a job: its project, its environment, then the job, linked when `page` is given. #}
+{# The trail to a job on the Jobs tab, linked when `page` is given. #}
 {% macro job_breadcrumbs(job, page=None) -%}
 {{ breadcrumbs([
-  (job.project_name, "/admin/projects/" ~ job.project_slug),
-  (job.environment_name, env_url(job.project_slug, job.slug)),
+  ("Jobs", "/jobs"),
   (job.name, "/jobs/" ~ job.id if page else None),
 ] + ([(page, None)] if page else [])) }}
+{%- endmacro %}
+
+{# The Jobs page: its title, its tabs (jobs, their runs, and the environments they run in) and, from a call block,
+   the current tab's actions. Import it `with context`. #}
+{% macro jobs_header(current) -%}
+<header class="page-header">
+  <h1>Jobs</h1>
+  {% if caller is defined %}<div class="header-actions">{{ caller() }}</div>{% endif %}
+</header>
+<nav class="tabs" aria-label="Jobs">
+  {% for href, label, glyph in [
+    ("/jobs", "Jobs", "fa-solid fa-rocket"),
+    ("/runs", "Runs", "fa-solid fa-play"),
+    ("/environments", "Environments", "fa-solid fa-layer-group"),
+  ] %}
+  <a href="{{ href }}" {% if current == href %}aria-current="page"{% endif %}><i class="{{ glyph }}" aria-hidden="true"></i>{{ label }}</a>
+  {% endfor %}
+</nav>
 {%- endmacro %}
 
 {#- A commit's short hash, linked to its page in the repository when the repository has a web address. -#}

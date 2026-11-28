@@ -5,19 +5,27 @@ what dbt sources call that database, e.g. `database: ingest`, and Duck Wrangler 
 the share granted to its service account (by reconcile) and attached under the sources' name (in its dbt profile),
 so nobody types those grants or attachments. A dbt environment reads from its project's flights environment when
 there is exactly one, unless it names another, which may be in another project, or turns reading off.
+
+A local environment, which describes developers' own setup, reads raw data the same way. It has no service account,
+so the share is granted instead to the MotherDuck users and roles it names for its developers, and their profile
+attaches it by its URL.
 """
 
 from typing import Any
 
 from duck_wrangler.db import Conn
 
-KINDS = {"dbt": "dbt", "flights": "Flights"}
+KINDS = {"dbt": "dbt", "flights": "Flights", "local": "Local"}
+# The kinds that read raw data from a flights environment.
+READING = ("dbt", "local")
 
 FLIGHTS = (
     "select e.id, e.slug, e.name, e.project_id, e.connection_id, e.target_database, e.source_name,"
     " c.service_account, p.slug as project_slug, p.name as project_name,"
     " (select s.name from environment_shares s where s.environment_id = e.id and s.managed"
-    "  and s.removed_at is null order by s.id desc limit 1) as share_name"
+    "  and s.removed_at is null order by s.id desc limit 1) as share_name,"
+    " (select s.url from environment_shares s where s.environment_id = e.id and s.managed"
+    "  and s.removed_at is null order by s.id desc limit 1) as share_url"
     " from environments e join connections c on c.id = e.connection_id join projects p on p.id = e.project_id"
     " where e.kind = 'flights'"
 )
@@ -34,8 +42,8 @@ def flights_environment(conn: Conn, env_id: int) -> dict[str, Any] | None:
 
 
 def reads_from(conn: Conn, env: dict[str, Any]) -> dict[str, Any] | None:
-    """The flights environment a dbt environment reads from, or None."""
-    if env.get("kind", "dbt") != "dbt" or env.get("reads_nothing"):
+    """The flights environment a dbt or local environment reads from, or None."""
+    if env.get("kind", "dbt") not in READING or env.get("reads_nothing"):
         return None
     if env.get("reads_from_id"):
         return flights_environment(conn, env["reads_from_id"])
@@ -44,16 +52,32 @@ def reads_from(conn: Conn, env: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def readers(conn: Conn, flights: dict[str, Any]) -> list[dict[str, Any]]:
-    """The dbt environments, in any project, that read from a flights environment."""
-    return conn.execute(
-        "select e.id, e.name, e.slug, e.connection_id, c.service_account, p.slug as project_slug,"
+    """The dbt and local environments, in any project, that read from a flights environment.
+
+    A local environment has no service account; it lists the developers its share is granted to instead.
+    """
+    found = conn.execute(
+        "select e.id, e.name, e.slug, e.kind, e.connection_id, c.service_account, p.slug as project_slug,"
         " p.name as project_name"
-        " from environments e join connections c on c.id = e.connection_id join projects p on p.id = e.project_id"
-        " where e.kind = 'dbt' and not e.reads_nothing and (e.reads_from_id = %(id)s or (e.reads_from_id is null"
+        " from environments e left join connections c on c.id = e.connection_id"
+        " join projects p on p.id = e.project_id"
+        " where e.kind in ('dbt', 'local') and not e.reads_nothing and (e.reads_from_id = %(id)s or (e.reads_from_id is null"
         "  and e.project_id = %(project)s"
         "  and (select count(*) from environments x where x.project_id = %(project)s and x.kind = 'flights') = 1))"
         " order by lower(p.name), lower(e.name)",
         {"id": flights["id"], "project": flights["project_id"]},
+    ).fetchall()
+    for reader in found:
+        reader["developers"] = developers(conn, reader["id"]) if reader["kind"] == "local" else []
+    return found
+
+
+def developers(conn: Conn, env_id: int) -> list[dict[str, Any]]:
+    """The MotherDuck users and roles a local environment's developers have."""
+    return conn.execute(
+        "select id, grantee_type, grantee from environment_developers where environment_id = %s"
+        " order by grantee_type, grantee",
+        (env_id,),
     ).fetchall()
 
 
@@ -70,32 +94,36 @@ def same_database(conn: Conn, flights: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def derived_grants(conn: Conn, flights: dict[str, Any]) -> list[dict[str, Any]]:
-    """The grants a flights environment's share needs: one per reading service account, with who needs it.
+    """The grants a flights environment's share needs: one per reading service account, and one per developer
+    user or role a reading local environment names, each with who needs it.
 
     A reader that runs as the flights environment's own account owns the database already and needs no grant.
+    `connection_ids` are the accounts whose roles can show a grant is already covered; a developer has none.
     """
-    grants: dict[str, dict[str, Any]] = {}
-    for reader in (r for f in same_database(conn, flights) for r in readers(conn, f)):
-        if reader["connection_id"] == flights["connection_id"]:
-            continue
+    grants: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def need(grantee_type: str, grantee: str, environment: str, connection_id: int | None) -> None:
         grant = grants.setdefault(
-            reader["service_account"],
-            {
-                "grantee_type": "user",
-                "grantee": reader["service_account"],
-                "environments": [],
-                "connection_ids": [],
-            },
+            (grantee_type, grantee),
+            {"grantee_type": grantee_type, "grantee": grantee, "environments": [], "connection_ids": []},
         )
-        grant["environments"].append(reader["name"])
-        if reader["connection_id"] not in grant["connection_ids"]:
-            grant["connection_ids"].append(reader["connection_id"])
+        if environment not in grant["environments"]:
+            grant["environments"].append(environment)
+        if connection_id is not None and connection_id not in grant["connection_ids"]:
+            grant["connection_ids"].append(connection_id)
+
+    for reader in (r for f in same_database(conn, flights) for r in readers(conn, f)):
+        if reader["kind"] == "local":
+            for d in reader["developers"]:
+                need(d["grantee_type"], d["grantee"], reader["name"], None)
+        elif reader["connection_id"] != flights["connection_id"]:
+            need("user", reader["service_account"], reader["name"], reader["connection_id"])
     return list(grants.values())
 
 
 def attachment(conn: Conn, env: dict[str, Any]) -> dict[str, Any] | None:
-    """The attachment a dbt environment gets from the flights environment it reads: its share, under the
-    name dbt sources use. None if it reads from none."""
+    """The attachment a dbt or local environment gets from the flights environment it reads: its share, under
+    the name dbt sources use, with the share's URL once reconcile has read it. None if it reads from none."""
     flights = reads_from(conn, env)
     if flights is None or not flights["share_name"]:
         return None
@@ -103,6 +131,7 @@ def attachment(conn: Conn, env: dict[str, Any]) -> dict[str, Any] | None:
         "alias": flights["source_name"],
         "source": f"md:{flights['share_name']}",
         "read_only": True,
+        "url": flights["share_url"],
         "flights": flights,
     }
 

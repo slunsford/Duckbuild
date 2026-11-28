@@ -11,14 +11,14 @@ from tests.test_worker import make_job
 def build_project(browser, sql) -> None:
     """The main project with a flights environment, a dbt environment reading it, and a job with everything set."""
     add_connection(browser)
-    assert browser.post("/admin/projects/main/environments", data=FLIGHTS).status_code == 200
+    assert browser.post("/projects/main/environments", data=FLIGHTS).status_code == 200
     owned = setup_environment(browser)
     share = sql.execute("select id from environment_shares where name = 'marts'").fetchone()["id"]
     browser.post(f"{owned}/shares/{share}/grants", data={"grantee_type": "role", "grantee": "analysts"})
     browser.post("/main/prod/attachments", data={"alias": "lookups", "source": "md:lookups"})
     browser.post("/main/prod/recipients", data={"email": "team@example.com"})
     browser.post(
-        "/admin/projects/main/environments",
+        "/projects/main/environments",
         data=ENV | {"slug": "ci", "name": "CI", "target_database": "analytics_ci", "dbt_target": "ci"},
     )
     envs = {r["slug"]: r["id"] for r in sql.execute("select id, slug from environments")}
@@ -129,7 +129,7 @@ def test_import_makes_the_same_project_reusing_connections(admin, sql):
 
 def test_import_adds_missing_connections_without_a_token(admin, sql):
     browser, _ = admin
-    browser.post("/admin/projects/main/environments", data=ENV)
+    browser.post("/projects/main/environments", data=ENV)
     doc = export(browser)
     doc["connections"][0]["name"] = "Elsewhere"
     doc["environments"][0]["connection"] = "Elsewhere"
@@ -144,7 +144,7 @@ def test_import_adds_missing_connections_without_a_token(admin, sql):
 
 def test_import_turns_down_a_file_with_problems_and_changes_nothing(admin, sql):
     browser, _ = admin
-    browser.post("/admin/projects/main/environments", data=ENV)
+    browser.post("/projects/main/environments", data=ENV)
     doc = export(browser)
 
     taken = upload(browser, doc)

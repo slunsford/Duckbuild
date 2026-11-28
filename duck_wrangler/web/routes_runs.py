@@ -355,7 +355,14 @@ def list_runs(ctx: Viewer, environment: str | None = None, before: int | None = 
         {"env": environment, "before": before, "project": ctx.project_id},
     ).fetchall()
     older = rows[-1]["id"] if len(rows) == 50 else None
-    return ctx.render("runs/list.html", runs=rows, environment=environment, older=older)
+    # Every environment that runs: dbt ones, and the flights ones whose runs come later. A local one never runs.
+    environments = ctx.conn.execute(
+        "select slug, name from environments where project_id = %s and kind <> 'local' order by name",
+        (ctx.project_id,),
+    ).fetchall()
+    return ctx.render(
+        "runs/list.html", runs=rows, environment=environment, environments=environments, older=older
+    )
 
 
 def _run(conn: Conn, run_id: int) -> dict[str, Any]:

@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% from "_macros.html" import jobs_header with context %}
+{% block title %}Environments{% endblock %}
+{% block content %}
+{% if ctx.can("admin") and ctx.project %}
+{% call jobs_header("/environments") %}
+  {% if environments %}<a class="button" href="{{ ctx.environments_path() }}/reconcile"><i class="fa-solid fa-scale-balanced" aria-hidden="true"></i>Reconcile</a>{% endif %}
+  <a class="button button-primary" href="{{ ctx.environments_path() }}/new"><i class="fa-solid fa-plus" aria-hidden="true"></i>New environment</a>
+{% endcall %}
+{% else %}{{ jobs_header("/environments") }}{% endif %}
+
+{% if ctx.can("admin") and plan and plan.status == "ready" %}
+{% set waiting = plan.findings|selectattr("kind", "in", ["unrecorded_database", "unrecorded_share"])|rejectattr("adopted")|list %}
+{% set unread = plan.findings|selectattr("kind", "equalto", "read_error")|list %}
+{% set planned = plan.operations|rejectattr("kept")|list %}
+{% if planned or waiting or unread %}
+<p class="notice-line" role="status"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
+  The last check found MotherDuck differs:
+  {%- if planned %} {{ planned|length }} change{{ "s" if planned|length != 1 }} planned{% endif %}
+  {%- if waiting %}{{ "," if planned }} {{ waiting|length }} not recorded{% endif %}
+  {%- if unread %}{{ "," if planned or waiting }} {{ unread|length }} connection{{ "s" if unread|length != 1 }} couldn't be read{% endif %}.
+  <a href="{{ ctx.environments_path() }}/reconcile">Review the plan</a></p>
+{% endif %}
+{% endif %}
+
+{% if environments %}
+<table class="data-table environment-list">
+  <thead>
+    <tr><th>Environment</th><th>Follows</th><th>Database</th><th>Connection</th><th>Token</th></tr>
+  </thead>
+  <tbody>
+    {% for env in environments %}
+    <tr>
+      <td class="card-head"><a href="{{ env_url(env.project_slug, env.slug) }}">{{ env.name }}</a>{% if env.kind == "flights" %} <span class="status status-type"><i class="fa-solid fa-paper-plane" aria-hidden="true"></i>Flights</span>{% elif env.kind == "local" %} <span class="status status-type"><i class="fa-solid fa-laptop-code" aria-hidden="true"></i>Local</span>{% endif %}</td>
+      <td data-label="Follows">{% if env.kind == "local" %}<span class="muted">Whatever a developer has checked out</span>{% else %}{{ ref_kinds[env.ref_kind] }}{% if env.ref_name %} <code>{{ env.ref_name }}</code>{% endif %}{% endif %}</td>
+      <td data-label="Database"><code>{{ env.target_database }}</code>{% if env.reads %}<br><span class="muted">reads <code>{{ env.reads.source_name }}</code> from {{ env.reads.name }}</span>{% endif %}</td>
+      {% if env.kind == "local" %}
+      <td data-label="Connection"><span class="muted">Each developer's own</span></td>
+      <td data-label="Token"><span class="muted">Each developer's own</span></td>
+      {% else %}
+      <td data-label="Connection">{{ env.connection_name }} <span class="muted"><code>{{ env.service_account }}</code></span></td>
+      <td data-label="Token">{% if env.has_token %}<span class="status status-ok"><i class="fa-solid fa-check" aria-hidden="true"></i>Set</span>{% else %}<span class="status status-warn"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>Missing</span>{% endif %}</td>
+      {% endif %}
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% elif ctx.project %}
+<p class="empty-state">No environments yet. An environment ties a git ref of {{ ctx.project.name }} to a connection, and to the databases dbt builds or flights write to.{% if ctx.can("admin") %} <a href="{{ ctx.environments_path() }}/new">Create one</a>.{% endif %}</p>
+{% else %}
+<p class="empty-state">There are no projects yet.{% if ctx.can("admin") %} <a href="/admin/projects/new">Add one</a> first.{% endif %}</p>
+{% endif %}
+{% endblock %}

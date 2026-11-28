@@ -1,7 +1,8 @@
 """A project's settings as a file: export one, and import it as a new project, here or on another instance.
 
 The file holds the project, its environments with their attachments, owned databases, shares and grants, their
-jobs with schedules and blackout windows, alert recipients, and the connections they use. It never holds a token:
+jobs with schedules and blackout windows, alert recipients, a local environment's developers, and the connections
+they use. It never holds a token:
 a connection the importing instance doesn't have is added without one, and someone sets it there.
 
 An import is a one-off copy, checked as strictly as the forms check the same settings. Nothing reads a file again,
@@ -52,13 +53,13 @@ def export(conn: Conn, project_id: int) -> dict[str, Any]:
     envs = conn.execute(
         "select e.*, e.ref_kind::text as ref_kind, c.name as connection_name,"
         " r.slug as reads_slug, rp.slug as reads_project"
-        " from environments e join connections c on c.id = e.connection_id"
+        " from environments e left join connections c on c.id = e.connection_id"
         " left join environments r on r.id = e.reads_from_id left join projects rp on rp.id = r.project_id"
         " where e.project_id = %s order by e.kind = 'flights' desc, e.slug",
         (project_id,),
     ).fetchall()
     slugs = {e["id"]: e["slug"] for e in envs}
-    used = sorted({e["connection_id"] for e in envs})
+    used = sorted({e["connection_id"] for e in envs if e["connection_id"] is not None})
     return {
         "duck_wrangler": FORMAT,
         "exported_at": datetime.now(UTC).isoformat(timespec="seconds"),
@@ -74,7 +75,11 @@ def export(conn: Conn, project_id: int) -> dict[str, Any]:
 def _export_environment(conn: Conn, env: dict[str, Any], slugs: dict[int, str]) -> dict[str, Any]:
     out: dict[str, Any] = {"kind": env["kind"], **{k: env[k] for k in ENVIRONMENT_FIELDS}}
     out["connection"] = env["connection_name"]
-    if env["kind"] == "dbt":
+    if env["kind"] == "local":
+        out["developers"] = [
+            {"type": d["grantee_type"], "grantee": d["grantee"]} for d in ingest.developers(conn, env["id"])
+        ]
+    if env["kind"] in ingest.READING:
         out["reads_from"] = (
             "none"
             if env["reads_nothing"]
@@ -258,7 +263,7 @@ def _check_environment(
     kind = e.get("kind", "dbt")
     where = f"Environment {e.get('slug') or index + 1}"
     if kind not in ingest.KINDS:
-        check.problem(where, "kind should be dbt or flights.")
+        check.problem(where, "kind should be dbt, flights or local.")
         kind = "dbt"
     values, errs = environments.validate({k: check.text(e.get(k)) for k in ENVIRONMENT_FIELDS}, kind)
     values.pop("reads_from", None)
@@ -266,8 +271,25 @@ def _check_environment(
     for field, message in errs.items():
         check.problem(where, f"{field.replace('_', ' ')}: {message}")
     connection = check.text(e.get("connection"))
-    if connection not in wanted:
+    if kind == "local":
+        # Developers connect with their own tokens.
+        if e.get("connection"):
+            check.problem(where, "a local environment has no connection.")
+        connection = ""
+    elif connection not in wanted:
         check.problem(where, f"its connection {connection or '(none)'} isn't among the file's connections.")
+    developers = []
+    for d in check.items(e, "developers", where) if kind == "local" else []:
+        d = check.obj(d, f"{where}, developer")
+        dev = {"type": check.text(d.get("type")), "grantee": check.text(d.get("grantee")).strip()}
+        if dev["type"] not in reconcile.GRANTEE_TYPES or not reconcile.GRANTEE.match(dev["grantee"]):
+            check.problem(where, f"developer {dev['grantee'] or '(nobody)'} needs a user or role name.")
+        elif dev not in developers:
+            developers.append(dev)
+    if kind == "local" and (e.get("databases") or e.get("shares")):
+        check.problem(
+            where, "a local environment owns no databases or shares: developers' are in their own accounts."
+        )
 
     attachments = []
     for a in check.items(e, "attachments", where):
@@ -321,8 +343,8 @@ def _check_environment(
         check.problem(where, "two shares have the same name.")
 
     jobs = []
-    if kind == "flights" and e.get("jobs"):
-        check.problem(where, "a flights environment has no jobs.")
+    if kind != "dbt" and e.get("jobs"):
+        check.problem(where, f"a {kind} environment has no jobs.")
     for j in check.items(e, "jobs", where) if kind == "dbt" else []:
         jobs.append(_check_job(check, check.obj(j, f"{where}, job"), where))
     names = [j["values"]["name"] for j in jobs]
@@ -338,6 +360,7 @@ def _check_environment(
         "shares": shares,
         "recipients": _check_recipients(check, e, where),
         "jobs": jobs,
+        "developers": developers,
     }
 
 
@@ -432,7 +455,7 @@ def _resolve_references(
     reads = env.pop("reads_from")
     values = env["values"]
     values["reads_nothing"] = reads == "none"
-    if values["kind"] != "dbt" or reads in (None, "none"):
+    if values["kind"] not in ingest.READING or reads in (None, "none"):
         return
     if not isinstance(reads, dict) or not reads.get("environment"):
         check.problem(where, "reads_from should be none, or a project and environment slug.")
@@ -490,7 +513,7 @@ def apply_import(conn: Conn, settings, user_id: int, plan: dict[str, Any]) -> di
                     v["reads_nothing"],
                     v["kind"],
                     project["id"],
-                    connection_ids[env["connection"]],
+                    connection_ids.get(env["connection"]),
                 ],
             ).fetchone()
             assert row is not None
@@ -566,6 +589,11 @@ def _fill_environment(conn: Conn, env: dict[str, Any], env_ids: dict[str, int]) 
                 (share["id"], g["type"], g["grantee"]),
             )
     _add_recipients(conn, "environment_id", row["id"], env["recipients"])
+    for d in env["developers"]:
+        conn.execute(
+            "insert into environment_developers (environment_id, grantee_type, grantee) values (%s, %s, %s)",
+            (row["id"], d["type"], d["grantee"]),
+        )
     now = datetime.now(UTC)
     for job in env["jobs"]:
         v = job["values"]

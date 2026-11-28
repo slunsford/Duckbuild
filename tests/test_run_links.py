@@ -5,7 +5,7 @@ def test_runs_list_links_each_run_to_its_job(admin, sql):
     from duck_wrangler import runs
 
     browser, _ = admin
-    browser.post("/admin/projects/main/environments", data=ENV)
+    browser.post("/projects/main/environments", data=ENV)
     browser.post("/prod/jobs", data={"name": "Nightly build", "steps": ["build"], "enabled": "on"})
     job_id = sql.execute("select id from jobs").fetchone()["id"]
     runs.enqueue_job(sql, job_id, "manual")
@@ -27,7 +27,7 @@ def test_runs_show_durations_in_minutes_and_hours(admin, sql):
     from duck_wrangler import runs
 
     browser, _ = admin
-    browser.post("/admin/projects/main/environments", data=ENV)
+    browser.post("/projects/main/environments", data=ENV)
     browser.post("/prod/jobs", data={"name": "Nightly build", "steps": ["build"], "enabled": "on"})
     job_id = sql.execute("select id from jobs").fetchone()["id"]
     run_id = runs.enqueue_job(sql, job_id, "manual")

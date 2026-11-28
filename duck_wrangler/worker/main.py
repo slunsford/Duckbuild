@@ -321,8 +321,14 @@ class Worker:
             profiles_dir = run_dir / "profiles"
             profiles_dir.mkdir(parents=True)
             attachments = ingest.run_attachments(conn, env)
+            profile = profiles.profile_name(project_dir)
+            # Developers' downloaded profiles are named to match.
+            conn.execute(
+                "update projects set dbt_profile = %s, dbt_profile_read_at = now() where id = %s",
+                (profile, env["project_id"]),
+            )
             (profiles_dir / "profiles.yml").write_text(
-                profiles.render(profiles.profile_name(project_dir), env, attachments)
+                profiles.render(profile, env, attachments, env["threads"])
             )
 
             base = [
@@ -559,6 +565,7 @@ class Worker:
             if first:
                 conn.execute("update environments set imported_at = now() where id = any(%s)", (first,))
                 envs = reconcile.load_environments(conn, plan["project_id"])
+            reconcile.record_share_urls(conn, observed)
             ops, findings, forget = reconcile.plan(envs, observed, reconcile.claims(conn, connection_ids))
             reconcile.forget_removed(conn, forget)
             reconcile.store_plan(conn, plan["id"], observed, adopted, ops, findings)

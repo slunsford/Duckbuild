@@ -31,7 +31,7 @@ def test_connection_token_is_sealed_rotated_and_shared(admin, sql, keys):
 
 def test_connection_in_use_cannot_be_deleted(admin, sql):
     browser, _ = admin
-    browser.post("/admin/projects/main/environments", data=ENV)
+    browser.post("/projects/main/environments", data=ENV)
     cid = sql.execute("select id from connections").fetchone()["id"]
     response = browser.post(f"/admin/connections/{cid}/delete", data={"confirm": "Prod writer"})
     assert response.status_code == 422 and "Environments still use this connection" in response.text
@@ -46,7 +46,7 @@ def test_connection_in_use_cannot_be_deleted(admin, sql):
 
 def test_project_with_environments_cannot_be_deleted(admin, sql):
     browser, _ = admin
-    browser.post("/admin/projects/main/environments", data=ENV)
+    browser.post("/projects/main/environments", data=ENV)
     response = browser.post("/admin/projects/main/delete", data={"confirm": "main"})
     assert response.status_code == 422 and "environments first" in response.text
     add_project(browser)
@@ -56,12 +56,12 @@ def test_project_with_environments_cannot_be_deleted(admin, sql):
 
 def test_picker_shows_with_several_projects_and_pages_follow_it(admin, sql):
     browser, _ = admin
-    browser.post("/admin/projects/main/environments", data=ENV)
+    browser.post("/projects/main/environments", data=ENV)
     assert 'class="project-picker ' not in browser.get("/environments").text
 
     add_project(browser)
     other = ENV | {"slug": "fin", "name": "Finance prod"}
-    browser.post("/admin/projects/finance/environments", data=other)
+    browser.post("/projects/finance/environments", data=other)
 
     # The first project by name is Finance, so its environment is what shows until another is picked.
     page = browser.get("/environments").text
@@ -90,8 +90,8 @@ def test_picker_shows_with_several_projects_and_pages_follow_it(admin, sql):
 def test_a_job_cannot_defer_to_another_projects_environment(admin, sql):
     browser, _ = admin
     add_project(browser)
-    browser.post("/admin/projects/finance/environments", data={**ENV, "slug": "fin", "name": "Fin"})
-    browser.post("/admin/projects/main/environments", data=ENV)
+    browser.post("/projects/finance/environments", data={**ENV, "slug": "fin", "name": "Fin"})
+    browser.post("/projects/main/environments", data=ENV)
     fin_env = sql.execute("select id from environments where slug = 'fin'").fetchone()["id"]
     response = browser.post(
         "/main/prod/jobs",
@@ -122,12 +122,12 @@ def test_environment_slugs_are_per_project_and_urls_name_the_project(admin, sql)
     browser, _ = admin
     add_project(browser)
     for slug in ("main", "finance"):
-        response = browser.post(f"/admin/projects/{slug}/environments", data=ENV, follow_redirects=False)
+        response = browser.post(f"/projects/{slug}/environments", data=ENV, follow_redirects=False)
         assert response.status_code == 303 and response.headers["location"] == f"/{slug}/prod"
     assert browser.get("/main/prod").status_code == 200 and browser.get("/finance/prod").status_code == 200
     assert browser.get("/finance/stage").status_code == 404
 
-    again = browser.post("/admin/projects/main/environments", data=ENV)
+    again = browser.post("/projects/main/environments", data=ENV)
     assert again.status_code == 422 and "Another environment in this project" in again.text
 
     # Each project's jobs and pages hang off its own URL.
@@ -159,10 +159,10 @@ def test_project_slugs_cannot_shadow_the_apps_own_paths(app, admin):
 
 def test_slug_fields_follow_the_name_on_every_form(admin):
     browser, _ = admin
-    browser.post("/admin/projects/main/environments", data=ENV)
+    browser.post("/projects/main/environments", data=ENV)
     marker = 'data-slug-from="name"'
     assert marker in browser.get("/admin/projects/new").text
-    assert marker in browser.get("/admin/projects/main/environments/new").text
+    assert marker in browser.get("/projects/main/environments/new").text
     # Saved records follow too, but only while the slug is still what its name makes (decided in the browser).
     assert marker in browser.get("/admin/projects/main/edit").text
     assert marker in browser.get("/prod/edit").text
@@ -170,7 +170,7 @@ def test_slug_fields_follow_the_name_on_every_form(admin):
 
 def test_one_project_uses_short_paths_and_a_second_redirects_them_to_the_full_path(admin, sql):
     browser, _ = admin
-    created = browser.post("/admin/projects/main/environments", data=ENV, follow_redirects=False)
+    created = browser.post("/projects/main/environments", data=ENV, follow_redirects=False)
     assert created.headers["location"] == "/prod"
     # Short paths work, and every link on the page is short too.
     assert browser.get("/prod").status_code == 200 and browser.get("/prod/edit").status_code == 200
@@ -202,7 +202,7 @@ def test_the_same_slug_in_two_projects_redirects_to_the_picked_one(admin, sql):
     browser, _ = admin
     add_project(browser)
     for slug in ("main", "finance"):
-        browser.post(f"/admin/projects/{slug}/environments", data=ENV)
+        browser.post(f"/projects/{slug}/environments", data=ENV)
     browser.post("/projects/switch", data={"project": "finance", "next": "/"})
     assert browser.get("/prod", follow_redirects=False).headers["location"] == "/finance/prod"
     browser.post("/projects/switch", data={"project": "main", "next": "/"})
@@ -211,71 +211,74 @@ def test_the_same_slug_in_two_projects_redirects_to_the_picked_one(admin, sql):
 
 def test_environment_slugs_cannot_be_the_apps_own_paths(admin):
     browser, _ = admin
-    response = browser.post("/admin/projects/main/environments", data={**ENV, "slug": "runs"})
+    response = browser.post("/projects/main/environments", data={**ENV, "slug": "runs"})
     assert response.status_code == 422 and "own pages, so it can" in response.text
 
 
-def test_environment_pages_sit_under_their_project_in_settings(admin):
+def test_jobs_runs_and_environments_are_tabs_of_the_jobs_page(admin):
     browser, _ = admin
-    browser.post("/admin/projects/main/environments", data=ENV)
+    browser.post("/projects/main/environments", data=ENV)
+    for path in ("/jobs", "/runs", "/environments", "/projects/main/environments"):
+        page = browser.get(path).text
+        assert '<nav class="tabs" aria-label="Jobs">' in page, path
+        assert 'href="/jobs" title="Jobs" aria-current="page"' in page, path
+        assert 'title="Runs"' not in page, path  # Runs is a tab, not its own place in the nav.
+    tab = browser.get("/environments").text.split('aria-label="Jobs">')[1].split("</nav>")[0]
+    assert 'href="/environments" aria-current="page"' in tab
+    assert 'href="/prod"' in browser.get("/environments").text
+
+    # An environment's pages sit under the Jobs page, with a trail back to the Environments tab.
     for path in ("/prod", "/prod/edit", "/prod/edit/databases", "/prod/edit/alerts"):
         page = browser.get(path).text
-        assert '<nav class="tabs" aria-label="Settings">' in page, path
-        assert 'href="/admin/projects" aria-current="page"' in page, path
+        assert 'href="/jobs" title="Jobs" aria-current="page"' in page, path
+        assert 'aria-label="Settings"' not in page, path
         trail = page.split('<nav class="breadcrumbs" aria-label="Breadcrumb">')[1].split("</nav>")[0]
-        assert '<a href="/admin/projects/main">Main</a>' in trail, path
-        assert "Production" in trail and "Environments" not in trail, path
+        assert '<a href="/environments">Environments</a>' in trail and "Production" in trail, path
     assert '<span aria-current="page">Production</span>' in browser.get("/prod").text
     assert '<a href="/prod">Production</a>' in browser.get("/prod/edit").text
-    for path in ("/admin/projects/main/environments/new", "/admin/projects/main/environments/reconcile"):
-        assert '<a href="/admin/projects/main">Main</a>' in browser.get(path).text, path
-    # Settings has no Environments tab: a project's page lists them, below its settings.
+    for path in ("/projects/main/environments/new", "/projects/main/environments/reconcile"):
+        assert '<a href="/environments">Environments</a>' in browser.get(path).text, path
+
+    # A project's settings page counts its environments and links to the tab.
     page = browser.get("/admin/projects/main").text
-    assert 'href="/environments"' not in page and 'id="environments"' in page and "Production" in page
-    assert 'href="/admin/projects/main/edit"' in page
-    listed = browser.get("/admin/projects/main/environments", follow_redirects=False)
-    assert listed.headers["location"] == "/admin/projects/main#environments"
+    assert 'href="/projects/main/environments">1 environment</a>' in page and 'id="environments"' not in page
 
 
-def test_job_pages_show_project_environment_and_job(app, admin, sql):
+def test_job_pages_show_the_job_and_its_environment(app, admin, sql):
     from tests.test_runs_web import make_viewer
 
     browser, _ = admin
-    browser.post("/admin/projects/main/environments", data=ENV)
+    browser.post("/projects/main/environments", data=ENV)
     browser.post("/prod/jobs", data={"name": "Nightly", "steps": ["build"], "enabled": "on"})
     job = sql.execute("select id from jobs").fetchone()["id"]
     trail = browser.get(f"/jobs/{job}").text.split('aria-label="Breadcrumb">')[1].split("</nav>")[0]
-    assert '<a href="/admin/projects/main">Main</a>' in trail and '<a href="/prod">Production</a>' in trail
-    assert '<span aria-current="page">Nightly</span>' in trail
+    assert '<a href="/jobs">Jobs</a>' in trail and '<span aria-current="page">Nightly</span>' in trail
     assert f'<a href="/jobs/{job}">Nightly</a>' in browser.get(f"/jobs/{job}/edit").text
     assert '<a href="/prod">Production</a>' in browser.get("/prod/jobs/new").text
-    # Someone who can't open project or environment pages gets no trail, just the environment's name.
+    # Everyone gets the trail, and the environment it runs in as a link.
     operator = make_viewer(app, browser, "operator")
     for path in (f"/jobs/{job}", f"/jobs/{job}/edit/schedule"):
         page = operator.get(path).text
-        assert 'class="breadcrumbs"' not in page and "in Production" in page, path
+        assert 'class="breadcrumbs"' in page and 'in <a href="/prod">Production</a>' in page, path
 
 
-def test_non_admins_see_environment_names_but_not_the_environment_pages(app, admin, sql):
+def test_non_admins_see_environments_but_cannot_change_them(app, admin, sql):
     from tests.test_runs_web import make_viewer
 
     browser, _ = admin
-    browser.post("/admin/projects/main/environments", data=ENV)
+    browser.post("/projects/main/environments", data=ENV)
     browser.post("/prod/jobs", data={"name": "Nightly", "steps": ["build"], "enabled": "on"})
     job = sql.execute("select id from jobs").fetchone()["id"]
 
     operator = make_viewer(app, browser, "operator")
-    for path in ("/environments", "/prod", "/prod/edit", "/prod/edit/alerts"):
+    for path in ("/environments", "/prod"):
+        assert operator.get(path).status_code == 200, path
+    for path in ("/prod/edit", "/prod/edit/alerts", "/projects/main/environments/new"):
         assert operator.get(path).status_code == 403, path
-    # Names stay visible as text, with no link into pages they can't open.
+    page = operator.get("/environments").text
+    assert "New environment" not in page and "Reconcile" not in page
     for path in ("/", "/jobs", f"/jobs/{job}"):
-        page = operator.get(path).text
-        assert (
-            "Production" in page
-            and 'href="/prod"' not in page
-            and 'href="/admin/projects/main#environments"' not in page
-        ), path
-    assert 'href="/admin/projects/main#environments"' in browser.get("/").text  # Admins get the link.
+        assert 'href="/prod"' in operator.get(path).text, path
 
     # Environment-wide recipients are edited from the job's alerts tab, and only return to a job's alerts page.
     back = f"/jobs/{job}/edit/alerts"

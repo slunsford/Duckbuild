@@ -8,7 +8,7 @@ from typing import Annotated
 from fastapi import APIRouter, Form, Request, UploadFile
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
-from duck_wrangler import audit, auth, branding, passkeys
+from duck_wrangler import audit, auth, branding, local, passkeys
 from duck_wrangler.passkeys import CEREMONY_COOKIE, PasskeyError
 from duck_wrangler.web.context import Ctx, NotFound, Public, Viewer
 
@@ -255,8 +255,23 @@ def _account_page(ctx: Ctx, *, rename: int | None = None, photo_errors=(), statu
     ).fetchall()
     for key in keys:
         key["provider"] = passkeys.provider(key["aaguid"])
+    # The current project's local environments, so anyone can set up their machine from here: environment
+    # pages are for admins.
+    profiles = (
+        [
+            {"env": env, "profile": local.build(ctx.conn, env)}
+            for env in local.environments(ctx.conn, ctx.project_id)
+        ]
+        if ctx.project_id
+        else []
+    )
     return ctx.render(
-        "account.html", passkeys=keys, renaming=rename, photo_errors=list(photo_errors), status_code=status
+        "account.html",
+        passkeys=keys,
+        renaming=rename,
+        photo_errors=list(photo_errors),
+        local_profiles=profiles,
+        status_code=status,
     )
 
 

@@ -10,8 +10,9 @@ router = APIRouter()
 # Each entry: path, title, icon, and the settings on that page, so typing one finds the page that holds it.
 PAGES = [
     ("/", "Dashboard", "fa-solid fa-gauge-high", "overview stats trends"),
+    ("/jobs", "Jobs", "fa-solid fa-rocket", "schedules triggers"),
     ("/runs", "Runs", "fa-solid fa-play", "history logs"),
-    ("/jobs", "Jobs", "fa-solid fa-list-check", ""),
+    ("/environments", "Environments", "fa-solid fa-layer-group", "databases shares profiles.yml local reconcile"),
     ("/account", "Account", "fa-regular fa-circle-user", "profile display name passkeys sign out"),
 ]
 SETTINGS = [
@@ -29,14 +30,10 @@ def jump(ctx: Viewer) -> Response:
     """The menu's entries, as a fragment the dialog loads the first time it opens."""
     admin = ctx.can("admin")
     several = len(ctx.projects) > 1
-    environments = (
-        ctx.conn.execute(
-            "select e.name, e.slug, p.slug as project_slug, p.name as project_name"
-            " from environments e join projects p on p.id = e.project_id order by p.name, e.name"
-        ).fetchall()
-        if admin
-        else []
-    )
+    environments = ctx.conn.execute(
+        "select e.name, e.slug, p.slug as project_slug, p.name as project_name"
+        " from environments e join projects p on p.id = e.project_id order by p.name, e.name"
+    ).fetchall()
     jobs = ctx.conn.execute(
         "select j.id, j.name, e.name as environment_name, p.name as project_name"
         " from jobs j join environments e on e.id = j.environment_id join projects p on p.id = e.project_id"

@@ -144,9 +144,11 @@ def read_account(token: str, work_dir: Path, username: str | None = None) -> dic
                     "visibility": visibility.lower(),
                     "update": update.lower(),
                     "grants": [],
+                    # md:_share/<name>/<id>: how an account the share isn't attached to attaches it.
+                    "url": url,
                 }
-                for name, database, access, visibility, update in conn.execute(
-                    'select name, source_db_name, access, visibility, "update"'
+                for name, database, access, visibility, update, url in conn.execute(
+                    'select name, source_db_name, access, visibility, "update", url'
                     " from md_information_schema.owned_shares order by name"
                 ).fetchall()
             ]
