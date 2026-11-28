@@ -91,12 +91,15 @@
 
 {#- Tokens for agents and apps, such as Claude Code, to use the API and MCP server as you. #}
 {% set scope_hints = {
-  "read": "Read sees settings, jobs, runs, logs and results.",
-  "operate": "Operate also starts, cancels and pauses runs, jobs and schedules.",
-  "admin": "Admin also changes jobs and environments.",
+  "read": "Sees settings, jobs, runs, logs and results",
+  "operate": "Also starts, cancels and pauses runs, jobs and schedules",
+  "admin": "Also changes jobs and environments",
 } %}
 <section class="panel api-tokens" id="api-tokens">
-  <h2>API tokens</h2>
+  <header class="panel-header">
+    <h2>API tokens</h2>
+    <a class="button" href="/api"><i class="fa-solid fa-book" aria-hidden="true"></i>API reference</a>
+  </header>
   <p class="panel-intro">An agent such as Claude Code, or an app, uses a token to reach Duck Wrangler's MCP server and API as you. Your role caps what any token can do.</p>
 
   {% if new_token %}
@@ -110,8 +113,8 @@
     </div>
     <p class="field-hint">Or call the JSON API, with the token in an <code>Authorization: Bearer</code> header:</p>
     <dl class="api-endpoints">
-      <dt><code>GET {{ ctx.settings.base_url }}/api/v1</code></dt><dd>Lists the tools</dd>
-      <dt><code>POST {{ ctx.settings.base_url }}/api/v1/&lt;tool&gt;</code></dt><dd>Calls one, with its arguments as JSON</dd>
+      <dt><code>GET {{ ctx.settings.base_url }}/api/v1</code></dt><dd>Lists the routes it may call</dd>
+      <dt><code>GET {{ ctx.settings.base_url }}/api/v1/projects</code></dt><dd>And so on, as the <a href="/api">API reference</a> describes</dd>
     </dl>
   </div>
   {% endif %}
@@ -150,7 +153,11 @@
         {% for scope in token_scopes %}<option value="{{ scope }}" {% if token_form.get('control_scope') == scope %}selected{% endif %}>{{ scope|capitalize }}</option>{% endfor %}
       </select>
       {% if token_errors.get('control_scope') %}<p class="field-error">{{ token_errors.control_scope }}</p>
-      {% else %}<p class="field-hint">{% for scope in token_scopes %}{{ scope_hints[scope] }} {% endfor %}</p>{% endif %}
+      {% else %}
+      <dl class="scope-hints">
+        {% for scope in token_scopes %}<dt>{{ scope|capitalize }}</dt><dd>{{ scope_hints[scope] }}</dd>{% endfor %}
+      </dl>
+      {% endif %}
     </div>
     <div class="field {% if token_errors.get('expires') %}has-error{% endif %}">
       <label for="token-expires">Expires</label>

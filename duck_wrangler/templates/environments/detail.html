@@ -1,9 +1,8 @@
 {% extends "base.html" %}
-{% from "_macros.html" import commit, datetime, secret_status, environment_breadcrumbs with context %}
+{% from "_macros.html" import commit, datetime, secret_status with context %}
 {% from "_status.html" import run_status %}
 {% block title %}{{ env.name }}{% endblock %}
 {% block content %}
-{{ environment_breadcrumbs(env) }}
 <header class="page-header">
   <div>
     <h1>{{ env.name }}</h1>

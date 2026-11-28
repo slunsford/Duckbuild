@@ -73,7 +73,7 @@ Agents and apps use Duck Wrangler through its MCP server at `/mcp` or the same t
 claude mcp add --transport http duck-wrangler https://<your host>/mcp --header "Authorization: Bearer <token>"
 ```
 
-For the JSON API, `GET /api/v1` lists the tools the token may call and `POST /api/v1/<tool>` calls one with a JSON object of arguments, both with the token in an `Authorization: Bearer` header.
+The JSON API names resources by path: `GET /api/v1/projects`, `GET /api/v1/projects/<project>/runs?status=failed`, `POST /api/v1/jobs/<id>/runs` and so on, with the token in an `Authorization: Bearer` header. `GET /api/v1` lists the routes a token may call, and the **API reference** page in the app documents each one.
 
 ## Development
 

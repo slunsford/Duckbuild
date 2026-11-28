@@ -55,21 +55,29 @@
 </nav>
 {%- endmacro %}
 
-{# The trail to one of a project's environments, or to a page of it when `page` is given: they sit on the Jobs
-   page's Environments tab. Import it `with context`. #}
-{% macro environment_breadcrumbs(env, page=None) -%}
+{# Trails name the items above a page, never the sections or lists they're in: Production › Deploy Prod › Run #19.
+   A page with nothing above it has no trail. Import these `with context`. #}
+
+{# A page of an environment, such as Edit or New job. The environment's own page has no trail. #}
+{% macro environment_breadcrumbs(env, page) -%}
+{{ breadcrumbs([(env.name, env_url(env.project_slug, env.slug)), (page, None)]) }}
+{%- endmacro %}
+
+{# A job, or a page of it when `page` is given: its environment, then the job. #}
+{% macro job_breadcrumbs(job, page=None) -%}
 {{ breadcrumbs([
-  ("Environments", "/environments"),
-  (env.name, env_url(env.project_slug, env.slug) if page else None),
+  (job.environment_name, env_url(job.project_slug, job.slug)),
+  (job.name, "/jobs/" ~ job.id if page else None),
 ] + ([(page, None)] if page else [])) }}
 {%- endmacro %}
 
-{# The trail to a job on the Jobs tab, linked when `page` is given. #}
-{% macro job_breadcrumbs(job, page=None) -%}
-{{ breadcrumbs([
-  ("Jobs", "/jobs"),
-  (job.name, "/jobs/" ~ job.id if page else None),
-] + ([(page, None)] if page else [])) }}
+{# A run: its environment, the job that started it if one did, then the run. #}
+{% macro run_breadcrumbs(run) -%}
+{{ breadcrumbs(
+  [(run.environment_name, env_url(run.project_slug, run.slug))]
+  + ([(run.job_name, "/jobs/" ~ run.job_id)] if run.job_id else [])
+  + [("Run #" ~ run.id, None)]
+) }}
 {%- endmacro %}
 
 {# The Jobs page: its title, its tabs (jobs, their runs, and the environments they run in) and, from a call block,

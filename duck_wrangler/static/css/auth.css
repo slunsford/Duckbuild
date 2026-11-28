@@ -147,21 +147,6 @@
     /* Long URLs wrap rather than run past the box. */
     :is(p, dt) code { overflow-wrap: anywhere; }
 
-    /* Each endpoint with what it does beside it, or under it where there's no room. */
-    .api-endpoints {
-      display: grid;
-      grid-template-columns: max-content 1fr;
-      gap: 0.35rem 1rem;
-      margin: 0;
-      font-size: 0.9em;
-      dt { min-width: 0; }
-      dd { margin: 0; color: var(--text-muted); }
-      @media (width < 48rem) {
-        grid-template-columns: minmax(0, 1fr);
-        gap: 0.15rem;
-        dd { margin-bottom: 0.5rem; }
-      }
-    }
     margin-bottom: 1.25rem;
     padding: 1rem 1.1rem;
     background: color-mix(in oklab, var(--ok), transparent 92%);
@@ -192,6 +177,18 @@
     align-items: start;
     .field { margin-bottom: 1rem; }
     .button { grid-column: 1; justify-self: start; }
+
+    /* What each scope can do: its name, then what it adds to the one before. */
+    .scope-hints {
+      display: grid;
+      grid-template-columns: max-content 1fr;
+      gap: 0.2rem 0.75rem;
+      margin: 0.4rem 0 0;
+      font-size: 0.85em;
+      color: var(--text-muted);
+      dt { font-weight: 500; color: var(--text); }
+      dd { margin: 0; }
+    }
 
     /* Which projects it reaches: every one, or the ticked ones, which show only when that's chosen. */
     .token-reach {

@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import datetime %}
-{% from "_status.html" import run_status %}
+{% from "_status.html" import run_status, run_trigger %}
 {% block title %}Dashboard{% endblock %}
 {% block content %}
 <header class="page-header"><h1>Dashboard</h1></header>
@@ -92,8 +92,8 @@
       <tr>
         <td class="card-head"><a href="/runs/{{ r.id }}">#{{ r.id }}</a></td>
         <td class="card-head">{{ run_status(r.status) }}</td>
-        <td>{{ r|run_name }} <span class="muted">· {{ r.environment_name }} · {{ r.trigger }}</span></td>
-        <td class="muted">{{ datetime(r.finished_at or r.queued_at) }}</td>
+        <td>{{ r|run_name }} <span class="muted">· {{ r.environment_name }}</span></td>
+        <td class="muted">{{ datetime(r.finished_at or r.queued_at) }} {{ run_trigger(r) }}</td>
       </tr>
       {% endfor %}
     </tbody>

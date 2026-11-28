@@ -31,6 +31,7 @@ from duck_wrangler.web import (
     routes_portable,
     routes_projects,
     routes_reconcile,
+    routes_reference,
     routes_runs,
     routes_schedules,
     trends,
@@ -161,6 +162,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.mount("/static", RevalidatedStaticFiles(directory=PACKAGE / "static"), name="static")
 
     app.include_router(api_http.router)
+    app.include_router(routes_reference.router)
     # The exact path, so a client posting to /mcp isn't redirected to /mcp/.
     app.router.routes.append(Route(mcp_server.PATH, mcp_app, methods=["GET", "POST", "DELETE"]))
     app.include_router(routes_auth.router)

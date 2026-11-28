@@ -3,7 +3,7 @@
 {% block title %}Imported {{ project.name }}{% endblock %}
 {% block content %}
 {% set settings_tab = "/admin/projects" %}{% include "admin/_settings_header.html" %}
-{{ breadcrumbs([("Projects", "/admin/projects"), (project.name, "/admin/projects/" ~ project.slug), ("Imported", None)]) }}
+{{ breadcrumbs([(project.name, "/admin/projects/" ~ project.slug), ("Imported", None)]) }}
 <p class="flash" role="status">Imported {{ project.name }}, with {{ environment_count }} environment{{ "s" if environment_count != 1 }} and {{ job_count }} job{{ "s" if job_count != 1 }}.</p>
 
 <section class="panel">

@@ -23,7 +23,7 @@
       <td class="card-head"><a href="/jobs/{{ j.id }}">{{ j.name }}</a> {{ job_type(j) }}
         {% if not j.enabled %} <span class="status status-muted"><i class="fa-solid fa-pause" aria-hidden="true"></i>Disabled</span>{% elif j.alert_state == "failing" %} <span class="status status-danger"><i class="fa-solid fa-circle-xmark" aria-hidden="true"></i>Failing</span>{% endif %}</td>
       <td data-label="Environment"><a href="{{ env_url(j.project_slug, j.slug) }}">{{ j.environment_name }}</a></td>
-      <td data-label="Next run">{% if j.enabled and j.next_run_at %}{{ datetime(j.next_run_at) }}{% else %}<span class="muted">{{ "Paused" if j.schedule_count else "On trigger" if j.on_pull_request or j.on_ref_move else "Manually" }}</span>{% endif %}</td>
+      <td data-label="Next run">{% if j.enabled and j.next_run_at %}{{ datetime(j.next_run_at) }}{% else %}<span class="muted">{{ "Paused" if j.schedule_count else "On trigger" if j.on_pull_request or j.on_merges_and_releases else "Manually" }}</span>{% endif %}</td>
       <td data-label="Last run">{% if j.last_id %}<a href="/runs/{{ j.last_id }}">{{ run_status(j.last_status) }}</a>{% else %}<span class="muted">Never</span>{% endif %}</td>
       {% if ctx.can("operator") %}
       <td class="row-actions"><form method="post" action="/jobs/{{ j.id }}/run"><button class="button button-small"><i class="fa-solid fa-play" aria-hidden="true"></i>Run now</button></form></td>

@@ -20,6 +20,7 @@ from typing import Any, ClassVar
 
 from psycopg_pool import ConnectionPool
 
+from duck_wrangler.api.outputs import OUTPUTS, UNTRUSTED
 from duck_wrangler.db import Conn
 from duck_wrangler.settings import Settings
 from duck_wrangler.tokens import Identity
@@ -139,6 +140,26 @@ class Tool:
         }
 
     @property
+    def output_schema(self) -> dict[str, Any]:
+        """What it returns. A tool whose result holds content from the repository or data also says which."""
+        schema = OUTPUTS[self.name]
+        if self.untrusted:
+            schema = schema | {"properties": {**schema["properties"], "untrusted": UNTRUSTED}}
+        return schema
+
+    def example(self) -> dict[str, Any]:
+        """Arguments for a sample call: each required one's first example, or a stand-in for its type."""
+        stand_in = {"string": "…", "integer": 1, "boolean": True, "array": [], "object": {}}
+        out: dict[str, Any] = {}
+        for name in self.required:
+            prop = self.properties[name]
+            kind = prop.get("type")
+            out[name] = (
+                prop.get("examples") or [stand_in.get(kind[0] if isinstance(kind, list) else kind, "…")]
+            )[0]
+        return out
+
+    @property
     def annotations(self) -> dict[str, Any]:
         """MCP's standard hints. They steer a client's approval prompts; the token's scope is what enforces."""
         hints: dict[str, Any] = {
@@ -158,6 +179,7 @@ class Tool:
             "scope": self.scope,
             "annotations": self.annotations,
             "input_schema": self.input_schema,
+            "output_schema": self.output_schema,
         }
 
 

@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import commit, datetime, job_breadcrumbs with context %}
-{% from "_status.html" import run_status, job_type %}
+{% from "_status.html" import run_status, run_trigger, job_type %}
 {% block title %}{{ job.name }}{% endblock %}
 {# A small pen after a fact's value (after the first line, for a list), straight to the tab that edits it;
    operators and admins edit both. #}
@@ -11,8 +11,7 @@
 {{ job_breadcrumbs(job) }}
 <header class="page-header">
   <div>
-    <h1>{{ job.name }}{% if not job.enabled %} <span class="status status-muted"><i class="fa-solid fa-pause" aria-hidden="true"></i>Disabled</span>{% endif %}</h1>
-    <p class="page-subtitle">in <a href="{{ env_url(job.project_slug, job.slug) }}">{{ job.environment_name }}</a> {{ job_type(job) }}</p>
+    <h1>{{ job.name }} {{ job_type(job) }}{% if not job.enabled %} <span class="status status-muted"><i class="fa-solid fa-pause" aria-hidden="true"></i>Disabled</span>{% endif %}</h1>
   </div>
   <div class="header-actions">
     {% if ctx.can("operator") %}<form method="post" action="/jobs/{{ job.id }}/run"><button class="button button-primary"><i class="fa-solid fa-play" aria-hidden="true"></i>Run now</button></form>{% endif %}
@@ -30,7 +29,7 @@
       </ol>
     </dd>
     <dt>Pull requests</dt><dd>{% if job.on_pull_request %}Runs on each pull request's latest commit, in its own {{ job.pr_isolation }}{% else %}Doesn't run{% endif %}</dd>
-    <dt>Git</dt><dd>{% if job.on_ref_move %}Runs when {{ {"branch": "the branch " ~ (job.ref_name or ""), "tag": "the tag " ~ (job.ref_name or ""), "release": "a release is published", "prerelease": "a release or prerelease is published"}[job.ref_kind] }} moves{% else %}Doesn't run on git events{% endif %}</dd>
+    <dt>Git</dt><dd>{% if job.on_merges_and_releases %}{{ {"branch": "Runs after a merge to " ~ (job.ref_name or "its branch"), "tag": "Runs when the tag " ~ (job.ref_name or "") ~ " is pushed", "release": "Runs when a release is published", "prerelease": "Runs when a release or prerelease is published"}[job.ref_kind] }}{% else %}Doesn't run on merges or releases{% endif %}</dd>
     <dt>Defers to</dt><dd>{{ job.defer_name or "Nothing" }}</dd>
     <dt>Schedule</dt>
     <dd>
@@ -61,15 +60,14 @@
   <h2>Runs</h2>
   {% if recent_runs %}
   <table class="data-table">
-    <thead><tr><th>Run</th><th>Status</th><th>Trigger</th><th>Commit</th><th>Queued</th></tr></thead>
+    <thead><tr><th>Run</th><th>Status</th><th>Commit</th><th>Queued</th></tr></thead>
     <tbody>
       {% for r in recent_runs %}
       <tr>
         <td class="card-head"><a href="/runs/{{ r.id }}">#{{ r.id }}</a></td>
         <td class="card-head">{{ run_status(r.status) }}</td>
-        <td data-label="Trigger">{{ r.trigger }}</td>
         <td data-label="Commit">{% if r.git_sha %}{{ commit(r) }}{% endif %}</td>
-        <td data-label="Queued">{{ datetime(r.queued_at) }}</td>
+        <td data-label="Queued">{{ datetime(r.queued_at) }} {{ run_trigger(r) }}</td>
       </tr>
       {% endfor %}
     </tbody>

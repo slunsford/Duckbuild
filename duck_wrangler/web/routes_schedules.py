@@ -61,8 +61,10 @@ def show_job(job_id: int, ctx: Viewer) -> Response:
         (job_id,),
     ).fetchall()
     recent = ctx.conn.execute(
-        "select r.id, r.status::text as status, r.trigger, r.queued_at, r.finished_at, r.git_sha, p.repo_url"
+        "select r.id, r.status::text as status, r.trigger, r.pr_number, r.queued_at, r.finished_at, r.git_sha,"
+        " p.repo_url, u.display_name as triggered_by_name, e.ref_kind::text as ref_kind, e.ref_name, r.git_ref"
         " from runs r join environments e on e.id = r.environment_id join projects p on p.id = e.project_id"
+        " left join users u on u.id = r.triggered_by"
         " where r.job_id = %s order by r.id desc limit 20",
         (job_id,),
     ).fetchall()

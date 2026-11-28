@@ -566,7 +566,7 @@ def test_new_job_form_offers_ci_and_merge_types_that_build_only_what_changed(adm
     assert 'value="build"' in custom
     assert _section(custom, "Merges and releases") and _section(custom, "Pull requests")
     assert (
-        'type="checkbox" name="on_pull_request"' in custom and 'type="checkbox" name="on_ref_move"' in custom
+        'type="checkbox" name="on_pull_request"' in custom and 'type="checkbox" name="on_merges_and_releases"' in custom
     )
     assert 'name="on_pull_request" checked' not in custom
 
@@ -575,7 +575,7 @@ def test_new_job_form_offers_ci_and_merge_types_that_build_only_what_changed(adm
     assert 'value="build --select state:modified+"' in ci_form and 'value="Pull request CI"' in ci_form
     assert _section(ci_form, "Pull requests") and not _section(ci_form, "Merges and releases")
     assert '<input type="hidden" name="on_pull_request" value="on">' in ci_form
-    assert 'name="on_ref_move"' not in ci_form
+    assert 'name="on_merges_and_releases"' not in ci_form
     # Its environment is the default to defer to, even with another environment to choose from.
     assert f'<option value="{env_id}" selected>' in ci_form
 
@@ -584,7 +584,7 @@ def test_new_job_form_offers_ci_and_merge_types_that_build_only_what_changed(adm
     assert 'value="build --select state:modified+"' in merge and 'value="Merge build"' in merge
     assert _section(merge, "Merges and releases") and not _section(merge, "Pull requests")
     assert (
-        '<input type="hidden" name="on_ref_move" value="on">' in merge
+        '<input type="hidden" name="on_merges_and_releases" value="on">' in merge
         and 'name="on_pull_request"' not in merge
     )
     assert f'<option value="{env_id}" selected>' in merge
@@ -603,10 +603,10 @@ def test_new_job_form_offers_ci_and_merge_types_that_build_only_what_changed(adm
         follow_redirects=False,
     )
     assert created.status_code == 303
-    job = sql.execute("select on_pull_request, on_ref_move, defer_environment_id from jobs").fetchone()
+    job = sql.execute("select on_pull_request, on_merges_and_releases, defer_environment_id from jobs").fetchone()
     assert (
         job["on_pull_request"] is True
-        and job["on_ref_move"] is False
+        and job["on_merges_and_releases"] is False
         and job["defer_environment_id"] == env_id
     )
 
@@ -631,9 +631,9 @@ def test_a_saved_job_is_edited_as_the_type_its_trigger_says(admin, sql, keys):
     browser, _ = admin
     env_id = make_env(sql, keys, slug="ci")
     pull = make_job(sql, env_id, name="PR", on_pull_request=True)
-    merge = make_job(sql, env_id, name="Merge", on_ref_move=True)
+    merge = make_job(sql, env_id, name="Merge", on_merges_and_releases=True)
     scheduled = make_job(sql, env_id, name="Nightly")
-    both = make_job(sql, env_id, name="Both", on_pull_request=True, on_ref_move=True)
+    both = make_job(sql, env_id, name="Both", on_pull_request=True, on_merges_and_releases=True)
 
     pr_page = browser.get(f"/jobs/{pull}/edit").text
     assert _section(pr_page, "Pull requests") and not _section(pr_page, "Merges and releases")
@@ -651,8 +651,8 @@ def test_a_saved_job_is_edited_as_the_type_its_trigger_says(admin, sql, keys):
         data={"name": "PR", "steps": "build", "enabled": "on", "on_pull_request": "on"},
         follow_redirects=False,
     )
-    saved = sql.execute("select on_pull_request, on_ref_move from jobs where id = %s", (pull,)).fetchone()
-    assert saved["on_pull_request"] is True and saved["on_ref_move"] is False
+    saved = sql.execute("select on_pull_request, on_merges_and_releases from jobs where id = %s", (pull,)).fetchone()
+    assert saved["on_pull_request"] is True and saved["on_merges_and_releases"] is False
 
 
 def test_a_release_following_environment_names_its_merge_job_a_release_build(admin, sql, keys):
@@ -676,7 +676,7 @@ def release_event(action: str, tag: str = "v2.0.0", **release) -> dict:
 
 def follower(sql, keys, slug: str, ref_kind: str, ref_name: str | None = None, **job) -> int:
     env_id = make_env(sql, keys, slug=slug, ref_kind=ref_kind, ref_name=ref_name)
-    return make_job(sql, env_id, name=f"{slug} build", on_ref_move=True, **job)
+    return make_job(sql, env_id, name=f"{slug} build", on_merges_and_releases=True, **job)
 
 
 def runs_of(sql) -> list[tuple[int, str, str]]:
@@ -784,18 +784,18 @@ def test_a_forged_push_starts_nothing(app, sql, keys, worker, github_setup):
     assert runs_of(sql) == []
 
 
-def test_a_job_can_be_set_to_run_when_the_ref_moves(admin, sql, keys):
+def test_a_job_can_be_set_to_run_on_merges_and_releases(admin, sql, keys):
     browser, _ = admin
     make_env(sql, keys, slug="staging")
     response = browser.post(
         "/main/staging/jobs",
-        data={"name": "Merge", "steps": "build", "enabled": "on", "on_ref_move": "on"},
+        data={"name": "Merge", "steps": "build", "enabled": "on", "on_merges_and_releases": "on"},
         follow_redirects=False,
     )
     assert response.status_code == 303, response.text
-    assert sql.execute("select on_ref_move from jobs").fetchone()["on_ref_move"] is True
+    assert sql.execute("select on_merges_and_releases from jobs").fetchone()["on_merges_and_releases"] is True
     page = browser.get(response.headers["location"])
-    assert "the branch main" in page.text
+    assert "Runs after a merge to main" in page.text
 
 
 # Reading a private repository
@@ -985,7 +985,7 @@ def test_a_job_is_made_in_the_environment_picked_on_the_form_and_can_move(admin,
 def test_merge_and_ci_jobs_are_marked_and_have_no_schedule_tab(admin, sql, keys):
     browser, _ = admin
     make_env(sql, keys, slug="ci")
-    for name, flags in (("Checks", "on_pull_request"), ("Release", "on_ref_move"), ("Nightly", "")):
+    for name, flags in (("Checks", "on_pull_request"), ("Release", "on_merges_and_releases"), ("Nightly", "")):
         data = {"name": name, "steps": "build", "enabled": "on", **({flags: "on"} if flags else {})}
         browser.post("/main/ci/jobs", data=data)
     ids = {r["name"]: r["id"] for r in sql.execute("select id, name from jobs").fetchall()}
@@ -1059,7 +1059,7 @@ def test_a_merge_job_is_named_and_badged_for_what_its_environment_follows(admin,
     assert '<i class="fa-solid fa-tag"' in page
     # Each environment's name and badge word ride on its option, for the picker to apply.
     assert 'data-merge-name="Release build" data-merge-word="Release"' in page
-    browser.post("/main/ci/jobs", data={"name": "R", "steps": "build", "on_ref_move": "on"})
+    browser.post("/main/ci/jobs", data={"name": "R", "steps": "build", "on_merges_and_releases": "on"})
     jid = sql.execute("select id from jobs").fetchone()["id"]
     assert "</i>Release</span>" in browser.get(f"/jobs/{jid}").text
     sql.execute("update environments set ref_kind = 'branch', ref_name = 'main' where slug = 'ci'")

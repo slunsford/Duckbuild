@@ -1,8 +1,6 @@
 {% extends "base.html" %}
-{% from "_macros.html" import environment_breadcrumbs with context %}
 {% block title %}{{ env.name }}{% endblock %}
 {% block content %}
-{{ environment_breadcrumbs(env) }}
 <header class="page-header">
   <div>
     <h1>{{ env.name }}</h1>

@@ -7,7 +7,7 @@
 {{ breadcrumbs([(project.name, "/admin/projects/" ~ project.slug), ("Edit", None)]) }}
 <header class="page-header"><h1>Edit {{ project.name }}</h1></header>
 {% else %}
-<h2>New project</h2>
+<header class="page-header"><h1>New project</h1></header>
 {% endif %}
 <form class="form" method="post" action="{% if project %}/admin/projects/{{ project.slug }}{% else %}/admin/projects{% endif %}">
   {{ field("name", "Name", values, errors, required=True, hint="Shown in the project picker, e.g. Analytics.") }}

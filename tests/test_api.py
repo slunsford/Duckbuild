@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from duck_wrangler import runs
-from duck_wrangler.api import registry
+from duck_wrangler.api import http, registry
 from tests.conftest import ORIGIN
 from tests.test_environments import ENV
 from tests.test_local import LOCAL, with_raw_data
@@ -36,7 +36,14 @@ def agent(app, token: str) -> TestClient:
 
 
 def call(client: TestClient, tool: str, **args):
-    return client.post(f"/api/v1/{tool}", json=args)
+    """Call a tool through its JSON API route: what the path names from args, the rest as query or body."""
+    route = http.BY_TOOL[tool]
+    path = route.path
+    for name in route.params:
+        path = path.replace("{" + name + "}", str(args.pop(name, "main" if name == "project" else None)))
+    if route.method == "GET":
+        return client.get(f"/api/v1{path}", params=args)
+    return client.request(route.method, f"/api/v1{path}", json=args)
 
 
 def setup(browser, sql):
@@ -94,7 +101,7 @@ def test_a_token_sees_and_calls_only_what_its_scope_allows(app, admin, sql):
     job = setup(browser, sql)
     read = agent(app, make_token(browser, "Reader"))
     listed = read.get("/api/v1").json()
-    names = {t["name"] for t in listed["tools"]}
+    names = {r["name"] for r in listed["routes"]}
     assert {"list_environments", "get_run", "get_local_profile"} <= names
     assert not names & {"run_job", "cancel_run", "create_job", "update_environment"}
     assert listed["token"]["scopes"] == ["read"]
@@ -128,7 +135,6 @@ def test_reading_projects_environments_and_jobs(app, admin, sql):
     assert env["connection"]["token"] == "••••abcd" and "md_secret_token" not in str(env)
     assert env["jobs"] == [{"id": job, "name": "Nightly", "enabled": True}]
     assert call(client, "get_environment", environment="nope").status_code == 404
-    assert call(client, "get_environment").status_code == 400  # environment is required.
     assert call(client, "get_environment", environment="prod", bogus=1).status_code == 400
 
     jobs = call(client, "list_jobs").json()["jobs"]
@@ -270,7 +276,7 @@ def test_a_developers_profile_for_agents(app, admin, sql):
     browser, _ = admin
     with_raw_data(browser, sql)
     client = agent(app, make_token(browser))
-    profile = call(client, "get_local_profile").json()
+    profile = call(client, "get_local_profile", environment="local").json()
     assert profile["environment"] == LOCAL["slug"] and profile["token_variable"] == "MOTHERDUCK_TOKEN"
     assert (
         profile["entry"].startswith("main:")
@@ -399,3 +405,122 @@ def test_a_token_limited_to_some_projects_sees_nothing_of_the_others(app, admin,
     # Once its projects are gone it reaches nothing, never everything.
     sql.execute("delete from api_token_projects")
     assert call(client, "list_projects").json()["projects"] == []
+
+
+def test_every_result_matches_its_output_schema(app, admin, sql):
+    """Every tool, for each kind of environment, returns what its schema says, so MCP clients can rely on it."""
+    from jsonschema import Draft202012Validator
+
+    browser, _ = admin
+    with_raw_data(browser, sql)
+    job = setup(browser, sql)
+    browser.post(f"/jobs/{job}/schedules", data={"every": "cron", "cron": "0 6 * * *", "timezone": "UTC"})
+    browser.post("/prod/recipients", data={"email": "team@example.com"})
+    browser.post("/local/developers", data={"grantee_type": "role", "grantee": "developers"})
+    run = runs.enqueue_job(sql, job, "manual")
+    sql.execute("insert into run_logs (run_id, seq, line) values (%s, 1, 'hello')", (run,))
+    sql.execute(
+        "insert into run_nodes (run_id, step, unique_id, resource_type, status, message, failures, execution_time)"
+        " values (%(r)s, 1, 'model.shop.orders', 'model', 'success', null, null, 0.4),"
+        " (%(r)s, 1, 'test.shop.nn.abc1234567', 'test', 'fail', 'Got 2', 2, 0.1)",
+        {"r": run},
+    )
+    sql.execute(
+        "insert into pull_requests (project_id, number, title, url, head_sha, state)"
+        " values (1, 7, 'Add orders', 'https://github.com/acme/a/pull/7', 'abc', 'open')"
+    )
+    sql.execute("update runs set pr_number = 7, pr_sha = 'abc' where id = %s", (run,))
+    schedule = sql.execute("select id from job_schedules").fetchone()["id"]
+    client = agent(app, make_token(browser, scope="admin"))
+    calls = [
+        ("list_projects", {}),
+        ("list_environments", {}),
+        *[("get_environment", {"environment": slug}) for slug in ("prod", "ingest", "local")],
+        ("get_local_profile", {"environment": "local"}),
+        ("list_connections", {}),
+        ("list_jobs", {}),
+        ("get_job", {"job_id": job}),
+        ("list_runs", {}),
+        ("get_run", {"run_id": run}),
+        ("get_run_log", {"run_id": run}),
+        ("get_run_results", {"run_id": run}),
+        ("get_run_results", {"run_id": run, "name": "orders"}),
+        ("get_ci_report", {"pull_request": 7}),
+        ("pause_job", {"job_id": job}),
+        ("resume_job", {"job_id": job}),
+        ("pause_schedules", {"job_id": job}),
+        ("resume_schedules", {"job_id": job}),
+        ("pause_schedule", {"schedule_id": schedule}),
+        ("resume_schedule", {"schedule_id": schedule}),
+        ("run_job", {"job_id": job}),
+        ("cancel_run", {"run_id": run}),
+        (
+            "create_job",
+            {
+                "environment": "prod",
+                "name": "Hourly",
+                "steps": ["build"],
+                "schedules": [{"cron": "0 * * * *"}],
+            },
+        ),
+        ("update_job", {"job_id": job, "name": "Nightly build"}),
+        ("update_environment", {"environment": "prod", "schema": "prod"}),
+    ]
+    assert {name for name, _ in calls} == set(registry.REGISTRY), "every tool is checked"
+    for name, args in calls:
+        response = call(client, name, **args)
+        assert response.status_code == 200, (name, response.text)
+        schema = registry.REGISTRY[name].output_schema
+        Draft202012Validator.check_schema(schema)
+        errors = [
+            f"{'.'.join(map(str, e.absolute_path))}: {e.message}"
+            for e in Draft202012Validator(schema).iter_errors(response.json())
+        ]
+        assert not errors, (name, args, errors)
+
+
+def test_the_reference_page_lists_every_tool(app, admin):
+    browser, _ = admin
+    viewer = make_viewer(app, browser)
+    page = viewer.get("/api")
+    assert page.status_code == 200
+    for name in registry.REGISTRY:
+        assert f'id="{name}"' in page.text, name
+    # Examples call the JSON API with the token from the shell, and the arguments a tool requires.
+    assert "/api/v1/jobs/{job_id}" in page.text and "curl http://testserver/api/v1/jobs/12" in page.text
+    assert "lines[].text" in page.text and "Untrusted" in page.text
+    assert "(not for your role)" in page.text  # A viewer can't make operate or admin tokens.
+    assert app.browser().get("/api", follow_redirects=False).status_code == 303
+    assert 'href="/api"' in browser.get("/account").text
+
+
+def test_the_json_api_names_resources_by_path(app, admin, sql):
+    browser, _ = admin
+    job = setup(browser, sql)
+    client = agent(app, make_token(browser, scope="operate"))
+    routes = client.get("/api/v1").json()["routes"]
+    assert {
+        k: next(r for r in routes if r["name"] == "list_runs")[k] for k in ("method", "path")
+    } == {"method": "GET", "path": "/api/v1/projects/{project}/runs"}
+    assert [p["slug"] for p in client.get("/api/v1/projects").json()["projects"]] == ["main"]
+    assert client.get(f"/api/v1/jobs/{job}").json()["name"] == "Nightly"
+    run = client.post(f"/api/v1/jobs/{job}/runs").json()["run_id"]
+    # Filters go in the query string, typed by what the tool takes.
+    assert (
+        client.get("/api/v1/projects/main/runs", params={"status": "queued", "limit": 5}).json()["total"] == 1
+    )
+    assert client.get("/api/v1/projects/main/runs", params={"limit": "five"}).status_code == 400
+    assert client.get(f"/api/v1/runs/{run}/log", params={"tail": 10}).status_code == 200
+
+    wrong = client.post("/api/v1/projects")
+    assert (
+        wrong.status_code == 405
+        and wrong.headers["allow"] == "GET"
+        and wrong.json()["error"]["kind"] == "method"
+    )
+    missing = client.get("/api/v1/nothing/here")
+    assert missing.status_code == 404 and "GET /api/v1 lists the routes" in missing.json()["error"]["message"]
+    assert client.get("/api/v1/projects/main/environments/nope").status_code == 404
+    # What the path names can't be overridden by the body.
+    clash = client.post(f"/api/v1/runs/{run}/cancel", json={"run_id": 1})
+    assert clash.status_code == 400 and "come from the path" in clash.json()["error"]["message"]

@@ -1,0 +1,174 @@
+"""The API reference page's content, built from the tools and routes themselves so it can't drift from the server."""
+
+import json
+import shlex
+from typing import Any
+from urllib.parse import urlencode
+
+from markupsafe import Markup, escape
+
+from duck_wrangler.api.http import BY_TOOL, PREFIX, Route
+from duck_wrangler.api.registry import MAX_RESULT_BYTES, RATE_LIMIT, REGISTRY, Tool, ToolError
+
+SCOPES = (
+    ("read", "Read", "See settings, jobs, runs, logs and results."),
+    ("operate", "Operate", "Read, and start, cancel and pause runs, jobs and schedules."),
+    ("admin", "Admin", "Operate, and change jobs and environments. Only an admin can make an admin token."),
+)
+
+ERRORS = [
+    (
+        400,
+        "invalid",
+        "An argument is missing, unknown, the wrong type, or fails the same checks as the form.",
+    ),
+    (401, "unauthorized", "No token, or one that's revoked, expired, or whose owner is disabled."),
+    (403, "forbidden", "The token's scopes don't allow the tool."),
+    (404, "not_found", "No such path, or nothing by that id or slug that the token can see."),
+    (405, "method", "The path is right but the method isn't. Allow names the one to use."),
+    (409, "conflict", "It would clash with something that exists, such as a job of the same name."),
+    (413, "too_large", f"The result is over {MAX_RESULT_BYTES // 1024} KB; ask for a smaller page."),
+    (
+        429,
+        "rate",
+        f"More than {RATE_LIMIT} calls a minute from one token. Retry-After says when to try again.",
+    ),
+]
+assert {kind for _, kind, _ in ERRORS} >= set(ToolError.STATUS)
+
+
+def type_text(schema: dict[str, Any]) -> str:
+    """A schema's type in words: string, integer or null, list of strings…"""
+    kind = schema.get("type")
+    kinds = kind if isinstance(kind, list) else [kind]
+    nullable = "null" in kinds
+    base = str(next((k for k in kinds if k and k != "null"), "any"))
+    if base == "string" and schema.get("format") == "date-time":
+        text = "date-time"
+    elif base == "array":
+        inner = type_text(schema.get("items", {}))
+        text = f"list of {inner}s" if " " not in inner else f"list of {inner}"
+    elif "enum" in schema:
+        text = " | ".join(str(v) for v in schema["enum"])
+    else:
+        text = base
+    return f"{text} or null" if nullable else text
+
+
+def fields(
+    schema: dict[str, Any], prefix: str = "", untrusted: frozenset[str] = frozenset()
+) -> list[dict[str, Any]]:
+    """Every field of a result as a row, nested ones by path: steps[].command."""
+    rows: list[dict[str, Any]] = []
+    for name, prop in (schema.get("properties") or {}).items():
+        path = f"{prefix}{name}"
+        kind = prop.get("type")
+        kinds = kind if isinstance(kind, list) else [kind]
+        row = {
+            "path": path,
+            "type": type_text(prop),
+            "description": prose(prop.get("description", "")),
+            "untrusted": path in untrusted,
+        }
+        if "object" in kinds and prop.get("properties"):
+            row["type"] = "object or null" if "null" in kinds else "object"
+            rows.append(row)
+            rows += fields(prop, f"{path}.", untrusted)
+        elif "array" in kinds and (prop.get("items") or {}).get("properties"):
+            row["type"] = "list of objects"
+            rows.append(row)
+            rows += fields(prop["items"], f"{path}[].", untrusted)
+        else:
+            rows.append(row)
+    return rows
+
+
+def arguments(t: Tool, route: Route) -> list[dict[str, Any]]:
+    """Each argument, and where it goes in the JSON API: the path, the query string or the body."""
+    where = "query" if route.in_query else "body"
+    return [
+        {
+            "name": name,
+            "type": type_text(prop),
+            "where": "path" if name in route.params else where,
+            "required": name in t.required or name in route.params,
+            # A path argument is always given, so what MCP says about leaving it out doesn't apply.
+            "description": prose(
+                prop.get("description", "").split(". ")[0].rstrip(".") + "."
+                if name in route.params and prop.get("description")
+                else prop.get("description", "")
+            ),
+        }
+        for name, prop in sorted(t.properties.items(), key=lambda kv: kv[0] not in route.params)
+    ]
+
+
+def _example(t: Tool, name: str) -> Any:
+    prop = t.properties[name]
+    return (prop.get("examples") or [t.example().get(name, 1)])[0]
+
+
+def curl(t: Tool, route: Route, base_url: str) -> str:
+    """A sample call to the JSON API, one flag and its value per line, with the token read from the shell."""
+    path = route.path
+    for name in route.params:
+        path = path.replace("{" + name + "}", str(_example(t, name)))
+    rest = {name: _example(t, name) for name in t.required if name not in route.params}
+    if route.method == "PATCH" and not rest:
+        # A change with nothing in it shows nothing: show one field that has an example.
+        name = next(n for n, prop in t.properties.items() if n not in route.params and prop.get("examples"))
+        rest = {name: _example(t, name)}
+    url = f"{base_url}{PREFIX}{path}"
+    if route.in_query and rest:
+        url += "?" + urlencode(rest)
+    lines = [f"curl {url}" if route.method == "GET" else f"curl -X {route.method} {url}"]
+    lines.append('-H "Authorization: Bearer $DUCK_WRANGLER_TOKEN"')
+    if not route.in_query and rest:
+        lines += ["-H 'Content-Type: application/json'", f"-d {shlex.quote(json.dumps(rest))}"]
+    return " \\\n  ".join(lines)
+
+
+def prose(text: str) -> Markup:
+    """A description as HTML: `code` in backticks becomes code, and everything else is escaped."""
+    parts = str(escape(text)).split("`")
+    return Markup("".join(f"<code>{p}</code>" if i % 2 else p for i, p in enumerate(parts)))
+
+
+def hints(t: Tool) -> list[str]:
+    if t.read_only:
+        out = ["Read-only"]
+    else:
+        out = ["Destructive" if t.destructive else "Changes things"]
+        if t.idempotent:
+            out.append("Idempotent")
+    if t.open_world:
+        out.append("Reaches MotherDuck")
+    return out
+
+
+def build(base_url: str) -> dict[str, Any]:
+    groups = []
+    for scope, label, about in SCOPES:
+        tools = [t for t in REGISTRY.values() if t.scope == scope]
+        groups.append(
+            {
+                "scope": scope,
+                "label": label,
+                "about": about,
+                "tools": [
+                    {
+                        "name": t.name,
+                        "method": BY_TOOL[t.name].method,
+                        "path": PREFIX + BY_TOOL[t.name].path,
+                        "title": t.title,
+                        "description": prose(t.description),
+                        "hints": hints(t),
+                        "arguments": arguments(t, BY_TOOL[t.name]),
+                        "curl": curl(t, BY_TOOL[t.name], base_url),
+                        "returns": fields(t.output_schema, untrusted=frozenset(t.untrusted)),
+                    }
+                    for t in tools
+                ],
+            }
+        )
+    return {"groups": groups, "errors": ERRORS, "rate_limit": RATE_LIMIT, "max_kb": MAX_RESULT_BYTES // 1024}

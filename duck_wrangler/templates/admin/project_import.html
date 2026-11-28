@@ -1,9 +1,8 @@
 {% extends "base.html" %}
-{% from "_macros.html" import field, breadcrumbs %}
+{% from "_macros.html" import field %}
 {% block title %}Import a project{% endblock %}
 {% block content %}
 {% set settings_tab = "/admin/projects" %}{% include "admin/_settings_header.html" %}
-{{ breadcrumbs([("Projects", "/admin/projects"), ("Import", None)]) }}
 <header class="page-header"><h1>Import a project</h1></header>
 <p class="page-intro">Make a new project from a file another project was exported to, here or on another Duck Wrangler. It brings the environments, their databases, shares and attachments, the jobs with their schedules, and who hears about them.</p>
 <p class="page-intro">Connections are matched by name. One this instance doesn't have is added without a token, since a file never holds one: set it before the environments run. Nothing changes in MotherDuck until you apply a reconcile plan.</p>

@@ -30,7 +30,7 @@ JOB_FIELDS = (
     "schedules_paused",
     "on_pull_request",
     "pr_isolation",
-    "on_ref_move",
+    "on_merges_and_releases",
 )
 
 
@@ -382,7 +382,7 @@ def _check_job(check: _Checker, j: dict[str, Any], env_where: str) -> dict[str, 
         "schedules_paused": j.get("schedules_paused") is True,
         "on_pull_request": j.get("on_pull_request") is True,
         "pr_isolation": "schema" if j.get("pr_isolation") == "schema" else "database",
-        "on_ref_move": j.get("on_ref_move") is True,
+        "on_merges_and_releases": j.get("on_merges_and_releases") is True,
     }
     found = []
     for s in check.items(j, "schedules", where):
@@ -599,7 +599,7 @@ def _fill_environment(conn: Conn, env: dict[str, Any], env_ids: dict[str, int]) 
         v = job["values"]
         created = conn.execute(
             "insert into jobs (environment_id, name, steps, defer_environment_id, enabled, schedules_paused,"
-            " on_pull_request, pr_isolation, on_ref_move) values (%s, %s, %s, %s, %s, %s, %s, %s, %s) returning id",
+            " on_pull_request, pr_isolation, on_merges_and_releases) values (%s, %s, %s, %s, %s, %s, %s, %s, %s) returning id",
             (
                 row["id"],
                 v["name"],
@@ -609,7 +609,7 @@ def _fill_environment(conn: Conn, env: dict[str, Any], env_ids: dict[str, int]) 
                 v["schedules_paused"],
                 v["on_pull_request"],
                 v["pr_isolation"],
-                v["on_ref_move"],
+                v["on_merges_and_releases"],
             ),
         ).fetchone()
         assert created is not None

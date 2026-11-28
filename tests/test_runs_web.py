@@ -97,3 +97,60 @@ def test_project_settings(admin, sql):
         browser.post("/admin/projects", data={**bad, "dbt_project_dir": "."}).status_code == 422
     )  # Slug taken.
     assert browser.get("/admin/repository", follow_redirects=False).headers["location"] == "/admin/projects"
+
+
+def test_run_lists_show_how_a_run_started_as_an_icon(admin, sql):
+    from duck_wrangler import runs
+    from tests.test_environments import ENV
+
+    browser, _ = admin
+    browser.post("/projects/main/environments", data=ENV)
+    browser.post("/prod/jobs", data={"name": "Deploy Prod", "steps": ["build"], "enabled": "on"})
+    job = sql.execute("select id from jobs").fetchone()["id"]
+    browser.post(f"/jobs/{job}/run")
+    scheduled = runs.enqueue_job(sql, job, "schedule")
+    sql.execute("update runs set status = 'success', finished_at = now()")
+    for path in ("/runs", f"/jobs/{job}", "/"):
+        page = browser.get(path).text
+        assert 'title="Started manually by Ada"' in page and 'title="Scheduled"' in page, path
+        assert "· manual" not in page and "· schedule" not in page and ">manual<" not in page, path
+    assert 'page-subtitle">Scheduled<' in browser.get(f"/runs/{scheduled}").text
+
+
+def test_a_merge_or_release_run_says_which(admin, sql):
+    from duck_wrangler import runs
+    from tests.test_environments import ENV
+
+    browser, _ = admin
+    # Production follows the latest release; Staging follows the branch main.
+    browser.post("/projects/main/environments", data=ENV)
+    browser.post(
+        "/projects/main/environments",
+        data={
+            **ENV,
+            "slug": "staging",
+            "name": "Staging",
+            "ref_kind": "branch",
+            "ref_name": "main",
+            "dbt_target": "staging",
+        },
+    )
+    for slug in ("prod", "staging"):
+        browser.post(
+            f"/{slug}/jobs", data={"name": "Build", "steps": ["build"], "enabled": "on", "on_merges_and_releases": "on"}
+        )
+    jobs = {
+        r["slug"]: r["id"]
+        for r in sql.execute("select j.id, e.slug from jobs j join environments e on e.id = j.environment_id")
+    }
+    release = runs.enqueue_job(sql, jobs["prod"], "git")
+    sql.execute("update runs set git_ref = 'v1.4.0' where id = %s", (release,))
+    merge = runs.enqueue_job(sql, jobs["staging"], "git")
+
+    assert 'page-subtitle">Started by release v1.4.0<' in browser.get(f"/runs/{release}").text
+    assert 'page-subtitle">Started by a merge to main<' in browser.get(f"/runs/{merge}").text
+    listed = browser.get("/runs").text
+    assert 'title="Started by a merge to main"><i class="fa-solid fa-code-merge"' in listed
+    assert 'title="Started by release v1.4.0"><i class="fa-solid fa-tag"' in listed
+    assert "Runs when a release is published" in browser.get(f"/jobs/{jobs['prod']}").text
+    assert "Runs after a merge to main" in browser.get(f"/jobs/{jobs['staging']}").text

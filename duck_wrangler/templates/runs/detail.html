@@ -1,16 +1,13 @@
 {% extends "base.html" %}
-{% from "_macros.html" import commit, copy_button, datetime %}
-{% from "_status.html" import run_status %}
+{% from "_macros.html" import commit, copy_button, datetime, run_breadcrumbs with context %}
+{% from "_status.html" import run_started, run_status %}
 {% block title %}Run #{{ run.id }}{% endblock %}
 {% block content %}
+{{ run_breadcrumbs(run) }}
 <header class="page-header">
   <div>
     <h1>Run #{{ run.id }} {{ run_status(run.status) }}</h1>
-    <p class="page-subtitle">
-      <a href="{{ env_url(run.project_slug, run.slug) }}">{{ run.environment_name }}</a>
-      · {% if run.job_name %}<a href="/jobs/{{ run.job_id }}">{{ run.job_name }}</a>{% else %}{{ run|run_name }}{% endif %}
-      · {{ run.trigger }}{% if run.triggered_by_name %} by {{ run.triggered_by_name }}{% endif %}
-    </p>
+    <p class="page-subtitle">{% if not run.job_name %}{{ run|run_name }} · {% endif %}{{ run_started(run) }}</p>
   </div>
   {% if not finished and ctx.can("operator") %}
   <form method="post" action="/runs/{{ run.id }}/cancel">

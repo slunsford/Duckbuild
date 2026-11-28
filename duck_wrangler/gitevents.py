@@ -27,7 +27,12 @@ def push(conn: Conn, project_id: int, payload: dict[str, Any]) -> tuple[str, str
         return "ignored", f"Nothing follows {ref}."
     why = f"{'Merge or push to' if kind == 'branch' else 'Tag'} {name} ({(payload.get('after') or '')[:7]})"
     return _start(
-        conn, project_id, "e.ref_kind = %s::ref_kind and e.ref_name = %s", (kind, name), why, f"{kind} {name}"
+        conn,
+        project_id,
+        "e.ref_kind = %s::ref_kind and e.ref_name = %s",
+        (kind, name),
+        why,
+        f"a merge to {name}" if kind == "branch" else f"the tag {name}",
     )
 
 
@@ -51,7 +56,7 @@ def release(conn: Conn, project_id: int, payload: dict[str, Any]) -> tuple[str, 
         "e.ref_kind = %s::ref_kind",
         (kind,),
         f"Release {tag} published",
-        f"environments following {kind}s",
+        "a published release" if kind == "release" else "a published release or prerelease",
     )
 
 
@@ -60,11 +65,11 @@ def _start(
 ) -> tuple[str, str]:
     jobs = conn.execute(
         "select j.id, j.name from jobs j join environments e on e.id = j.environment_id"
-        f" where j.on_ref_move and j.enabled and e.project_id = %s and {where} order by j.id",
+        f" where j.on_merges_and_releases and j.enabled and e.project_id = %s and {where} order by j.id",
         (project_id, *params),
     ).fetchall()
     if not jobs:
-        return "ignored", f"No enabled job runs when {what} moves."
+        return "ignored", f"No enabled job runs on {what}."
     started = 0
     for job in jobs:
         # A run that's still waiting will build the newest commit, so it covers this one. A run that's

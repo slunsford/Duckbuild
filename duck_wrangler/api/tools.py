@@ -24,11 +24,12 @@ from duck_wrangler.web.routes_runs import check_same_project, validate_job
 
 PROJECT = {
     "type": "string",
-    "description": "The project's slug. May be left out while the instance has one project.",
+    "description": "The project's slug. May be left out while the token reaches one project.",
+    "examples": ["analytics"],
 }
-ENVIRONMENT = {"type": "string", "description": "The environment's slug, e.g. prod."}
-JOB_ID = {"type": "integer", "description": "The job's id, from list_jobs."}
-RUN_ID = {"type": "integer", "description": "The run's id, from list_runs."}
+ENVIRONMENT = {"type": "string", "description": "The environment's slug, e.g. prod.", "examples": ["prod"]}
+JOB_ID = {"type": "integer", "description": "The job's id, from list_jobs.", "examples": [12]}
+RUN_ID = {"type": "integer", "description": "The run's id, from list_runs.", "examples": [1042]}
 LIMIT = {"type": "integer", "description": "How many to return, 1 to 100. Default 20."}
 
 FOLLOWS = {
@@ -434,7 +435,7 @@ def get_job(call: Call) -> dict[str, Any]:
         "triggers": {
             "pull_requests": job["on_pull_request"],
             "pull_request_builds_into": job["pr_isolation"] if job["on_pull_request"] else None,
-            "ref_moves": job["on_ref_move"],
+            "merges_and_releases": job["on_merges_and_releases"],
         },
         "schedules_paused": job["schedules_paused"],
         "schedules": _schedules(call, job),
@@ -731,7 +732,10 @@ def get_run_results(call: Call) -> dict[str, Any]:
     "Get a pull request's CI report",
     "For a pull request: each CI job's latest run, with the result its check run and comment show and the failing"
     " nodes with dbt's messages.",
-    {"project": PROJECT, "pull_request": {"type": "integer", "description": "The pull request's number."}},
+    {
+        "project": PROJECT,
+        "pull_request": {"type": "integer", "description": "The pull request's number.", "examples": [128]},
+    },
     ("pull_request",),
     read_only=True,
     untrusted=("title", "jobs[].summary", "jobs[].failing"),
@@ -907,7 +911,7 @@ def _schedule(call: Call) -> tuple[dict[str, Any], dict[str, Any]]:
     return s, _job(call, s["job_id"])
 
 
-SCHEDULE_ID = {"type": "integer", "description": "The schedule's id, from get_job."}
+SCHEDULE_ID = {"type": "integer", "description": "The schedule's id, from get_job.", "examples": [7]}
 
 
 @tool(
@@ -947,11 +951,12 @@ def resume_schedule(call: Call) -> dict[str, Any]:
 # Changing jobs and environments (admin)
 
 JOB_PROPERTIES = {
-    "name": {"type": "string", "description": "Up to 80 characters."},
+    "name": {"type": "string", "description": "Up to 80 characters.", "examples": ["Nightly build"]},
     "steps": {
         "type": "array",
         "items": {"type": "string"},
-        "description": 'dbt commands in order, as typed after `dbt`, e.g. ["seed", "build --select tag:daily"].',
+        "description": "dbt commands in order, as typed after `dbt`.",
+        "examples": [["seed", "build --select tag:daily"]],
     },
     "enabled": {"type": "boolean"},
     "defer_to": {
@@ -960,9 +965,9 @@ JOB_PROPERTIES = {
     },
     "on_pull_request": {"type": "boolean", "description": "Run on pull requests (CI)."},
     "pull_request_builds_into": {"type": "string", "enum": ["database", "schema"]},
-    "on_ref_move": {
+    "on_merges_and_releases": {
         "type": "boolean",
-        "description": "Run when the environment's ref moves (merge or release).",
+        "description": "Run on merges and releases: a merge to the branch the environment follows, a push of its tag, or a published release.",
     },
 }
 SCHEDULE_ITEM = {
@@ -1000,7 +1005,7 @@ def _job_form(call: Call, current: dict[str, Any], environment_id: int, project_
     for key, column in (
         ("enabled", "enabled"),
         ("on_pull_request", "on_pull_request"),
-        ("on_ref_move", "on_ref_move"),
+        ("on_merges_and_releases", "on_merges_and_releases"),
     ):
         if get(key, current.get(column, key == "enabled")):
             pairs.append((column, "on"))
@@ -1063,7 +1068,7 @@ def create_job(call: Call) -> dict[str, Any]:
     except ScheduleError as e:
         raise ToolError("invalid", f"schedules: {e}") from None
     call.args = {"job_id": job_id}
-    return {"changed": "Created.", **get_job(call)}
+    return {"changed": ["Created."], **get_job(call)}
 
 
 @tool(
@@ -1165,6 +1170,7 @@ ENVIRONMENT_CHANGES = {
     "schema": {
         "type": ["string", "null"],
         "description": "The schema dbt builds into; null for dbt's default.",
+        "examples": ["prod"],
     },
     "dbt_target": {"type": "string"},
     "dbt_version": {"type": ["string", "null"], "description": "A pinned version, e.g. 2.0.11, or null."},

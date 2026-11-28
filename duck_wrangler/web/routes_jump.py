@@ -13,7 +13,8 @@ PAGES = [
     ("/jobs", "Jobs", "fa-solid fa-rocket", "schedules triggers"),
     ("/runs", "Runs", "fa-solid fa-play", "history logs"),
     ("/environments", "Environments", "fa-solid fa-layer-group", "databases shares profiles.yml local reconcile"),
-    ("/account", "Account", "fa-regular fa-circle-user", "profile display name passkeys sign out"),
+    ("/account", "Account", "fa-regular fa-circle-user", "profile display name passkeys api tokens sign out"),
+    ("/api", "API reference", "fa-solid fa-book", "api mcp tools tokens json endpoints agents claude code"),
 ]
 SETTINGS = [
     ("/admin/projects", "Projects", "fa-brands fa-git-alt", "repository repo git dbt directory branch"),

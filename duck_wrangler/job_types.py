@@ -59,7 +59,7 @@ def starting_values(kind: str, env: dict[str, Any]) -> dict[str, Any]:
             **base,
             "name": merge_name(env),
             "steps": [CHANGED_ONLY],
-            "on_ref_move": True,
+            "on_merges_and_releases": True,
             "defer_environment_id": env["id"],
         }
     return base
@@ -82,7 +82,7 @@ def label(job: dict[str, Any]) -> str | None:
 
 
 def has_triggers(job: dict[str, Any]) -> bool:
-    return bool(job.get("on_pull_request") or job.get("on_ref_move"))
+    return bool(job.get("on_pull_request") or job.get("on_merges_and_releases"))
 
 
 def normalize(kind: str | None) -> str:
@@ -91,7 +91,7 @@ def normalize(kind: str | None) -> str:
 
 def kind_of(job: dict[str, Any]) -> str:
     """The type a saved job is edited as, from its triggers: one trigger is CI or merge, anything else custom."""
-    pull, ref = bool(job.get("on_pull_request")), bool(job.get("on_ref_move"))
+    pull, ref = bool(job.get("on_pull_request")), bool(job.get("on_merges_and_releases"))
     if pull and not ref:
         return CI
     if ref and not pull:

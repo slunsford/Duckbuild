@@ -4,13 +4,12 @@
 {{ job_breadcrumbs(job, "Edit") }}
 <header class="page-header">
   <div>
-    <h1>Edit {{ job.name }}</h1>
-    <p class="page-subtitle">in <a href="{{ env_url(job.project_slug, job.slug) }}">{{ job.environment_name }}</a> {{ job_type(job) }}</p>
+    <h1>Edit {{ job.name }} {{ job_type(job) }}</h1>
   </div>
 </header>
 <nav class="tabs" aria-label="Job settings">
   {% if ctx.can("admin") %}<a href="/jobs/{{ job.id }}/edit" {% if tab == "job" %}aria-current="page"{% endif %}>Job</a>{% endif %}
   {# A merge or CI job starts from git, so its Schedule tab shows only while it has schedules to manage. #}
-  {% if tab == "schedule" or not (job.on_pull_request or job.on_ref_move) or job.schedule_total %}<a href="/jobs/{{ job.id }}/edit/schedule" {% if tab == "schedule" %}aria-current="page"{% endif %}>Schedule</a>{% endif %}
+  {% if tab == "schedule" or not (job.on_pull_request or job.on_merges_and_releases) or job.schedule_total %}<a href="/jobs/{{ job.id }}/edit/schedule" {% if tab == "schedule" %}aria-current="page"{% endif %}>Schedule</a>{% endif %}
   <a href="/jobs/{{ job.id }}/edit/alerts" {% if tab == "alerts" %}aria-current="page"{% endif %}>Alerts</a>
 </nav>

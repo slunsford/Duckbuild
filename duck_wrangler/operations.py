@@ -189,7 +189,7 @@ JOB_FIELDS = (
     "enabled",
     "on_pull_request",
     "pr_isolation",
-    "on_ref_move",
+    "on_merges_and_releases",
 )
 
 
@@ -205,7 +205,7 @@ def create_job(
     already has a job of that name, so call it inside a transaction."""
     job = conn.execute(
         "insert into jobs (environment_id, name, steps, defer_environment_id, enabled, on_pull_request,"
-        " pr_isolation, on_ref_move) values (%s, %s, %s, %s, %s, %s, %s, %s) returning id",
+        " pr_isolation, on_merges_and_releases) values (%s, %s, %s, %s, %s, %s, %s, %s) returning id",
         tuple(values[k] for k in JOB_FIELDS),
     ).fetchone()
     assert job is not None
@@ -245,7 +245,7 @@ def update_job(
         values["defer_environment_id"] = values["environment_id"]
     conn.execute(
         "update jobs set environment_id = %s, name = %s, steps = %s, defer_environment_id = %s, enabled = %s,"
-        " on_pull_request = %s, pr_isolation = %s, on_ref_move = %s, updated_at = now() where id = %s",
+        " on_pull_request = %s, pr_isolation = %s, on_merges_and_releases = %s, updated_at = now() where id = %s",
         (*(values[k] for k in JOB_FIELDS), job["id"]),
     )
     changed = {k: {"from": job[k], "to": values[k]} for k in JOB_FIELDS if job[k] != values[k]}

@@ -1,0 +1,79 @@
+/* The API: its endpoints wherever they're listed, and the reference page. */
+
+/* Each endpoint with what it does beside it, or under it where there's no room. */
+.api-endpoints {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.35rem 1rem;
+  margin: 0;
+  font-size: 0.9em;
+  dt { min-width: 0; }
+  dt code { overflow-wrap: anywhere; }
+  dd { margin: 0; color: var(--text-muted); }
+  @media (width < 48rem) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.15rem;
+    dd { margin-bottom: 0.5rem; }
+  }
+}
+
+.api-reference {
+  h3 { margin: 1.75rem 0 0.6rem; font-size: 1rem; }
+  h4 { margin: 1.25rem 0 0.5rem; font-size: 0.9rem; color: var(--text-muted); }
+  .reference-lead { margin: 0 0 0.75rem; color: var(--text-muted); }
+  .details + .reference-lead { margin-top: 1.25rem; }
+  .reference-list { margin: 0; padding-left: 1.2rem; li { margin-bottom: 0.35rem; } }
+  .details code { overflow-wrap: anywhere; }
+  /* A field's path can break at its dots and brackets, never inside a name. */
+  .data-table td.card-head code { white-space: nowrap; }
+  .data-table td[data-label="Type"] { white-space: nowrap; }
+
+  .code-block pre {
+    margin: 0;
+    padding: 0.75rem 3.25rem 0.75rem 1rem;
+    overflow-x: auto;
+    font-size: 0.8rem;
+    line-height: 1.55;
+    color: var(--log-fg);
+    background: var(--log-bg);
+    border-radius: var(--radius);
+  }
+
+  /* A scope's tools, as a heading between the panels. */
+  .reference-group { margin: 2.5rem 0 1rem; scroll-margin-top: 1rem; }
+
+  .tool {
+    scroll-margin-top: 1rem;
+    > p { margin: 0.5rem 0 0; }
+  }
+
+  .tool-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.4rem 0.75rem;
+    h3 { margin: 0; font-size: 1.1rem; }
+    .tool-hints { display: inline-flex; flex-wrap: wrap; gap: 0.35rem; margin-left: auto; }
+  }
+
+  /* Its route in the JSON API and its name in MCP. */
+  .tool-names {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 0.25rem 0.75rem;
+    margin: 0.75rem 0 0;
+    font-size: 0.9em;
+    dt { color: var(--text-muted); }
+    dd { margin: 0; min-width: 0; }
+    code { overflow-wrap: anywhere; }
+    .http-method { font-weight: 600; color: var(--accent-strong); }
+  }
+
+  .tool-returns {
+    margin-top: 1.25rem;
+    summary { color: var(--accent-strong); cursor: pointer; font-weight: 500; }
+    &[open] summary { margin-bottom: 0.5rem; }
+  }
+
+  .data-table { margin-bottom: 0.25rem; }
+}

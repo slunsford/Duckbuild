@@ -56,6 +56,7 @@ def _tool(t: registry.Tool) -> Tool:
         title=t.title,
         description=t.description,
         input_schema=t.input_schema,
+        output_schema=t.output_schema,
         annotations=ToolAnnotations(
             title=t.title,
             read_only_hint=a["readOnlyHint"],

@@ -100,15 +100,15 @@ def test_a_job_cannot_defer_to_another_projects_environment(admin, sql):
     assert response.status_code == 422 and "Defer to an environment in this project." in response.text
 
 
-def test_ref_moves_only_start_the_projects_own_jobs(sql, keys):
+def test_merges_and_releases_only_start_the_projects_own_jobs(sql, keys):
     a = make_env(sql, keys, slug="a")
     other = sql.execute(
         "insert into projects (slug, name, repo_url) values ('other', 'Other', 'https://github.com/x/y.git')"
         " returning id"
     ).fetchone()["id"]
     b = make_env(sql, keys, slug="b", project_id=other)
-    make_job(sql, a, on_ref_move=True)
-    make_job(sql, b, on_ref_move=True)
+    make_job(sql, a, on_merges_and_releases=True)
+    make_job(sql, b, on_merges_and_releases=True)
     project_a = sql.execute("select project_id from environments where id = %s", (a,)).fetchone()[
         "project_id"
     ]
@@ -227,17 +227,11 @@ def test_jobs_runs_and_environments_are_tabs_of_the_jobs_page(admin):
     assert 'href="/environments" aria-current="page"' in tab
     assert 'href="/prod"' in browser.get("/environments").text
 
-    # An environment's pages sit under the Jobs page, with a trail back to the Environments tab.
+    # An environment's pages sit under the Jobs page, not Settings.
     for path in ("/prod", "/prod/edit", "/prod/edit/databases", "/prod/edit/alerts"):
         page = browser.get(path).text
         assert 'href="/jobs" title="Jobs" aria-current="page"' in page, path
         assert 'aria-label="Settings"' not in page, path
-        trail = page.split('<nav class="breadcrumbs" aria-label="Breadcrumb">')[1].split("</nav>")[0]
-        assert '<a href="/environments">Environments</a>' in trail and "Production" in trail, path
-    assert '<span aria-current="page">Production</span>' in browser.get("/prod").text
-    assert '<a href="/prod">Production</a>' in browser.get("/prod/edit").text
-    for path in ("/projects/main/environments/new", "/projects/main/environments/reconcile"):
-        assert '<a href="/environments">Environments</a>' in browser.get(path).text, path
 
     # A project's settings page counts its environments and links to the tab.
     page = browser.get("/admin/projects/main").text
@@ -252,14 +246,14 @@ def test_job_pages_show_the_job_and_its_environment(app, admin, sql):
     browser.post("/prod/jobs", data={"name": "Nightly", "steps": ["build"], "enabled": "on"})
     job = sql.execute("select id from jobs").fetchone()["id"]
     trail = browser.get(f"/jobs/{job}").text.split('aria-label="Breadcrumb">')[1].split("</nav>")[0]
-    assert '<a href="/jobs">Jobs</a>' in trail and '<span aria-current="page">Nightly</span>' in trail
+    assert '<a href="/prod">Production</a>' in trail and '<span aria-current="page">Nightly</span>' in trail
     assert f'<a href="/jobs/{job}">Nightly</a>' in browser.get(f"/jobs/{job}/edit").text
     assert '<a href="/prod">Production</a>' in browser.get("/prod/jobs/new").text
-    # Everyone gets the trail, and the environment it runs in as a link.
+    # Everyone gets the trail, which starts at the environment it runs in.
     operator = make_viewer(app, browser, "operator")
     for path in (f"/jobs/{job}", f"/jobs/{job}/edit/schedule"):
         page = operator.get(path).text
-        assert 'class="breadcrumbs"' in page and 'in <a href="/prod">Production</a>' in page, path
+        assert 'class="breadcrumbs"' in page and '<a href="/prod">Production</a>' in page, path
 
 
 def test_non_admins_see_environments_but_cannot_change_them(app, admin, sql):
@@ -297,3 +291,44 @@ def test_non_admins_see_environments_but_cannot_change_them(app, admin, sql):
     assert gone.status_code == 303 and gone.headers["location"].startswith(
         "/prod/edit/alerts"
     )  # Not the bad URL.
+
+
+def test_every_trail_is_the_same_breadcrumbs(admin, sql):
+    """Trails are the shared breadcrumbs, naming only the items above a page: never a section or list."""
+    from duck_wrangler import runs
+
+    browser, _ = admin
+    browser.post("/projects/main/environments", data=ENV)
+    browser.post("/prod/jobs", data={"name": "Deploy Prod", "steps": ["build"], "enabled": "on"})
+    job = sql.execute("select id, environment_id from jobs").fetchone()
+    by_job = runs.enqueue_job(sql, job["id"], "schedule")
+    on_its_own = runs.enqueue(sql, environment_id=job["environment_id"], steps=[["parse"]], trigger="manual")
+    connection = sql.execute("select id from connections").fetchone()["id"]
+
+    def trail(path):
+        page = browser.get(path).text
+        if 'class="breadcrumbs"' not in page:
+            return []
+        assert page.count('class="breadcrumbs"') == 1, path
+        nav = page.split('<nav class="breadcrumbs" aria-label="Breadcrumb">')[1].split("</nav>")[0]
+        return [part.split("<")[0] for part in nav.split('">')[1:] if part.split("<")[0].strip()]
+
+    # Each page's trail is its parent's with one more step.
+    assert trail("/prod/edit") == ["Production", "Edit"]
+    assert trail("/prod/jobs/new") == ["Production", "New job"]
+    assert trail(f"/jobs/{job['id']}") == ["Production", "Deploy Prod"]
+    assert trail(f"/jobs/{job['id']}/edit") == ["Production", "Deploy Prod", "Edit"]
+    assert trail(f"/runs/{by_job}") == ["Production", "Deploy Prod", f"Run #{by_job}"]
+    assert trail(f"/runs/{on_its_own}") == ["Production", f"Run #{on_its_own}"]
+    assert trail("/admin/projects/main/edit") == ["Main", "Edit"]
+    # A page with nothing above it has no trail.
+    for path in (
+        "/prod",
+        "/admin/projects/main",
+        "/admin/projects/new",
+        f"/admin/connections/{connection}",
+        "/admin/connections/new",
+        "/projects/main/environments/new",
+        "/projects/main/environments/reconcile",
+    ):
+        assert trail(path) == [], path

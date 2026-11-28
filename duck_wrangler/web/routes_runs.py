@@ -96,7 +96,7 @@ def validate_job(form, default_environment_id: int) -> tuple[dict[str, Any], dic
         "steps": job_steps,
         "enabled": form.get("enabled") == "on",
         "on_pull_request": form.get("on_pull_request") == "on",
-        "on_ref_move": form.get("on_ref_move") == "on",
+        "on_merges_and_releases": form.get("on_merges_and_releases") == "on",
         "pr_isolation": "schema" if form.get("pr_isolation") == "schema" else "database",
         "defer_environment_id": int(form["defer_environment_id"])
         if str(form.get("defer_environment_id", "")).isdigit()
@@ -165,7 +165,7 @@ def _picker() -> dict[str, Any]:
 def list_jobs(ctx: Viewer, environment: str | None = None) -> Response:
     """Every job across environments, with when it runs next and how it last went."""
     rows = ctx.conn.execute(
-        "select j.id, j.name, j.enabled, j.schedules_paused, j.alert_state, j.on_pull_request, j.on_ref_move, e.ref_kind::text as ref_kind, e.slug, p.slug as project_slug, e.name as environment_name,"
+        "select j.id, j.name, j.enabled, j.schedules_paused, j.alert_state, j.on_pull_request, j.on_merges_and_releases, e.ref_kind::text as ref_kind, e.slug, p.slug as project_slug, e.name as environment_name,"
         " (select min(s.next_run_at) from job_schedules s where s.job_id = j.id and s.enabled"
         "  and not j.schedules_paused) as next_run_at,"
         " (select count(*) from job_schedules s where s.job_id = j.id and s.enabled) as schedule_count,"
@@ -297,6 +297,7 @@ RUN_COLUMNS = (
     " r.kind, r.pr_number, r.schema_override, r.database_override,"
     " (select p.url from pull_requests p where p.project_id = r.project_id and p.number = r.pr_number) as pr_url,"
     " r.dbt_version, r.duckdb_version, e.slug, pr.slug as project_slug, pr.repo_url, e.name as environment_name,"
+    " e.ref_kind::text as ref_kind, e.ref_name,"
     " j.id as job_id, j.name as job_name,"
     " u.display_name as triggered_by_name"
 )
