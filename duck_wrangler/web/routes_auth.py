@@ -124,6 +124,36 @@ def invite_options(token: str, display_name: Annotated[str, Form()], ctx: Public
     return _options_response(ctx, ceremony_id, options)
 
 
+# An admin with no passkey, after `duck-wrangler use-passkeys`: a one-time link adds one to their account
+
+
+@router.get("/recover/{token}")
+def recover_page(token: str, ctx: Public) -> Response:
+    recovery = auth.open_recovery(ctx.conn, token)
+    status = 200 if recovery and ctx.instance["sign_in_method"] == "passkeys" else 404
+    return ctx.render("auth/recover.html", recovery=recovery, token=token, status_code=status)
+
+
+@router.post("/recover/{token}/options")
+def recover_options(token: str, ctx: Public) -> Response:
+    if ctx.instance["sign_in_method"] != "passkeys":
+        return _error("This instance signs in with single sign-on.", 409)
+    recovery = auth.open_recovery(ctx.conn, token)
+    if recovery is None:
+        return _error("This link has expired or was already used.", 404)
+    ceremony_id, options = passkeys.begin_registration(
+        ctx.conn,
+        ctx.settings,
+        instance_name=ctx.instance["name"],
+        purpose="recover",
+        context={"recovery_token": token},
+        webauthn_id=bytes(recovery["webauthn_id"]),
+        email=recovery["email"],
+        display_name=recovery["display_name"],
+    )
+    return _options_response(ctx, ceremony_id, options)
+
+
 # Adding another passkey to your own account
 
 
@@ -157,7 +187,9 @@ def add_passkey_options(ctx: Viewer) -> Response:
 async def register_passkey(request: Request, ctx: Public) -> Response:
     credential = (await request.body()).decode()
     try:
-        ceremony = passkeys.take(ctx.conn, request.cookies.get(CEREMONY_COOKIE), ("setup", "invite", "add"))
+        ceremony = passkeys.take(
+            ctx.conn, request.cookies.get(CEREMONY_COOKIE), ("setup", "invite", "add", "recover")
+        )
         verified = passkeys.finish_registration(ctx.settings, ceremony, credential)
     except PasskeyError as e:
         return _error(str(e))
@@ -171,6 +203,20 @@ async def register_passkey(request: Request, ctx: Public) -> Response:
         passkeys.save_passkey(ctx.conn, ctx.user["id"], verified, transports)
         audit.record(ctx.conn, ctx.user["id"], "passkey.add", "user", ctx.user["id"])
         return JSONResponse({"redirect": "/account"})
+
+    if ceremony["purpose"] == "recover":
+        recovery = auth.open_recovery(ctx.conn, context["recovery_token"], lock=True)
+        if recovery is None or ctx.instance["sign_in_method"] != "passkeys":
+            return _error("This link has expired or was already used.", 404)
+        ctx.conn.execute(
+            "update passkey_recoveries set used_at = now() where token_hash = %s", (recovery["token_hash"],)
+        )
+        passkeys.save_passkey(ctx.conn, recovery["user_id"], verified, transports)
+        audit.record(ctx.conn, recovery["user_id"], "passkey.recover", "user", recovery["user_id"])
+        response = JSONResponse({"redirect": "/account"})
+        _set_session(response, ctx, auth.create_session(ctx.conn, recovery["user_id"]))
+        response.delete_cookie(CEREMONY_COOKIE)
+        return response
 
     if ceremony["purpose"] == "setup":
         instance = ctx.conn.execute("select setup_done_at from instance for update").fetchone()

@@ -43,6 +43,7 @@ RESERVED_SLUGS = frozenset(
         "passkeys",
         "projects",
         "recipients",
+        "recover",
         "runs",
         "schedules",
         "setup",

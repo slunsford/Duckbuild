@@ -6,6 +6,7 @@ import secrets
 from datetime import timedelta
 from typing import Any
 
+from duck_wrangler import audit
 from duck_wrangler.db import Conn
 
 SESSION_COOKIE = "duck_wrangler_session"
@@ -115,4 +116,44 @@ def open_invite(conn: Conn, token: str, *, lock: bool = False) -> dict[str, Any]
     )
     if lock:
         sql += " for update"
+    return conn.execute(sql, (token_hash(token),)).fetchone()
+
+
+# Leaving single sign-on
+
+RECOVERY_LIFETIME = timedelta(hours=1)
+
+
+def use_passkeys(conn: Conn, base_url: str) -> list[tuple[str, str]]:
+    """Switch sign-in back to passkeys. If no admin could then sign in, return a one-time link for each admin
+    without a passkey, as (email, url), to add one to their account. Older unused links for them stop working."""
+    conn.execute("update instance set sign_in_method = 'passkeys'")
+    audit.record(conn, None, "sign_in.method", "instance", None, {"method": "passkeys", "via": "cli"})
+    admins = conn.execute(
+        "select id, email, exists (select 1 from passkeys p where p.user_id = u.id) as has_passkey"
+        " from users u where role = 'admin' and disabled_at is null order by id"
+    ).fetchall()
+    if any(a["has_passkey"] for a in admins):
+        return []
+    links = []
+    for admin in admins:
+        token = new_token()
+        conn.execute("delete from passkey_recoveries where user_id = %s and used_at is null", (admin["id"],))
+        conn.execute(
+            "insert into passkey_recoveries (token_hash, user_id, expires_at) values (%s, %s, now() + %s)",
+            (token_hash(token), admin["id"], RECOVERY_LIFETIME),
+        )
+        audit.record(conn, None, "passkey.recovery_link", "user", admin["id"], {"via": "cli"})
+        links.append((admin["email"], f"{base_url}/recover/{token}"))
+    return links
+
+
+def open_recovery(conn: Conn, token: str, *, lock: bool = False) -> dict[str, Any] | None:
+    sql = (
+        "select r.token_hash, u.id as user_id, u.email, u.display_name, u.webauthn_id from passkey_recoveries r"
+        " join users u on u.id = r.user_id"
+        " where r.token_hash = %s and r.used_at is null and r.expires_at > now() and u.disabled_at is null"
+    )
+    if lock:
+        sql += " for update of r"
     return conn.execute(sql, (token_hash(token),)).fetchone()

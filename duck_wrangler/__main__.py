@@ -53,16 +53,21 @@ def main() -> None:
         case "use-passkeys":
             from psycopg.rows import dict_row
 
-            from duck_wrangler import audit
+            from duck_wrangler import auth
 
-            with db.Conn.connect(get_settings().database_url, row_factory=dict_row) as conn:
-                conn.execute("update instance set sign_in_method = 'passkeys'")
-                audit.record(
-                    conn, None, "sign_in.method", "instance", None, {"method": "passkeys", "via": "cli"}
+            settings = get_settings()
+            with db.Conn.connect(settings.database_url, row_factory=dict_row) as conn:
+                links = auth.use_passkeys(conn, settings.base_url)
+            if not links:
+                print(
+                    "People sign in with passkeys again."
+                    " Anyone without a passkey can't sign in until single sign-on is back."
                 )
-            print(
-                "People sign in with passkeys again. Anyone without a passkey can't sign in until single sign-on is back."
-            )
+            else:
+                print("People sign in with passkeys again, but no admin has one. Each admin can add one with")
+                print("their own link below, within the next hour. Each link works once.\n")
+                for email, url in links:
+                    print(f"  {email}\n  {url}\n")
         case "keygen":
             keys = sealing.generate_keypair()
             print("# Give the public key to every service and the private key only to the worker.")

@@ -16,7 +16,7 @@
     <input type="hidden" name="method" value="passkeys">
     <button class="button"><i class="fa-solid fa-key" aria-hidden="true"></i>Switch to passkeys</button>
   </form>
-  {% if without_passkeys %}<p class="field-hint">{{ without_passkeys|join(", ") }} {{ "has" if without_passkeys|length == 1 else "have" }} no passkey, so they couldn't sign in with passkeys.</p>{% endif %}
+  {% if without_passkeys %}<p class="field-hint">{{ without_passkeys|join(", ") }} {{ "has" if without_passkeys|length == 1 else "have" }} no passkey, so they couldn't sign in with passkeys. If no admin has one, <code>duck-wrangler use-passkeys</code> prints a link for each admin to add one.</p>{% endif %}
   {% else %}
   <p class="panel-intro">People sign in with passkeys. To use single sign-on instead, set up the provider below and test it; then switch.</p>
   <form method="post" action="/admin/sign-in/method">

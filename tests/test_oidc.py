@@ -12,8 +12,10 @@ from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from duck_wrangler import oidc
+from duck_wrangler import auth, oidc
 from duck_wrangler.oidc import OIDCError
+from tests.authenticator import Authenticator
+from tests.conftest import ORIGIN
 
 ISSUER = "https://login.example.com/tenant-1/v2.0"
 CLIENT_ID = "app-123"
@@ -345,3 +347,52 @@ def test_setup_sign_in_cant_finish_after_setup(app, sql, provider):
     # The second sign-in began before setup finished; it must not make another admin.
     provider.sign_in(second, late.headers["location"], sub="eve-sub", email="eve@example.com")
     assert [r["email"] for r in sql.execute("select email from users")] == ["ada@example.com"]
+
+
+def set_up_with_sso_only(app, sql, provider) -> None:
+    browser = app.browser()
+    form = {"code": app.setup_code, "oidc_issuer": ISSUER, "oidc_client_id": CLIENT_ID}
+    browser.post("/setup/sso", data=form)
+    provider.trust(sql)
+    started = browser.post("/setup/sso/sign-in", data={"code": app.setup_code}, follow_redirects=False)
+    assert provider.sign_in(browser, started.headers["location"], **ADA).status_code == 303
+
+
+def test_use_passkeys_gives_admins_without_one_a_way_back_in(app, sql, provider):
+    set_up_with_sso_only(app, sql, provider)
+    links = auth.use_passkeys(sql, ORIGIN)
+    assert sql.execute("select sign_in_method from instance").fetchone()["sign_in_method"] == "passkeys"
+    assert [email for email, _ in links] == ["ada@example.com"]
+    path = links[0][1].removeprefix(ORIGIN)
+
+    # Running it again replaces the link; the first one stops working.
+    stale = path
+    path = auth.use_passkeys(sql, ORIGIN)[0][1].removeprefix(ORIGIN)
+    browser, authenticator = app.browser(), Authenticator(ORIGIN)
+    assert browser.get(stale).status_code == 404
+    page = browser.get(path)
+    assert page.status_code == 200 and "ada@example.com" in page.text
+
+    added = app.register(browser, path + "/options", {}, authenticator)
+    assert added.status_code == 200 and added.json() == {"redirect": "/account"}
+    assert sql.execute("select u.email from passkeys p join users u on u.id = p.user_id").fetchall() == [
+        {"email": "ada@example.com"}
+    ]
+    assert browser.get("/account").status_code == 200
+    # The link works once; afterwards Ada signs in with the passkey.
+    assert app.browser().post(path + "/options").status_code == 404
+    fresh = app.browser()
+    assert app.sign_in(fresh, authenticator).status_code == 200
+    assert fresh.get("/account").status_code == 200
+
+    # With an admin who has a passkey, nobody gets a link.
+    assert auth.use_passkeys(sql, ORIGIN) == []
+
+
+def test_recovery_links_dont_work_under_single_sign_on(app, sql, provider):
+    set_up_with_sso_only(app, sql, provider)
+    path = auth.use_passkeys(sql, ORIGIN)[0][1].removeprefix(ORIGIN)
+    sql.execute("update instance set sign_in_method = 'oidc'")
+    browser = app.browser()
+    assert browser.get(path).status_code == 404
+    assert browser.post(path + "/options").status_code == 409
