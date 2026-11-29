@@ -107,14 +107,25 @@ def watched(conn: Conn, flight_id: int) -> bool:
     )
 
 
+# Runs whose landings the job's next run picks up again, since they didn't build them. A cancelled run isn't a
+# failure: someone chose to stop it.
+UNBUILT = "select id from runs where job_id = %(job)s and status in ('failed', 'error')"
+
+
 def fire_due(conn: Conn, now: datetime) -> int:
-    """Start each job whose landings have settled. Returns how many jobs it started or added landings to."""
+    """Start each job whose landings have settled. Returns how many jobs it started or added landings to.
+
+    A job waiting for all its flights starts anyway once its deadline has passed since the first landing, with
+    what has landed. Whatever starts also takes in the landings of the job's failed runs, so it rebuilds them.
+    """
     handled = 0
     with conn.transaction():
         jobs = conn.execute(
-            "select j.id, j.name, j.on_flights_landed, j.landed_wait_minutes,"
+            "select j.id, j.name, j.on_flights_landed, j.landed_wait_minutes, j.landed_deadline_hours,"
             " (select max(l.landed_at) from flight_landings l where l.job_id = j.id and l.run_id is null)"
             "   as last_landed,"
+            " (select min(l.landed_at) from flight_landings l where l.job_id = j.id and l.run_id is null)"
+            "   as first_landed,"
             " array(select distinct l.flight_id from flight_landings l where l.job_id = j.id and l.run_id is null)"
             "   as landed,"
             " (select count(*) from job_flights w where w.job_id = j.id) as watching"
@@ -125,8 +136,19 @@ def fire_due(conn: Conn, now: datetime) -> int:
         for job in jobs:
             if (now - job["last_landed"]).total_seconds() < job["landed_wait_minutes"] * 60:
                 continue  # Another landing may follow; wait for things to settle.
+            missing: list[str] = []
             if job["on_flights_landed"] == "all" and len(job["landed"]) < job["watching"]:
-                continue
+                deadline = job["landed_deadline_hours"]
+                if deadline is None or (now - job["first_landed"]).total_seconds() < deadline * 3600:
+                    continue
+                missing = [
+                    r["name"]
+                    for r in conn.execute(
+                        "select f.name from job_flights w join flights f on f.id = w.flight_id"
+                        " where w.job_id = %s and not (f.id = any(%s)) order by f.name",
+                        (job["id"], job["landed"]),
+                    ).fetchall()
+                ]
             names = [
                 r["name"]
                 for r in conn.execute(
@@ -136,15 +158,28 @@ def fire_due(conn: Conn, now: datetime) -> int:
                 ).fetchall()
             ]
             what = f"{_names(names)} landed"
+            if missing:
+                hours = job["landed_deadline_hours"]
+                what += (
+                    f"; {_names(missing)} {'has' if len(missing) == 1 else 'have'}n't landed in"
+                    f" {hours} hour{'s' if hours != 1 else ''}, so building what has"
+                )
+            failed = [
+                r["run_id"]
+                for r in conn.execute(
+                    f"select distinct run_id from flight_landings where job_id = %(job)s and run_id in ({UNBUILT})"
+                    " order by run_id",
+                    {"job": job["id"]},
+                ).fetchall()
+            ]
+            if failed:
+                what += f". It also rebuilds what {_names([f'run #{r}' for r in failed])} didn't"
             waiting = conn.execute(
                 "select id from runs where job_id = %s and status = 'queued' order by id limit 1",
                 (job["id"],),
             ).fetchone()
             run_id = waiting["id"] if waiting else runs.enqueue_job(conn, job["id"], "flights")
-            conn.execute(
-                "update flight_landings set run_id = %s where job_id = %s and run_id is null",
-                (run_id, job["id"]),
-            )
+            take(conn, job["id"], run_id)
             conn.execute(
                 "insert into trigger_log (job_id, kind, outcome, reason, run_id) values (%s, 'flights', %s, %s, %s)",
                 (
@@ -158,6 +193,18 @@ def fire_due(conn: Conn, now: datetime) -> int:
             )
             handled += 1
     return handled
+
+
+def take(conn: Conn, job_id: int, run_id: int) -> list[str]:
+    """Give a run the job's landings still to build: new ones, and those of its failed runs. Returns the flights
+    they came from."""
+    rows = conn.execute(
+        "update flight_landings l set run_id = %(run)s from flights f"
+        f" where f.id = l.flight_id and l.job_id = %(job)s and (l.run_id is null or l.run_id in ({UNBUILT}))"
+        " returning f.name",
+        {"run": run_id, "job": job_id},
+    ).fetchall()
+    return sorted({r["name"] for r in rows})
 
 
 def _names(names: list[str]) -> str:

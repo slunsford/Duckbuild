@@ -87,6 +87,9 @@ def test_message(conn: Conn, base_url: str) -> mail.Message:
 
 def on_run_finished(conn: Conn, run_id: int, base_url: str) -> int | None:
     """Apply the state-change rule to a finished run. Returns the alert created, if any."""
+    kind = conn.execute("select kind from runs where id = %s", (run_id,)).fetchone()
+    if kind and kind["kind"] == "deploy":
+        return on_deploy_finished(conn, run_id, base_url)
     run = conn.execute(
         "select r.id, r.status::text as status, r.error, r.git_ref, r.git_sha, r.started_at, r.finished_at,"
         " r.dbt_version, r.job_id, r.environment_id, j.name as job_name, e.name as environment_name"
@@ -124,6 +127,75 @@ def on_run_finished(conn: Conn, run_id: int, base_url: str) -> int | None:
         log.info("%s alert for run %s has no recipients", message.kind, run["id"])
         return None
     return create_alert(conn, message, to=to, job_id=run["job_id"], run_id=run["id"])
+
+
+def on_deploy_finished(conn: Conn, run_id: int, base_url: str) -> int | None:
+    """The state-change rule for a flights environment's deploys, mailed to the environment's recipients."""
+    run = conn.execute(
+        "select r.id, r.status::text as status, r.error, r.git_ref, r.git_sha, r.started_at, r.finished_at,"
+        " r.environment_id, e.name as environment_name from runs r join environments e on e.id = r.environment_id"
+        " where r.id = %s",
+        (run_id,),
+    ).fetchone()
+    if run is None or run["status"] not in ("success", "failed", "error"):
+        return None
+    if run["status"] == "success":
+        changed = conn.execute(
+            "update environments set deploy_alert_state = 'ok', deploy_failing_since_run_id = null"
+            " where id = %s and deploy_alert_state = 'failing'"
+            " returning old.deploy_failing_since_run_id as since_id,"
+            " (select r.finished_at from runs r where r.id = old.deploy_failing_since_run_id) as since_at",
+            (run["environment_id"],),
+        ).fetchone()
+    else:
+        changed = conn.execute(
+            "update environments set deploy_alert_state = 'failing', deploy_failing_since_run_id = %s"
+            " where id = %s and deploy_alert_state = 'ok' returning id",
+            (run["id"], run["environment_id"]),
+        ).fetchone()
+    if changed is None:
+        return None
+    instance = _instance(conn)
+    where = f"Deploying {run['environment_name']}'s flights"
+    link = f"{base_url}/runs/{run['id']}"
+    if run["status"] == "success":
+        since = f"run #{changed['since_id']}" if changed["since_id"] else "an earlier deploy"
+        when = f" at {_fmt(changed['since_at'])}" if changed["since_at"] else ""
+        message = mail.Message(
+            kind="recovery",
+            instance_name=instance["name"],
+            accent=instance["accent_color"],
+            subject=f"[{instance['name']}] Recovered: {where}",
+            headline=f"{where} works again",
+            intro=f"Run #{run['id']} deployed them. It's the first deploy to succeed since {since} failed{when}.",
+            facts=_run_facts(run, link),
+            link=link,
+            link_label="View run",
+        )
+    else:
+        lines = conn.execute(
+            "select line from run_logs where run_id = %s and (line like 'Couldn''t %%' or line like 'Didn''t %%'"
+            " or line like 'Run stopped%%') order by seq limit 10",
+            (run["id"],),
+        ).fetchall()
+        message = mail.Message(
+            kind="failure",
+            instance_name=instance["name"],
+            accent=instance["accent_color"],
+            subject=f"[{instance['name']}] Failed: {where}",
+            headline=f"{where} failed",
+            intro=f"Run #{run['id']} failed. It's the first deploy to fail since one last succeeded. Flights it"
+            " couldn't push keep the version they had.",
+            facts=_run_facts(run, link),
+            error="\n".join(r["line"] for r in lines) or run["error"],
+            link=link,
+            link_label="View run",
+            note="You won't get another email about deploying these flights until a deploy succeeds again.",
+        )
+    to = recipients(conn, None, run["environment_id"])
+    if not to:
+        return None
+    return create_alert(conn, message, to=to, run_id=run["id"])
 
 
 def flight_path(project_slug: str, environment_slug: str, name: str) -> str:

@@ -441,6 +441,9 @@ def get_job(call: Call) -> dict[str, Any]:
                 "start": job["on_flights_landed"],
                 "flights": operations.job_flight_names(call.conn, job["id"]),
                 "wait_minutes": job["landed_wait_minutes"],
+                "start_anyway_after_hours": job["landed_deadline_hours"]
+                if job["on_flights_landed"] == "all"
+                else None,
             }
             if job["on_flights_landed"]
             else None,
@@ -983,6 +986,11 @@ JOB_PROPERTIES = {
         "items": {"type": "string"},
         "description": "The flights it watches, by name, from the flights environment its environment reads.",
     },
+    "landed_deadline_hours": {
+        "type": ["integer", "null"],
+        "description": "With on_flights_landed all: hours after the first landing to start anyway with what has"
+        " landed, 1 to 168, or null to wait as long as it takes. Default 3.",
+    },
     "landed_wait_minutes": {
         "type": "integer",
         "description": "Minutes without another landing before it starts, 0 to 1440. Default 2.",
@@ -1030,6 +1038,8 @@ def _job_form(call: Call, current: dict[str, Any], environment_id: int, project_
     pairs.append(
         ("landed_wait_minutes", str(get("landed_wait_minutes", current.get("landed_wait_minutes", 2))))
     )
+    deadline = get("landed_deadline_hours", current.get("landed_deadline_hours", 3) if current else 3)
+    pairs.append(("landed_deadline_hours", "" if deadline is None else str(deadline)))
     names = get("landed_flights")
     if names is None:
         ids = (

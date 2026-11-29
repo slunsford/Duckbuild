@@ -6,9 +6,12 @@ from urllib.parse import quote
 from fastapi import APIRouter
 from fastapi.responses import RedirectResponse, Response
 
-from duck_wrangler import flights, operations
+from duck_wrangler import flights, operations, schedules
 from duck_wrangler.db import Conn
-from duck_wrangler.web.context import NotFound, Operator, Viewer
+from duck_wrangler.schedules import ScheduleError
+from duck_wrangler.web.context import Ctx, NotFound, Operator, Viewer
+from duck_wrangler.web.routes_alerts import recipients_for
+from duck_wrangler.web.routes_schedules import _posted_schedule
 
 # At /<project>/<environment>/…; included with the other environment pages.
 scoped = APIRouter(prefix="/{project}")
@@ -77,8 +80,29 @@ def deploy(project: str, slug: str, ctx: Operator) -> Response:
     return RedirectResponse(f"/runs/{run_id}", status_code=303)
 
 
+def _flight_schedules(conn: Conn, flight_id: int) -> list[dict[str, Any]]:
+    return [
+        {
+            **s,
+            "description": schedules.describe(s["cron"]),
+            "next_local": s["next_run_at"]
+            .astimezone(schedules.zone(s["timezone"]))
+            .strftime("%a %Y-%m-%d %H:%M %Z")
+            if s["enabled"] and s["next_run_at"]
+            else "Paused",
+        }
+        for s in conn.execute("select * from flight_schedules where flight_id = %s order by id", (flight_id,))
+    ]
+
+
 @scoped.get("/{slug}/flights/{name}")
 def show_flight(project: str, slug: str, name: str, ctx: Viewer) -> Response:
+    return _flight_page(ctx, project, slug, name)
+
+
+def _flight_page(
+    ctx: Ctx, project: str, slug: str, name: str, *, form=None, errors=None, status: int = 200
+) -> Response:
     flight = _flight(ctx.conn, project, slug, name)
     recent = ctx.conn.execute(
         "select * from flight_runs where flight_id = %s order by run_number desc nulls first, id desc limit 50",
@@ -90,7 +114,61 @@ def show_flight(project: str, slug: str, name: str, ctx: Viewer) -> Response:
         runs=recent,
         url=flight_url(flight, ctx.env_path(flight["project_slug"], flight["slug"])),
         active=any(r["status"] in flights.ACTIVE for r in recent),
+        recipients=recipients_for(ctx.conn, flight_id=flight["id"]),
+        inherited_recipients=recipients_for(ctx.conn, environment_id=flight["environment_id"]),
+        schedules=_flight_schedules(ctx.conn, flight["id"]),
+        form=form or {},
+        errors=errors or {},
+        status_code=status,
+        weekdays=schedules.WEEKDAYS,
+        frequencies=schedules.FREQUENCIES,
+        hour_steps=schedules.HOUR_STEPS,
+        minute_steps=schedules.MINUTE_STEPS,
+        timezones=schedules.timezones(),
     )
+
+
+@scoped.post("/{slug}/flights/{name}/schedules")
+async def add_flight_schedule(project: str, slug: str, name: str, ctx: Operator) -> Response:
+    flight = _flight(ctx.conn, project, slug, name)
+    form_state, result = await _posted_schedule(ctx)
+    if isinstance(result, ScheduleError):
+        return _flight_page(
+            ctx, project, slug, name, form=form_state, errors={"schedule": str(result)}, status=422
+        )
+    cron, timezone, _ = result
+    assert ctx.user is not None
+    operations.add_flight_schedule(ctx.conn, flight, cron, timezone, ctx.user["id"])
+    url = flight_url(flight, ctx.env_path(flight["project_slug"], flight["slug"]))
+    return RedirectResponse(f"{url}#schedules", status_code=303)
+
+
+def _flight_schedule(ctx: Ctx, project: str, slug: str, name: str, schedule_id: int):
+    flight = _flight(ctx.conn, project, slug, name)
+    schedule = ctx.conn.execute(
+        "select * from flight_schedules where id = %s and flight_id = %s", (schedule_id, flight["id"])
+    ).fetchone()
+    if schedule is None:
+        raise NotFound()
+    return flight, schedule
+
+
+@scoped.post("/{slug}/flights/{name}/schedules/{schedule_id}/toggle")
+def toggle_flight_schedule(project: str, slug: str, name: str, schedule_id: int, ctx: Operator) -> Response:
+    flight, schedule = _flight_schedule(ctx, project, slug, name, schedule_id)
+    assert ctx.user is not None
+    operations.set_flight_schedule_enabled(ctx.conn, schedule, not schedule["enabled"], ctx.user["id"])
+    url = flight_url(flight, ctx.env_path(flight["project_slug"], flight["slug"]))
+    return RedirectResponse(f"{url}#schedules", status_code=303)
+
+
+@scoped.post("/{slug}/flights/{name}/schedules/{schedule_id}/delete")
+def delete_flight_schedule(project: str, slug: str, name: str, schedule_id: int, ctx: Operator) -> Response:
+    flight, schedule = _flight_schedule(ctx, project, slug, name, schedule_id)
+    assert ctx.user is not None
+    operations.delete_flight_schedule(ctx.conn, schedule, ctx.user["id"])
+    url = flight_url(flight, ctx.env_path(flight["project_slug"], flight["slug"]))
+    return RedirectResponse(f"{url}#schedules", status_code=303)
 
 
 @scoped.post("/{slug}/flights/{name}/run")
@@ -113,6 +191,7 @@ def show_flight_run(project: str, slug: str, name: str, run_id: int, ctx: Viewer
         url=flight_url(flight, ctx.env_path(flight["project_slug"], flight["slug"])),
         finished=run["status"] in flights.FINISHED,
         log_lines=flights.LOG_LINES,
+        steps=flights.progress(run["log"]),
     )
 
 

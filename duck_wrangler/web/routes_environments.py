@@ -11,7 +11,7 @@ from fastapi import APIRouter, Form
 from fastapi.responses import PlainTextResponse, RedirectResponse, Response
 from psycopg import errors
 
-from duck_wrangler import audit, connections, ingest, local, reconcile
+from duck_wrangler import audit, connections, ingest, local, operations, reconcile
 from duck_wrangler.db import Conn
 from duck_wrangler.web import routes_flights
 from duck_wrangler.web.context import Admin, Ctx, NotFound, Viewer
@@ -182,6 +182,69 @@ def read_attachments(
         seen.add(alias)
     if problems:
         errs["attachments"] = " ".join(problems)
+
+
+CONFIG_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,99}$")
+
+
+def read_flight_config(data, values: dict[str, Any], kind: str, errs: dict[str, str]) -> None:
+    """The config a flights environment gives its flights, as {name, value} rows. Blank rows are skipped."""
+    if kind != "flights":
+        values["flight_config"] = []
+        return
+    names = [str(n).strip() for n in data.getlist("config_name")]
+    found = [str(v) for v in data.getlist("config_value")]
+    rows = [{"name": n, "value": v} for n, v in zip(names, found, strict=False) if n or v.strip()]
+    values["flight_config"] = rows
+    problems: list[str] = []
+    seen: set[str] = set()
+    for row in rows:
+        name = row["name"]
+        if not CONFIG_NAME.match(name):
+            problems.append(
+                f"{name or 'A row'} needs a name of letters, digits and _, not starting with a digit."
+            )
+        elif name.upper().startswith("MOTHERDUCK_"):
+            problems.append(f"{name}: MotherDuck sets the MOTHERDUCK_ variables itself.")
+        elif name in seen:
+            problems.append(f"{name} is used twice.")
+        if len(row["value"]) > 4000:
+            problems.append(f"{name}'s value is longer than 4,000 characters.")
+        seen.add(name)
+    if problems:
+        errs["flight_config"] = " ".join(problems)
+
+
+def flight_config(conn: Conn, env_id: int) -> list[dict[str, str]]:
+    return conn.execute(
+        "select name, value from environment_flight_config where environment_id = %s order by name", (env_id,)
+    ).fetchall()
+
+
+def save_flight_config(conn: Conn, env: dict[str, Any], rows: list[dict[str, str]], actor_id: int) -> bool:
+    """Make the environment's flight config exactly these rows. Returns whether anything changed."""
+    have = {r["name"]: r["value"] for r in flight_config(conn, env["id"])}
+    want = {r["name"]: r["value"] for r in rows}
+    if have == want:
+        return False
+    conn.execute("delete from environment_flight_config where environment_id = %s", (env["id"],))
+    for name, value in want.items():
+        conn.execute(
+            "insert into environment_flight_config (environment_id, name, value) values (%s, %s, %s)",
+            (env["id"], name, value),
+        )
+    audit.record(
+        conn,
+        actor_id,
+        "environment.flight_config",
+        "environment",
+        env["slug"],
+        {
+            "set": sorted(k for k in want if have.get(k) != want[k]),
+            "removed": sorted(have.keys() - want.keys()),
+        },
+    )
+    return True
 
 
 def save_attachments(conn: Conn, env: dict[str, Any], rows: list[dict[str, str]], actor_id: int) -> bool:
@@ -377,6 +440,7 @@ def new_environment(project: str, ctx: Admin) -> Response:
         "md_target_on": True,
         "file_target_on": True,
         "attachments": [],
+        "flight_config": [],
     }
     if defaults["kind"] == "local":
         defaults.update(name="Local development", slug="local", target_database="dbt_dev")
@@ -395,6 +459,7 @@ async def create_environment(project: str, ctx: Admin) -> Response:
         errs["kind"] = "Choose what this environment is for."
     check_reads_from(ctx.conn, values, errs)
     read_attachments(data, ctx.conn, values, kind, current["id"], errs)
+    read_flight_config(data, values, kind, errs)
     picked = _resolve_connection(ctx, form, values, errs, kind)
     env = None
     if not errs and picked is not None:
@@ -412,6 +477,7 @@ async def create_environment(project: str, ctx: Admin) -> Response:
                     saved(ctx.conn, env, env["project_id"])
                     assert ctx.user is not None
                     save_attachments(ctx.conn, env, values["attachments"], ctx.user["id"])
+                    save_flight_config(ctx.conn, env, values["flight_config"], ctx.user["id"])
         except errors.UniqueViolation:
             errs["slug"] = "Another environment in this project uses this slug."
     if errs or env is None:
@@ -424,7 +490,7 @@ async def create_environment(project: str, ctx: Admin) -> Response:
         "environment",
         env["slug"],
         {
-            **{k: v for k, v in values.items() if k != "attachments"},
+            **{k: v for k, v in values.items() if k not in ("attachments", "flight_config")},
             "kind": kind,
             "project_id": current["id"],
         },
@@ -496,6 +562,7 @@ def edit_environment(project: str, slug: str, ctx: Admin) -> Response:
         "md_target_on": env["md_target"] is not None,
         "file_target_on": env["file_target"] is not None,
         "attachments": _attachments(ctx.conn, env["id"]),
+        "flight_config": flight_config(ctx.conn, env["id"]),
     }
     return _form_page(ctx, env, values, {})
 
@@ -537,6 +604,7 @@ async def update_environment(project: str, slug: str, ctx: Admin) -> Response:
     values, errs = validate(form, env["kind"])
     check_reads_from(ctx.conn, values, errs)
     read_attachments(data, ctx.conn, values, env["kind"], env["project_id"], errs)
+    read_flight_config(data, values, env["kind"], errs)
     picked = _resolve_connection(ctx, form, values, errs, env["kind"])
     before = ingest.reads_from(ctx.conn, env)
     if not errs and picked is not None:
@@ -553,6 +621,16 @@ async def update_environment(project: str, slug: str, ctx: Admin) -> Response:
                     saved(ctx.conn, {**env, **values}, env["project_id"])
                     assert ctx.user is not None
                     save_attachments(ctx.conn, {**env, **values}, values["attachments"], ctx.user["id"])
+                    # Deployed flights carry their config, so a change goes out with a deploy.
+                    if (
+                        save_flight_config(
+                            ctx.conn, {**env, **values}, values["flight_config"], ctx.user["id"]
+                        )
+                        and ctx.conn.execute(
+                            "select 1 from flights where environment_id = %s", (env["id"],)
+                        ).fetchone()
+                    ):
+                        operations.deploy_flights(ctx.conn, env["id"], "manual", ctx.user["id"])
                     if before:
                         reconcile.supersede(ctx.conn, before["project_id"])
         except errors.UniqueViolation:

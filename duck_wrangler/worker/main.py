@@ -341,6 +341,14 @@ class Worker:
                 "--target",
                 env["dbt_target"],
             ]
+            if run["job_id"] is not None and run["pr_number"] is None and run["trigger"] != "flights":
+                # A build of everything the job builds covers what has landed too, so a narrowed build of the
+                # same landings doesn't follow it. If this run fails, its next one picks them up again.
+                covered = landings.take(conn, run["job_id"], run["id"])
+                if covered:
+                    log_writer.write(
+                        f"This build covers what landed from {', '.join(covered)} since the last one."
+                    )
             if run["trigger"] == "flights":
                 narrowed = self._narrow_to_landings(conn, run, env, run_steps, log_writer)
                 if narrowed is None:

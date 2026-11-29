@@ -2,6 +2,7 @@
 
 import re
 from typing import Annotated
+from urllib.parse import quote
 
 from fastapi import APIRouter, Form
 from fastapi.responses import RedirectResponse, Response
@@ -16,14 +17,18 @@ router = APIRouter()
 scoped = APIRouter(prefix="/{project}")  # Included after the other routers; see routes_environments.
 
 
-def recipients_for(conn: Conn, *, environment_id: int | None = None, job_id: int | None = None):
+def recipients_for(
+    conn: Conn, *, environment_id: int | None = None, job_id: int | None = None, flight_id: int | None = None
+):
     return conn.execute(
-        "select id, email from alert_recipients where environment_id = %s or job_id = %s order by lower(email)",
-        (environment_id, job_id),
+        "select id, email from alert_recipients where environment_id = %s or job_id = %s or flight_id = %s"
+        " order by lower(email)",
+        (environment_id, job_id, flight_id),
     ).fetchall()
 
 
-BACK = re.compile(r"^/jobs/\d+/edit/alerts$")
+# A job's alerts tab, or a flight's page.
+BACK = re.compile(r"^/(jobs/\d+/edit/alerts|([a-z][a-z0-9_-]*/){1,2}flights/[^/?#\\]+)$")
 
 
 def _back(value: str | None, default: str) -> str:
@@ -32,17 +37,31 @@ def _back(value: str | None, default: str) -> str:
 
 
 def _add(
-    ctx: Ctx, email: str, *, environment_id: int | None, job_id: int | None, back: str, anchor: str = "alerts"
+    ctx: Ctx,
+    email: str,
+    *,
+    environment_id: int | None,
+    job_id: int | None,
+    back: str,
+    anchor: str = "alerts",
+    flight_id: int | None = None,
 ) -> Response:
     email = email.strip().lower()
     if not alerts.valid_email(email):
         return RedirectResponse(f"{back}?recipient_error=invalid&in={anchor}#{anchor}", status_code=303)
     ctx.conn.execute(
-        "insert into alert_recipients (environment_id, job_id, email) values (%s, %s, %s) on conflict do nothing",
-        (environment_id, job_id, email),
+        "insert into alert_recipients (environment_id, job_id, flight_id, email) values (%s, %s, %s, %s)"
+        " on conflict do nothing",
+        (environment_id, job_id, flight_id, email),
     )
     assert ctx.user is not None
-    target = ("environment", environment_id) if environment_id else ("job", job_id)
+    target = (
+        ("environment", environment_id)
+        if environment_id
+        else ("flight", flight_id)
+        if flight_id
+        else ("job", job_id)
+    )
     audit.record(ctx.conn, ctx.user["id"], "alert_recipient.add", *target, {"email": email})
     return RedirectResponse(f"{back}#{anchor}", status_code=303)
 
@@ -73,6 +92,21 @@ def add_job_recipient(job_id: int, ctx: Operator, email: Annotated[str, Form()])
     return _add(ctx, email, environment_id=None, job_id=job_id, back=f"/jobs/{job_id}/edit/alerts")
 
 
+@scoped.post("/{slug}/flights/{name}/recipients")
+def add_flight_recipient(
+    project: str, slug: str, name: str, ctx: Operator, email: Annotated[str, Form()]
+) -> Response:
+    flight = ctx.conn.execute(
+        "select f.id from flights f join environments e on e.id = f.environment_id"
+        " join projects p on p.id = e.project_id where p.slug = %s and e.slug = %s and f.name = %s",
+        (project, slug, name),
+    ).fetchone()
+    if flight is None:
+        raise NotFound()
+    back = f"{ctx.env_path(project, slug)}/flights/{quote(name, safe='')}"
+    return _add(ctx, email, environment_id=None, job_id=None, flight_id=flight["id"], back=back)
+
+
 @router.get("/jobs/{job_id}/edit/alerts")
 def edit_job_alerts(job_id: int, ctx: Operator) -> Response:
     job = _job(ctx.conn, job_id)
@@ -89,23 +123,36 @@ def edit_job_alerts(job_id: int, ctx: Operator) -> Response:
 @router.post("/recipients/{recipient_id}/delete")
 def remove_recipient(recipient_id: int, ctx: Operator, back: Annotated[str, Form()] = "") -> Response:
     row = ctx.conn.execute(
-        "delete from alert_recipients r where id = %s returning r.email, r.job_id, r.environment_id,"
+        "delete from alert_recipients r where id = %s returning r.email, r.job_id, r.environment_id, r.flight_id,"
         " (select p.slug from environments e join projects p on p.id = e.project_id"
-        "  where e.id = r.environment_id) as project_slug,"
-        " (select slug from environments e where e.id = r.environment_id) as slug",
+        "  where e.id = coalesce(r.environment_id, (select environment_id from flights where id = r.flight_id)))"
+        "  as project_slug,"
+        " (select slug from environments e"
+        "  where e.id = coalesce(r.environment_id, (select environment_id from flights where id = r.flight_id)))"
+        "  as slug,"
+        " (select name from flights where id = r.flight_id) as flight_name",
         (recipient_id,),
     ).fetchone()
     if row is None:
         raise NotFound()
     assert ctx.user is not None
-    target = ("job", row["job_id"]) if row["job_id"] else ("environment", row["environment_id"])
-    audit.record(ctx.conn, ctx.user["id"], "alert_recipient.remove", *target, {"email": row["email"]})
-    default = (
-        f"/jobs/{row['job_id']}/edit/alerts"
+    target = (
+        ("job", row["job_id"])
         if row["job_id"]
-        else f"{ctx.env_path(row['project_slug'], row['slug'])}/edit/alerts"
+        else ("flight", row["flight_id"])
+        if row["flight_id"]
+        else ("environment", row["environment_id"])
     )
-    anchor = "alerts" if row["job_id"] else "env-alerts"
+    audit.record(ctx.conn, ctx.user["id"], "alert_recipient.remove", *target, {"email": row["email"]})
+    if row["job_id"]:
+        default = f"/jobs/{row['job_id']}/edit/alerts"
+    elif row["flight_id"]:
+        default = (
+            f"{ctx.env_path(row['project_slug'], row['slug'])}/flights/{quote(row['flight_name'], safe='')}"
+        )
+    else:
+        default = f"{ctx.env_path(row['project_slug'], row['slug'])}/edit/alerts"
+    anchor = "alerts" if row["job_id"] or row["flight_id"] else "env-alerts"
     return RedirectResponse(f"{_back(back, default)}#{anchor}", status_code=303)
 
 

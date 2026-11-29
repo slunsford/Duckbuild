@@ -134,6 +134,7 @@ def validate_job(form, default_environment_id: int) -> tuple[dict[str, Any], dic
         if form.get("on_flights_landed") == "on"
         else None,
         "landed_wait_minutes": str(form.get("landed_wait_minutes", "2")).strip(),
+        "landed_deadline_hours": str(form.get("landed_deadline_hours", "3")).strip(),
         "landed_flights": [int(v) for v in form.getlist("landed_flights") if str(v).isdigit()],
         "pr_isolation": "schema" if form.get("pr_isolation") == "schema" else "database",
         "defer_environment_id": int(form["defer_environment_id"])
@@ -152,6 +153,17 @@ def validate_job(form, default_environment_id: int) -> tuple[dict[str, Any], dic
         values["landed_wait_minutes"] = 2
         if values["on_flights_landed"]:
             errs["landed_wait_minutes"] = "A number of minutes, from 0 to 1440."
+    deadline = values["landed_deadline_hours"]
+    if not deadline:
+        values["landed_deadline_hours"] = None
+    elif deadline.isdigit() and 1 <= int(deadline) <= 168:
+        values["landed_deadline_hours"] = int(deadline)
+    else:
+        values["landed_deadline_hours"] = 3
+        if values["on_flights_landed"] == "all":
+            errs["landed_deadline_hours"] = (
+                "A number of hours from 1 to 168, or empty to wait as long as it takes."
+            )
     if values["on_flights_landed"] and not values["landed_flights"]:
         errs["landed_flights"] = "Choose at least one flight."
     if not job_steps:

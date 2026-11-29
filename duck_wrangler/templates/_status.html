@@ -58,10 +58,12 @@
 
 {# How a flight run started, in words and as an icon. #}
 {% macro flight_started(run) -%}
-{%- if run.is_scheduled -%}Scheduled{%- else -%}Started manually{{ " by " ~ run.started_by if run.started_by }}{%- endif -%}
+{%- if run.trigger == "schedule" -%}Scheduled
+{%- elif run.is_scheduled -%}Scheduled in MotherDuck
+{%- else -%}Started manually{{ " by " ~ run.started_by if run.started_by }}{%- endif -%}
 {%- endmacro %}
 
 {% macro flight_trigger(run) -%}
 {%- set words = flight_started(run) -%}
-<span class="run-trigger" title="{{ words }}"><i class="{{ 'fa-regular fa-calendar' if run.is_scheduled else 'fa-solid fa-hand-pointer' }}" aria-hidden="true"></i><span class="visually-hidden">{{ words }}</span></span>
+<span class="run-trigger" title="{{ words }}"><i class="{{ 'fa-regular fa-calendar' if run.is_scheduled or run.trigger == 'schedule' else 'fa-solid fa-hand-pointer' }}" aria-hidden="true"></i><span class="visually-hidden">{{ words }}</span></span>
 {%- endmacro %}

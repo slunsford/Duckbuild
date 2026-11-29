@@ -189,4 +189,9 @@
   .field-error { margin-top: 0.25rem; }
 }
 
-.landed-trigger input[type="number"] { width: 8rem; }
+.landed-trigger {
+  input[type="number"] { width: 8rem; }
+  /* Starting anyway only applies when waiting for all of them. */
+  &:not(:has(input[name="landed_mode"][value="all"]:checked)) .landed-deadline { display: none; }
+}
+.landed-trigger .field-hint + .field-hint { margin-top: 0.6rem; }

@@ -46,4 +46,46 @@
   <p class="muted">No runs yet.</p>
   {% endif %}
 </section>
+
+<section class="panel" id="schedules">
+  <h2>Schedules</h2>
+  <p class="panel-intro">Duck Wrangler starts the flight at these times, in their time zones. A time is skipped while a run of the flight is still going. A schedule set in MotherDuck runs as well, on UTC.</p>
+  {% if schedules %}
+  <table class="data-table">
+    <thead><tr><th>When</th><th>Next run</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+    <tbody>
+      {% for s in schedules %}
+      <tr {% if not s.enabled %}class="is-disabled"{% endif %}>
+        <td>{{ s.description }} <span class="muted">({{ s.timezone }})</span><br><code class="muted">{{ s.cron }}</code></td>
+        <td data-label="Next run">{{ s.next_local }}</td>
+        <td class="row-actions">
+          {% if ctx.can("operator") %}
+          <form method="post" action="{{ url }}/schedules/{{ s.id }}/toggle"><button class="link-button">{{ "Pause" if s.enabled else "Resume" }}</button></form>
+          <form method="post" action="{{ url }}/schedules/{{ s.id }}/delete"><button class="link-button danger">Delete</button></form>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">No schedules in Duck Wrangler.</p>
+  {% endif %}
+  {% if ctx.can("operator") %}
+  <form class="form schedule-form" id="schedule-form" method="post" action="{{ url }}/schedules">
+    <h3>Add a schedule</h3>
+    {% include "jobs/_schedule_fields.html" %}
+    {% if errors.schedule %}<p class="form-error" role="alert">{{ errors.schedule }}</p>{% endif %}
+    <div class="form-actions"><button class="button button-primary">Add schedule</button></div>
+  </form>
+  {% endif %}
+</section>
+
+{% set back = url %}
+{% set subject = "flight" %}
+{% set alerts_heading = "Alert recipients" %}
+{% set alerts_intro = "Emailed about this flight only: once when it starts failing and once when it recovers." %}
+{% set inherited_from = flight.environment_name %}
+{% set recipients_url = url ~ "/recipients" %}
+{% include "_recipients.html" %}
 {% endblock %}

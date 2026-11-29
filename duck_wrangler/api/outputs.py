@@ -120,6 +120,10 @@ JOB = obj(
             start=field("string", "each: after each watched flight lands; all: once all of them have."),
             flights=items(field("string"), "The flights it watches."),
             wait_minutes=field("integer", "How long it waits for more landings before starting."),
+            start_anyway_after_hours=field(
+                "integer?",
+                "With start all: hours after the first landing when it builds what has landed anyway. Null waits.",
+            ),
         ),
     ),
     schedules_paused=field("boolean"),

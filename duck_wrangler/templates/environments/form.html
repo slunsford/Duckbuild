@@ -109,6 +109,26 @@
   </fieldset>
 
   <fieldset data-for="flights">
+    <legend>Flight config</legend>
+    {% set rows = values.get('flight_config') or [] %}
+    <div class="field pair-rows {% if errors.get('flight_config') %}has-error{% endif %}" data-rows>
+      <div class="pair-head" aria-hidden="true"><span>Name</span><span>Value</span></div>
+      <ol data-row-list>
+        {% for c in rows + ([{}] if not rows else []) %}
+        <li class="pair-row">
+          <input name="config_name" value="{{ c.get('name', '') }}" placeholder="TARGET_DATABASE" aria-label="Name" autocomplete="off" spellcheck="false">
+          <input name="config_value" value="{{ c.get('value', '') }}" placeholder="ingest" aria-label="Value" autocomplete="off" spellcheck="false">
+          <button type="button" class="icon-button" data-remove-row aria-label="Remove" title="Remove"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+        </li>
+        {% endfor %}
+      </ol>
+      <button type="button" class="button button-small" data-add-row><i class="fa-solid fa-plus" aria-hidden="true"></i>Add a setting</button>
+      {% if errors.get('flight_config') %}<p class="field-error">{{ errors.flight_config }}</p>
+      {% else %}<p class="field-hint">Every flight deployed here gets these as environment variables, over the <code>config</code> in its <code>flight.metadata.json</code>, so the same flight can write to <code>ingest_dev</code> here and <code>ingest</code> elsewhere. Anyone who can run a flight can read its config, so keep secrets in MotherDuck's flight secrets. Saving a change deploys the flights again.</p>{% endif %}
+    </div>
+  </fieldset>
+
+  <fieldset data-for="flights">
     <legend>Sharing with dbt</legend>
     {{ field("source_name", "Name dbt sources use", values, errors, hint="As in database: ingest. Each dbt environment that reads from this one gets its share attached under this name. Leave empty to use the database's name.") }}
   </fieldset>
@@ -145,12 +165,12 @@
     {#- Any other database or share, each attached under an alias. The rows grow and shrink (forms.js); with no
         script, the blank row still adds one. #}
     {% set rows = values.get('attachments') or [] %}
-    <div class="field attachment-rows {% if errors.get('attachments') %}has-error{% endif %}" data-rows>
+    <div class="field pair-rows {% if errors.get('attachments') %}has-error{% endif %}" data-rows>
       <span class="field-title">Other databases and shares</span>
-      <div class="attachment-head" aria-hidden="true"><span>Alias</span><span>Database or share</span></div>
+      <div class="pair-head" aria-hidden="true"><span>Alias</span><span>Database or share</span></div>
       <ol data-row-list>
         {% for a in rows + ([{}] if not rows else []) %}
-        <li class="attachment-row">
+        <li class="pair-row">
           <input name="attach_alias" value="{{ a.get('alias', '') }}" placeholder="lookups" aria-label="Alias" autocomplete="off">
           <input name="attach_source" value="{{ a.get('source', '') }}" placeholder="md:_share/lookups/…" aria-label="Database or share" autocomplete="off">
           <button type="button" class="icon-button" data-remove-row aria-label="Remove" title="Remove"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>

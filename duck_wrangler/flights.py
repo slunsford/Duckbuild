@@ -10,6 +10,7 @@ cron in a manifest would arm it the moment it deploys.
 import json
 import re
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -217,3 +218,57 @@ def run_status(status: str | None, exit_code: int | None) -> str:
 
 def snapshot_name(run_id: int) -> str:
     return f"duck_wrangler_deploy_{run_id}"
+
+
+# A run's @flight-run progress lines: `@flight-run <node> <running|ok|failed|skipped> [key=value ...]`.
+PROGRESS = re.compile(r"^\s*@flight-run\s+(\S+)\s+(running|ok|failed|skipped)\b(.*)$")
+FIELD = re.compile(r"""(\w+)=(?:"([^"]*)"|'([^']*)'|(\S+))""")
+
+
+def progress(log: str | None) -> list[dict[str, Any]]:
+    """The steps a run reported, in the order they first appeared, each with its last status and what it said:
+    rows, an error, the tables it wrote (effects) and, from ts=, when it started and ended. The run's own
+    @flight line isn't a step."""
+    steps: dict[str, dict[str, Any]] = {}
+    for line in (log or "").splitlines():
+        match = PROGRESS.match(line)
+        if not match or match.group(1) == "@flight":
+            continue
+        node, status, rest = match.groups()
+        step = steps.setdefault(
+            node,
+            {
+                "node": node,
+                "status": status,
+                "rows": None,
+                "error": None,
+                "effects": [],
+                "started": None,
+                "ended": None,
+            },
+        )
+        step["status"] = status
+        for found in FIELD.finditer(rest):
+            key, value = found.group(1), next(g for g in found.groups()[1:] if g is not None)
+            if key == "rows":
+                step["rows"] = value
+            elif key == "error":
+                step["error"] = value
+            elif key == "effect":
+                step["effects"] += [e.strip().removeprefix("table:") for e in value.split(",") if e.strip()]
+            elif key == "ts":
+                try:
+                    moment = datetime.fromisoformat(value)
+                except ValueError:
+                    continue
+                if status == "running":
+                    step["started"] = moment
+                else:
+                    step["ended"] = moment
+    for step in steps.values():
+        step["seconds"] = (
+            (step["ended"] - step["started"]).total_seconds()
+            if step["started"] and step["ended"] and step["started"].tzinfo == step["ended"].tzinfo
+            else None
+        )
+    return list(steps.values())

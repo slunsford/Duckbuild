@@ -236,7 +236,8 @@ def test_the_job_form_sets_the_flights_trigger(app, admin, sql, keys, worker, re
     assert sql.execute("select flight_id from job_flights").fetchone()["flight_id"] == orders
     page = browser.get(f"/jobs/{job['id']}").text
     assert (
-        "Runs once all of <code>orders</code> have landed, once nothing else has landed for 3 minutes" in page
+        "Runs once all of <code>orders</code> have landed and nothing else has for 3 minutes. If one still"
+        in page
     )
     assert "fa-plane-arrival" in page
 
@@ -255,10 +256,78 @@ def test_the_api_sets_the_flights_trigger_by_flight_name(app, admin, sql):
     wrong = call(client, "update_job", job_id=job, on_flights_landed="each", landed_flights=["nope"])
     assert wrong.status_code == 400 and "no flight nope" in wrong.json()["error"]["message"]
     done = call(client, "update_job", job_id=job, on_flights_landed="all", landed_flights=["orders"]).json()
-    assert done["triggers"]["flights_landed"] == {"start": "all", "flights": ["orders"], "wait_minutes": 2}
+    assert done["triggers"]["flights_landed"] == {
+        "start": "all",
+        "flights": ["orders"],
+        "wait_minutes": 2,
+        "start_anyway_after_hours": 3,
+    }
     assert any("landed flights" in c for c in done["changed"])
     # Changing something else keeps the flights it watches.
     kept = call(client, "update_job", job_id=job, name="Renamed").json()
     assert kept["triggers"]["flights_landed"]["flights"] == ["orders"]
     off = call(client, "update_job", job_id=job, on_flights_landed=None).json()
     assert off["triggers"]["flights_landed"] is None
+
+
+def test_all_starts_anyway_after_its_deadline(worker, sql, keys, repo):
+    account, _, job_id = landed_setup(worker, sql, keys, repo, mode="all", watch=["orders", "events"])
+    account.add_run("orders", "SUCCEEDED", exit_code=0)
+    account.add_run("events", "FAILED", exit_code=1)  # A failure isn't a landing.
+    follow(worker)
+    now = datetime.now(UTC)
+    assert landings.fire_due(sql, now + timedelta(hours=2)) == 0
+    sql.execute("update jobs set landed_deadline_hours = null where id = %s", (job_id,))
+    assert landings.fire_due(sql, now + timedelta(days=30)) == 0  # Null waits as long as it takes.
+    sql.execute("update jobs set landed_deadline_hours = 3 where id = %s", (job_id,))
+    assert landings.fire_due(sql, now + timedelta(hours=3, minutes=1)) == 1
+    reason = sql.execute("select reason from trigger_log where job_id = %s", (job_id,)).fetchone()["reason"]
+    assert reason == "orders landed; events hasn't landed in 3 hours, so building what has."
+
+
+def test_a_failed_runs_landings_go_to_the_next_run(worker, sql, keys, repo):
+    account, _, job_id = landed_setup(worker, sql, keys, repo)
+    account.add_run("orders", "SUCCEEDED", exit_code=0, lines=["@flight-run a ok effect=table:main.orders"])
+    follow(worker)
+    later = datetime.now(UTC) + timedelta(minutes=1)
+    landings.fire_due(sql, later)
+    first = sql.execute("select id from runs where job_id = %s", (job_id,)).fetchone()["id"]
+    sql.execute("update runs set status = 'failed' where id = %s", (first,))
+
+    account.add_run("orders", "SUCCEEDED", exit_code=0, lines=["@flight-run a ok effect=table:main.items"])
+    follow(worker)
+    landings.fire_due(sql, later)
+    second = sql.execute("select max(id) as id from runs where job_id = %s", (job_id,)).fetchone()["id"]
+    assert second != first
+    reason = sql.execute("select reason from trigger_log where run_id = %s", (second,)).fetchone()["reason"]
+    assert reason == f"orders landed. It also rebuilds what run #{first} didn't."
+    _, tables, _ = landings.landed_tables(sql, second)
+    assert tables == ["ingest.main.items", "ingest.main.orders"]
+
+    # A cancelled run's landings stay with it: someone chose to stop it.
+    sql.execute("update runs set status = 'cancelled' where id = %s", (second,))
+    account.add_run("orders", "SUCCEEDED", exit_code=0, lines=["@flight-run a ok effect=table:main.x"])
+    follow(worker)
+    landings.fire_due(sql, later)
+    third = sql.execute("select max(id) as id from runs where job_id = %s", (job_id,)).fetchone()["id"]
+    assert landings.landed_tables(sql, third)[1] == ["ingest.main.x"]
+
+
+def test_a_full_build_covers_what_has_landed(worker, sql, keys, repo):
+    account, _, job_id = landed_setup(worker, sql, keys, repo, wait=60)
+    account.add_run("orders", "SUCCEEDED", exit_code=0)
+    follow(worker)
+    scheduled = runs.enqueue_job(sql, job_id, "schedule")
+    assert worker.run_once()
+    assert "This build covers what landed from orders since the last one." in log_text(sql, scheduled)
+    assert landings.fire_due(sql, datetime.now(UTC) + timedelta(hours=2)) == 0
+    # Had the build failed, the next landing's run would pick them up again.
+    sql.execute("update runs set status = 'failed' where id = %s", (scheduled,))
+    account.add_run("orders", "SUCCEEDED", exit_code=0)
+    follow(worker)
+    assert landings.fire_due(sql, datetime.now(UTC) + timedelta(hours=2)) == 1
+    run_id = sql.execute("select max(id) as id from runs where job_id = %s", (job_id,)).fetchone()["id"]
+    assert (
+        sql.execute("select count(*) as n from flight_landings where run_id = %s", (run_id,)).fetchone()["n"]
+        == 2
+    )

@@ -109,11 +109,13 @@
       <label class="check"><input type="radio" name="landed_mode" value="each" {% if values.get('on_flights_landed') != 'all' %}checked{% endif %}> After each one lands</label>
       <label class="check"><input type="radio" name="landed_mode" value="all" {% if values.get('on_flights_landed') == 'all' %}checked{% endif %}> Once all of them have landed</label>
     </div>
+    <div class="landed-deadline">{{ field("landed_deadline_hours", "Start anyway after", values, errors, type="number", hint="Hours after the first landing. If a flight still hasn't landed by then, for example because it keeps failing, the run builds what has. Leave empty to wait as long as it takes.", attrs='min="1" max="168"') }}</div>
     {{ field("landed_wait_minutes", "Wait for more landings", values, errors, type="number", hint="Minutes without another landing before it starts, so flights that land close together start one run.", attrs='min="0" max="1440"') }}
     {% elif flights_source %}
-    <p class="field-hint">{{ flights_source.name }} hasn't deployed any flights yet.</p>
+    <p class="field-hint">{{ flights_source.name }} hasn't deployed any flights yet. Deploy them from <a href="{{ env_url(flights_source.project_slug, flights_source.slug) }}">its page</a>, then choose them here.</p>
     {% else %}
-    <p class="field-hint">This environment doesn't read raw data from a flights environment.</p>
+    {% set job_env = (environments|selectattr('id', 'equalto', job_environment)|first) or env %}
+    <p class="field-hint">{{ job_env.name }} doesn't read raw data from a flights environment, so there are no flights to choose. {% if ctx.can("admin") %}Choose one under Reads data from in <a href="{{ env_url(job_env.project_slug, job_env.slug) }}/edit">its settings</a>{% else %}An admin can choose one in its settings{% endif %}; a project with exactly one flights environment reads from it on its own.</p>
     {% endif %}
     <p class="field-hint" id="landed-help">When a chosen flight succeeds, Duck Wrangler makes its new data visible through the share and builds only the dbt sources that read the tables it wrote, and what's downstream of them, in each build, run or test step that doesn't choose its own <code>--select</code>. If it can't tell which tables a flight wrote, it builds everything the job builds.</p>
   </fieldset>

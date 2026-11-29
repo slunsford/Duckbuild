@@ -50,7 +50,13 @@ def merge_name(env: dict[str, Any]) -> str:
 
 def starting_values(kind: str, env: dict[str, Any]) -> dict[str, Any]:
     """The New job form's values for a type. An unknown type is a custom job."""
-    base: dict[str, Any] = {"steps": ["build"], "enabled": True, "pr_isolation": "database"}
+    base: dict[str, Any] = {
+        "steps": ["build"],
+        "enabled": True,
+        "pr_isolation": "database",
+        "landed_wait_minutes": 2,
+        "landed_deadline_hours": 3,
+    }
     if kind == CI:
         return {
             **base,
@@ -68,7 +74,7 @@ def starting_values(kind: str, env: dict[str, Any]) -> dict[str, Any]:
             "defer_environment_id": env["id"],
         }
     if kind == FLIGHTS:
-        return {**base, "name": "Flights landed build", "on_flights_landed": "each", "landed_wait_minutes": 2}
+        return {**base, "name": "Flights landed build", "on_flights_landed": "each"}
     return base
 
 

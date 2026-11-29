@@ -192,6 +192,7 @@ JOB_FIELDS = (
     "on_merges_and_releases",
     "on_flights_landed",
     "landed_wait_minutes",
+    "landed_deadline_hours",
 )
 
 
@@ -315,8 +316,8 @@ def deploy_flights(
 def start_flight(conn: Conn, flight: dict[str, Any], actor_id: int, via: dict[str, Any] | None = None) -> int:
     """Ask the worker to start a run of a flight in MotherDuck. Returns the run Duck Wrangler records for it."""
     row = conn.execute(
-        "insert into flight_runs (flight_id, requested_by, started_by) values (%s, %s,"
-        " (select display_name from users where id = %s)) returning id",
+        "insert into flight_runs (flight_id, requested_by, started_by, trigger) values (%s, %s,"
+        " (select display_name from users where id = %s), 'manual') returning id",
         (flight["id"], actor_id, actor_id),
     ).fetchone()
     assert row is not None
@@ -345,3 +346,71 @@ def cancel_flight_run(
     conn.execute(f"notify {runs.NOTIFY_CHANNEL}")
     record(conn, actor_id, "flight.cancel", "flight", row["flight_id"], {"run": flight_run_id}, via)
     return row["status"]
+
+
+def add_flight_schedule(
+    conn: Conn,
+    flight: dict[str, Any],
+    cron: str,
+    timezone: str,
+    actor_id: int,
+    via: dict[str, Any] | None = None,
+) -> int:
+    """Give a flight a schedule on Duck Wrangler's clock. Raises ScheduleError for a bad cron or time zone."""
+    cron = schedules.validate_cron(cron)
+    schedules.zone(timezone)
+    row = conn.execute(
+        "insert into flight_schedules (flight_id, cron, timezone, next_run_at) values (%s, %s, %s, %s) returning id",
+        (flight["id"], cron, timezone, schedules.next_run(cron, timezone, datetime.now(UTC))),
+    ).fetchone()
+    assert row is not None
+    record(
+        conn,
+        actor_id,
+        "flight.schedule.add",
+        "flight",
+        flight["id"],
+        {"cron": cron, "timezone": timezone},
+        via,
+    )
+    return row["id"]
+
+
+def set_flight_schedule_enabled(
+    conn: Conn, schedule: dict[str, Any], enabled: bool, actor_id: int, via: dict[str, Any] | None = None
+) -> bool:
+    """Pause or resume one of a flight's schedules. Resuming starts from its next time after now."""
+    if schedule["enabled"] == enabled:
+        return False
+    next_at = (
+        schedules.next_run(schedule["cron"], schedule["timezone"], datetime.now(UTC)) if enabled else None
+    )
+    conn.execute(
+        "update flight_schedules set enabled = %s, next_run_at = %s where id = %s",
+        (enabled, next_at, schedule["id"]),
+    )
+    record(
+        conn,
+        actor_id,
+        "flight.schedule.resume" if enabled else "flight.schedule.pause",
+        "flight",
+        schedule["flight_id"],
+        {"schedule": schedule["id"]},
+        via,
+    )
+    return True
+
+
+def delete_flight_schedule(
+    conn: Conn, schedule: dict[str, Any], actor_id: int, via: dict[str, Any] | None = None
+) -> None:
+    conn.execute("delete from flight_schedules where id = %s", (schedule["id"],))
+    record(
+        conn,
+        actor_id,
+        "flight.schedule.delete",
+        "flight",
+        schedule["flight_id"],
+        {"cron": schedule["cron"]},
+        via,
+    )

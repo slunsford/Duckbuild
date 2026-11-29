@@ -1,6 +1,6 @@
 """A project's settings as a file: export one, and import it as a new project, here or on another instance.
 
-The file holds the project, its environments with their attachments, owned databases, shares and grants, their
+The file holds the project, its environments with their attachments, flight config, owned databases, shares and grants, their
 jobs with schedules and blackout windows, alert recipients, a local environment's developers, and the connections
 they use. It never holds a token:
 a connection the importing instance doesn't have is added without one, and someone sets it there.
@@ -35,6 +35,7 @@ JOB_FIELDS = (
     "on_merges_and_releases",
     "on_flights_landed",
     "landed_wait_minutes",
+    "landed_deadline_hours",
 )
 
 
@@ -95,6 +96,11 @@ def _export_environment(conn: Conn, env: dict[str, Any], slugs: dict[int, str]) 
         "select alias, source from environment_attachments where environment_id = %s order by alias",
         (env["id"],),
     ).fetchall()
+    if env["kind"] == "flights":
+        out["flight_config"] = conn.execute(
+            "select name, value from environment_flight_config where environment_id = %s order by name",
+            (env["id"],),
+        ).fetchall()
     # What's waiting on a person to confirm its drop isn't something the copy should keep.
     out["databases"] = [
         r["name"]
@@ -319,6 +325,18 @@ def _check_environment(
     if len({a["alias"] for a in attachments}) != len(attachments):
         check.problem(where, "two attachments share an alias.")
 
+    flight_config = []
+    for c in check.items(e, "flight_config", where) if kind == "flights" else []:
+        c = check.obj(c, f"{where}, flight config")
+        name, value = check.text(c.get("name")).strip(), check.text(c.get("value"))
+        if not environments.CONFIG_NAME.match(name) or len(value) > 4000:
+            check.problem(
+                where, f"flight config {name or '(no name)'} needs a name of letters, digits and _."
+            )
+        flight_config.append({"name": name, "value": value})
+    if len({c["name"] for c in flight_config}) != len(flight_config):
+        check.problem(where, "two flight config settings share a name.")
+
     databases = [check.text(d).strip() for d in check.items(e, "databases", where)]
     for d in databases:
         if not reconcile.IDENTIFIER.match(d):
@@ -373,6 +391,7 @@ def _check_environment(
         "reads_from": e.get("reads_from"),
         "attachments": attachments,
         "databases": databases,
+        "flight_config": flight_config,
         "shares": shares,
         "recipients": _check_recipients(check, e, where),
         "jobs": jobs,
@@ -391,6 +410,7 @@ def _check_job(check: _Checker, j: dict[str, Any], env_where: str) -> dict[str, 
         check.problem(where, "it has no steps.")
     for position, message in step_errors.items():
         check.problem(where, f"step {position + 1}: {message}")
+    deadline = j.get("landed_deadline_hours", 3)
     values = {
         "name": name,
         "steps": job_steps,
@@ -402,6 +422,10 @@ def _check_job(check: _Checker, j: dict[str, Any], env_where: str) -> dict[str, 
         "on_flights_landed": j.get("on_flights_landed")
         if j.get("on_flights_landed") in ("each", "all")
         else None,
+        # Null waits as long as it takes; anything else out of range gets the default.
+        "landed_deadline_hours": deadline
+        if deadline is None or (isinstance(deadline, int) and 1 <= deadline <= 168)
+        else 3,
         "landed_wait_minutes": j["landed_wait_minutes"]
         if isinstance(j.get("landed_wait_minutes"), int) and 0 <= j["landed_wait_minutes"] <= 1440
         else 2,
@@ -582,6 +606,11 @@ def _fill_environment(conn: Conn, env: dict[str, Any], env_ids: dict[str, int]) 
             "insert into environment_attachments (environment_id, alias, source) values (%s, %s, %s)",
             (row["id"], a["alias"], a["source"]),
         )
+    for c in env["flight_config"]:
+        conn.execute(
+            "insert into environment_flight_config (environment_id, name, value) values (%s, %s, %s)",
+            (row["id"], c["name"], c["value"]),
+        )
     for name in env["databases"]:
         conn.execute(
             "insert into environment_databases (environment_id, name) values (%s, %s)", (row["id"], name)
@@ -622,8 +651,9 @@ def _fill_environment(conn: Conn, env: dict[str, Any], env_ids: dict[str, int]) 
         v = job["values"]
         created = conn.execute(
             "insert into jobs (environment_id, name, steps, defer_environment_id, enabled, schedules_paused,"
-            " on_pull_request, pr_isolation, on_merges_and_releases, on_flights_landed, landed_wait_minutes)"
-            " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id",
+            " on_pull_request, pr_isolation, on_merges_and_releases, on_flights_landed, landed_wait_minutes,"
+            " landed_deadline_hours)"
+            " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id",
             (
                 row["id"],
                 v["name"],
@@ -636,6 +666,7 @@ def _fill_environment(conn: Conn, env: dict[str, Any], env_ids: dict[str, int]) 
                 v["on_merges_and_releases"],
                 v["on_flights_landed"],
                 v["landed_wait_minutes"],
+                v["landed_deadline_hours"],
             ),
         ).fetchone()
         assert created is not None

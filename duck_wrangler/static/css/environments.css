@@ -223,11 +223,12 @@
 /* The users and roles a local environment's developers have, as chips like a share's grants. */
 .developers .grant-list { margin: 0 0 0.75rem; }
 
-/* An environment's other databases and shares: an alias and a source per row, with a remove button. */
-.attachment-rows {
+/* Rows of two fields with a remove button, such as an alias and a source per attached database, or a flight
+   config name and value. */
+.pair-rows {
   ol { display: grid; gap: 0.5rem; margin: 0.25rem 0 0.6rem; padding: 0; list-style: none; }
   /* Column headings, lined up with the fields below. */
-  .attachment-head {
+  .pair-head {
     display: grid;
     grid-template-columns: minmax(7rem, 1fr) minmax(10rem, 2.5fr) 2.5rem;
     gap: 0.5rem;
@@ -235,7 +236,7 @@
     font-size: 0.8rem;
     color: var(--text-muted);
   }
-  .attachment-row {
+  .pair-row {
     display: grid;
     grid-template-columns: minmax(7rem, 1fr) minmax(10rem, 2.5fr) auto;
     gap: 0.5rem;
@@ -244,10 +245,10 @@
   }
   > .button { justify-self: start; }
   @media (width < 48rem) {
-    .attachment-head { display: none; }
-    /* Each pair stacks, alias above source, so pairs need clear space between them. */
+    .pair-head { display: none; }
+    /* Each pair stacks, the first field above the second, so pairs need clear space between them. */
     ol { gap: 1rem; }
-    .attachment-row { grid-template-columns: minmax(0, 1fr) auto; gap: 0.35rem 0.5rem; }
-    .attachment-row input[name="attach_alias"] { grid-column: 1 / -1; }
+    .pair-row { grid-template-columns: minmax(0, 1fr) auto; gap: 0.35rem 0.5rem; }
+    .pair-row input:first-child { grid-column: 1 / -1; }
   }
 }

@@ -44,6 +44,17 @@ def deploy(worker: Worker, conn: Conn, run: dict[str, Any]) -> None:
         log_writer.secrets.append(token)
         _, sha, checkout = worker._checkout(conn, run, env, project, log_writer, run_dir)
         found, problems = flights.scan(checkout, env["flights_dir"])
+        overrides = {
+            r["name"]: r["value"]
+            for r in conn.execute(
+                "select name, value from environment_flight_config where environment_id = %s order by name",
+                (env["id"],),
+            ).fetchall()
+        }
+        if overrides and found:
+            log_writer.write(f"Config from {env['name']}, over each flight's own: {', '.join(overrides)}")
+            for flight in found:
+                flight.config = {**(flight.config or {}), **overrides}
         for problem in problems:
             log_writer.write(f"Couldn't read {problem}")
         ok = not problems
@@ -55,7 +66,7 @@ def deploy(worker: Worker, conn: Conn, run: dict[str, Any]) -> None:
         elif not problems:
             log_writer.write(f"There are no flights in {env['flights_dir']}/ at {sha[:12]}.")
         with worker.flight_api(token, worker.settings.work_dir) as api:
-            ok = _push(conn, api, env, run, sha, found, log_writer) and ok
+            ok = _push(conn, api, env, run, sha, found, list(overrides), log_writer) and ok
         _missing(conn, env, found, problems, log_writer)
         worker._finish(conn, run["id"], "success" if ok else "failed", exit_code=0 if ok else 1)
     except RunError as e:
@@ -79,6 +90,7 @@ def _push(
     run: dict[str, Any],
     sha: str,
     found: list[flights.Flight],
+    override_keys: list[str],
     log_writer: process.RunLog,
 ) -> bool:
     ok = True
@@ -128,6 +140,12 @@ def _push(
             else:
                 flight_id = current["flight_id"]
                 existing = api.version(flight_id, current["current_version"])
+                dropped = [k for k in (mine["override_keys"] if mine else []) if k not in override_keys]
+                if dropped and flight.config is None:
+                    # The repository says nothing about config: keep MotherDuck's, less what the environment set.
+                    flight.config = {
+                        k: v for k, v in (existing.get("config") or {}).items() if k not in dropped
+                    }
                 wanted = flights.changes(flight, existing)
                 if wanted:
                     if not snapshot_done:
@@ -144,8 +162,10 @@ def _push(
         changed = current is None or bool(wanted)
         conn.execute(
             "insert into flights (environment_id, name, path, flight_id, version, deployed_sha, deployed_at,"
-            " deployed_run_id) values (%(env)s, %(name)s, %(path)s, %(id)s, %(version)s, %(sha)s, now(), %(run)s)"
+            " deployed_run_id, override_keys)"
+            " values (%(env)s, %(name)s, %(path)s, %(id)s, %(version)s, %(sha)s, now(), %(run)s, %(keys)s)"
             " on conflict (environment_id, name) do update set path = excluded.path,"
+            " override_keys = excluded.override_keys,"
             " flight_id = excluded.flight_id, version = excluded.version, missing_since = null,"
             " deployed_sha = case when %(changed)s or flights.flight_id <> excluded.flight_id"
             "   then excluded.deployed_sha else flights.deployed_sha end,"
@@ -162,6 +182,7 @@ def _push(
                 "sha": sha,
                 "run": run["id"],
                 "changed": changed,
+                "keys": override_keys,
             },
         )
     return ok
@@ -268,7 +289,7 @@ def follow_environment(worker: Worker, conn: Conn, env: dict[str, Any]) -> None:
                 continue
             conn.execute(
                 "update flight_runs set run_number = %(run_number)s, run_uuid = %(run_uuid)s, status = %(status)s,"
-                " is_scheduled = %(is_scheduled)s, flight_version = %(flight_version)s, started_by = %(started_by)s,"
+                " is_scheduled = %(is_scheduled)s, flight_version = %(flight_version)s,"
                 " started_at = %(started_at)s where id = %(id)s",
                 {**started, "id": request["id"]},
             )
@@ -330,7 +351,8 @@ def read_runs(worker: Worker, conn: Conn, api: Any, flight: dict[str, Any], toke
             " %(started_by)s, coalesce(%(created_at)s, now()), %(started_at)s, %(ended_at)s, %(exit_code)s)"
             " on conflict (flight_id, run_number) do update set run_uuid = excluded.run_uuid,"
             " status = excluded.status, is_scheduled = excluded.is_scheduled,"
-            " flight_version = excluded.flight_version, started_by = excluded.started_by,"
+            " flight_version = excluded.flight_version,"
+            " started_by = coalesce(flight_runs.started_by, excluded.started_by),"
             " started_at = excluded.started_at, ended_at = excluded.ended_at, exit_code = excluded.exit_code"
             " returning id",
             {**values, "flight": flight["id"]},

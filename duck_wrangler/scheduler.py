@@ -54,7 +54,44 @@ class Scheduler:
             for schedule in due:
                 self.fire(conn, schedule, now)
                 handled += 1
-        return handled + landings.fire_due(conn, now)
+        return handled + self.fire_flights(conn, now) + landings.fire_due(conn, now)
+
+    def fire_flights(self, conn: Conn, now: datetime) -> int:
+        """Start flights whose schedules are due. Like a job, a flight isn't started again while a run of it is
+        still starting or going, and after downtime a missed time runs once."""
+        handled = 0
+        with conn.transaction():
+            due = conn.execute(
+                "select s.*, f.name, f.missing_since from flight_schedules s join flights f on f.id = s.flight_id"
+                " where s.enabled and s.next_run_at <= %s order by s.next_run_at for update of s skip locked",
+                (now,),
+            ).fetchall()
+            for schedule in due:
+                busy = conn.execute(
+                    "select run_number from flight_runs where flight_id = %s"
+                    " and status in ('requested', 'pending', 'running') limit 1",
+                    (schedule["flight_id"],),
+                ).fetchone()
+                if busy:
+                    log.info(
+                        "Flight schedule %s for %s: skipped, a run is still going",
+                        schedule["id"],
+                        schedule["name"],
+                    )
+                else:
+                    conn.execute(
+                        "insert into flight_runs (flight_id, trigger, schedule_id, started_by)"
+                        " values (%s, 'schedule', %s, 'Schedule')",
+                        (schedule["flight_id"], schedule["id"]),
+                    )
+                    conn.execute(f"notify {runs.NOTIFY_CHANNEL}")
+                    log.info("Flight schedule %s for %s: started", schedule["id"], schedule["name"])
+                conn.execute(
+                    "update flight_schedules set next_run_at = %s, last_fired_at = %s where id = %s",
+                    (schedules.next_run(schedule["cron"], schedule["timezone"], now), now, schedule["id"]),
+                )
+                handled += 1
+        return handled
 
     def check_drift(self, conn: Conn) -> int:
         """Queue a drift check for every project with a token to read with that hasn't been read lately.

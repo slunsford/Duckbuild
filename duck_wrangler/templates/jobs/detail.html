@@ -30,7 +30,16 @@
     </dd>
     <dt>Pull requests</dt><dd>{% if job.on_pull_request %}Runs on each pull request's latest commit, in its own {{ job.pr_isolation }}{% else %}Doesn't run{% endif %}</dd>
     <dt>Git</dt><dd>{% if job.on_merges_and_releases %}{{ {"branch": "Runs after a merge to " ~ (job.ref_name or "its branch"), "tag": "Runs when the tag " ~ (job.ref_name or "") ~ " is pushed", "release": "Runs when a release is published", "prerelease": "Runs when a release or prerelease is published"}[job.ref_kind] }}{% else %}Doesn't run on merges or releases{% endif %}</dd>
-    {% if job.on_flights_landed or landed %}<dt>Flights</dt><dd>{% if job.on_flights_landed %}{{ "Runs after each of " if job.on_flights_landed == "each" and landed|length > 1 else "Runs after " if job.on_flights_landed == "each" else "Runs once all of " }}{% for name in landed %}<code>{{ name }}</code>{{ " and " if loop.revindex == 2 else ", " if not loop.last }}{% endfor %}{{ " have landed" if job.on_flights_landed == "all" else " lands" }}{% if job.landed_wait_minutes %}, once nothing else has landed for {{ job.landed_wait_minutes }} minute{{ "s" if job.landed_wait_minutes != 1 }}{% endif %}{% else %}Doesn't run when flights land{% endif %}</dd>{% endif %}
+    {% if job.on_flights_landed or landed %}<dt>Flights</dt><dd>{% if job.on_flights_landed %}
+      {%- set names %}{% for name in landed %}<code>{{ name }}</code>{{ " and " if loop.revindex == 2 else ", " if not loop.last }}{% endfor %}{% endset -%}
+      {%- set wait = job.landed_wait_minutes ~ " minute" ~ ("s" if job.landed_wait_minutes != 1 else "") -%}
+      {%- if job.on_flights_landed == "each" -%}
+      Runs after {{ "each of " if landed|length > 1 }}{{ names }} lands{% if job.landed_wait_minutes %}, once nothing else has landed for {{ wait }}{% endif %}.
+      {%- else -%}
+      Runs once all of {{ names }} have landed{% if job.landed_wait_minutes %} and nothing else has for {{ wait }}{% endif %}.
+      {%- if job.landed_deadline_hours %} If one still hasn't landed {{ job.landed_deadline_hours }} hour{{ "s" if job.landed_deadline_hours != 1 }} after the first, it builds what has.{% else %} It waits as long as that takes.{% endif %}
+      {%- endif %}
+    {%- else %}Doesn't run when flights land{% endif %}</dd>{% endif %}
     <dt>Defers to</dt><dd>{{ job.defer_name or "Nothing" }}</dd>
     <dt>Schedule</dt>
     <dd>

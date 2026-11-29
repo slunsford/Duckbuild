@@ -32,6 +32,26 @@
   </dl>
 </section>
 
+{% if steps %}
+<section class="panel">
+  <h2>Steps</h2>
+  <table class="data-table">
+    <thead><tr><th>Step</th><th>Status</th><th>Rows</th><th>Took</th><th>Wrote</th></tr></thead>
+    <tbody>
+      {% for s in steps %}
+      <tr>
+        <td class="card-head"><code>{{ s.node }}</code>{% if s.error %}<br><span class="field-error">{{ s.error }}</span>{% endif %}</td>
+        <td class="card-head"><span class="node-status node-status-{{ {"ok": "success", "failed": "error", "running": "running", "skipped": "skipped"}[s.status] }}">{{ {"ok": "ok", "failed": "failed", "running": "didn't finish" if finished else "running", "skipped": "skipped"}[s.status] }}</span></td>
+        <td data-label="Rows">{{ s.rows or "—" }}</td>
+        <td data-label="Took">{% if s.seconds is not none %}{{ s.seconds|duration }}{% else %}—{% endif %}</td>
+        <td data-label="Wrote">{% for e in s.effects %}<code>{{ e }}</code>{{ ", " if not loop.last }}{% else %}—{% endfor %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
 <section class="panel">
   <h2>Log</h2>
   {% if run.log is not none %}
