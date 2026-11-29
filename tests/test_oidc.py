@@ -281,3 +281,67 @@ def test_private_key_never_leaves(app, admin, sql, provider):
     private = sql.execute("select private_key_pem from oidc_keys").fetchone()["private_key_pem"]
     key = serialization.load_pem_private_key(private.encode(), None)
     assert isinstance(key, rsa.RSAPrivateKey)
+
+
+def test_a_new_instance_set_up_with_single_sign_on_only(app, sql, provider):
+    browser = app.browser()
+    assert "/setup/sso" in browser.get("/setup").text
+    page = browser.get("/setup/sso").text
+    assert "/auth/oidc/callback" in page and "Upload the certificate" not in page
+
+    provider_form = {"oidc_issuer": ISSUER, "oidc_client_id": CLIENT_ID, "oidc_display_name": "Example"}
+    wrong = browser.post("/setup/sso", data={"code": "AAAA-BBBB-CCCC-DDDD", **provider_form})
+    assert (
+        wrong.status_code == 403
+        and sql.execute("select oidc_issuer from instance").fetchone()["oidc_issuer"] is None
+    )
+
+    saved = browser.post("/setup/sso", data={"code": app.setup_code, **provider_form})
+    assert saved.status_code == 200 and "Sign in with Example" in saved.text
+    assert "PRIVATE KEY" not in saved.text
+    assert browser.get("/setup/sso/certificate.pem").text.startswith("-----BEGIN CERTIFICATE-----")
+    # Saving again keeps the certificate, which may be uploaded by now.
+    browser.post("/setup/sso", data={"code": app.setup_code, **provider_form})
+    assert sql.execute("select count(*) as n from oidc_keys").fetchone()["n"] == 1
+
+    # Signing in needs the code too, and fails while the provider doesn't have the certificate.
+    assert browser.post("/setup/sso/sign-in", data={"code": "nope"}).status_code == 403
+    started = browser.post("/setup/sso/sign-in", data={"code": app.setup_code}, follow_redirects=False)
+    failed = provider.sign_in(browser, started.headers["location"], **ADA)
+    assert failed.status_code == 400 and "the certificate isn&#39;t registered" in failed.text
+    assert "Setup code" in failed.text  # The code wasn't carried back; it's asked for again.
+
+    provider.trust(sql)
+    started = browser.post("/setup/sso/sign-in", data={"code": app.setup_code}, follow_redirects=False)
+    landed = provider.sign_in(browser, started.headers["location"], **ADA)
+    assert landed.status_code == 303 and landed.headers["location"] == "/"
+    assert sql.execute(
+        "select u.role::text as role, u.oidc_subject, i.sign_in_method, i.setup_code_hash is null as used"
+        " from users u, instance i"
+    ).fetchone() == {"role": "admin", "oidc_subject": "ada-sub", "sign_in_method": "oidc", "used": True}
+    assert sql.execute("select verified_at is not null as ok from oidc_keys").fetchone()["ok"]
+    assert sql.execute("select count(*) as n from passkeys").fetchone()["n"] == 0
+    assert "You sign in with Example" in browser.get("/account").text
+    assert browser.get("/admin/sign-in").status_code == 200
+
+    # Setup is over: its pages are gone, and a second person through the old flow gets nothing.
+    assert browser.get("/setup/sso", follow_redirects=False).status_code == 303
+    assert app.browser().get("/setup/sso/certificate.pem").status_code == 404
+    _, again = sign_in(app, provider, sub="ada-sub", email="ada@example.com")
+    assert again.status_code == 303
+    _, bob = sign_in(app, provider, sub="bob-sub", email="bob@example.com")
+    assert "doesn&#39;t have an account here" in bob.text
+
+
+def test_setup_sign_in_cant_finish_after_setup(app, sql, provider):
+    browser = app.browser()
+    form = {"code": app.setup_code, "oidc_issuer": ISSUER, "oidc_client_id": CLIENT_ID}
+    browser.post("/setup/sso", data=form)
+    provider.trust(sql)
+    first = browser.post("/setup/sso/sign-in", data={"code": app.setup_code}, follow_redirects=False)
+    second = app.browser()
+    late = second.post("/setup/sso/sign-in", data={"code": app.setup_code}, follow_redirects=False)
+    assert provider.sign_in(browser, first.headers["location"], **ADA).status_code == 303
+    # The second sign-in began before setup finished; it must not make another admin.
+    provider.sign_in(second, late.headers["location"], sub="eve-sub", email="eve@example.com")
+    assert [r["email"] for r in sql.execute("select email from users")] == ["ada@example.com"]

@@ -53,6 +53,12 @@ def callback(
         if error or not code:
             raise OIDCError(f"The provider said: {error_description or error or 'no code came back'}")
         identity = oidc.finish(ctx.conn, ctx.instance, login, code, _redirect_uri(ctx))
+        if login["purpose"] == "setup":
+            user_id = oidc.finish_setup(ctx.conn, login, identity)
+            response = RedirectResponse("/", status_code=303)
+            _set_session(response, ctx, auth.create_session(ctx.conn, user_id))
+            oidc.signed_in(ctx.conn, user_id)
+            return response
         if login["purpose"] == "test":
             if ctx.user is None or ctx.user["id"] != login["user_id"]:
                 raise OIDCError("Sign in to Duck Wrangler as the admin who started the test.")
@@ -65,6 +71,8 @@ def callback(
             raise OIDCError("This instance signs in with passkeys.")
         user_id = oidc.account_for(ctx.conn, identity, ctx.instance["oidc_new_accounts"])
     except OIDCError as e:
+        if login["purpose"] == "setup":
+            return _setup_page(ctx, error=f"Signing in didn't work. {e}", status=400)
         if login["purpose"] == "test" and ctx.user is not None:
             return _page(ctx, error=f"The test sign-in didn't work. {e}", status=400)
         return ctx.render("auth/login.html", next=login["next"], error=str(e), status_code=400)
@@ -77,6 +85,121 @@ def callback(
 @router.get("/oidc/jwks.json")
 def jwks(ctx: Public) -> Response:
     return JSONResponse(oidc.jwks(ctx.conn), headers={"Cache-Control": "public, max-age=300"})
+
+
+# First-install setup through single sign-on, for an instance that never uses passkeys
+
+
+def _checked_provider(issuer: str, client_id: str) -> tuple[str, str]:
+    issuer, client_id = oidc.clean_issuer(issuer), client_id.strip()
+    if not client_id or len(client_id) > 200:
+        raise OIDCError("Enter the client ID (in Entra ID, the application ID) of the app registration.")
+    oidc.discover(issuer, fresh=True)
+    return issuer, client_id
+
+
+BAD_CODE = "That code doesn't match. Use the latest code from the container log."
+
+
+def _setup_page(
+    ctx: Ctx, *, form: dict[str, str] | None = None, code: str = "", error: str | None = None, status=200
+) -> Response:
+    if auth.setup_done(ctx.conn):
+        return RedirectResponse("/", status_code=303)
+    instance = ctx.conn.execute("select * from instance").fetchone()
+    assert instance is not None
+    key = oidc.newest_key(ctx.conn) if oidc.configured(instance) else None
+    return ctx.render(
+        "auth/setup_sso.html",
+        form=form
+        or {
+            "oidc_issuer": instance["oidc_issuer"] or "",
+            "oidc_client_id": instance["oidc_client_id"] or "",
+            "oidc_display_name": instance["oidc_display_name"] or "",
+        },
+        code=code,
+        key=key,
+        thumbprint=oidc.thumbprint(key["certificate_pem"]) if key else None,
+        provider=oidc.provider_name(instance),
+        redirect_uri=_redirect_uri(ctx),
+        jwks_url=ctx.settings.base_url + "/oidc/jwks.json",
+        error=error,
+        status_code=status,
+    )
+
+
+@router.get("/setup/sso")
+def setup_sso(ctx: Public) -> Response:
+    return _setup_page(ctx)
+
+
+@router.post("/setup/sso")
+def setup_sso_provider(
+    ctx: Public,
+    code: Annotated[str, Form()],
+    oidc_issuer: Annotated[str, Form()],
+    oidc_client_id: Annotated[str, Form()],
+    oidc_display_name: Annotated[str, Form()] = "",
+) -> Response:
+    """Save the provider and make the certificate to upload there. Gated, like passkey setup, by the code from the
+    container log."""
+    form = {
+        "oidc_issuer": oidc_issuer,
+        "oidc_client_id": oidc_client_id,
+        "oidc_display_name": oidc_display_name,
+    }
+    if auth.setup_done(ctx.conn):
+        return RedirectResponse("/", status_code=303)
+    if not auth.check_setup_code(ctx.conn, code):
+        return _setup_page(ctx, form=form, error=BAD_CODE, status=403)
+    try:
+        issuer, client_id = _checked_provider(oidc_issuer, oidc_client_id)
+    except OIDCError as e:
+        return _setup_page(ctx, form=form, code=code, error=str(e), status=422)
+    ctx.conn.execute(
+        "update instance set oidc_issuer = %s, oidc_client_id = %s, oidc_display_name = %s",
+        (issuer, client_id, oidc_display_name.strip()[:60] or None),
+    )
+    # Keep a certificate that's already been made: it may be uploaded to the provider by now.
+    if oidc.newest_key(ctx.conn) is None:
+        oidc.make_key(ctx.conn, ctx.settings.rp_id)
+    return _setup_page(ctx, code=code)
+
+
+@router.get("/setup/sso/certificate.pem")
+def setup_certificate(ctx: Public) -> Response:
+    # Only a certificate, the public half, which the JWKS URL publishes anyway.
+    key = oidc.newest_key(ctx.conn)
+    if auth.setup_done(ctx.conn) or key is None:
+        raise NotFound()
+    return _pem(ctx, key)
+
+
+@router.post("/setup/sso/sign-in")
+def setup_sso_sign_in(ctx: Public, code: Annotated[str, Form()]) -> Response:
+    """Sign in at the provider. The person who does becomes the first admin."""
+    if auth.setup_done(ctx.conn):
+        return RedirectResponse("/", status_code=303)
+    if not auth.check_setup_code(ctx.conn, code):
+        return _setup_page(ctx, error=BAD_CODE, status=403)
+    key = oidc.newest_key(ctx.conn)
+    if key is None or not oidc.configured(ctx.instance):
+        return _setup_page(ctx, code=code, error="Save the provider's settings first.", status=422)
+    try:
+        url = oidc.begin(ctx.conn, ctx.instance, _redirect_uri(ctx), purpose="setup", key_id_=key["id"])
+    except OIDCError as e:
+        return _setup_page(ctx, code=code, error=str(e), status=502)
+    return RedirectResponse(url, status_code=303)
+
+
+def _pem(ctx: Ctx, key: dict[str, Any]) -> Response:
+    return Response(
+        key["certificate_pem"],
+        media_type="application/x-pem-file",
+        headers={
+            "Content-Disposition": f'attachment; filename="{ctx.settings.rp_id}-sign-in-{key["id"]}.pem"'
+        },
+    )
 
 
 # The Sign-in settings page
@@ -160,12 +283,7 @@ def save_provider(
         if oidc_new_accounts not in NEW_ACCOUNTS:
             raise OIDCError("Choose who can sign in.")
         if not locked and oidc_issuer is not None and oidc_client_id is not None:
-            issuer, client_id = oidc.clean_issuer(oidc_issuer), oidc_client_id.strip()
-            if not client_id or len(client_id) > 200:
-                raise OIDCError(
-                    "Enter the client ID (in Entra ID, the application ID) of the app registration."
-                )
-            oidc.discover(issuer, fresh=True)
+            issuer, client_id = _checked_provider(oidc_issuer, oidc_client_id)
     except OIDCError as e:
         return _page(ctx, form=form, error=str(e), status=422)
     changed = (issuer, client_id) != (instance["oidc_issuer"], instance["oidc_client_id"])
@@ -203,15 +321,10 @@ def new_key(ctx: Admin) -> Response:
 
 @router.get("/admin/sign-in/keys/{key_id}/certificate.pem")
 def certificate(key_id: int, ctx: Admin) -> Response:
-    row = ctx.conn.execute("select certificate_pem from oidc_keys where id = %s", (key_id,)).fetchone()
+    row = ctx.conn.execute("select id, certificate_pem from oidc_keys where id = %s", (key_id,)).fetchone()
     if row is None:
         raise NotFound()
-    host = ctx.settings.rp_id
-    return Response(
-        row["certificate_pem"],
-        media_type="application/x-pem-file",
-        headers={"Content-Disposition": f'attachment; filename="{host}-sign-in-{key_id}.pem"'},
-    )
+    return _pem(ctx, row)
 
 
 @router.post("/admin/sign-in/test")

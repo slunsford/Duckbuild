@@ -434,5 +434,26 @@ def finish_test(conn: Conn, login: dict[str, Any], identity: Identity) -> None:
     conn.execute("delete from oidc_keys where id < %s", (login["key_id"],))
 
 
+def finish_setup(conn: Conn, login: dict[str, Any], identity: Identity) -> int:
+    """First-install setup through single sign-on: whoever signed in is the first admin, the key they used is the
+    one in use, and the instance signs in with the provider from now on. Returns the admin's id."""
+    instance = conn.execute("select setup_done_at from instance for update").fetchone()
+    if instance is None or instance["setup_done_at"] is not None:
+        raise OIDCError("This instance is already set up. Sign in instead.")
+    row = conn.execute(
+        "insert into users (email, display_name, role, webauthn_id, oidc_issuer, oidc_subject)"
+        " values (%s, %s, 'admin', %s, %s, %s) returning id",
+        (identity.email, identity.name, secrets.token_bytes(32), identity.issuer, identity.subject),
+    ).fetchone()
+    assert row is not None
+    conn.execute(
+        "update oidc_keys set verified_at = now() where id = %s and verified_at is null", (login["key_id"],)
+    )
+    conn.execute("delete from oidc_keys where id < %s", (login["key_id"],))
+    conn.execute("update instance set setup_done_at = now(), setup_code_hash = null, sign_in_method = 'oidc'")
+    audit.record(conn, row["id"], "user.setup", "user", row["id"], {"role": "admin", "sign_in": "oidc"})
+    return row["id"]
+
+
 def signed_in(conn: Conn, user_id: int) -> None:
     conn.execute("update users set last_sign_in_at = now() where id = %s", (user_id,))

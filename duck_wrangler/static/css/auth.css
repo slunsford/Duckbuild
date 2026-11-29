@@ -203,3 +203,11 @@
     @media (width < 48rem) { grid-template-columns: 1fr; }
   }
 }
+
+/* Setup through single sign-on: numbered steps down one card. */
+.setup-sso {
+  h2 { margin: 1.75rem 0 0.5rem; font-size: 1.05rem; }
+  .copy-row { margin-bottom: 1rem; }
+  .copy-row .button { width: auto; }
+  .setup-thumbprint { margin: 0 0 0.75rem; font-size: 0.85em; color: var(--text-muted); code { overflow-wrap: anywhere; } }
+}
