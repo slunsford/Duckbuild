@@ -38,3 +38,28 @@
 {%- set words = run_started(run) -%}
 <span class="run-trigger" title="{{ words }}"><i class="{{ glyph }}" aria-hidden="true"></i><span class="visually-hidden">{{ words }}</span></span>
 {%- endmacro %}
+
+{# A flight run's status, styled like a dbt run's. #}
+{% macro flight_status(status) -%}
+{%- set label, glyph, look = {
+  "requested": ("Starting", "fa-regular fa-clock", "queued"),
+  "pending": ("Pending", "fa-regular fa-clock", "queued"),
+  "running": ("Running", "fa-solid fa-circle-notch fa-spin", "running"),
+  "succeeded": ("Succeeded", "fa-solid fa-circle-check", "success"),
+  "failed": ("Failed", "fa-solid fa-circle-xmark", "failed"),
+  "interrupted": ("Interrupted", "fa-solid fa-plug-circle-xmark", "error"),
+  "cancelled": ("Cancelled", "fa-solid fa-ban", "cancelled"),
+  "error": ("Didn't start", "fa-solid fa-triangle-exclamation", "error"),
+}.get(status, (status, "fa-regular fa-circle", "queued")) -%}
+<span class="status run-status run-status-{{ look }}"><i class="{{ glyph }}" aria-hidden="true"></i>{{ label }}</span>
+{%- endmacro %}
+
+{# How a flight run started, in words and as an icon. #}
+{% macro flight_started(run) -%}
+{%- if run.is_scheduled -%}Scheduled{%- else -%}Started manually{{ " by " ~ run.started_by if run.started_by }}{%- endif -%}
+{%- endmacro %}
+
+{% macro flight_trigger(run) -%}
+{%- set words = flight_started(run) -%}
+<span class="run-trigger" title="{{ words }}"><i class="{{ 'fa-regular fa-calendar' if run.is_scheduled else 'fa-solid fa-hand-pointer' }}" aria-hidden="true"></i><span class="visually-hidden">{{ words }}</span></span>
+{%- endmacro %}

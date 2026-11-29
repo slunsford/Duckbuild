@@ -15,6 +15,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from urllib.parse import quote
 
 from duck_wrangler import mail, sealing
 from duck_wrangler.db import Conn
@@ -123,6 +124,105 @@ def on_run_finished(conn: Conn, run_id: int, base_url: str) -> int | None:
         log.info("%s alert for run %s has no recipients", message.kind, run["id"])
         return None
     return create_alert(conn, message, to=to, job_id=run["job_id"], run_id=run["id"])
+
+
+def flight_path(project_slug: str, environment_slug: str, name: str) -> str:
+    return f"/{project_slug}/{environment_slug}/flights/{quote(name, safe='')}"
+
+
+def on_flight_run_finished(
+    conn: Conn, flight_run_id: int, base_url: str, *, quiet: bool = False
+) -> int | None:
+    """The state-change rule for a flight: mail on a new failure and on recovery. Returns the alert, if any.
+
+    A failed or interrupted run is a failure; a cancelled one isn't. `quiet` moves the state without mailing,
+    for history read the first time.
+    """
+    run = conn.execute(
+        "select r.*, f.name as flight_name, f.environment_id, e.name as environment_name, e.slug,"
+        " p.slug as project_slug from flight_runs r join flights f on f.id = r.flight_id"
+        " join environments e on e.id = f.environment_id join projects p on p.id = e.project_id where r.id = %s",
+        (flight_run_id,),
+    ).fetchone()
+    if run is None or run["status"] not in ("succeeded", "failed", "interrupted"):
+        return None
+    if run["status"] == "succeeded":
+        changed = conn.execute(
+            "update flights set alert_state = 'ok', failing_since_id = null"
+            " where id = %s and alert_state = 'failing'"
+            " returning old.failing_since_id as since_id,"
+            " (select x.run_number from flight_runs x where x.id = old.failing_since_id) as since_number,"
+            " (select x.ended_at from flight_runs x where x.id = old.failing_since_id) as since_at",
+            (run["flight_id"],),
+        ).fetchone()
+    else:
+        changed = conn.execute(
+            "update flights set alert_state = 'failing', failing_since_id = %s"
+            " where id = %s and alert_state = 'ok' returning id",
+            (run["id"], run["flight_id"]),
+        ).fetchone()
+    if changed is None or quiet:
+        return None
+    instance = _instance(conn)
+    where = f"{run['flight_name']} in {run['environment_name']}"
+    link = f"{base_url}{flight_path(run['project_slug'], run['slug'], run['flight_name'])}/runs/{run['id']}"
+    facts = [mail.Fact("Run", f"#{run['run_number']}", href=link)]
+    if run["flight_version"]:
+        facts.append(mail.Fact("Version", str(run["flight_version"])))
+    if run["started_at"] and run["ended_at"]:
+        facts.append(mail.Fact("Took", _duration((run["ended_at"] - run["started_at"]).total_seconds())))
+    if run["ended_at"]:
+        facts.append(mail.Fact("Finished", _fmt(run["ended_at"])))
+    if run["status"] == "succeeded":
+        since = f"run #{changed['since_number']}" if changed["since_number"] else "an earlier run"
+        when = f" at {_fmt(changed['since_at'])}" if changed["since_at"] else ""
+        message = mail.Message(
+            kind="recovery",
+            instance_name=instance["name"],
+            accent=instance["accent_color"],
+            subject=f"[{instance['name']}] Recovered: {where}",
+            headline=f"{where} has recovered",
+            intro=f"Run #{run['run_number']} succeeded"
+            + (" on its schedule" if run["is_scheduled"] else "")
+            + f". It's the first success since {since} failed{when}.",
+            facts=facts,
+            link=link,
+            link_label="View run",
+        )
+    else:
+        how = (
+            "was interrupted: it ended without an exit code, so something outside the flight stopped it"
+            if run["status"] == "interrupted"
+            else f"failed with exit code {run['exit_code']}"
+        )
+        tail = "\n".join((run["log"] or "").splitlines()[-20:]) or None
+        message = mail.Message(
+            kind="failure",
+            instance_name=instance["name"],
+            accent=instance["accent_color"],
+            subject=f"[{instance['name']}] {'Interrupted' if run['status'] == 'interrupted' else 'Failed'}: {where}",
+            headline=f"{where} {'was interrupted' if run['status'] == 'interrupted' else 'failed'}",
+            intro=f"Run #{run['run_number']} {how}. It's the first failure since the flight last succeeded.",
+            facts=facts,
+            error=tail,
+            link=link,
+            link_label="View run",
+            note="You won't get another email for this flight until it succeeds again.",
+        )
+    rows = conn.execute(
+        "select distinct lower(email) as email from alert_recipients"
+        " where flight_id = %s or environment_id = %s order by 1",
+        (run["flight_id"], run["environment_id"]),
+    ).fetchall()
+    if not rows:
+        log.info("%s alert for flight run %s has no recipients", message.kind, run["id"])
+        return None
+    alert_id = create_alert(conn, message, to=[r["email"] for r in rows], run_id=None)
+    conn.execute(
+        "update alerts set flight_id = %s, flight_run_id = %s where id = %s",
+        (run["flight_id"], run["id"], alert_id),
+    )
+    return alert_id
 
 
 def _instance(conn: Conn) -> dict[str, Any]:

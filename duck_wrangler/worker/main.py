@@ -18,7 +18,8 @@ from psycopg.types.json import Jsonb
 from duck_wrangler import alerts, audit, ci, db, github, ingest, reconcile, runs, sealing, steps, webhooks
 from duck_wrangler.db import Conn
 from duck_wrangler.settings import Settings
-from duck_wrangler.worker import artifacts, git, process, profiles, versions
+from duck_wrangler.worker import artifacts, flight_api, git, process, profiles, versions
+from duck_wrangler.worker import flights as flight_work
 from duck_wrangler.worker.errors import RunError
 from duck_wrangler.worker.motherduck import (
     CREATED,
@@ -78,6 +79,9 @@ class Worker:
         self.read_account = read_account
         self.read_relations = read_relations
         self.run_statements = run_statements
+        self.flight_api = flight_api.open_api
+        # When each flights environment's runs were last read, so idle ones are read once a minute.
+        self.flights_checked: dict[int, float] = {}
         self.github_transport = github.urllib_transport
         self._github_app: tuple[tuple[str, bytes], github.GitHubApp] | None = None
 
@@ -145,6 +149,10 @@ class Worker:
                     self.process_reconcile()
                 except Exception:
                     log.exception("Reconciling with MotherDuck failed; retrying shortly")
+                try:
+                    flight_work.follow(self)
+                except Exception:
+                    log.exception("Following flight runs failed; retrying shortly")
                 try:
                     self.deliver_alerts()
                 except Exception:
@@ -232,6 +240,9 @@ class Worker:
         if run["kind"] == "cleanup":
             self.execute_cleanup(conn, run)
             return
+        if run["kind"] == "deploy":
+            flight_work.deploy(self, conn, run)
+            return
         run_dir = self.settings.work_dir / "runs" / str(run["id"])
         token: str | None = None
         log_writer = process.RunLog(conn, run["id"])
@@ -287,33 +298,11 @@ class Worker:
                             (env["project_id"], run["pr_number"], env["id"], run["database_override"]),
                         )
 
-            if not project["repo_url"]:
-                raise RunError("Set the project's repository in Settings → Projects first.")
-            repo_token = self._repo_token(conn, project["repo_url"], log_writer)
-            if repo_token:
-                log_writer.secrets.append(repo_token)
-            log_writer.write(f"Fetching {project['repo_url']}")
-            mirror = git.update_mirror(self.settings.work_dir, project["repo_url"], repo_token)
-            if run["pr_sha"]:
-                ref, sha = f"pull/{run['pr_number']}", git.verify_commit(mirror, run["pr_sha"])
-            else:
-                ref, sha = git.resolve(
-                    mirror,
-                    project["repo_url"],
-                    env["ref_kind"],
-                    env["ref_name"],
-                    self.release_lookup,
-                    repo_token,
-                )
             conn.execute(
-                "update runs set git_ref = %s, git_sha = %s, dbt_version = %s, duckdb_version = %s"
-                " where id = %s",
-                (ref, sha, choice.dbt_version, choice.duckdb_version, run["id"]),
+                "update runs set dbt_version = %s, duckdb_version = %s where id = %s",
+                (choice.dbt_version, choice.duckdb_version, run["id"]),
             )
-            log_writer.write(f"Checking out {ref} at {sha[:12]}")
-            shutil.rmtree(run_dir, ignore_errors=True)
-            checkout = run_dir / "repo"
-            git.export(mirror, sha, checkout)
+            _, sha, checkout = self._checkout(conn, run, env, project, log_writer, run_dir)
             project_dir = (checkout / project["dbt_project_dir"]).resolve()
             if not project_dir.is_relative_to(checkout.resolve()):
                 raise RunError("The dbt project directory must be inside the repository.")
@@ -437,6 +426,41 @@ class Worker:
             log_writer.flush()
             shutil.rmtree(run_dir, ignore_errors=True)
         self._alert(conn, run["id"])
+
+    def _checkout(
+        self,
+        conn: Conn,
+        run: dict[str, Any],
+        env: dict[str, Any],
+        project: dict[str, Any],
+        log_writer: process.RunLog,
+        run_dir: Path,
+    ) -> tuple[str, str, Path]:
+        """Export the commit a run builds into a fresh directory, and record its ref and commit."""
+        if not project["repo_url"]:
+            raise RunError("Set the project's repository in Settings → Projects first.")
+        repo_token = self._repo_token(conn, project["repo_url"], log_writer)
+        if repo_token:
+            log_writer.secrets.append(repo_token)
+        log_writer.write(f"Fetching {project['repo_url']}")
+        mirror = git.update_mirror(self.settings.work_dir, project["repo_url"], repo_token)
+        if run["pr_sha"]:
+            ref, sha = f"pull/{run['pr_number']}", git.verify_commit(mirror, run["pr_sha"])
+        else:
+            ref, sha = git.resolve(
+                mirror,
+                project["repo_url"],
+                env["ref_kind"],
+                env["ref_name"],
+                self.release_lookup,
+                repo_token,
+            )
+        conn.execute("update runs set git_ref = %s, git_sha = %s where id = %s", (ref, sha, run["id"]))
+        log_writer.write(f"Checking out {ref} at {sha[:12]}")
+        shutil.rmtree(run_dir, ignore_errors=True)
+        checkout = run_dir / "repo"
+        git.export(mirror, sha, checkout)
+        return ref, sha, checkout
 
     def execute_cleanup(self, conn: Conn, run: dict[str, Any]) -> None:
         """Drop what a closed pull request's runs made: its database, or its schemas in the environment's."""

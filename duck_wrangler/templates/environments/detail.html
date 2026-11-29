@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import commit, datetime, secret_status with context %}
-{% from "_status.html" import run_status %}
+{% from "_status.html" import flight_status, run_status %}
 {% block title %}{{ env.name }}{% endblock %}
 {% block content %}
 <header class="page-header">
@@ -19,6 +19,7 @@
     <dt>Service account</dt><dd><code>{{ env.service_account }}</code></dd>
     {% if env.kind == "flights" %}
     <dt>Flights write to</dt><dd><code>{{ env.target_database }}</code></dd>
+    <dt>Flights directory</dt><dd><code>{{ env.flights_dir }}/</code></dd>
     <dt>dbt sources call it</dt><dd><code>{{ env.source_name }}</code></dd>
     <dt>Share</dt><dd>{% if flights and flights.share_name %}<code>{{ flights.share_name }}</code>, kept by Duck Wrangler{% else %}None yet{% endif %}</dd>
     <dt>Read by</dt>
@@ -35,15 +36,34 @@
       {% else %}<span class="status status-warn">Not set. Runs can't start until one is.</span>{% endif %}</dd>
     <dt>Attached</dt>
     <dd>{% if attachments %}<ul class="plain-list">{% for a in attachments %}<li><code>{{ a.alias }}</code> <span class="muted">from</span> <code>{{ a.source }}</code></li>{% endfor %}</ul>{% else %}Nothing{% endif %}</dd>
-    <dt>Alerts for every job</dt>
+    <dt>{{ "Alerts for every flight" if env.kind == "flights" else "Alerts for every job" }}</dt>
     <dd>{{ recipients|map(attribute="email")|join(", ") or "No one" }}</dd>
   </dl>
 </section>
 
 {% if env.kind == "flights" %}
-<section class="panel">
-  <h2>Flights</h2>
-  <p class="muted">Duck Wrangler doesn't deploy or schedule flights yet. For now this environment owns the database flights write to, and shares it with the dbt environments that read from it.</p>
+<section class="panel" id="flights">
+  <header class="panel-header">
+    <h2>Flights</h2>
+    {% if ctx.can("operator") %}<form method="post" action="{{ env_url(env.project_slug, env.slug) }}/deploy"><button class="button"><i class="fa-solid fa-cloud-arrow-up" aria-hidden="true"></i>Deploy</button></form>{% endif %}
+  </header>
+  {% if env_flights %}
+  <table class="data-table">
+    <thead><tr><th>Flight</th><th>Last run</th><th>Started</th><th>Version</th></tr></thead>
+    <tbody>
+      {% for f in env_flights %}
+      <tr {% if f.missing_since %}class="is-disabled"{% endif %}>
+        <td class="card-head"><a href="{{ env_url(env.project_slug, env.slug) }}/flights/{{ f.name|urlencode }}">{{ f.name }}</a>{% if f.missing_since %} <span class="status status-muted">Not in the repository</span>{% endif %}</td>
+        <td data-label="Last run">{% if f.last_status %}{{ flight_status(f.last_status) }}{% else %}<span class="muted">Never</span>{% endif %}</td>
+        <td data-label="Started">{% if f.last_run_at %}{{ datetime(f.last_run_at) }}{% else %}—{% endif %}</td>
+        <td data-label="Version">{{ f.version or "—" }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">Nothing deployed yet. Deploying reads each directory in <code>{{ env.flights_dir }}/</code> with a <code>flight.metadata.json</code>. A deploy also starts on its own whenever what this environment follows moves.</p>
+  {% endif %}
 </section>
 {% else %}
 <section class="panel" id="jobs">

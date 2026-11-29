@@ -16,6 +16,7 @@ from psycopg import errors
 from starlette.datastructures import FormData, UploadFile
 
 from duck_wrangler import alerts, ci, ingest, job_types, local, operations, reconcile, runs, schedules
+from duck_wrangler import flights as flights_module
 from duck_wrangler.api.registry import Call, ToolError, tool
 from duck_wrangler.schedules import ScheduleError
 from duck_wrangler.web import ansi, results
@@ -1351,3 +1352,221 @@ def update_environment(call: Call) -> dict[str, Any]:
         call.conn.execute("update environments set updated_at = now() where id = %s", (env["id"],))
     call.args = {"project": env["project_slug"], "environment": env["slug"]}
     return {"changed": changes or ["Nothing: it already was that way."], **get_environment(call)}
+
+
+# Flights
+
+FLIGHT = {
+    "type": "string",
+    "description": "The flight's name, from list_flights.",
+    "examples": ["orders_sync"],
+}
+FLIGHT_RUN_ID = {
+    "type": "integer",
+    "description": "Duck Wrangler's id for a flight run, from list_flight_runs or run_flight.",
+    "examples": [88],
+}
+
+
+def _flight_url(call: Call, env: dict[str, Any], name: str) -> str:
+    return _url(call, alerts.flight_path(env["project_slug"], env["slug"], name))
+
+
+def _flight(call: Call) -> tuple[dict[str, Any], dict[str, Any]]:
+    env = _environment(call, ("flights",))
+    name = call.text("flight")
+    if not name:
+        raise ToolError("invalid", "flight is required.")
+    flight = call.conn.execute(
+        "select * from flights where environment_id = %s and name = %s", (env["id"], name)
+    ).fetchone()
+    if flight is None:
+        raise ToolError("not_found", f"{env['name']} has no flight {name}. list_flights shows them.")
+    return env, flight
+
+
+def _flight_run(call: Call) -> tuple[dict[str, Any], dict[str, Any]]:
+    run_id = call.required_number("flight_run_id")
+    run = call.conn.execute(
+        "select r.*, f.name as flight_name, f.environment_id, e.project_id, e.slug, p.slug as project_slug"
+        " from flight_runs r join flights f on f.id = r.flight_id join environments e on e.id = f.environment_id"
+        " join projects p on p.id = e.project_id where r.id = %s",
+        (run_id,),
+    ).fetchone()
+    if run is None or not call.identity.sees(run["project_id"]):
+        raise ToolError("not_found", f"There's no flight run {run_id}. list_flight_runs shows them.")
+    return run, {"project_slug": run["project_slug"], "slug": run["slug"]}
+
+
+def _flight_run_summary(call: Call, env: dict[str, Any], name: str, r: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": r["id"],
+        "run_number": r["run_number"],
+        "status": r["status"],
+        "scheduled": r["is_scheduled"],
+        "started_by": r["started_by"],
+        "flight_version": r["flight_version"],
+        "exit_code": r["exit_code"],
+        "error": r["error"],
+        "created_at": r["created_at"],
+        "started_at": r["started_at"],
+        "ended_at": r["ended_at"],
+        "url": f"{_flight_url(call, env, name)}/runs/{r['id']}",
+    }
+
+
+@tool(
+    "list_flights",
+    "read",
+    "List flights",
+    "The flights a flights environment deploys, with each one's version and latest run. A flight that's no longer"
+    " in the repository stays deployed in MotherDuck and shows missing_since.",
+    {"project": PROJECT, "environment": ENVIRONMENT},
+    ("environment",),
+    read_only=True,
+)
+def list_flights(call: Call) -> dict[str, Any]:
+    env = _environment(call, ("flights",))
+    rows = call.conn.execute(
+        "select f.*, r.id as run_id, r.status as last_status,"
+        " coalesce(r.started_at, r.created_at) as last_run_at from flights f"
+        " left join lateral (select * from flight_runs x where x.flight_id = f.id"
+        "   order by x.run_number desc nulls first, x.id desc limit 1) r on true"
+        " where f.environment_id = %s order by lower(f.name)",
+        (env["id"],),
+    ).fetchall()
+    return {
+        "environment": env["slug"],
+        "flights_dir": env["flights_dir"],
+        "flights": [
+            {
+                "name": f["name"],
+                "path": f["path"],
+                "motherduck_id": str(f["flight_id"]),
+                "version": f["version"],
+                "deployed_sha": f["deployed_sha"],
+                "deployed_at": f["deployed_at"],
+                "missing_since": f["missing_since"],
+                "failing": f["alert_state"] == "failing",
+                "last_run": {"id": f["run_id"], "status": f["last_status"], "started_at": f["last_run_at"]}
+                if f["run_id"]
+                else None,
+                "url": _flight_url(call, env, f["name"]),
+            }
+            for f in rows
+        ],
+    }
+
+
+@tool(
+    "list_flight_runs",
+    "read",
+    "List a flight's runs",
+    "A flight's runs in MotherDuck, newest first, as Duck Wrangler last read them (about once a minute, more often"
+    " while one is going).",
+    {"project": PROJECT, "environment": ENVIRONMENT, "flight": FLIGHT, "limit": LIMIT},
+    ("environment", "flight"),
+    read_only=True,
+)
+def list_flight_runs(call: Call) -> dict[str, Any]:
+    env, flight = _flight(call)
+    rows = call.conn.execute(
+        "select * from flight_runs where flight_id = %s order by run_number desc nulls first, id desc limit %s",
+        (flight["id"], _limit(call)),
+    ).fetchall()
+    return {
+        "flight": flight["name"],
+        "runs": [_flight_run_summary(call, env, flight["name"], r) for r in rows],
+    }
+
+
+@tool(
+    "get_flight_run",
+    "read",
+    "Get a flight run",
+    "One flight run with its log, read from MotherDuck once the run finished. Long logs keep their last lines.",
+    {"flight_run_id": FLIGHT_RUN_ID},
+    ("flight_run_id",),
+    read_only=True,
+    untrusted=("log",),
+)
+def get_flight_run(call: Call) -> dict[str, Any]:
+    run, env = _flight_run(call)
+    return {
+        "flight": run["flight_name"],
+        **_flight_run_summary(call, env, run["flight_name"], run),
+        "finished": run["status"] in flights_module.FINISHED,
+        "log": ansi.strip(run["log"]) if run["log"] is not None else None,
+        "log_truncated": run["log_truncated"],
+    }
+
+
+@tool(
+    "deploy_flights",
+    "operate",
+    "Deploy flights",
+    "Queue a deploy of a flights environment: it checks out what the environment follows and pushes each flight"
+    " that differs from what's in MotherDuck, as the environment's service account. A deploy already waiting is"
+    " returned instead of queueing another. Follow it with get_run.",
+    {"project": PROJECT, "environment": ENVIRONMENT},
+    ("environment",),
+    read_only=False,
+    open_world=True,
+)
+def deploy_flights(call: Call) -> dict[str, Any]:
+    env = _environment(call, ("flights",))
+    run_id, new = operations.deploy_flights(call.conn, env["id"], "manual", call.actor_id, call.via)
+    return {
+        "run_id": run_id,
+        "result": "Queued a deploy."
+        if new
+        else "A deploy was already waiting; it will deploy the newest commit.",
+        "url": _url(call, f"/runs/{run_id}"),
+    }
+
+
+@tool(
+    "run_flight",
+    "operate",
+    "Run a flight",
+    "Start a run of a flight in MotherDuck now. It runs as the environment's service account, with the flight's"
+    " own settings and secrets. Returns Duck Wrangler's id for the run; follow it with get_flight_run.",
+    {"project": PROJECT, "environment": ENVIRONMENT, "flight": FLIGHT},
+    ("environment", "flight"),
+    read_only=False,
+    open_world=True,
+)
+def run_flight(call: Call) -> dict[str, Any]:
+    env, flight = _flight(call)
+    run_id = operations.start_flight(call.conn, flight, call.actor_id, call.via)
+    return {
+        "flight_run_id": run_id,
+        "status": "requested",
+        "url": f"{_flight_url(call, env, flight['name'])}/runs/{run_id}",
+    }
+
+
+@tool(
+    "cancel_flight_run",
+    "operate",
+    "Cancel a flight run",
+    "Cancel a flight run that hasn't started, or ask MotherDuck to stop one that has. A finished run is left as"
+    " it is.",
+    {"flight_run_id": FLIGHT_RUN_ID},
+    ("flight_run_id",),
+    read_only=False,
+    destructive=True,
+    idempotent=True,
+)
+def cancel_flight_run(call: Call) -> dict[str, Any]:
+    run, _ = _flight_run(call)
+    outcome = operations.cancel_flight_run(call.conn, run["id"], call.actor_id, call.via)
+    return {
+        "flight_run_id": run["id"],
+        "result": {"cancelled": "Cancelled before it started."}.get(
+            outcome or "",
+            "Asked MotherDuck to stop it."
+            if outcome
+            else f"Nothing to do: it had already finished ({run['status']}).",
+        ),
+    }

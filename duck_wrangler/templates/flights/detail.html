@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% from "_macros.html" import breadcrumbs, datetime with context %}
+{% from "_status.html" import flight_status, flight_trigger %}
+{% block title %}{{ flight.name }} · {{ flight.environment_name }}{% endblock %}
+{% block content %}
+{{ breadcrumbs([(flight.environment_name, env_url(flight.project_slug, flight.slug)), (flight.name, None)]) }}
+<header class="page-header">
+  <div>
+    <h1>{{ flight.name }}{% if flight.last_status %} {{ flight_status(flight.last_status) }}{% endif %}</h1>
+    <p class="page-subtitle"><code>{{ flight.path }}</code></p>
+  </div>
+  {% if ctx.can("operator") %}
+  <form method="post" action="{{ url }}/run">
+    <button class="button"><i class="fa-solid fa-play" aria-hidden="true"></i>Run now</button>
+  </form>
+  {% endif %}
+</header>
+
+<section class="panel">
+  {% if flight.missing_since %}<p class="panel-intro">This flight hasn't been in <code>{{ flight.flights_dir }}/</code> since {{ datetime(flight.missing_since) }}. It's still deployed in MotherDuck and still runs there until someone deletes it.</p>{% endif %}
+  <dl class="details">
+    <dt>Version</dt><dd>{{ flight.version or "—" }}</dd>
+    <dt>Deployed</dt><dd>{% if flight.deployed_at %}{{ datetime(flight.deployed_at) }}{% if flight.deployed_sha %} from <code>{{ flight.deployed_sha[:12] }}</code>{% endif %}{% if flight.deployed_run_id %} by <a href="/runs/{{ flight.deployed_run_id }}">run #{{ flight.deployed_run_id }}</a>{% endif %}{% else %}—{% endif %}</dd>
+    <dt>MotherDuck ID</dt><dd><code>{{ flight.flight_id }}</code></dd>
+  </dl>
+</section>
+
+<section class="panel" id="flight-runs" {% if active %}hx-get="{{ url }}" hx-trigger="every 5s" hx-select="#flight-runs" hx-target="this" hx-swap="outerHTML"{% endif %}>
+  <h2>Runs</h2>
+  {% if runs %}
+  <table class="data-table">
+    <thead><tr><th>Run</th><th>Status</th><th>Started</th><th>Took</th><th>Version</th></tr></thead>
+    <tbody>
+      {% for r in runs %}
+      <tr>
+        <td class="card-head"><a href="{{ url }}/runs/{{ r.id }}">{% if r.run_number %}#{{ r.run_number }}{% else %}Starting{% endif %}</a></td>
+        <td class="card-head">{{ flight_status(r.status) }}</td>
+        <td data-label="Started">{{ flight_trigger(r) }} {{ datetime(r.started_at or r.created_at) }}</td>
+        <td data-label="Took">{% if r.started_at and r.ended_at %}{{ (r.ended_at - r.started_at).total_seconds()|duration }}{% else %}—{% endif %}</td>
+        <td data-label="Version">{{ r.flight_version or "—" }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">No runs yet.</p>
+  {% endif %}
+</section>
+{% endblock %}

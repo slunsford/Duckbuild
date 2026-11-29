@@ -252,3 +252,60 @@ def update_job(
     if changed:
         record(conn, actor_id, "job.update", "job", job["id"], changed, via)
     return changed
+
+
+# Flights
+
+
+def deploy_flights(
+    conn: Conn, environment_id: int, trigger: str, actor_id: int | None, via: dict[str, Any] | None = None
+) -> tuple[int, bool]:
+    """Queue a deploy of a flights environment's flights. A deploy still waiting already covers the newest
+    commit, so it's returned instead of queueing another. Returns the run and whether it's new."""
+    waiting = conn.execute(
+        "select id from runs where environment_id = %s and kind = 'deploy' and status = 'queued' order by id limit 1",
+        (environment_id,),
+    ).fetchone()
+    if waiting:
+        return waiting["id"], False
+    run_id = runs.enqueue(
+        conn, environment_id=environment_id, steps=[], trigger=trigger, triggered_by=actor_id, kind="deploy"
+    )
+    if actor_id is not None:
+        record(conn, actor_id, "flights.deploy", "run", run_id, {"environment": environment_id}, via)
+    return run_id, True
+
+
+def start_flight(conn: Conn, flight: dict[str, Any], actor_id: int, via: dict[str, Any] | None = None) -> int:
+    """Ask the worker to start a run of a flight in MotherDuck. Returns the run Duck Wrangler records for it."""
+    row = conn.execute(
+        "insert into flight_runs (flight_id, requested_by, started_by) values (%s, %s,"
+        " (select display_name from users where id = %s)) returning id",
+        (flight["id"], actor_id, actor_id),
+    ).fetchone()
+    assert row is not None
+    conn.execute(f"notify {runs.NOTIFY_CHANNEL}")
+    record(
+        conn, actor_id, "flight.run", "flight", flight["id"], {"name": flight["name"], "run": row["id"]}, via
+    )
+    return row["id"]
+
+
+def cancel_flight_run(
+    conn: Conn, flight_run_id: int, actor_id: int, via: dict[str, Any] | None = None
+) -> str | None:
+    """Cancel a flight run that hasn't started yet, or ask MotherDuck to stop one. Returns the new status, or None
+    if it had already finished."""
+    row = conn.execute(
+        "update flight_runs set"
+        " status = case when status = 'requested' then 'cancelled' else status end,"
+        " ended_at = case when status = 'requested' then now() else ended_at end,"
+        " cancel_requested = status <> 'requested'"
+        " where id = %s and status in ('requested', 'pending', 'running') returning status, flight_id",
+        (flight_run_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    conn.execute(f"notify {runs.NOTIFY_CHANNEL}")
+    record(conn, actor_id, "flight.cancel", "flight", row["flight_id"], {"run": flight_run_id}, via)
+    return row["status"]

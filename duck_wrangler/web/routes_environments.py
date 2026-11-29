@@ -13,6 +13,7 @@ from psycopg import errors
 
 from duck_wrangler import audit, connections, ingest, local, reconcile
 from duck_wrangler.db import Conn
+from duck_wrangler.web import routes_flights
 from duck_wrangler.web.context import Admin, Ctx, NotFound, Viewer
 from duck_wrangler.web.paths import RESERVED_SLUGS
 from duck_wrangler.web.routes_alerts import recipients_for
@@ -46,6 +47,7 @@ FIELDS = (
     "md_target",
     "file_target",
     "default_target",
+    "flights_dir",
 )
 # Everything the form saves, beyond the kind, project and connection.
 SAVED = (*FIELDS, "reads_from_id", "reads_nothing")
@@ -58,6 +60,7 @@ TARGET = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
 GIT_REF = re.compile(r"^(?!.*\.\.)(?!/)[A-Za-z0-9._/-]{1,200}(?<!/)$")
 VERSION = re.compile(r"^\d+\.\d+\.\d+[0-9A-Za-z.+-]*$")
 ALIAS = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
+FLIGHTS_DIR = re.compile(r"^(?!/)(?!.*\.\.)[A-Za-z0-9._/-]{1,200}(?<!/)$")
 ATTACH_SOURCE = re.compile(r"^md:(_share/[A-Za-z0-9_]+/[0-9a-f-]{36}|[A-Za-z_][A-Za-z0-9_]{0,62})$")
 
 
@@ -90,12 +93,16 @@ def validate(form: dict[str, str], kind: str) -> tuple[dict[str, Any], dict[str,
         values.update(
             dbt_target=None, dbt_schema=None, dbt_version=None, reads_from_id=None, reads_nothing=False
         )
+        values["flights_dir"] = values["flights_dir"].strip("/") or "flights"
+        if not FLIGHTS_DIR.match(values["flights_dir"]):
+            errs["flights_dir"] = "A directory in the repository, such as flights."
         # dbt sources usually call the database by its own name.
         values["source_name"] = values["source_name"] or values["target_database"].lower()
         if not ALIAS.match(values["source_name"]):
             errs["source_name"] = "Lowercase letters, digits and _, as in database: ingest."
         return values, errs
     values["source_name"] = None
+    values["flights_dir"] = "flights"
     reads = (form.get("reads_from") or "").strip()
     values["reads_from"] = reads
     values["reads_nothing"] = reads == "none"
@@ -365,6 +372,7 @@ def new_environment(project: str, ctx: Admin) -> Response:
         "kind": kind if kind in ingest.KINDS else "dbt",
         "ref_kind": "branch",
         "ref_name": "main",
+        "flights_dir": "flights",
         **LOCAL_DEFAULTS,
         "md_target_on": True,
         "file_target_on": True,
@@ -435,7 +443,7 @@ def show_environment(project: str, slug: str, ctx: Viewer) -> Response:
         (env["id"],),
     ).fetchall()
     recent = ctx.conn.execute(
-        "select r.id, r.status::text as status, r.queued_at, r.git_sha,"
+        "select r.id, r.kind, r.status::text as status, r.queued_at, r.git_sha,"
         " (select array_to_string(s.args, ' ') from run_steps s where s.run_id = r.id and s.position = 1)"
         " as first_step,"
         " j.name as job_name, p.repo_url from runs r left join jobs j on j.id = r.job_id"
@@ -467,6 +475,9 @@ def show_environment(project: str, slug: str, ctx: Viewer) -> Response:
         ref_kinds=REF_KINDS,
         jobs=jobs,
         recent_runs=recent,
+        env_flights=routes_flights.environment_flights(ctx.conn, env["id"])
+        if env["kind"] == "flights"
+        else [],
         recipients=recipients_for(ctx.conn, environment_id=env["id"]),
     )
 

@@ -104,6 +104,11 @@
   </fieldset>
 
   <fieldset data-for="flights">
+    <legend>Flights</legend>
+    {{ field("flights_dir", "Flights directory", values, errors, hint="Where the flights are in the repository. Each directory in it with a flight.metadata.json is deployed as a flight.") }}
+  </fieldset>
+
+  <fieldset data-for="flights">
     <legend>Sharing with dbt</legend>
     {{ field("source_name", "Name dbt sources use", values, errors, hint="As in database: ingest. Each dbt environment that reads from this one gets its share attached under this name. Leave empty to use the database's name.") }}
   </fieldset>

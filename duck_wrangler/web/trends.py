@@ -168,7 +168,10 @@ def duration(seconds: float | None) -> str:
 
 
 def run_name(run) -> str:
-    """What to call a run: its job, else the dbt command it ran, else (no steps) a pull request cleanup."""
+    """What to call a run: its job, a flights deploy, else the dbt command it ran, else (no steps) a pull request
+    cleanup."""
+    if run.get("kind") == "deploy":
+        return "Deploy flights"
     if run["job_name"]:
         return run["job_name"]
     if run["first_step"]:

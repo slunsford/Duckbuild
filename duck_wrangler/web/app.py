@@ -27,6 +27,7 @@ from duck_wrangler.web import (
     routes_auth,
     routes_dashboard,
     routes_environments,
+    routes_flights,
     routes_github,
     routes_jump,
     routes_portable,
@@ -183,6 +184,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(routes_jump.router)
     # Last: /<project>/<environment>/… would otherwise shadow fixed paths such as /runs/{id}.
     app.include_router(routes_reconcile.scoped)
+    app.include_router(routes_flights.scoped)
     app.include_router(routes_environments.scoped)
     app.include_router(routes_runs.scoped)
     app.include_router(routes_alerts.scoped)

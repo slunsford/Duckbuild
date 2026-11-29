@@ -169,6 +169,26 @@ RESULT_ROW = obj(
     seconds=field("number?"),
 )
 
+FLIGHT_RUN_STATUS = field(
+    "string",
+    "requested (Duck Wrangler hasn't started it yet), pending, running, succeeded, failed, interrupted (ended with"
+    " no exit code), cancelled, or error (MotherDuck didn't start it).",
+)
+FLIGHT_RUN = obj(
+    id=field("integer", "Duck Wrangler's id for the run."),
+    run_number=field("integer?", "MotherDuck's number for it, once it has started."),
+    status=FLIGHT_RUN_STATUS,
+    scheduled=field("boolean", "Whether MotherDuck's schedule started it."),
+    started_by=field("string?"),
+    flight_version=field("integer?"),
+    exit_code=field("integer?"),
+    error=field("string?", "Why it didn't start."),
+    created_at=field("date-time"),
+    started_at=field("date-time?"),
+    ended_at=field("date-time?"),
+    url=URL,
+)
+
 OUTPUTS: dict[str, dict[str, Any]] = {
     "list_projects": obj(
         projects=items(
@@ -350,6 +370,45 @@ OUTPUTS: dict[str, dict[str, Any]] = {
     "resume_schedules": obj(job_id=field("integer"), result=RESULT),
     "pause_schedule": obj(schedule_id=field("integer"), result=RESULT),
     "resume_schedule": obj(schedule_id=field("integer"), result=RESULT),
+    "list_flights": obj(
+        environment=field("string"),
+        flights_dir=field("string", "Where its flights are in the repository."),
+        flights=items(
+            obj(
+                name=field("string"),
+                path=field("string", "Its directory in the repository."),
+                motherduck_id=field("string", "The flight's id in MotherDuck."),
+                version=field("integer?", "The version deployed."),
+                deployed_sha=field("string?", "The commit that last changed it."),
+                deployed_at=field("date-time?"),
+                missing_since=field("date-time?", "When a deploy stopped finding it in the repository."),
+                failing=field("boolean", "Whether its latest finished run failed."),
+                last_run=obj(
+                    null=True,
+                    id=field("integer"),
+                    status=FLIGHT_RUN_STATUS,
+                    started_at=field("date-time"),
+                ),
+                url=URL,
+            )
+        ),
+    ),
+    "list_flight_runs": obj(flight=field("string"), runs=items(FLIGHT_RUN)),
+    "get_flight_run": FLIGHT_RUN
+    | {
+        "properties": {
+            "flight": field("string"),
+            **FLIGHT_RUN["properties"],
+            "finished": field("boolean"),
+            "log": field("string?", "Its output, once it has finished."),
+            "log_truncated": field("boolean", "Whether only the last lines were kept."),
+        }
+    },
+    "deploy_flights": obj(
+        run_id=field("integer", "The deploy's run; follow it with get_run."), result=RESULT, url=URL
+    ),
+    "run_flight": obj(flight_run_id=field("integer"), status=FLIGHT_RUN_STATUS, url=URL),
+    "cancel_flight_run": obj(flight_run_id=field("integer"), result=RESULT),
     "create_job": JOB | {"properties": {"changed": CHANGED, **JOB["properties"]}},
     "update_job": JOB | {"properties": {"changed": CHANGED, **JOB["properties"]}},
     "update_environment": ENVIRONMENT | {"properties": {"changed": CHANGED, **ENVIRONMENT["properties"]}},

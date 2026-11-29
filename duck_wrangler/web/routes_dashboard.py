@@ -47,7 +47,7 @@ def dashboard(ctx: Viewer, range: int = 30, environment: str | None = None) -> R
     pid = {"p": ctx.project_id}
     days = range if range in trends.RANGES else 30
     active = conn.execute(
-        "select r.id, r.status::text as status, r.queued_at, r.started_at, e.name as environment_name,"
+        "select r.id, r.kind, r.status::text as status, r.queued_at, r.started_at, e.name as environment_name,"
         " e.slug, j.name as job_name, r.job_id,"
         " (select array_to_string(s.args, ' ') from run_steps s where s.run_id = r.id and s.position = 1)"
         " as first_step"
@@ -88,7 +88,7 @@ def dashboard(ctx: Viewer, range: int = 30, environment: str | None = None) -> R
         pid,
     ).fetchall()
     recent = conn.execute(
-        "select r.id, r.status::text as status, r.trigger, r.pr_number, r.finished_at, r.queued_at,"
+        "select r.id, r.kind, r.status::text as status, r.trigger, r.pr_number, r.finished_at, r.queued_at,"
         " e.name as environment_name, e.ref_kind::text as ref_kind, e.ref_name, r.git_ref, j.name as job_name,"
         " u.display_name as triggered_by_name,"
         " (select array_to_string(s.args, ' ') from run_steps s where s.run_id = r.id and s.position = 1)"

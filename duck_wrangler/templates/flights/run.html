@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% from "_macros.html" import breadcrumbs, copy_button, datetime with context %}
+{% from "_status.html" import flight_started, flight_status %}
+{% set label = "Run #" ~ run.run_number if run.run_number else "New run" %}
+{% block title %}{{ label }} · {{ flight.name }}{% endblock %}
+{% block content %}
+{{ breadcrumbs([
+  (flight.environment_name, env_url(flight.project_slug, flight.slug)),
+  (flight.name, url),
+  (label, None),
+]) }}
+<div id="flight-run" {% if not finished %}hx-get="{{ url }}/runs/{{ run.id }}" hx-trigger="every 5s" hx-select="#flight-run" hx-target="this" hx-swap="outerHTML"{% endif %}>
+<header class="page-header">
+  <div>
+    <h1>{{ label }} {{ flight_status(run.status) }}</h1>
+    <p class="page-subtitle">{{ flight_started(run) }}</p>
+  </div>
+  {% if not finished and ctx.can("operator") %}
+  <form method="post" action="{{ url }}/runs/{{ run.id }}/cancel">
+    <button class="button button-danger" {% if run.cancel_requested %}disabled{% endif %}>{% if run.cancel_requested %}Cancelling…{% else %}<i class="fa-solid fa-stop" aria-hidden="true"></i>Cancel run{% endif %}</button>
+  </form>
+  {% endif %}
+</header>
+
+{% if run.error %}<p class="form-error run-error" role="alert">{{ run.error }}</p>{% endif %}
+<section class="panel">
+  {% if run.status == "interrupted" %}<p class="panel-intro">The run ended without an exit code, so something outside the flight stopped it, such as its time limit or running out of memory.</p>{% endif %}
+  <dl class="details">
+    <dt>Version</dt><dd>{{ run.flight_version or "—" }}</dd>
+    <dt>Started</dt><dd>{{ datetime(run.started_at) }}</dd>
+    <dt>Finished</dt><dd>{{ datetime(run.ended_at) }}{% if run.exit_code is not none %} · exit code {{ run.exit_code }}{% endif %}</dd>
+  </dl>
+</section>
+
+<section class="panel">
+  <h2>Log</h2>
+  {% if run.log is not none %}
+  {% if run.log_truncated %}<p class="muted">Only the last {{ log_lines }} lines are kept.</p>{% endif %}
+  <div class="code-block" data-copy-scope>
+    <div class="code-actions">{{ copy_button("Copy log", "pre") }}</div>
+    <pre class="run-log">{% for line in run.log.splitlines() %}{{ line|log_line }}
+{% endfor %}</pre>
+  </div>
+  {% elif finished %}
+  <p class="muted">There's no log for this run.</p>
+  {% else %}
+  <p class="muted">The log appears once the run finishes.</p>
+  {% endif %}
+</section>
+</div>
+{% endblock %}

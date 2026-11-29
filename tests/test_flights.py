@@ -1,0 +1,462 @@
+import contextlib
+import json
+import uuid
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from duck_wrangler import flights, gitevents, operations
+from duck_wrangler.worker import flight_api
+from duck_wrangler.worker import flights as flight_work
+from duck_wrangler.worker.errors import RunError
+from tests.conftest import git
+from tests.test_ingest import FLIGHTS
+from tests.test_worker import TOKEN, log_text, make_env, run_row
+
+NOW = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)
+
+
+class FakeAccount:
+    """A MotherDuck account's flights, behind the same methods as FlightAPI."""
+
+    def __init__(self):
+        self.flights: dict[str, str] = {}  # name -> flight id
+        self.versions: dict[str, list[dict]] = {}
+        self.run_data: dict[str, list[dict]] = {}
+        self.log_data: dict[tuple[str, int], list[str]] = {}
+        self.snapshots: list[tuple[str, str]] = []
+        self.databases = {"ingest"}
+        self.cancelled: list[tuple[str, int]] = []
+        self.fail_create: str | None = None
+        self.tokens: list[str] = []
+
+    @contextlib.contextmanager
+    def open(self, token, work_dir):
+        self.tokens.append(token)
+        yield self
+
+    # FlightAPI
+
+    def list_flights(self):
+        return [
+            {"flight_id": fid, "flight_name": name, "current_version": len(self.versions[fid])}
+            for name, fid in self.flights.items()
+        ]
+
+    def version(self, flight_id, number):
+        return self.versions[str(flight_id)][number - 1]
+
+    def create(self, name, fields):
+        if self.fail_create:
+            raise RunError(self.fail_create)
+        fid = str(uuid.uuid4())
+        self.flights[name] = fid
+        self.versions[fid] = [self._fields(fields, {})]
+        self.run_data[fid] = []
+        return {"flight_id": fid, "current_version": 1}
+
+    def update(self, flight_id, fields):
+        history = self.versions[str(flight_id)]
+        history.append(self._fields(fields, history[-1]))
+        return {"flight_id": flight_id, "current_version": len(history)}
+
+    @staticmethod
+    def _fields(fields, previous):
+        version = dict(previous)
+        for key, value in fields.items():
+            if key == "chart":
+                version["metadata"] = {"chart": value}
+            else:
+                version[key] = value
+        return version
+
+    def database_exists(self, name):
+        return name in self.databases
+
+    def snapshot(self, database, name):
+        self.snapshots.append((database, name))
+
+    def runs(self, flight_id, limit=20):
+        return list(reversed(self.run_data[str(flight_id)]))[:limit]
+
+    def run(self, flight_id):
+        name = next(n for n, fid in self.flights.items() if fid == str(flight_id))
+        number = self.add_run(name, "PENDING", scheduled=False)
+        return self.run_data[str(flight_id)][number - 1]
+
+    def logs(self, flight_id, number, limit):
+        return self.log_data[(str(flight_id), number)][-limit:]
+
+    def cancel(self, flight_id, number):
+        self.cancelled.append((str(flight_id), number))
+
+    # Test helpers
+
+    def add_run(self, name, status, exit_code=None, scheduled=True, lines=("hello",)):
+        fid = self.flights[name]
+        number = len(self.run_data[fid]) + 1
+        started = NOW + timedelta(minutes=number)
+        self.run_data[fid].append(
+            {
+                "run_id": uuid.uuid4(),
+                "run_number": number,
+                "status": f"RUN_STATUS_{status}",
+                "exit_code": exit_code,
+                "is_scheduled": scheduled,
+                "flight_version": len(self.versions[fid]),
+                "started_by_name": "ingest_sa",
+                "created_at": started,
+                "started_at": started,
+                "ended_at": None if status in ("PENDING", "RUNNING") else started + timedelta(seconds=30),
+                "cancelled_at": None,
+            }
+        )
+        self.log_data[(fid, number)] = list(lines)
+        return number
+
+    def finish(self, name, number, status, exit_code=None, lines=("done",)):
+        fid = self.flights[name]
+        run = self.run_data[fid][number - 1]
+        run.update(
+            status=f"RUN_STATUS_{status}",
+            exit_code=exit_code,
+            ended_at=run["started_at"] + timedelta(seconds=30),
+        )
+        self.log_data[(fid, number)] = list(lines)
+
+
+def write_flight(repo: Path, name: str, source="print('hi')\n", meta=None, requirements="duckdb==1.5.6\n"):
+    directory = repo / "flights" / name
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "main.py").write_text(source)
+    (directory / "requirements.txt").write_text(requirements)
+    (directory / "flight.metadata.json").write_text(json.dumps(meta if meta is not None else {"name": name}))
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", f"flight {name}")
+
+
+def flights_env(sql, keys, slug="ingest", **overrides) -> int:
+    values = {
+        "kind": "flights",
+        "target_database": "ingest",
+        "source_name": "ingest",
+        "dbt_target": None,
+        "dbt_version": None,
+        **overrides,
+    }
+    return make_env(sql, keys, slug=slug, **values)
+
+
+def deploy(worker, sql, env_id) -> int:
+    run_id, _ = operations.deploy_flights(sql, env_id, "manual", None)
+    assert worker.run_once()
+    return run_id
+
+
+def follow(worker):
+    worker.flights_checked.clear()
+    flight_work.follow(worker)
+
+
+# Reading the repository
+
+
+def test_scan_reads_each_flight_directory(tmp_path):
+    (tmp_path / "flights" / "orders").mkdir(parents=True)
+    (tmp_path / "flights" / "orders" / "main.py").write_text("print(1)\n")
+    (tmp_path / "flights" / "orders" / "chart.mmd").write_text("flowchart TD\n  a --> b\n")
+    (tmp_path / "flights" / "orders" / "flight.metadata.json").write_text(
+        json.dumps(
+            {
+                "id": "kept-by-the-cli",
+                "name": "orders_sync",
+                "config": {"REGION": "eu", "LIMIT": 5},
+                "max_runtime_sec": 600,
+                "instance_type": "F4",
+                "schedule_cron": "0 * * * *",
+                "colour": "blue",
+            }
+        )
+    )
+    (tmp_path / "flights" / "broken").mkdir()
+    (tmp_path / "flights" / "broken" / "flight.metadata.json").write_text("{}")
+    (tmp_path / "flights" / "notes").mkdir()  # No metadata: not a flight.
+
+    found, problems = flights.scan(tmp_path, "flights")
+    assert problems == ["flights/broken: There's no main.py."]
+    [flight] = found
+    assert (flight.name, flight.path, flight.requirements_txt) == ("orders_sync", "flights/orders", "")
+    assert flight.config == {"REGION": "eu", "LIMIT": "5"}
+    assert (flight.max_runtime_sec, flight.instance_type, flight.chart) == (
+        600,
+        "F4",
+        "flowchart TD\n  a --> b",
+    )
+    assert flight.notes == [
+        "Left its schedule alone: Duck Wrangler doesn't deploy schedules from the repository.",
+        "Ignored colour in flight.metadata.json.",
+    ]
+    assert flights.scan(tmp_path, "../elsewhere") == (
+        [],
+        ["The flights directory ../elsewhere must be inside the repository."],
+    )
+    assert flights.scan(tmp_path, "missing") == ([], [])
+
+
+def test_changes_send_only_what_differs():
+    flight = flights.Flight(name="a", path="flights/a", source_code="print(1)\n", requirements_txt="duckdb\n")
+    assert flights.changes(flight, None) == {"source_code": "print(1)\n", "requirements_txt": "duckdb\n"}
+    deployed = {"source_code": "print(1)", "requirements_txt": "duckdb", "config": {"X": "1"}, "metadata": {}}
+    # Trailing newlines don't count, and a field the metadata leaves out keeps MotherDuck's value.
+    assert flights.changes(flight, deployed) == {}
+    flight.config = {}
+    flight.chart = "flowchart TD"
+    assert flights.changes(flight, deployed) == {"chart": "flowchart TD", "config": {}}
+
+
+def test_statuses_and_literals():
+    assert flights.run_status("RUN_STATUS_SUCCEEDED", 0) == "succeeded"
+    assert flights.run_status("FAILED", 1) == "failed"
+    assert flights.run_status("RUN_STATUS_FAILED", None) == "interrupted"
+    assert flights.run_status("RUN_STATUS_RUNNING", None) == "running"
+    args = flight_api.arguments(
+        {
+            "name": "it's",
+            "config": {"K": "v'1"},
+            "flight_secret_names": [],
+            "max_runtime_sec": 60,
+            "chart": "",
+        }
+    )
+    assert args == (
+        "name := 'it''s', config := MAP {'K': 'v''1'}::MAP(VARCHAR, VARCHAR),"
+        " flight_secret_names := []::VARCHAR[], max_runtime_sec := 60::UINTEGER,"
+        " metadata := MAP {'chart': ''}::MAP(VARCHAR, VARCHAR)"
+    )
+
+
+# Deploying
+
+
+def test_deploy_creates_updates_and_leaves_alone(worker, sql, keys, repo):
+    account = FakeAccount()
+    worker.flight_api = account.open
+    env_id = flights_env(sql, keys)
+    write_flight(repo, "orders", meta={"name": "orders", "schedule_cron": "0 * * * *"})
+
+    first = deploy(worker, sql, env_id)
+    assert run_row(sql, first)["status"] == "success", log_text(sql, first)
+    log = log_text(sql, first)
+    assert "Found 1 flight in flights/: orders" in log and "Created orders (version 1)" in log
+    assert "orders: Left its schedule alone" in log
+    assert TOKEN not in log and account.tokens == [TOKEN]
+    # A new flight changes nothing that exists yet, but the database is kept safe before anything changes.
+    assert account.snapshots == [("ingest", f"duck_wrangler_deploy_{first}")]
+    row = sql.execute("select * from flights").fetchone()
+    assert (row["name"], row["path"], row["version"], row["deployed_run_id"]) == (
+        "orders",
+        "flights/orders",
+        1,
+        first,
+    )
+    assert str(row["flight_id"]) == account.flights["orders"]
+    assert account.versions[account.flights["orders"]][0] == {
+        "source_code": "print('hi')\n",
+        "requirements_txt": "duckdb==1.5.6\n",
+    }
+
+    second = deploy(worker, sql, env_id)
+    assert "orders is up to date (version 1)" in log_text(sql, second)
+    assert sql.execute("select deployed_run_id from flights").fetchone()["deployed_run_id"] == first
+
+    write_flight(repo, "orders", source="print('bye')\n")
+    third = deploy(worker, sql, env_id)
+    assert "Updated orders: main.py (version 2)" in log_text(sql, third)
+    assert len(account.snapshots) == 2  # The deploy that changed nothing took none.
+    row = sql.execute("select version, deployed_run_id, deployed_sha from flights").fetchone()
+    assert (row["version"], row["deployed_run_id"]) == (2, third)
+    assert row["deployed_sha"] == git(repo, "rev-parse", "HEAD")
+
+    git(repo, "rm", "-rq", "flights/orders")
+    git(repo, "commit", "-qm", "gone")
+    fourth = deploy(worker, sql, env_id)
+    assert "orders is no longer in flights/. It stays deployed" in log_text(sql, fourth)
+    assert sql.execute("select missing_since from flights").fetchone()["missing_since"] is not None
+    assert "orders" in account.flights  # Never deleted from MotherDuck.
+
+
+def test_deploy_takes_over_refuses_and_reports(worker, sql, keys, repo):
+    account = FakeAccount()
+    worker.flight_api = account.open
+    env_id = flights_env(sql, keys)
+    # Pushed by hand with the CLI before: Duck Wrangler takes it over rather than making a second one.
+    account.create("orders", {"source_code": "old"})
+    write_flight(repo, "orders")
+    write_flight(repo, "events")
+    write_flight(repo, "broken", meta=[])
+    # Another environment deploying as the same account owns the name "events".
+    connection = sql.execute("select connection_id from environments where id = %s", (env_id,)).fetchone()
+    other = flights_env(sql, keys, slug="other")
+    sql.execute(
+        "update environments set connection_id = %s where id = %s", (connection["connection_id"], other)
+    )
+    sql.execute(
+        "insert into flights (environment_id, name, path, flight_id) values (%s, 'events', 'flights/events', %s)",
+        (other, str(uuid.uuid4())),
+    )
+
+    run_id = deploy(worker, sql, env_id)
+    log = log_text(sql, run_id)
+    assert run_row(sql, run_id)["status"] == "failed"
+    assert "Couldn't read flights/broken: flight.metadata.json must be a JSON object." in log
+    assert "Taking over orders, which ingest_sa already has in MotherDuck." in log
+    assert "Updated orders: main.py, requirements.txt (version 2)" in log
+    assert "Didn't deploy events: Other already deploys a flight by that name as ingest_sa." in log
+    assert [
+        r["name"] for r in sql.execute("select name from flights where environment_id = %s", (env_id,))
+    ] == ["orders"]
+
+    account.fail_create = "Binder Error: no"
+    git(repo, "rm", "-rq", "flights/broken")
+    git(repo, "commit", "-qm", "fix")
+    write_flight(repo, "new_one")
+    run_id = deploy(worker, sql, env_id)
+    assert "Couldn't deploy new_one: Binder Error: no" in log_text(sql, run_id)
+
+
+def test_a_push_deploys_the_flights_environments_following_it(sql, keys):
+    env_id = flights_env(sql, keys)
+    project = sql.execute("select project_id from environments where id = %s", (env_id,)).fetchone()[
+        "project_id"
+    ]
+    status, message = gitevents.push(sql, project, {"ref": "refs/heads/main", "after": "abc1234"})
+    assert status == "done" and "Deploying the flights of 1 environment." in message
+    status, message = gitevents.push(sql, project, {"ref": "refs/heads/main", "after": "def5678"})
+    assert "(1 already waiting)" in message
+    deploys = sql.execute("select trigger, kind from runs where environment_id = %s", (env_id,)).fetchall()
+    assert deploys == [{"trigger": "git", "kind": "deploy"}]
+
+
+# Following runs
+
+
+def test_runs_are_followed_and_alert_on_changes(worker, sql, keys, repo):
+    account = FakeAccount()
+    worker.flight_api = account.open
+    env_id = flights_env(sql, keys)
+    sql.execute(
+        "insert into alert_recipients (environment_id, email) values (%s, 'ops@example.com')", (env_id,)
+    )
+    write_flight(repo, "orders")
+    deploy(worker, sql, env_id)
+    # History from before: read without alerting, even a failure.
+    account.add_run("orders", "FAILED", exit_code=1, lines=["Traceback", "boom"])
+    follow(worker)
+    first = sql.execute("select * from flight_runs").fetchone()
+    assert (first["status"], first["log"], first["is_scheduled"]) == ("failed", "Traceback\nboom", True)
+    assert sql.execute("select count(*) as n from alerts").fetchone()["n"] == 0
+    assert sql.execute("select alert_state::text as s from flights").fetchone()["s"] == "failing"
+
+    # Still failing: no new email. Then a run that ends with no exit code was interrupted, not failed.
+    account.add_run("orders", "FAILED", exit_code=None)
+    follow(worker)
+    assert (
+        sql.execute("select status from flight_runs order by run_number desc").fetchone()["status"]
+        == "interrupted"
+    )
+    assert sql.execute("select count(*) as n from alerts").fetchone()["n"] == 0
+
+    number = account.add_run("orders", "RUNNING")
+    follow(worker)
+    assert sql.execute("select status, log from flight_runs where run_number = %s", (number,)).fetchone() == {
+        "status": "running",
+        "log": None,
+    }
+    account.finish("orders", number, "SUCCEEDED", exit_code=0, lines=[f"token {TOKEN} printed"])
+    follow(worker)
+    run = sql.execute("select status, log from flight_runs where run_number = %s", (number,)).fetchone()
+    assert run == {"status": "succeeded", "log": "token **** printed"}
+    alert = sql.execute("select kind, subject, body, flight_id from alerts").fetchone()
+    assert alert["kind"] == "recovery" and alert["subject"].endswith("Recovered: orders in Ingest")
+    assert "Run #3 succeeded on its schedule. It's the first success since run #1 failed" in alert["body"]
+
+    account.add_run("orders", "FAILED", exit_code=1, lines=["oops"])
+    follow(worker)
+    alert = sql.execute("select kind, subject, body from alerts order by id desc").fetchone()
+    assert alert["kind"] == "failure" and "Failed: orders in Ingest" in alert["subject"]
+    assert "failed with exit code 1" in alert["body"] and "oops" in alert["body"]
+    to = sql.execute("select email from alert_deliveries order by id desc").fetchone()
+    assert to["email"] == "ops@example.com"
+
+
+def test_runs_started_and_cancelled_from_duck_wrangler(worker, sql, keys, repo, admin):
+    account = FakeAccount()
+    worker.flight_api = account.open
+    env_id = flights_env(sql, keys)
+    write_flight(repo, "orders")
+    deploy(worker, sql, env_id)
+    flight = sql.execute("select * from flights").fetchone()
+    user = sql.execute("select id from users order by id limit 1").fetchone()["id"]
+
+    run_id = operations.start_flight(sql, flight, user)
+    assert sql.execute("select status, started_by from flight_runs").fetchone() == {
+        "status": "requested",
+        "started_by": "Ada",
+    }
+    follow(worker)
+    run = sql.execute("select * from flight_runs where id = %s", (run_id,)).fetchone()
+    assert (run["status"], run["run_number"], run["is_scheduled"]) == ("pending", 1, False)
+    assert sql.execute("select count(*) as n from flight_runs").fetchone()["n"] == 1  # Not recorded twice.
+
+    assert operations.cancel_flight_run(sql, run_id, user) == "pending"
+    follow(worker)
+    assert account.cancelled == [(account.flights["orders"], 1)]
+    assert not sql.execute("select cancel_requested from flight_runs").fetchone()["cancel_requested"]
+
+    # One that hasn't started yet is simply cancelled.
+    waiting = operations.start_flight(sql, flight, user)
+    assert operations.cancel_flight_run(sql, waiting, user) == "cancelled"
+    follow(worker)
+    assert (
+        sql.execute("select status from flight_runs where id = %s", (waiting,)).fetchone()["status"]
+        == "cancelled"
+    )
+
+
+# Pages
+
+
+def test_flight_pages(app, admin, sql, keys, worker, repo):
+    browser, _ = admin
+    browser.post(
+        "/admin/connections",
+        data={"name": "Flights", "service_account": "ingest_sa", "token": "md_flights_token_1"},
+    )
+    response = browser.post("/projects/main/environments", data={**FLIGHTS, "flights_dir": "/pipelines/"})
+    assert response.status_code in (200, 303), response.text
+    env = sql.execute("select id, flights_dir from environments where slug = 'ingest'").fetchone()
+    assert env["flights_dir"] == "pipelines"
+    page = browser.get("/main/ingest").text
+    assert "Nothing deployed yet" in page and "<code>pipelines/</code>" in page
+
+    response = browser.post("/main/ingest/deploy", follow_redirects=False)
+    run_id = int(response.headers["location"].rsplit("/", 1)[1])
+    assert run_row(sql, run_id)["kind"] == "deploy"
+    assert "Deploy flights" in browser.get(f"/runs/{run_id}").text
+
+    sql.execute(
+        "insert into flights (environment_id, name, path, flight_id, version) values (%s, 'orders', 'pipelines/orders',"
+        " %s, 3)",
+        (env["id"], str(uuid.uuid4())),
+    )
+    page = browser.get("/main/ingest").text
+    assert 'href="/ingest/flights/orders"' in page or 'href="/main/ingest/flights/orders"' in page
+    page = browser.get("/main/ingest/flights/orders").text
+    assert "No runs yet." in page and "Run now" in page and "pipelines/orders" in page
+
+    response = browser.post("/main/ingest/flights/orders/run", follow_redirects=False)
+    assert response.status_code == 303
+    page = browser.get(response.headers["location"]).text
+    assert "Starting" in page and "Started manually by Ada" in page and 'hx-trigger="every 5s"' in page
+    browser.post(response.headers["location"] + "/cancel")
+    assert sql.execute("select status from flight_runs").fetchone()["status"] == "cancelled"
+    assert browser.get("/main/ingest/flights/nope").status_code == 404

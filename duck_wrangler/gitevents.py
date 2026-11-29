@@ -1,4 +1,5 @@
-"""Merge and release jobs: a job runs when the ref its environment follows moves.
+"""Merge and release jobs: a job runs when the ref its environment follows moves, and a flights environment
+deploys.
 
 An environment follows a branch, a tag, or the latest release or prerelease. A push to that branch (which is
 what a merge is), a push of that tag, or a published release starts the environment's jobs that ask for it.
@@ -9,7 +10,7 @@ any newer commit, and another one isn't queued behind it.
 import logging
 from typing import Any, LiteralString
 
-from duck_wrangler import runs
+from duck_wrangler import operations, runs
 from duck_wrangler.db import Conn
 
 log = logging.getLogger(__name__)
@@ -68,7 +69,23 @@ def _start(
         f" where j.on_merges_and_releases and j.enabled and e.project_id = %s and {where} order by j.id",
         (project_id, *params),
     ).fetchall()
+    # Flights environments deploy whenever what they follow moves.
+    deploys = conn.execute(
+        "select e.id from environments e where e.kind = 'flights' and e.project_id = %s"
+        f" and {where} order by e.id",
+        (project_id, *params),
+    ).fetchall()
+    queued = sum(operations.deploy_flights(conn, d["id"], "git", None)[1] for d in deploys)
+    deployed = (
+        f" Deploying the flights of {len(deploys)} environment{'s' if len(deploys) != 1 else ''}"
+        + (f" ({len(deploys) - queued} already waiting)" if queued < len(deploys) else "")
+        + "."
+        if deploys
+        else ""
+    )
     if not jobs:
+        if deploys:
+            return "done", f"{why}:{deployed}"
         return "ignored", f"No enabled job runs on {what}."
     started = 0
     for job in jobs:
@@ -88,4 +105,4 @@ def _start(
                 run_id,
             ),
         )
-    return "done", f"{why}: queued {started} of {len(jobs)} job{'s' if len(jobs) != 1 else ''}."
+    return "done", f"{why}: queued {started} of {len(jobs)} job{'s' if len(jobs) != 1 else ''}.{deployed}"

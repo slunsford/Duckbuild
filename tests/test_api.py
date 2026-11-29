@@ -431,6 +431,16 @@ def test_every_result_matches_its_output_schema(app, admin, sql):
     )
     sql.execute("update runs set pr_number = 7, pr_sha = 'abc' where id = %s", (run,))
     schedule = sql.execute("select id from job_schedules").fetchone()["id"]
+    flight = sql.execute(
+        "insert into flights (environment_id, name, path, flight_id, version, deployed_at)"
+        " select id, 'orders', 'flights/orders', gen_random_uuid(), 2, now() from environments where slug = 'ingest'"
+        " returning id"
+    ).fetchone()["id"]
+    flight_run = sql.execute(
+        "insert into flight_runs (flight_id, run_number, status, exit_code, started_at, ended_at, log)"
+        " values (%s, 1, 'failed', 1, now(), now(), 'boom') returning id",
+        (flight,),
+    ).fetchone()["id"]
     client = agent(app, make_token(browser, scope="admin"))
     calls = [
         ("list_projects", {}),
@@ -465,6 +475,12 @@ def test_every_result_matches_its_output_schema(app, admin, sql):
         ),
         ("update_job", {"job_id": job, "name": "Nightly build"}),
         ("update_environment", {"environment": "prod", "schema": "prod"}),
+        ("list_flights", {"environment": "ingest"}),
+        ("list_flight_runs", {"environment": "ingest", "flight": "orders"}),
+        ("get_flight_run", {"flight_run_id": flight_run}),
+        ("deploy_flights", {"environment": "ingest"}),
+        ("run_flight", {"environment": "ingest", "flight": "orders"}),
+        ("cancel_flight_run", {"flight_run_id": flight_run}),
     ]
     assert {name for name, _ in calls} == set(registry.REGISTRY), "every tool is checked"
     for name, args in calls:
@@ -508,9 +524,10 @@ def test_the_json_api_names_resources_by_path(app, admin, sql):
     job = setup(browser, sql)
     client = agent(app, make_token(browser, scope="operate"))
     routes = client.get("/api/v1").json()["routes"]
-    assert {
-        k: next(r for r in routes if r["name"] == "list_runs")[k] for k in ("method", "path")
-    } == {"method": "GET", "path": "/api/v1/projects/{project}/runs"}
+    assert {k: next(r for r in routes if r["name"] == "list_runs")[k] for k in ("method", "path")} == {
+        "method": "GET",
+        "path": "/api/v1/projects/{project}/runs",
+    }
     assert [p["slug"] for p in client.get("/api/v1/projects").json()["projects"]] == ["main"]
     assert client.get(f"/api/v1/jobs/{job}").json()["name"] == "Nightly"
     run = client.post(f"/api/v1/jobs/{job}/runs").json()["run_id"]
