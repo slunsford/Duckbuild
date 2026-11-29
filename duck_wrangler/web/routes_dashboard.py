@@ -7,7 +7,7 @@ from fastapi.responses import Response
 
 from duck_wrangler import schedules
 from duck_wrangler.db import Conn
-from duck_wrangler.web import trends
+from duck_wrangler.web import health, trends
 from duck_wrangler.web.context import Viewer
 from duck_wrangler.web.routes_environments import REF_KINDS
 
@@ -44,6 +44,9 @@ def setup_steps(conn: Conn, project_id: int | None) -> list[dict[str, Any]]:
 @router.get("/")
 def dashboard(ctx: Viewer, range: int = 30, environment: str | None = None) -> Response:
     conn = ctx.conn
+    if not ctx.can("operator"):
+        # Viewers are for the data going into BI: its health and freshness, not how it's built.
+        return ctx.render("health.html", environments=health.environments(conn, ctx.project_id))
     pid = {"p": ctx.project_id}
     days = range if range in trends.RANGES else 30
     active = conn.execute(

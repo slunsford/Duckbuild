@@ -12,26 +12,57 @@ PAGES = [
     ("/", "Dashboard", "fa-solid fa-gauge-high", "overview stats trends"),
     ("/jobs", "Jobs", "fa-solid fa-rocket", "schedules triggers"),
     ("/runs", "Runs", "fa-solid fa-play", "history logs"),
-    ("/environments", "Environments", "fa-solid fa-layer-group", "databases shares profiles.yml local reconcile"),
+    (
+        "/environments",
+        "Environments",
+        "fa-solid fa-layer-group",
+        "databases shares profiles.yml local reconcile",
+    ),
     ("/account", "Account", "fa-regular fa-circle-user", "profile display name passkeys api tokens sign out"),
     ("/api", "API reference", "fa-solid fa-book", "api mcp tools tokens json endpoints agents claude code"),
 ]
 SETTINGS = [
     ("/admin/projects", "Projects", "fa-brands fa-git-alt", "repository repo git dbt directory branch"),
-    ("/admin/connections", "Connections", "fa-solid fa-plug", "motherduck token service account organization database"),
-    ("/admin/users", "People", "fa-solid fa-users", "users accounts invite invites roles admin operator viewer email address"),
-    ("/admin/sign-in", "Sign-in", "fa-solid fa-right-to-bracket", "single sign-on sso oidc entra okta passkeys certificate identity provider"),
+    (
+        "/admin/connections",
+        "Connections",
+        "fa-solid fa-plug",
+        "motherduck token service account organization database",
+    ),
+    (
+        "/admin/users",
+        "People",
+        "fa-solid fa-users",
+        "users accounts invite invites roles admin operator viewer email address",
+    ),
+    (
+        "/admin/sign-in",
+        "Sign-in",
+        "fa-solid fa-right-to-bracket",
+        "single sign-on sso oidc entra okta passkeys certificate identity provider",
+    ),
     ("/admin/github", "GitHub", "fa-brands fa-github", "app webhook secret deliveries pull requests ci"),
     ("/admin/email", "Email", "fa-regular fa-envelope", "resend api key sender address alerts deliveries"),
     ("/admin/branding", "Branding", "fa-solid fa-palette", "instance name logo favicon accent color theme"),
     ("/admin/audit", "Audit log", "fa-solid fa-clock-rotate-left", "history changes who"),
 ]
 
+
 @router.get("/jump")
 def jump(ctx: Viewer) -> Response:
     """The menu's entries, as a fragment the dialog loads the first time it opens."""
     admin = ctx.can("admin")
     several = len(ctx.projects) > 1
+    if not ctx.can("operator"):
+        # Viewers have the dashboard and their account; jobs, runs and environments are for operators.
+        return ctx.render(
+            "_jump.html",
+            pages=[p for p in PAGES if p[0] in ("/", "/account")],
+            settings=[],
+            environments=[],
+            jobs=[],
+            several=several,
+        )
     environments = ctx.conn.execute(
         "select e.name, e.slug, p.slug as project_slug, p.name as project_name"
         " from environments e join projects p on p.id = e.project_id order by p.name, e.name"

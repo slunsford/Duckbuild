@@ -36,7 +36,7 @@ for _ in range(int(behaviour.get("sleep", 0) * 10)):
 
 target = project_dir / "target"
 (target / "metadata").mkdir(parents=True, exist_ok=True)
-(target / "manifest.json").write_text(json.dumps({"nodes": {}}))
+(target / "manifest.json").write_text(json.dumps(behaviour.get("manifest", {"nodes": {}})))
 (target / "metadata" / "nodes.parquet").write_bytes(b"PAR1")
 exit_code = behaviour.get("exit", 0)
 if behaviour.get("fail_on") == args[0]:

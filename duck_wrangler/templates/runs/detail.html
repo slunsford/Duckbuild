@@ -49,6 +49,10 @@
 {% include "runs/_results.html" %}
 {% endif %}
 
+{% if diff %}
+{% include "runs/_diff.html" %}
+{% endif %}
+
 <section class="panel">
   <h2>Log</h2>
   <div class="code-block" data-copy-scope>

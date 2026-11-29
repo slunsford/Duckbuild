@@ -10,7 +10,7 @@ import logging
 from collections.abc import Iterable
 from typing import Any
 
-from duck_wrangler import runs, steps
+from duck_wrangler import diffs, runs, steps
 from duck_wrangler.db import Conn
 from duck_wrangler.github import GitHubApp, GitHubError
 
@@ -20,6 +20,8 @@ COMMENT_MARKER = "<!-- duck-wrangler-ci -->"
 # What starts a run. Other actions (edited, labeled, assigned…) don't change the code.
 BUILD_ACTIONS = {"opened", "reopened", "synchronize", "ready_for_review"}
 FAILING = ("error", "fail", "runtime error")
+# Models listed per job in the pull request comment; the run page has the rest.
+COMMENT_MODELS = 15
 
 CONCLUSIONS = {"success": "success", "failed": "failure", "error": "failure", "cancelled": "cancelled"}
 LABELS = {
@@ -256,6 +258,9 @@ def summarize(conn: Conn, base_url: str, run: dict[str, Any]) -> tuple[str, str,
         lines.append(run["error"])
     if run["pr_sha"]:
         lines.append(f"[View the run]({link}) · commit `{run['pr_sha'][:7]}` · {_built_into(run)}")
+    diff = diffs.load(conn, run["id"])
+    if diff is not None:
+        lines.append(f"**Data diff:** {diffs.headline(diff)} · [see the diff]({link}#data-diff)")
     text = "\n".join(f"- `{n['unique_id']}`: {(n['message'] or '').strip()[:300]}" for n in failing[:20])
     if len(failing) > 20:
         text += f"\n- …and more; see [the run]({link})."
@@ -389,13 +394,64 @@ class Reporter:
             f" [Run #{r['id']}]({self.base_url}/runs/{r['id']}) |"
             for r in sorted(latest, key=lambda r: r["job_name"])
         ]
-        return "\n".join(
-            [
-                COMMENT_MARKER,
-                "### Duck Wrangler CI",
-                "",
-                "| Job | Result | Commit | |",
-                "| --- | --- | --- | --- |",
-                *rows,
+        lines = [
+            COMMENT_MARKER,
+            "### Duck Wrangler CI",
+            "",
+            "| Job | Result | Commit | |",
+            "| --- | --- | --- | --- |",
+            *rows,
+        ]
+        for r in sorted(latest, key=lambda r: r["job_name"]):
+            lines += diff_section(self.conn, self.base_url, r)
+        return "\n".join(lines)
+
+
+def _cell(text: str) -> str:
+    return text.replace("|", "\\|").replace("\n", " ")
+
+
+def diff_section(conn: Conn, base_url: str, run: dict[str, Any]) -> list[str]:
+    """The comment's data diff for one job's run: a line for the whole of it, and a row per model that changed."""
+    diff = diffs.load(conn, run["id"])
+    if diff is None:
+        return []
+    link = f"{base_url}/runs/{run['id']}#data-diff"
+    out = [
+        "",
+        f"#### Data diff: {_cell(run['job_name'])}",
+        "",
+        f"{diffs.headline(diff)} · [Full diff]({link})",
+    ]
+    shown = [m for m in diff["models"] if m["differs"] or m["change"] == "error"]
+    if not shown:
+        return out
+    out += [
+        "",
+        "| Model | Rows | Added | Removed | Changed | Columns |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
+    for m in shown[:COMMENT_MODELS]:
+        if m["change"] == "compared":
+            changed = "—" if m["primary_key"] is None else f"{m['changed_rows']:,}"
+            cells = [
+                diffs.rows_summary(m),
+                f"{m['added_rows']:,}",
+                f"{m['removed_rows']:,}",
+                changed,
+                ", ".join(m["column_changes"]) or "",
             ]
-        )
+        else:
+            cells = [
+                {"added": "New model", "removed": "Removed", "error": "Couldn't compare"}.get(
+                    m["change"], ""
+                ),
+                "",
+                "",
+                "",
+                "",
+            ]
+        out.append(f"| `{_cell(m['name'])}` | " + " | ".join(_cell(c) for c in cells) + " |")
+    if len(shown) > COMMENT_MODELS:
+        out.append(f"\n…and {len(shown) - COMMENT_MODELS} more in [the full diff]({link}).")
+    return out

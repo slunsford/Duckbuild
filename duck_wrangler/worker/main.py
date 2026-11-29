@@ -20,6 +20,7 @@ from duck_wrangler import (
     audit,
     ci,
     db,
+    diffs,
     github,
     ingest,
     landings,
@@ -32,6 +33,7 @@ from duck_wrangler import (
 from duck_wrangler.db import Conn
 from duck_wrangler.settings import Settings
 from duck_wrangler.worker import artifacts, flight_api, git, process, profiles, versions
+from duck_wrangler.worker import diff as data_diff
 from duck_wrangler.worker import flights as flight_work
 from duck_wrangler.worker.errors import RunError
 from duck_wrangler.worker.motherduck import (
@@ -92,6 +94,8 @@ class Worker:
         self.read_account = read_account
         self.read_relations = read_relations
         self.run_statements = run_statements
+        self.run_diff = data_diff.run_diff
+        self.run_save = data_diff.run_save
         self.flight_api = flight_api.open_api
         # When each flights environment's runs were last read, so idle ones are read once a minute.
         self.flights_checked: dict[int, float] = {}
@@ -255,6 +259,9 @@ class Worker:
             return
         if run["kind"] == "deploy":
             flight_work.deploy(self, conn, run)
+            return
+        if run["kind"] == "diff_save":
+            self.execute_diff_save(conn, run)
             return
         run_dir = self.settings.work_dir / "runs" / str(run["id"])
         token: str | None = None
@@ -421,6 +428,9 @@ class Worker:
                     break
 
             self._settle_steps(conn, run["id"], status)
+            if run["pr_number"] is not None and status in ("success", "failed") and token:
+                # Before the run finishes, so the check run and the comment can say what changed.
+                self._data_diff(conn, run["id"], token, dest, log_writer, heartbeat)
             self._finish(conn, run["id"], status, exit_code=exit_code)
             if (
                 status == "success"
@@ -454,6 +464,79 @@ class Worker:
             log_writer.flush()
             shutil.rmtree(run_dir, ignore_errors=True)
         self._alert(conn, run["id"])
+
+    def _data_diff(
+        self,
+        conn: Conn,
+        run_id: int,
+        token: str,
+        dest: Path,
+        log_writer: process.RunLog,
+        heartbeat: process.Heartbeat,
+    ) -> None:
+        """Compare each model a pull request run built with the run it deferred to, and store the report.
+
+        Never fails the run: a diff that can't be made is stored as an error with the reason.
+        """
+        try:
+            row = conn.execute(
+                "select r.defer_run_id, j.diff_samples from runs r left join jobs j on j.id = r.job_id"
+                " where r.id = %s",
+                (run_id,),
+            ).fetchone()
+            base_run_id = row["defer_run_id"] if row else None
+            if base_run_id is None:
+                diffs.store(
+                    conn,
+                    run_id,
+                    "skipped",
+                    note="No data diff: the job doesn't defer to an environment with a successful build.",
+                )
+                return
+            head = data_diff.load_manifest(dest / "manifest.json")
+            base = data_diff.load_manifest(
+                artifacts.run_artifacts_dir(self.settings.artifacts_dir, base_run_id) / "manifest.json"
+            )
+            if head is None or base is None:
+                which = "this run's" if head is None else f"run {base_run_id}'s"
+                diffs.store(
+                    conn,
+                    run_id,
+                    "skipped",
+                    base_run_id=base_run_id,
+                    note=f"No data diff: {which} manifest couldn't be read.",
+                )
+                return
+            built = [
+                r["unique_id"]
+                for r in conn.execute(
+                    "select distinct unique_id from run_nodes where run_id = %s and status = 'success'"
+                    " and resource_type in ('model', 'seed', 'snapshot')",
+                    (run_id,),
+                ).fetchall()
+            ]
+            to_compare, others = data_diff.plan(head, base, built)
+            samples = row["diff_samples"] if row and row["diff_samples"] is not None else data_diff.SAMPLES
+            to_compare = [{**e, "sample_rows": samples} for e in to_compare]
+            if to_compare:
+                log_writer.write(
+                    f"Comparing {len(to_compare)} model{'s' if len(to_compare) != 1 else ''}"
+                    f" with run {base_run_id}"
+                )
+            compared = self.run_diff(
+                token, to_compare, self.settings.work_dir, heartbeat.cancel_requested.is_set
+            )
+            diffs.store(conn, run_id, "compared", base_run_id=base_run_id, models=compared + others)
+            stored = diffs.load(conn, run_id)
+            if stored is not None:
+                log_writer.write(f"Data diff: {diffs.headline(stored)}")
+        except RunError as e:
+            log_writer.write(f"No data diff: {e}")
+            diffs.store(conn, run_id, "error", note=str(e)[:500])
+        except Exception as e:
+            log.exception("The data diff of run %s failed unexpectedly", run_id)
+            log_writer.write("No data diff: an internal error; see the worker log.")
+            diffs.store(conn, run_id, "error", note=f"Internal error: {type(e).__name__}")
 
     def _checkout(
         self,
@@ -534,6 +617,53 @@ class Worker:
             self._finish(conn, run["id"], "error", error=str(e))
         except Exception as e:
             log.exception("Cleanup run %s failed unexpectedly", run["id"])
+            log_writer.write("Run stopped by an internal error; see the worker log.")
+            self._finish(conn, run["id"], "error", error=f"Internal error: {type(e).__name__}")
+        finally:
+            heartbeat.stop()
+            log_writer.flush()
+
+    def execute_diff_save(self, conn: Conn, run: dict[str, Any]) -> None:
+        """Write a pull request run's data diff to MotherDuck: every differing row, beside the pull request's build.
+
+        It goes through the environment's queue, so it never reads a build halfway through, and it writes where the
+        pull request's cleanup drops it.
+        """
+        log_writer = process.RunLog(conn, run["id"])
+        heartbeat = process.Heartbeat(self.connect, run["id"], self.heartbeat_seconds)
+        heartbeat.start()
+        try:
+            env = conn.execute(ENVIRONMENT_FOR_RUN, (run["environment_id"],)).fetchone()
+            assert env is not None
+            diff = conn.execute(
+                "select run_id from data_diffs where save_run_id = %s", (run["id"],)
+            ).fetchone()
+            if diff is None:
+                raise RunError("The data diff to save is gone.")
+            stored = diffs.load(conn, diff["run_id"])
+            assert stored is not None
+            models = [m for m in stored["models"] if m["change"] == "compared" and m["differs"]]
+            location = data_diff.save_location(
+                run["database_override"], run["schema_override"], env["target_database"]
+            )
+            token = self._open_token(env)
+            log_writer.secrets.append(token)
+            log_writer.write(
+                f"Saving the data diff of run {diff['run_id']} to {'.'.join(location)}: "
+                f"{len(models)} model{'s' if len(models) != 1 else ''} that changed. It compares the tables as"
+                " they are now."
+            )
+            made = self.run_save(token, models, location, self.settings.work_dir, log_writer.write)
+            conn.execute(
+                "update data_diffs set saved_to = %s, saved_tables = %s where run_id = %s",
+                (".".join(location), made, diff["run_id"]),
+            )
+            self._finish(conn, run["id"], "success")
+        except RunError as e:
+            log_writer.write(f"Run stopped: {e}")
+            self._finish(conn, run["id"], "error", error=str(e))
+        except Exception as e:
+            log.exception("Saving the diff in run %s failed unexpectedly", run["id"])
             log_writer.write("Run stopped by an internal error; see the worker log.")
             self._finish(conn, run["id"], "error", error=f"Internal error: {type(e).__name__}")
         finally:

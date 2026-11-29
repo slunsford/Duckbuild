@@ -137,7 +137,8 @@ def test_a_merge_or_release_run_says_which(admin, sql):
     )
     for slug in ("prod", "staging"):
         browser.post(
-            f"/{slug}/jobs", data={"name": "Build", "steps": ["build"], "enabled": "on", "on_merges_and_releases": "on"}
+            f"/{slug}/jobs",
+            data={"name": "Build", "steps": ["build"], "enabled": "on", "on_merges_and_releases": "on"},
         )
     jobs = {
         r["slug"]: r["id"]

@@ -1,0 +1,39 @@
+{#- The dashboard for viewers: the health and freshness of the data going into BI, and nothing of how it's built. #}
+{% extends "base.html" %}
+{% from "_macros.html" import datetime %}
+{% from "_status.html" import run_status %}
+{% block title %}Dashboard{% endblock %}
+{% block content %}
+<header class="page-header"><h1>Dashboard</h1></header>
+
+{% for e in environments %}
+<section class="panel data-health">
+  <header class="panel-header"><h2>{{ e.name }}</h2></header>
+  <dl class="details health-freshness">
+    <dt>Data last built</dt><dd>{% if e.last_built %}{{ datetime(e.last_built) }}{% else %}<span class="muted">Not yet</span>{% endif %}</dd>
+    {% if e.raw_landed %}<dt>Raw data last landed</dt><dd>{{ datetime(e.raw_landed) }}</dd>{% endif %}
+  </dl>
+  {% if e.jobs %}
+  <table class="data-table">
+    <thead><tr><th>Job</th><th>Last run</th><th>Last success</th><th>Next run</th></tr></thead>
+    <tbody>
+      {% for j in e.jobs %}
+      <tr>
+        <td class="card-head">{{ j.name }}</td>
+        <td data-label="Last run">{% if j.last_id %}<a href="/runs/{{ j.last_id }}">{{ run_status(j.last_status) }}</a>{% else %}<span class="muted">Never</span>{% endif %}</td>
+        <td data-label="Last success">{% if j.ok_id %}<a href="/runs/{{ j.ok_id }}">{{ datetime(j.last_success) }}</a>{% else %}—{% endif %}</td>
+        <td data-label="Next run">{{ datetime(j.next_run_at) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">No jobs build this environment yet.</p>
+  {% endif %}
+</section>
+{% else %}
+<section class="panel">
+  <p class="muted">There's nothing to show yet. An admin chooses which environments viewers see.</p>
+</section>
+{% endfor %}
+{% endblock %}

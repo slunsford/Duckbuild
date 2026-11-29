@@ -38,6 +38,10 @@
     </div>
     {{ field("name", "Name", values, errors, required=True, hint="Shown in the UI, e.g. Production.") }}
     {{ field("slug", "Slug", values, errors, required=True, hint="Used in URLs, e.g. prod. Follows the name until you set your own. Changing it changes the environment's links.", attrs='data-slug-from="name"') }}
+    <div class="field" data-for="dbt">
+      <label class="check"><input type="checkbox" name="for_viewers" {% if values.get('for_viewers') %}checked{% endif %}> Viewers see it</label>
+      <p class="field-hint">For an environment whose data goes into BI, usually production. Viewers see its jobs' health and when its data was last built, never logs, results or settings.</p>
+    </div>
   </fieldset>
 
   <fieldset data-for="dbt flights">

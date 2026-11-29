@@ -79,8 +79,8 @@ def test_invite_flow_and_roles(app, admin, sql):
     response = app.register(guest, f"{path}/options", {"display_name": "Grace"}, Authenticator(ORIGIN))
     assert response.status_code == 200, response.text
 
-    # Everyone sees environments; only admins create or change them.
-    assert guest.get("/environments").status_code == 200
+    # Viewers see the health of the data going into BI, not environments; only admins create or change them.
+    assert guest.get("/environments").status_code == 403
     assert guest.get("/environments/new").status_code == 403
     assert guest.get("/admin/users").status_code == 403
     # The invite works once.

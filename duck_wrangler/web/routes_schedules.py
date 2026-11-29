@@ -9,7 +9,7 @@ from fastapi.responses import RedirectResponse, Response
 from duck_wrangler import audit, operations, schedules
 from duck_wrangler.db import Conn
 from duck_wrangler.schedules import DAY_SETS, ScheduleError
-from duck_wrangler.web.context import Ctx, NotFound, Operator, Viewer
+from duck_wrangler.web.context import Ctx, NotFound, Operator
 from duck_wrangler.web.routes_alerts import recipients_for
 from duck_wrangler.web.routes_runs import _job
 
@@ -39,7 +39,7 @@ def _schedules(ctx: Ctx, job: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 @router.get("/jobs/{job_id}")
-def show_job(job_id: int, ctx: Viewer) -> Response:
+def show_job(job_id: int, ctx: Operator) -> Response:
     """The job as it is: its steps, when it runs, who hears about it, and what it did."""
     job = _job(ctx.conn, job_id)
     triggers = ctx.conn.execute(

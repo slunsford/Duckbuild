@@ -9,9 +9,9 @@ from fastapi import APIRouter
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from psycopg import errors
 
-from duck_wrangler import audit, ingest, job_types, operations, runs, schedules, steps
+from duck_wrangler import audit, diffs, ingest, job_types, operations, runs, schedules, steps
 from duck_wrangler.db import Conn
-from duck_wrangler.web import ansi, results
+from duck_wrangler.web import ansi, health, results
 from duck_wrangler.web.context import Admin, Ctx, NotFound, Operator, Viewer
 
 router = APIRouter()
@@ -137,6 +137,7 @@ def validate_job(form, default_environment_id: int) -> tuple[dict[str, Any], dic
         "landed_deadline_hours": str(form.get("landed_deadline_hours", "3")).strip(),
         "landed_flights": [int(v) for v in form.getlist("landed_flights") if str(v).isdigit()],
         "pr_isolation": "schema" if form.get("pr_isolation") == "schema" else "database",
+        "diff_samples": str(form.get("diff_samples", "20")).strip(),
         "defer_environment_id": int(form["defer_environment_id"])
         if str(form.get("defer_environment_id", "")).isdigit()
         else None,
@@ -164,6 +165,13 @@ def validate_job(form, default_environment_id: int) -> tuple[dict[str, Any], dic
             errs["landed_deadline_hours"] = (
                 "A number of hours from 1 to 168, or empty to wait as long as it takes."
             )
+    samples = values["diff_samples"]
+    if samples.isdigit() and int(samples) <= 100:
+        values["diff_samples"] = int(samples)
+    else:
+        values["diff_samples"] = 20
+        if values["on_pull_request"]:
+            errs["diff_samples"] = "A number of rows, from 0 to 100."
     if values["on_flights_landed"] and not values["landed_flights"]:
         errs["landed_flights"] = "Choose at least one flight."
     if not job_steps:
@@ -232,7 +240,7 @@ def _picker() -> dict[str, Any]:
 
 
 @router.get("/jobs")
-def list_jobs(ctx: Viewer, environment: str | None = None) -> Response:
+def list_jobs(ctx: Operator, environment: str | None = None) -> Response:
     """Every job across environments, with when it runs next and how it last went."""
     rows = ctx.conn.execute(
         "select j.id, j.name, j.enabled, j.schedules_paused, j.alert_state, j.on_pull_request, j.on_merges_and_releases, j.on_flights_landed, e.ref_kind::text as ref_kind, e.slug, p.slug as project_slug, e.name as environment_name,"
@@ -380,7 +388,7 @@ RUN_FROM = (
 
 
 @router.get("/runs")
-def list_runs(ctx: Viewer, environment: str | None = None, before: int | None = None) -> Response:
+def list_runs(ctx: Operator, environment: str | None = None, before: int | None = None) -> Response:
     rows = ctx.conn.execute(
         f"select {RUN_COLUMNS} {RUN_FROM}"
         " where (%(env)s::text is null or e.slug = %(env)s) and e.project_id = %(project)s"
@@ -406,8 +414,27 @@ def _run(conn: Conn, run_id: int) -> dict[str, Any]:
     return run
 
 
+def _diff_save(conn: Conn, run_id: int) -> dict[str, Any] | None:
+    """Whether the run's diff can be saved to MotherDuck, and the latest save's run and where it went."""
+    row = conn.execute(
+        "select d.save_run_id, d.saved_to, d.saved_tables, r.status::text as status from data_diffs d"
+        " left join runs r on r.id = d.save_run_id where d.run_id = %s",
+        (run_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    return {**row, "blocker": diffs.save_blocker(conn, run_id)}
+
+
 @router.get("/runs/{run_id}")
 def show_run(run_id: int, ctx: Viewer) -> Response:
+    if not ctx.can("operator"):
+        # Viewers see BI runs as a summary, and nothing else exists for them.
+        if not health.can_see_run(ctx.conn, run_id):
+            raise NotFound()
+        return ctx.render(
+            "runs/summary.html", run=_run(ctx.conn, run_id), summary=health.run_summary(ctx.conn, run_id)
+        )
     run = _run(ctx.conn, run_id)
     lines = ctx.conn.execute(
         "select seq, line from run_logs where run_id = %s order by seq", (run_id,)
@@ -430,12 +457,15 @@ def show_run(run_id: int, ctx: Viewer) -> Response:
         buckets=results.group(nodes, {s["position"]: shlex.join(s["args"]) for s in run_steps}),
         result_total=len(nodes),
         steps=run_steps,
+        # A diff holds rows of the data itself, so it's for operators and admins, not viewers.
+        diff=diffs.load(ctx.conn, run_id),
+        diff_save=_diff_save(ctx.conn, run_id),
         finished=run["status"] in runs.FINISHED,
     )
 
 
 @router.get("/runs/{run_id}/results/detail")
-def result_detail(run_id: int, step: int, node: str, ctx: Viewer) -> Response:
+def result_detail(run_id: int, step: int, node: str, ctx: Operator) -> Response:
     """One result's facts, loaded when its row is opened."""
     row = ctx.conn.execute(
         "select step, unique_id, resource_type, status, execution_time, message, failures, detail"
@@ -456,7 +486,7 @@ def result_detail(run_id: int, step: int, node: str, ctx: Viewer) -> Response:
 
 
 @router.get("/runs/{run_id}/log.txt")
-def download_log(run_id: int, ctx: Viewer) -> Response:
+def download_log(run_id: int, ctx: Operator) -> Response:
     """The whole log as a plain text file, in order and without color codes. Works while the run is going."""
     run = _run(ctx.conn, run_id)
     rows = ctx.conn.execute("select line from run_logs where run_id = %s order by seq", (run_id,)).fetchall()
@@ -473,7 +503,7 @@ def download_log(run_id: int, ctx: Viewer) -> Response:
 
 
 @router.get("/runs/{run_id}/log")
-def run_log(run_id: int, ctx: Viewer, after: int = 0) -> Response:
+def run_log(run_id: int, ctx: Operator, after: int = 0) -> Response:
     """New log lines since `after`, for the live log. Reloads the page once the run finishes."""
     run = _run(ctx.conn, run_id)
     lines = ctx.conn.execute(
@@ -486,6 +516,18 @@ def run_log(run_id: int, ctx: Viewer, after: int = 0) -> Response:
     return ctx.render(
         "runs/_log_update.html", run=run, lines=lines, last_seq=lines[-1]["seq"] if lines else after
     )
+
+
+@router.post("/runs/{run_id}/diff/save")
+def save_diff(run_id: int, ctx: Operator) -> Response:
+    """Write the run's data diff to MotherDuck, beside the pull request's build, to dig into there."""
+    _run(ctx.conn, run_id)
+    assert ctx.user is not None
+    try:
+        save_run = operations.save_diff(ctx.conn, run_id, ctx.user["id"])
+    except operations.CantSave as e:
+        return PlainTextResponse(str(e), status_code=409)
+    return RedirectResponse(f"/runs/{save_run}", status_code=303)
 
 
 @router.post("/runs/{run_id}/cancel")

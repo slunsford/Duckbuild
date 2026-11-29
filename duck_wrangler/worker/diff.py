@@ -1,0 +1,519 @@
+"""The data diff: what a pull request's build changes in the data, model by model.
+
+A pull request run builds what changed into a database or schemas of its own and defers the rest to its
+environment. Afterwards, every model the run built is compared with the same model in the run it deferred to, in
+one DuckDB connection as the environment's service account: row counts on each side, and, when the model has a
+primary key, the rows only one side has and the rows whose values changed, per column. Without a key it compares
+whole rows with EXCEPT ALL, so it can say what was added and removed but not what changed.
+
+The key comes from the manifest: a primary key constraint, else a column with both unique and not_null tests,
+else dbt_utils' unique_combination_of_columns, else the model's unique_key, else a column tested unique.
+
+What's stored is small and JSON-safe: counts, the columns with how many rows changed in each, and some sample
+rows with long values cut short. The samples are the data itself, so only operators and admins see a diff, and
+whoever reads them treats them as data.
+"""
+
+import json
+import threading
+from collections.abc import Callable
+from datetime import date, datetime, time
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+import duckdb
+
+from duck_wrangler.worker.errors import RunError
+
+# Models compared per run; the rest are listed as not compared.
+MAX_MODELS = 50
+# How long one model's comparison may take before it's stopped.
+MODEL_SECONDS = 120
+# Sample rows of each kind per model, unless the job says otherwise.
+SAMPLES = 20
+MAX_VALUE = 120
+# Columns shown in a sample row of rows added or removed.
+SAMPLE_COLUMNS = 12
+DIFFABLE = {"table", "view", "incremental", "snapshot", "materialized_view", "dynamic_table"}
+
+
+def short_name(unique_id: str) -> str:
+    return unique_id.split(".")[-1]
+
+
+def quote(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+def relation(node: dict[str, Any]) -> list[str] | None:
+    """[database, schema, identifier] for a node, or None when it doesn't name a relation."""
+    database, schema = node.get("database"), node.get("schema")
+    name = node.get("alias") or node.get("identifier") or node.get("name")
+    if not (database and schema and name):
+        return None
+    return [str(database), str(schema), str(name)]
+
+
+def shown(rel: list[str] | None) -> str | None:
+    return ".".join(rel) if rel else None
+
+
+def _as_list(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value] if value else []
+    if isinstance(value, list) and all(isinstance(v, str) for v in value):
+        return list(value)
+    return []
+
+
+def primary_key(manifest: dict[str, Any], unique_id: str) -> tuple[list[str], str] | None:
+    """The model's key and where it came from, from its constraints, tests and config. None if it has none."""
+    node = manifest.get("nodes", {}).get(unique_id) or {}
+    for constraint in node.get("constraints") or []:
+        if constraint.get("type") == "primary_key" and _as_list(constraint.get("columns")):
+            return _as_list(constraint["columns"]), "primary key constraint"
+    for name, column in (node.get("columns") or {}).items():
+        if any(c.get("type") == "primary_key" for c in column.get("constraints") or []):
+            return [column.get("name") or name], "primary key constraint"
+
+    unique: list[str] = []
+    not_null: set[str] = set()
+    combinations: list[list[str]] = []
+    for test in manifest.get("nodes", {}).values():
+        if test.get("resource_type") != "test" or test.get("attached_node") != unique_id:
+            continue
+        meta = test.get("test_metadata") or {}
+        column = test.get("column_name")
+        if meta.get("name") == "unique" and column:
+            unique.append(column)
+        elif meta.get("name") == "not_null" and column:
+            not_null.add(column)
+        elif meta.get("name") == "unique_combination_of_columns" and (
+            columns := _as_list((meta.get("kwargs") or {}).get("combination_of_columns"))
+        ):
+            combinations.append(columns)
+    if both := sorted(c for c in unique if c in not_null):
+        return [both[0]], "unique and not_null tests"
+    if combinations:
+        return combinations[0], "unique_combination_of_columns test"
+    if key := _as_list((node.get("config") or {}).get("unique_key")):
+        return key, "unique_key config"
+    if unique:
+        return [sorted(unique)[0]], "unique test"
+    return None
+
+
+def plan(
+    head: dict[str, Any], base: dict[str, Any] | None, built: list[str]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """What to compare: one entry per model the run built, and the models the pull request removed.
+
+    `head` is the pull request run's manifest, `base` the manifest of the run it deferred to. Returns (to compare,
+    not compared), where a model with no counterpart in `base` is new and needs no query.
+    """
+    head_nodes = head.get("nodes", {})
+    base_nodes = (base or {}).get("nodes", {})
+    compare: list[dict[str, Any]] = []
+    other: list[dict[str, Any]] = []
+    for unique_id in sorted(set(built)):
+        node = head_nodes.get(unique_id)
+        if node is None or node.get("resource_type") not in ("model", "snapshot", "seed"):
+            continue
+        entry: dict[str, Any] = {"unique_id": unique_id, "name": short_name(unique_id)}
+        materialized = (node.get("config") or {}).get("materialized") or "table"
+        if node.get("resource_type") == "model" and materialized not in DIFFABLE:
+            continue  # Ephemeral models build nothing to compare.
+        entry["head_relation"] = relation(node)
+        if unique_id not in base_nodes:
+            other.append({**entry, "change": "added", "note": "New in this pull request."})
+            continue
+        entry["base_relation"] = relation(base_nodes[unique_id])
+        if entry["head_relation"] is None or entry["base_relation"] is None:
+            other.append({**entry, "change": "skipped", "note": "The manifest doesn't say where it's built."})
+            continue
+        if entry["head_relation"] == entry["base_relation"]:
+            # Deferred, not rebuilt: it's the environment's own relation, so there's nothing to compare.
+            continue
+        key = primary_key(head, unique_id)
+        entry["primary_key"], entry["key_source"] = key if key else (None, None)
+        compare.append(entry)
+    for unique_id, node in sorted(base_nodes.items()):
+        if node.get("resource_type") == "model" and unique_id not in head_nodes:
+            other.append(
+                {
+                    "unique_id": unique_id,
+                    "name": short_name(unique_id),
+                    "base_relation": relation(node),
+                    "change": "removed",
+                    "note": "Removed in this pull request.",
+                }
+            )
+    if len(compare) > MAX_MODELS:
+        for entry in compare[MAX_MODELS:]:
+            other.append(
+                {
+                    **entry,
+                    "change": "skipped",
+                    "note": f"Not compared: a run compares at most {MAX_MODELS} models.",
+                }
+            )
+        compare = compare[:MAX_MODELS]
+    return compare, other
+
+
+# Comparing
+
+
+def value(v: Any) -> Any:
+    """A value as JSON can hold it, with long ones cut short."""
+    if v is None or isinstance(v, bool | int | float):
+        return v
+    if isinstance(v, Decimal | UUID | datetime | date | time):
+        text = str(v)
+    elif isinstance(v, bytes):
+        text = v.hex()
+    elif isinstance(v, str):
+        text = v
+    else:
+        try:
+            text = json.dumps(v, default=str)
+        except TypeError, ValueError:
+            text = str(v)
+    return text if len(text) <= MAX_VALUE else text[: MAX_VALUE - 1] + "…"
+
+
+def _columns(conn: duckdb.DuckDBPyConnection, rel: list[str]) -> list[tuple[str, str]]:
+    return conn.execute(
+        "select column_name, data_type from information_schema.columns"
+        " where table_catalog = ? and table_schema = ? and table_name = ? order by ordinal_position",
+        rel,
+    ).fetchall()
+
+
+def _count(conn: duckdb.DuckDBPyConnection, query: str) -> int:
+    row = conn.execute(query).fetchone()
+    return int(row[0]) if row else 0
+
+
+def compare(conn: duckdb.DuckDBPyConnection, entry: dict[str, Any]) -> dict[str, Any]:
+    """Compare one model's two relations. Returns the entry with its counts, columns and samples."""
+    base_rel, head_rel = entry["base_relation"], entry["head_relation"]
+    base_cols, head_cols = _columns(conn, base_rel), _columns(conn, head_rel)
+    out = {**entry, "change": "compared", "samples": {}}
+    if not head_cols:
+        return {**out, "change": "error", "note": f"{shown(head_rel)} wasn't found."}
+    if not base_cols:
+        return {**out, "change": "added", "note": f"{shown(base_rel)} doesn't exist yet."}
+    base_types, head_types = dict(base_cols), dict(head_cols)
+    common = [name for name, _ in head_cols if name in base_types]
+    columns = [
+        {"name": name, "base_type": base_types.get(name), "head_type": head_types.get(name), "changed": None}
+        for name in [*(n for n, _ in head_cols), *(n for n, _ in base_cols if n not in head_types)]
+    ]
+    # The job's setting; 0 keeps no rows at all, only counts.
+    sample_rows = int(entry.get("sample_rows", SAMPLES))
+    base_sql = ".".join(quote(p) for p in base_rel)
+    head_sql = ".".join(quote(p) for p in head_rel)
+    out["base_rows"] = _count(conn, f"select count(*) from {base_sql}")
+    out["head_rows"] = _count(conn, f"select count(*) from {head_sql}")
+
+    def expr(name: str) -> str:
+        # Types that differ compare as text, so an int that became a bigint isn't every row changed.
+        q = quote(name)
+        return q if base_types[name] == head_types[name] else f"cast({q} as varchar)"
+
+    key = entry.get("primary_key")
+    if key and not all(k in common for k in key):
+        missing = [k for k in key if k not in common]
+        out["note"] = f"The key {', '.join(missing)} isn't in both, so whole rows were compared."
+        key = None
+    if key:
+        group = ", ".join(quote(k) for k in key)
+        dupes = sum(
+            _count(conn, f"select count(*) from (select 1 from {rel} group by {group} having count(*) > 1)")
+            for rel in (base_sql, head_sql)
+        )
+        if dupes:
+            out["note"] = f"{', '.join(key)} isn't unique, so whole rows were compared."
+            key = None
+    if key:
+        out.update(_compare_by_key(conn, base_sql, head_sql, key, common, columns, expr, sample_rows))
+    else:
+        out["primary_key"] = None
+        out.update(_compare_rows(conn, base_sql, head_sql, common, expr, sample_rows))
+    out["columns"] = columns
+    return out
+
+
+def _compare_by_key(conn, base_sql, head_sql, key, common, columns, expr, sample_rows) -> dict[str, Any]:
+    others = [c for c in common if c not in key]
+    keys = [f"{quote(k)} as k{i}" for i, k in enumerate(key)]
+    values = [f"{expr(c)} as c{i}" for i, c in enumerate(others)]
+    row_hash = f"hash({', '.join(expr(c) for c in others)})" if others else "0"
+
+    def side(rel: str) -> str:
+        return f"select {', '.join([*keys, *values])}, {row_hash} as rowhash, true as present from {rel}"
+
+    join = " and ".join(f"b.k{i} is not distinct from h.k{i}" for i in range(len(key)))
+    both = "b.present and h.present"
+    counts = [
+        "count(*) filter (where b.present is null)",
+        "count(*) filter (where h.present is null)",
+        f"count(*) filter (where {both})",
+        f"count(*) filter (where {both} and b.rowhash <> h.rowhash)",
+        *(f"count(*) filter (where {both} and b.c{i} is distinct from h.c{i})" for i in range(len(others))),
+    ]
+    joined = f"({side(base_sql)}) b full join ({side(head_sql)}) h on {join}"
+    row = conn.execute(f"select {', '.join(counts)} from {joined}").fetchone() or (0,) * len(counts)
+    added, removed, matched, changed, *per_column = (int(n or 0) for n in row)
+    by_name = dict(zip(others, per_column, strict=True))
+    for column in columns:
+        if column["name"] in by_name:
+            column["changed"] = by_name[column["name"]]
+
+    key_list = ", ".join(f"h.k{i}" for i in range(len(key)))
+    base_key_list = ", ".join(f"b.k{i}" for i in range(len(key)))
+    samples: dict[str, Any] = {}
+    if added and sample_rows:
+        samples["added"] = _rows(
+            conn,
+            f"select h.* exclude (rowhash, present) from {joined} where b.present is null"
+            f" order by {key_list} limit {sample_rows}",
+            [*key, *others],
+        )
+    if removed and sample_rows:
+        samples["removed"] = _rows(
+            conn,
+            f"select b.* exclude (rowhash, present) from {joined} where h.present is null"
+            f" order by {base_key_list} limit {sample_rows}",
+            [*key, *others],
+        )
+    if changed and sample_rows:
+        pairs = ", ".join(f"b.c{i}, h.c{i}" for i in range(len(others)))
+        rows = conn.execute(
+            f"select {key_list}, {pairs} from {joined} where {both} and b.rowhash <> h.rowhash"
+            f" order by {key_list} limit {sample_rows}"
+        ).fetchall()
+        samples["changed"] = [
+            {
+                "key": {k: value(r[i]) for i, k in enumerate(key)},
+                "values": [
+                    {"column": c, "base": value(r[len(key) + 2 * i]), "head": value(r[len(key) + 2 * i + 1])}
+                    for i, c in enumerate(others)
+                    if r[len(key) + 2 * i] != r[len(key) + 2 * i + 1]
+                ][:SAMPLE_COLUMNS],
+            }
+            for r in rows
+        ]
+    return {
+        "added_rows": added,
+        "removed_rows": removed,
+        "matched_rows": matched,
+        "changed_rows": changed,
+        "samples": samples,
+    }
+
+
+def _compare_rows(conn, base_sql, head_sql, common, expr, sample_rows) -> dict[str, Any]:
+    if not common:
+        return {"note": "The two have no columns in common."}
+    select = ", ".join(f"{expr(c)} as {quote(c)}" for c in common)
+    only_head = f"select {select} from {head_sql} except all select {select} from {base_sql}"
+    only_base = f"select {select} from {base_sql} except all select {select} from {head_sql}"
+    added = _count(conn, f"select count(*) from ({only_head})")
+    removed = _count(conn, f"select count(*) from ({only_base})")
+    samples: dict[str, Any] = {}
+    if added and sample_rows:
+        samples["added"] = _rows(conn, f"{only_head} limit {sample_rows}", common)
+    if removed and sample_rows:
+        samples["removed"] = _rows(conn, f"{only_base} limit {sample_rows}", common)
+    return {"added_rows": added, "removed_rows": removed, "samples": samples}
+
+
+def _rows(conn: duckdb.DuckDBPyConnection, query: str, names: list[str]) -> list[dict[str, Any]]:
+    return [
+        {n: value(v) for n, v in list(zip(names, row, strict=False))[:SAMPLE_COLUMNS]}
+        for row in conn.execute(query).fetchall()
+    ]
+
+
+def compare_all(
+    conn: duckdb.DuckDBPyConnection,
+    entries: list[dict[str, Any]],
+    should_stop: Callable[[], bool] = lambda: False,
+    seconds: float = MODEL_SECONDS,
+) -> list[dict[str, Any]]:
+    """Compare each model in turn. One that fails or takes too long is recorded as such; the rest go on."""
+    out: list[dict[str, Any]] = []
+    for entry in entries:
+        if should_stop():
+            out.append({**entry, "change": "skipped", "note": "Not compared: the run was cancelled."})
+            continue
+        timed_out = threading.Event()
+
+        def stop(timed_out: threading.Event = timed_out) -> None:
+            timed_out.set()
+            conn.interrupt()
+
+        timer = threading.Timer(seconds, stop)
+        timer.start()
+        try:
+            out.append(compare(conn, entry))
+        except duckdb.Error as e:
+            note = (
+                f"Stopped after {int(seconds)} seconds." if timed_out.is_set() else f"Couldn't compare: {e}"
+            )
+            out.append({**entry, "change": "error", "note": note[:500]})
+        finally:
+            timer.cancel()
+    return out
+
+
+def run_diff(
+    token: str, entries: list[dict[str, Any]], work_dir: Path, should_stop: Callable[[], bool]
+) -> list[dict[str, Any]]:
+    """Compare the models as the token's account, which sees its own databases and the pull request's."""
+    from duck_wrangler.worker.motherduck import connect
+
+    if not entries:
+        return []
+    with connect(token, work_dir) as conn:
+        try:
+            return compare_all(conn, entries, should_stop)
+        except duckdb.Error as e:
+            raise RunError(f"Couldn't compare the data: {e}") from e
+
+
+def load_manifest(path: Path) -> dict[str, Any] | None:
+    try:
+        return json.loads(path.read_text())
+    except OSError, ValueError:
+        return None
+
+
+# Saving a diff to MotherDuck: every differing row, in tables beside the pull request's build.
+
+SAVE_SCHEMA = "duck_wrangler_diff"
+
+
+def save_location(
+    database_override: str | None, schema_override: str | None, target_database: str
+) -> list[str]:
+    """[database, schema] for a pull request's saved diff, where its cleanup drops it with the rest.
+
+    A pull request's own database gets a schema in it. In schema mode it's one more schema named for the pull
+    request, `ci_pr_<n>_diff`, which cleanup claims like the build's own.
+    """
+    if database_override:
+        return [database_override, SAVE_SCHEMA]
+    assert schema_override is not None
+    return [target_database, f"{schema_override}_diff"]
+
+
+def _split(relation: str) -> list[str]:
+    return relation.split(".")
+
+
+def save_statements(model: dict[str, Any], location: list[str]) -> list[tuple[str, str]]:
+    """(table name, CREATE TABLE AS) for one compared model: its rows added, removed and, with a key, changed.
+
+    The SQL runs in MotherDuck, so the rows never leave it. It reads both relations as they are when it runs.
+    """
+    base = ".".join(quote(p) for p in _split(model["base_relation"]))
+    head = ".".join(quote(p) for p in _split(model["head_relation"]))
+    types = {c["name"]: (c["base_type"], c["head_type"]) for c in model["columns"]}
+    common = [n for n, (b, h) in types.items() if b is not None and h is not None]
+    if not common:
+        return []
+
+    def expr(alias: str, name: str) -> str:
+        b, h = types[name]
+        q = f"{alias}.{quote(name)}"
+        return q if b == h else f"cast({q} as varchar)"
+
+    def table(kind: str) -> tuple[str, str]:
+        name = f"{model['name']}__{kind}"
+        return name, f"create or replace table {quote(location[0])}.{quote(location[1])}.{quote(name)} as "
+
+    key = model.get("primary_key")
+    out: list[tuple[str, str]] = []
+    if key:
+        match = " and ".join(f"b.{quote(k)} is not distinct from h.{quote(k)}" for k in key)
+        name, create = table("added")
+        out.append(
+            (
+                name,
+                f"{create}select h.* from {head} h where not exists (select 1 from {base} b where {match})",
+            )
+        )
+        name, create = table("removed")
+        out.append(
+            (
+                name,
+                f"{create}select b.* from {base} b where not exists (select 1 from {head} h where {match})",
+            )
+        )
+        others = [c for c in common if c not in key]
+        if others:
+            pairs = ", ".join(
+                f"{expr('b', c)} as {quote(c + '__before')}, {expr('h', c)} as {quote(c + '__after')}"
+                for c in others
+            )
+            differ = " or ".join(f"{expr('b', c)} is distinct from {expr('h', c)}" for c in others)
+            keys = ", ".join(f"h.{quote(k)}" for k in key)
+            name, create = table("changed")
+            out.append(
+                (
+                    name,
+                    f"{create}select {keys}, {pairs} from {base} b join {head} h on {match} where {differ}",
+                )
+            )
+    else:
+        h_cols = ", ".join(f"{expr('h', c)} as {quote(c)}" for c in common)
+        b_cols = ", ".join(f"{expr('b', c)} as {quote(c)}" for c in common)
+        name, create = table("added")
+        out.append((name, f"{create}select {h_cols} from {head} h except all select {b_cols} from {base} b"))
+        name, create = table("removed")
+        out.append((name, f"{create}select {b_cols} from {base} b except all select {h_cols} from {head} h"))
+    return out
+
+
+def save(
+    conn: duckdb.DuckDBPyConnection,
+    models: list[dict[str, Any]],
+    location: list[str],
+    log: Callable[[str], None],
+) -> list[str]:
+    """Write each changed model's differing rows into tables at `location`. Returns the tables made.
+
+    A model that fails is logged and the rest go on.
+    """
+    conn.execute(f"create schema if not exists {quote(location[0])}.{quote(location[1])}")
+    made: list[str] = []
+    for model in models:
+        for name, sql in save_statements(model, location):
+            try:
+                conn.execute(sql)
+            except duckdb.Error as e:
+                log(f"Couldn't save {name}: {str(e)[:300]}")
+                continue
+            row = conn.execute(
+                f"select count(*) from {quote(location[0])}.{quote(location[1])}.{quote(name)}"
+            ).fetchone()
+            log(f"Saved {'.'.join(location)}.{name}: {int(row[0]) if row else 0:,} rows")
+            made.append(name)
+    return made
+
+
+def run_save(
+    token: str, models: list[dict[str, Any]], location: list[str], work_dir: Path, log: Callable[[str], None]
+) -> list[str]:
+    from duck_wrangler.worker.motherduck import connect
+
+    with connect(token, work_dir) as conn:
+        try:
+            return save(conn, models, location, log)
+        except duckdb.Error as e:
+            raise RunError(f"Couldn't save the diff: {e}") from e

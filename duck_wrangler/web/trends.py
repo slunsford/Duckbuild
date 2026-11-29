@@ -172,6 +172,8 @@ def run_name(run) -> str:
     cleanup."""
     if run.get("kind") == "deploy":
         return "Deploy flights"
+    if run.get("kind") == "diff_save":
+        return "Save data diff"
     if run["job_name"]:
         return run["job_name"]
     if run["first_step"]:

@@ -176,3 +176,22 @@
     td.card-head[data-label], tr:not(:has(.card-head)) > td[data-label]:first-child { padding-left: 0; }
   }
 }
+
+/* A table whose columns only make sense side by side (a diff, sample rows) stays a table on a phone and scrolls
+   sideways in its wrapper, instead of becoming cards. */
+@media (width < 48rem) {
+  .data-table.keeps-columns {
+    display: table;
+    thead { position: static; width: auto; height: auto; overflow: visible; clip-path: none; display: table-header-group; }
+    tbody { display: table-row-group; }
+    tr { display: table-row; padding: 0; }
+    td, td:empty {
+      display: table-cell;
+      position: static;
+      padding: 0.4rem 0.7rem;
+      border-bottom: 1px solid var(--border);
+      overflow-wrap: normal;
+    }
+    tbody tr:last-child td { border-bottom: 0; }
+  }
+}

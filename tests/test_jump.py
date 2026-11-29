@@ -16,7 +16,9 @@ def test_jump_menu_lists_pages_jobs_environments_and_projects(admin, sql):
     job_id = sql.execute("select id from jobs").fetchone()["id"]
     assert f'href="/jobs/{job_id}"' in menu and "Nightly build" in menu
     assert 'href="/main/prod"' in menu  # Environments, by their full path once there are two projects.
-    assert 'action="/projects/switch"' in menu and 'value="main"' in menu and 'value="finance"' not in menu  # Not the current one.
+    assert (
+        'action="/projects/switch"' in menu and 'value="main"' in menu and 'value="finance"' not in menu
+    )  # Not the current one.
     assert 'href="/admin/branding"' in menu
 
 
@@ -26,9 +28,10 @@ def test_jump_menu_leaves_out_what_a_viewer_cannot_open(app, admin):
     browser.post("/prod/jobs", data={"name": "Nightly build", "steps": ["build"], "enabled": "on"})
     viewer = make_viewer(app, browser)
     menu = viewer.get("/jump").text
-    assert "Nightly build" in menu and 'href="/runs"' in menu and 'href="/environments"' in menu
-    # Environments are for everyone to see; settings are for admins.
-    assert "/admin/" not in menu and 'href="/prod"' in menu
+    # Viewers have the dashboard and their account: jobs, runs, environments and settings aren't for them.
+    assert 'href="/"' in menu and 'href="/account"' in menu
+    assert "Nightly build" not in menu and 'href="/runs"' not in menu and 'href="/prod"' not in menu
+    assert "/admin/" not in menu
 
 
 def test_settings_pages_carry_the_settings_on_them_as_terms(admin):
@@ -36,4 +39,3 @@ def test_settings_pages_carry_the_settings_on_them_as_terms(admin):
     menu = browser.get("/jump").text
     branding = menu.split('href="/admin/branding"')[1].split(">")[0]
     assert "logo" in branding and "favicon" in branding and "accent" in branding
-

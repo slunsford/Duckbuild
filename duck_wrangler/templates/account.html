@@ -99,9 +99,11 @@
 {#- Tokens for agents and apps, such as Claude Code, to use the API and MCP server as you. #}
 {% set scope_hints = {
   "read": "Sees settings, jobs, runs, logs and results",
-  "operate": "Also starts, cancels and pauses runs, jobs and schedules",
+  "operate": "Also sees data diffs, and starts, cancels and pauses runs, jobs and schedules",
   "admin": "Also changes jobs and environments",
 } %}
+{#- Viewers hold no control scope, so they get the section only to revoke tokens they made before. #}
+{% if token_scopes or api_tokens %}
 <section class="panel api-tokens" id="api-tokens">
   <header class="panel-header">
     <h2>API tokens</h2>
@@ -148,6 +150,7 @@
   </table>
   {% endif %}
 
+  {% if token_scopes %}
   <form class="token-form" method="post" action="/account/tokens#api-tokens">
     <div class="field {% if token_errors.get('label') %}has-error{% endif %}">
       <label for="token-label">Name</label>
@@ -187,7 +190,9 @@
     {% endif %}
     <button class="button"><i class="fa-solid fa-plus" aria-hidden="true"></i>Make a token</button>
   </form>
+  {% endif %}
 </section>
+{% endif %}
 
 {#- Developing the current project on your own machine: the profiles.yml its local environments generate. #}
 {% for item in local_profiles %}

@@ -7,7 +7,7 @@ e.g. {"via": "api", "token": "Claude Code", "tool": "run_job"}, so an agent's ch
 from datetime import UTC, datetime
 from typing import Any
 
-from duck_wrangler import audit, runs, schedules
+from duck_wrangler import audit, diffs, runs, schedules
 from duck_wrangler.db import Conn
 
 
@@ -37,6 +37,35 @@ def cancel_run(conn: Conn, run_id: int, actor_id: int, via: dict[str, Any] | Non
     if status:
         record(conn, actor_id, "run.cancel", "run", run_id, {}, via)
     return status
+
+
+class CantSave(ValueError):
+    """Why a diff can't be saved to MotherDuck, as a sentence."""
+
+
+def save_diff(conn: Conn, run_id: int, actor_id: int, via: dict[str, Any] | None = None) -> int:
+    """Queue a run that writes a pull request run's data diff to MotherDuck. Returns the save run's id: the one
+    already waiting, if there is one. Raises CantSave with the reason."""
+    if (pending := diffs.pending_save(conn, run_id)) is not None:
+        return pending
+    if (reason := diffs.save_blocker(conn, run_id)) is not None:
+        raise CantSave(reason)
+    source = conn.execute("select * from runs where id = %s", (run_id,)).fetchone()
+    assert source is not None
+    save_run = runs.enqueue(
+        conn,
+        environment_id=source["environment_id"],
+        steps=[],
+        trigger="manual",
+        triggered_by=actor_id,
+        kind="diff_save",
+        pr_number=source["pr_number"],
+        schema_override=source["schema_override"],
+        database_override=source["database_override"],
+    )
+    conn.execute("update data_diffs set save_run_id = %s where run_id = %s", (save_run, run_id))
+    record(conn, actor_id, "run.save_diff", "run", run_id, {"save_run": save_run}, via)
+    return save_run
 
 
 def set_job_enabled(
@@ -189,6 +218,7 @@ JOB_FIELDS = (
     "enabled",
     "on_pull_request",
     "pr_isolation",
+    "diff_samples",
     "on_merges_and_releases",
     "on_flights_landed",
     "landed_wait_minutes",

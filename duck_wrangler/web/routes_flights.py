@@ -9,7 +9,7 @@ from fastapi.responses import RedirectResponse, Response
 from duck_wrangler import audit, flights, operations, schedules
 from duck_wrangler.db import Conn
 from duck_wrangler.schedules import ScheduleError
-from duck_wrangler.web.context import Ctx, NotFound, Operator, Viewer
+from duck_wrangler.web.context import Ctx, NotFound, Operator
 from duck_wrangler.web.routes_alerts import recipients_for
 from duck_wrangler.web.routes_schedules import _posted_schedule, blackouts_for, posted_blackout
 
@@ -96,7 +96,7 @@ def _flight_schedules(conn: Conn, flight_id: int) -> list[dict[str, Any]]:
 
 
 @scoped.get("/{slug}/flights/{name}")
-def show_flight(project: str, slug: str, name: str, ctx: Viewer) -> Response:
+def show_flight(project: str, slug: str, name: str, ctx: Operator) -> Response:
     return _flight_page(ctx, project, slug, name)
 
 
@@ -183,7 +183,7 @@ def run_flight(project: str, slug: str, name: str, ctx: Operator) -> Response:
 
 
 @scoped.get("/{slug}/flights/{name}/runs/{run_id}")
-def show_flight_run(project: str, slug: str, name: str, run_id: int, ctx: Viewer) -> Response:
+def show_flight_run(project: str, slug: str, name: str, run_id: int, ctx: Operator) -> Response:
     flight = _flight(ctx.conn, project, slug, name)
     run = _flight_run(ctx.conn, flight, run_id)
     return ctx.render(

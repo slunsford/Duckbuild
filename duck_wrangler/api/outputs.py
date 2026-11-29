@@ -31,6 +31,57 @@ def obj(about: str = "", /, *, null: bool = False, **properties: dict[str, Any])
 
 
 URL = field("string", "Its page in Duck Wrangler.")
+DIFF_MODEL = obj(
+    model=field("string"),
+    unique_id=field("string"),
+    change=field(
+        "string",
+        "compared, added (a new model), removed (gone from the project), skipped (not compared) or error.",
+    ),
+    differs=field("boolean", "Whether its data or columns changed."),
+    relation=field("string?", "Where the pull request built it."),
+    compared_with=field("string?", "The relation it was compared with."),
+    primary_key={
+        "type": ["array", "null"],
+        "items": {"type": "string"},
+        "description": "The columns rows were matched by. Null when whole rows were compared.",
+    },
+    rows=obj(
+        "Row counts on each side.",
+        before=field("integer?", "In the relation compared with."),
+        after=field("integer?", "In the pull request's build."),
+    ),
+    added_rows=field("integer?", "Rows only the pull request's build has."),
+    removed_rows=field("integer?", "Rows only the relation compared with has."),
+    changed_rows=field("integer?", "Rows matched by key whose values differ. Null without a key."),
+    column_changes=items(field("string"), "Columns added, dropped or retyped, in words."),
+    note=field("string?", "Why it wasn't compared, or how it was."),
+    key_source=field("string?", "Where the key came from, e.g. unique and not_null tests."),
+    matched_rows=field("integer?", "Rows found on both sides by key."),
+    columns=items(
+        obj(
+            name=field("string"),
+            base_type=field("string?", "Null when the column is new."),
+            head_type=field("string?", "Null when the column was dropped."),
+            changed=field(
+                "integer?", "Matched rows whose value differs. Null for a key or one-sided column."
+            ),
+        ),
+        "Every column on either side.",
+    ),
+    samples=obj(
+        "A few rows of each kind, with long values cut short. They are the data itself.",
+        added=items(field("object"), "Rows only in the pull request's build."),
+        removed=items(field("object"), "Rows only in the relation compared with."),
+        changed=items(
+            obj(
+                key=field("object", "The row's key."),
+                values=items(obj(column=field("string"), base={}, head={})),
+            ),
+            "Rows whose values differ: each changed column's value before and after.",
+        ),
+    ),
+)
 TOTAL = field("integer", "How many there are in all.")
 RESULT = field("string", "What happened, in a sentence.")
 CHANGED = items(field("string"), "What changed, one line each.")
@@ -49,6 +100,9 @@ ENVIRONMENT = obj(
         "Where it builds, or where its flights write. A local environment's is in each developer's own account.",
     ),
     schema=field("string?", "The schema dbt builds into. Null for dbt's default, main."),
+    for_viewers=field(
+        "boolean", "dbt environments only: whether viewers see its jobs' health and freshness."
+    ),
     connection=obj(
         "The MotherDuck account it runs as. Not on a local environment, whose developers use their own.",
         name=field("string"),
@@ -110,6 +164,7 @@ JOB = obj(
     triggers=obj(
         pull_requests=field("boolean"),
         pull_request_builds_into=field("string?", "database or schema, when it runs on pull requests."),
+        diff_sample_rows=field("integer?", "Sample rows of each kind its data diff keeps per model."),
         merges_and_releases=field(
             "boolean",
             "Whether it runs on merges and releases: a merge to the branch the environment follows, a push of its tag, or a published release.",
@@ -363,10 +418,42 @@ OUTPUTS: dict[str, dict[str, Any]] = {
                 result=field("string", "The check run's title, e.g. Passed, or 3 failing."),
                 summary=field("string", "What the check run and comment say, as Markdown."),
                 failing=field("string?", "The failing nodes with dbt's messages, as a Markdown list."),
+                data_diff=field(
+                    "string?",
+                    "The data diff in a line; get_data_diff has it in full. Null without the operate scope.",
+                ),
                 url=URL,
             ),
             "Each CI job's latest run for the pull request.",
         ),
+    ),
+    "get_data_diff": obj(
+        run_id=field("integer"),
+        pull_request=field("integer?"),
+        status=field(
+            "string", "compared, skipped (nothing to compare with) or error (the diff couldn't be made)."
+        ),
+        summary=field("string", "The diff in a line, as the pull request comment says it."),
+        compared_with_run=field("integer?", "The run it deferred to, whose models were compared."),
+        counts=obj(
+            "How many models were compared and changed, new, removed, couldn't be compared or weren't.",
+            compared=field("integer"),
+            changed=field("integer"),
+            added=field("integer"),
+            removed=field("integer"),
+            errors=field("integer"),
+            skipped=field("integer"),
+        ),
+        models=items(DIFF_MODEL, "A page of models, those that changed first."),
+        total=TOTAL,
+        next=field("integer?", "Pass as offset for the next page. Null on the last."),
+        saved_to=field("string?", "Where save_data_diff wrote every differing row, as database.schema."),
+        saved_tables=items(field("string"), "The tables it wrote there."),
+        url=URL,
+        model=DIFF_MODEL
+        | {
+            "description": "With model: that one in full, with rows changed per column and sample rows.",
+        },
     ),
     "run_job": obj(
         run_id=field("integer"),
@@ -375,6 +462,11 @@ OUTPUTS: dict[str, dict[str, Any]] = {
         url=URL,
     ),
     "cancel_run": obj(run_id=field("integer"), result=RESULT),
+    "save_data_diff": obj(
+        run_id=field("integer", "The pull request run whose diff is saved."),
+        save_run_id=field("integer", "The run that writes it; follow it with get_run."),
+        url=URL,
+    ),
     "pause_job": obj(job_id=field("integer"), result=RESULT),
     "resume_job": obj(job_id=field("integer"), result=RESULT),
     "pause_schedules": obj(job_id=field("integer"), result=RESULT),

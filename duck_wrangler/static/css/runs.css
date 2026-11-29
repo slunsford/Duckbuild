@@ -211,3 +211,48 @@
   color: var(--text-muted);
   cursor: help;
 }
+
+/* The data diff: a row per model, opening to its columns and sample rows. It shares the results' disclosure rows. */
+.data-diff {
+  .diff-rows { margin-top: 0.25rem; }
+  .diff-head, .diff-model > summary {
+    display: grid;
+    grid-template-columns: 1rem minmax(0, 1fr) minmax(6rem, 12rem) repeat(3, 5rem);
+    gap: 0 1rem;
+    align-items: baseline;
+    padding: 0.5rem 0.25rem;
+  }
+  .diff-head { color: var(--text-muted); font-size: 0.85em; font-weight: 600; border-bottom: 1px solid var(--border); }
+  .diff-head > :nth-child(n + 3) { text-align: right; }
+  .diff-model { border-bottom: 1px solid var(--border); }
+  .diff-model > summary { color: var(--text); }
+  .diff-model > summary::before { align-self: start; margin-top: 0.4em; }
+  .diff-model[open] { background: color-mix(in oklab, var(--text), transparent 97%); }
+  .diff-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .diff-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .diff-label { grid-column: 3 / -1; color: var(--text-muted); }
+  /* What changed reads first: an unchanged model's numbers step back. */
+  .diff-compared:not(.diff-differs) > summary .diff-num { color: var(--text-muted); }
+  .diff-added .diff-label, .diff-removed .diff-label { color: var(--warn); }
+  .diff-error .diff-label { color: var(--danger); }
+
+  .diff-detail { padding: 0.25rem 0.5rem 1rem 2.25rem; }
+  .diff-note { margin: 0 0 0.75rem; }
+  .diff-sample-title { margin: 1rem 0 0.35rem; font-size: 0.85em; font-weight: 600; color: var(--text-muted); }
+  .table-scroll { overflow-x: auto; }
+  .diff-columns, .diff-sample {
+    font-size: 0.85rem;
+    th, td { padding: 0.4rem 0.7rem; }
+  }
+  .diff-sample td { white-space: nowrap; max-width: 20rem; overflow: hidden; text-overflow: ellipsis; }
+  .diff-column-changed td { font-weight: 600; }
+
+  /* On a phone the row keeps the name and the rows; the opened model has the rest. */
+  @media (width < 40rem) {
+    .diff-head, .diff-model > summary { grid-template-columns: 1rem minmax(0, 1fr) auto; }
+    .diff-head > :nth-child(n + 4), .diff-model > summary > .diff-num:nth-child(n + 3) { display: none; }
+    .diff-label { grid-column: 3; }
+  }
+}
+
+.data-diff .diff-saved { margin: -0.25rem 0 0.75rem; overflow-wrap: anywhere; }

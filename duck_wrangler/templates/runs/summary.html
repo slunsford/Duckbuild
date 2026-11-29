@@ -1,0 +1,41 @@
+{#- A run as a viewer sees it: whether it worked and what it built, without the log, steps, SQL or messages. #}
+{% extends "base.html" %}
+{% from "_macros.html" import datetime %}
+{% from "_status.html" import run_status %}
+{% block title %}Run #{{ run.id }}{% endblock %}
+{% block content %}
+<header class="page-header">
+  <div>
+    <h1>Run #{{ run.id }} {{ run_status(run.status) }}</h1>
+    <p class="page-subtitle">{% if run.job_name %}{{ run.job_name }} · {% endif %}{{ run.environment_name }}</p>
+  </div>
+</header>
+
+<section class="panel">
+  <dl class="details">
+    <dt>Started</dt><dd>{{ datetime(run.started_at) }}</dd>
+    <dt>Finished</dt><dd>{{ datetime(run.finished_at) }}{% if run.started_at and run.finished_at %} · {{ (run.finished_at - run.started_at).total_seconds()|duration }}{% endif %}</dd>
+    {% if summary.tests_passed or summary.tests_warned or summary.tests_failed %}
+    <dt>Tests</dt><dd>{{ summary.tests_passed }} passed{% if summary.tests_warned %}, {{ summary.tests_warned }} warned{% endif %}{% if summary.tests_failed %}, <span class="node-status node-status-fail">{{ summary.tests_failed }} failed</span>{% endif %}</dd>
+    {% endif %}
+  </dl>
+</section>
+
+{% if summary.built %}
+<section class="panel">
+  <h2>Built</h2>
+  <table class="data-table">
+    <thead><tr><th>Name</th><th>Type</th><th>Status</th></tr></thead>
+    <tbody>
+      {% for n in summary.built %}
+      <tr>
+        <td class="card-head"><code>{{ n.name }}</code></td>
+        <td data-label="Type">{{ n.type }}</td>
+        <td data-label="Status"><span class="node-status node-status-{{ n.status|replace(' ', '-') }}">{{ n.status }}</span></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+{% endblock %}

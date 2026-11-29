@@ -216,3 +216,6 @@ form.header-actions {
     span:last-child { color: var(--text-muted); }
   }
 }
+
+/* A viewer's dashboard: each environment's freshness above its jobs. */
+.data-health .health-freshness { margin-bottom: 1rem; }

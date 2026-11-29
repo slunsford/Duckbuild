@@ -14,7 +14,7 @@ from psycopg import errors
 from duck_wrangler import audit, connections, ingest, local, operations, reconcile
 from duck_wrangler.db import Conn
 from duck_wrangler.web import routes_flights
-from duck_wrangler.web.context import Admin, Ctx, NotFound, Viewer
+from duck_wrangler.web.context import Admin, Ctx, NotFound, Operator
 from duck_wrangler.web.paths import RESERVED_SLUGS
 from duck_wrangler.web.routes_alerts import recipients_for
 
@@ -50,7 +50,7 @@ FIELDS = (
     "flights_dir",
 )
 # Everything the form saves, beyond the kind, project and connection.
-SAVED = (*FIELDS, "reads_from_id", "reads_nothing")
+SAVED = (*FIELDS, "reads_from_id", "reads_nothing", "for_viewers")
 # What a new local environment's targets start as.
 LOCAL_DEFAULTS = {"threads": 4, "md_target": "md", "file_target": "local", "default_target": "md"}
 
@@ -66,6 +66,8 @@ ATTACH_SOURCE = re.compile(r"^md:(_share/[A-Za-z0-9_]+/[0-9a-f-]{36}|[A-Za-z_][A
 
 def validate(form: dict[str, str], kind: str) -> tuple[dict[str, Any], dict[str, str]]:
     values: dict[str, Any] = {k: (form.get(k) or "").strip() for k in FIELDS}
+    # Only a dbt environment's jobs build what BI reads, so only it can be shown to viewers.
+    values["for_viewers"] = kind == "dbt" and form.get("for_viewers") in ("on", "true")
     errs: dict[str, str] = {}
     if not SLUG.match(values["slug"]):
         errs["slug"] = "Lowercase letters, digits, - and _, starting with a letter."
@@ -390,7 +392,7 @@ def _attachments(conn: Conn, env_id: int) -> list[dict[str, Any]]:
 
 
 @legacy.get("")
-def current_environments(ctx: Viewer) -> Response:
+def current_environments(ctx: Operator) -> Response:
     """The Environments tab, for the project picked in the nav."""
     if ctx.project is None:
         return ctx.render("environments/list.html", environments=[], ref_kinds=REF_KINDS, plan=None)
@@ -422,7 +424,7 @@ def project_environments(ctx: Ctx, project_id: int) -> dict[str, Any]:
 
 
 @router.get("")
-def list_environments(project: str, ctx: Viewer) -> Response:
+def list_environments(project: str, ctx: Operator) -> Response:
     current = ctx.use_project(project)
     return ctx.render("environments/list.html", **project_environments(ctx, current["id"]))
 
@@ -499,7 +501,7 @@ async def create_environment(project: str, ctx: Admin) -> Response:
 
 
 @scoped.get("/{slug}")
-def show_environment(project: str, slug: str, ctx: Viewer) -> Response:
+def show_environment(project: str, slug: str, ctx: Operator) -> Response:
     env = _load(ctx.conn, project, slug)
     jobs = ctx.conn.execute(
         "select j.*, d.name as defer_name,"
@@ -668,7 +670,7 @@ def _local_environment(ctx: Ctx, project: str, slug: str) -> dict[str, Any]:
 
 
 @scoped.get("/{slug}/profiles.yml")
-def download_profile(project: str, slug: str, ctx: Viewer) -> Response:
+def download_profile(project: str, slug: str, ctx: Operator) -> Response:
     """The developer's profiles.yml. Anyone signed in can download it: it holds no secret."""
     env = _local_environment(ctx, project, slug)
     profile = local.build(ctx.conn, env)

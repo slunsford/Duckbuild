@@ -286,8 +286,7 @@ def test_schedule_management(app, admin, sql):
     assert f'class="fact-edit" href="/jobs/{job}/edit/alerts"' in page
 
     viewer = make_viewer(app, browser)
-    assert viewer.get(f"/jobs/{job}").status_code == 200
-    assert "fact-edit" not in viewer.get(f"/jobs/{job}").text
+    assert viewer.get(f"/jobs/{job}").status_code == 403
     assert viewer.get(f"/jobs/{job}/edit/schedule").status_code == 403
     assert (
         viewer.post(

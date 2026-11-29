@@ -94,7 +94,7 @@
     {{ project_picker('sidebar-picker') }}
     <nav class="site-nav" aria-label="Main">
       <a href="/" title="Dashboard" {% if path == '/' %}aria-current="page"{% endif %}><i class="fa-solid fa-gauge-high" aria-hidden="true"></i><span>Dashboard</span></a>
-      <a href="/jobs" title="Jobs" {% if in_jobs %}aria-current="page"{% endif %}><i class="fa-solid fa-rocket" aria-hidden="true"></i><span>Jobs</span></a>
+      {% if user.role != "viewer" %}<a href="/jobs" title="Jobs" {% if in_jobs %}aria-current="page"{% endif %}><i class="fa-solid fa-rocket" aria-hidden="true"></i><span>Jobs</span></a>{% endif %}
       {% if user.role == "admin" %}
       <a href="/admin/projects" title="Settings" {% if path.startswith('/admin') %}aria-current="page"{% endif %}><i class="fa-solid fa-gear" aria-hidden="true"></i><span>Settings</span></a>
       {% endif %}
@@ -109,7 +109,7 @@
   </aside>
   <nav class="tab-bar" aria-label="Main">
     <a href="/" title="Dashboard" {% if path == '/' %}aria-current="page"{% endif %}><i class="fa-solid fa-gauge-high" aria-hidden="true"></i><span>Dashboard</span></a>
-    <a href="/jobs" title="Jobs" {% if in_jobs %}aria-current="page"{% endif %}><i class="fa-solid fa-rocket" aria-hidden="true"></i><span>Jobs</span></a>
+    {% if user.role != "viewer" %}<a href="/jobs" title="Jobs" {% if in_jobs %}aria-current="page"{% endif %}><i class="fa-solid fa-rocket" aria-hidden="true"></i><span>Jobs</span></a>{% endif %}
     {% if user.role == "admin" %}
     <a href="/admin/projects" title="Settings" {% if path.startswith('/admin') %}aria-current="page"{% endif %}><i class="fa-solid fa-gear" aria-hidden="true"></i><span>Settings</span></a>
     {% endif %}

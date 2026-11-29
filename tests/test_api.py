@@ -7,7 +7,7 @@ import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
-from duck_wrangler import runs
+from duck_wrangler import diffs, runs
 from duck_wrangler.api import http, registry
 from tests.conftest import ORIGIN
 from tests.test_environments import ENV
@@ -72,11 +72,15 @@ def test_tokens_are_shown_once_kept_as_a_hash_and_can_be_revoked(admin, sql):
 
 def test_a_role_caps_the_scopes_its_tokens_can_have(app, admin, sql):
     browser, _ = admin
-    viewer = make_viewer(app, browser)
-    refused = viewer.post("/account/tokens", data={"label": "x", "control_scope": "operate", "expires": "30"})
+    operator = make_viewer(app, browser, "operator")
+    refused = operator.post("/account/tokens", data={"label": "x", "control_scope": "admin", "expires": "30"})
     assert refused.status_code == 422 and "Your role caps it" in refused.text
-    assert 'value="operate"' not in viewer.get("/account").text
+    assert 'value="admin"' not in operator.get("/account").text
     assert 'value="admin"' in browser.get("/account").text
+    # Viewers are for the data going into BI: they get no tokens into Duck Wrangler itself.
+    viewer = make_viewer(app, browser)
+    assert viewer.post("/account/tokens", data={"label": "x", "control_scope": "read"}).status_code == 403
+    assert 'id="api-tokens"' not in viewer.get("/account").text
 
 
 def test_the_api_needs_a_valid_token(app, admin, sql):
@@ -121,7 +125,10 @@ def test_a_token_sees_and_calls_only_what_its_scope_allows(app, admin, sql):
     # Demoting the owner narrows their tokens at once.
     sql.execute("update users set role = 'viewer' where email = 'ada@example.com'")
     assert call(operate, "run_job", job_id=job).status_code == 403
-    assert agent(app, make_token(browser, "Later")).get("/api/v1").json()["token"]["scopes"] == ["read"]
+    assert call(read, "list_projects").status_code == 403
+    assert (
+        browser.post("/account/tokens", data={"label": "Later", "control_scope": "read"}).status_code == 403
+    )
 
 
 def test_reading_projects_environments_and_jobs(app, admin, sql):
@@ -441,6 +448,33 @@ def test_every_result_matches_its_output_schema(app, admin, sql):
         " values (%s, 1, 'failed', 1, now(), now(), 'boom') returning id",
         (flight,),
     ).fetchone()["id"]
+    diffs.store(
+        sql,
+        run,
+        "compared",
+        models=[
+            {
+                "unique_id": "model.shop.orders",
+                "name": "orders",
+                "change": "compared",
+                "base_relation": ["shop", "main", "orders"],
+                "head_relation": ["shop_pr_7", "main", "orders"],
+                "primary_key": ["id"],
+                "key_source": "unique test",
+                "base_rows": 2,
+                "head_rows": 3,
+                "added_rows": 1,
+                "removed_rows": 0,
+                "changed_rows": 1,
+                "matched_rows": 2,
+                "columns": [{"name": "id", "base_type": "BIGINT", "head_type": "BIGINT", "changed": None}],
+                "samples": {
+                    "added": [{"id": 3}],
+                    "changed": [{"key": {"id": 1}, "values": [{"column": "n", "base": 1, "head": 2}]}],
+                },
+            }
+        ],
+    )
     client = agent(app, make_token(browser, scope="admin"))
     calls = [
         ("list_projects", {}),
@@ -456,6 +490,9 @@ def test_every_result_matches_its_output_schema(app, admin, sql):
         ("get_run_results", {"run_id": run}),
         ("get_run_results", {"run_id": run, "name": "orders"}),
         ("get_ci_report", {"pull_request": 7}),
+        ("get_data_diff", {"run_id": run}),
+        ("get_data_diff", {"run_id": run, "model": "orders"}),
+        ("save_data_diff", {"run_id": run}),
         ("pause_job", {"job_id": job}),
         ("resume_job", {"job_id": job}),
         ("pause_schedules", {"job_id": job}),

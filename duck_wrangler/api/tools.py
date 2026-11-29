@@ -5,8 +5,7 @@ JSON with the human-readable fields first. Writes go through the same code as th
 own validation), and are recorded in the audit log with the token that made them.
 
 Not here yet: the semantic layer's query tools (list_metrics, query_metrics, …), which arrive with the MetricFlow
-service; get_data_diff, which arrives with CI's data diff; and get_run_artifacts, since the web app doesn't read
-artifact files.
+service; and get_run_artifacts, since the web app doesn't read artifact files.
 """
 
 import time
@@ -15,7 +14,7 @@ from typing import Any
 from psycopg import errors
 from starlette.datastructures import FormData, UploadFile
 
-from duck_wrangler import alerts, ci, ingest, job_types, local, operations, reconcile, runs, schedules
+from duck_wrangler import alerts, ci, diffs, ingest, job_types, local, operations, reconcile, runs, schedules
 from duck_wrangler import flights as flights_module
 from duck_wrangler.api.registry import Call, ToolError, tool
 from duck_wrangler.schedules import ScheduleError
@@ -225,6 +224,7 @@ def get_environment(call: Call) -> dict[str, Any]:
         out |= {
             "dbt_target": env["dbt_target"],
             "dbt_version": env["dbt_version"] or "newest MotherDuck supports",
+            "for_viewers": env["for_viewers"],
         }
     if env["kind"] == "flights":
         out["dbt_sources_call_it"] = env["source_name"]
@@ -436,6 +436,7 @@ def get_job(call: Call) -> dict[str, Any]:
         "triggers": {
             "pull_requests": job["on_pull_request"],
             "pull_request_builds_into": job["pr_isolation"] if job["on_pull_request"] else None,
+            "diff_sample_rows": job["diff_samples"] if job["on_pull_request"] else None,
             "merges_and_releases": job["on_merges_and_releases"],
             "flights_landed": {
                 "start": job["on_flights_landed"],
@@ -778,6 +779,12 @@ def get_ci_report(call: Call) -> dict[str, Any]:
                 "result": title,
                 "summary": summary,
                 "failing": text or None,
+                # The diff's details hold rows of the data, which viewers don't see; its line is for operators too.
+                "data_diff": (
+                    diffs.headline(diff)
+                    if call.identity.allows("operate") and (diff := diffs.load(call.conn, run["id"]))
+                    else None
+                ),
                 "url": _url(call, f"/runs/{run['id']}"),
             }
         )
@@ -787,6 +794,82 @@ def get_ci_report(call: Call) -> dict[str, Any]:
         "head_sha": pr["head_sha"],
         "url": pr["url"],
         "jobs": jobs,
+    }
+
+
+def _diff_model(m: dict[str, Any], full: bool) -> dict[str, Any]:
+    out = {
+        "model": m["name"],
+        "unique_id": m["unique_id"],
+        "change": m["change"],
+        "differs": m["differs"],
+        "relation": m["head_relation"],
+        "compared_with": m["base_relation"],
+        "primary_key": m["primary_key"],
+        "rows": {"before": m["base_rows"], "after": m["head_rows"]},
+        "added_rows": m["added_rows"],
+        "removed_rows": m["removed_rows"],
+        "changed_rows": m["changed_rows"],
+        "column_changes": m["column_changes"],
+        "note": m["note"],
+    }
+    if full:
+        out["key_source"] = m["key_source"]
+        out["matched_rows"] = m["matched_rows"]
+        out["columns"] = m["columns"]
+        out["samples"] = m["samples"]
+    return out
+
+
+@tool(
+    "get_data_diff",
+    "operate",
+    "Get a pull request run's data diff",
+    "What a pull request's CI run changed in the data: each model it built, compared with the same model in the"
+    " run it deferred to. The summary comes first, then the models, those that changed first, with row counts on"
+    " each side and rows added, removed and changed. With model, that one in full: rows changed per column and"
+    " sample rows. The diff holds rows of the data, so it needs the operate scope. Pass the returned `next` as"
+    " `offset` for the page after.",
+    {
+        "run_id": RUN_ID,
+        "model": {"type": "string", "description": "A model's name or unique id, e.g. orders."},
+        "offset": {"type": "integer", "description": "Skip this many models. Default 0."},
+        "limit": LIMIT,
+    },
+    ("run_id",),
+    read_only=True,
+    untrusted=("model.samples", "model.note", "models[].note"),
+)
+def get_data_diff(call: Call) -> dict[str, Any]:
+    run = _run(call, call.required_number("run_id"))
+    diff = diffs.load(call.conn, run["id"])
+    if diff is None:
+        if run["pr_number"] is None:
+            raise ToolError("not_found", f"Run {run['id']} isn't a pull request run, so it has no data diff.")
+        raise ToolError(
+            "not_found", f"Run {run['id']} has no data diff yet. It's made when the run finishes."
+        )
+    name = call.text("model")
+    if name:
+        match = [m for m in diff["models"] if name in (m["unique_id"], m["name"])]
+        if not match:
+            raise ToolError("not_found", f"Run {run['id']}'s data diff has no model named {name}.")
+        return {"run_id": run["id"], "model": _diff_model(match[0], full=True)}
+    limit, offset = _limit(call), call.number("offset", 0) or 0
+    page = diff["models"][offset : offset + limit]
+    return {
+        "run_id": run["id"],
+        "pull_request": run["pr_number"],
+        "status": diff["status"],
+        "summary": diffs.headline(diff),
+        "compared_with_run": diff["base_run_id"],
+        "counts": diff["counts"],
+        "models": [_diff_model(m, full=False) for m in page],
+        "total": len(diff["models"]),
+        "next": offset + limit if offset + limit < len(diff["models"]) else None,
+        "saved_to": diff["saved_to"],
+        "saved_tables": diff["saved_tables"],
+        "url": _url(call, f"/runs/{run['id']}#data-diff"),
     }
 
 
@@ -830,6 +913,31 @@ def cancel_run(call: Call) -> dict[str, Any]:
             outcome or "", f"Nothing to do: it had already finished ({run['status']})."
         ),
     }
+
+
+@tool(
+    "save_data_diff",
+    "operate",
+    "Save a data diff to MotherDuck",
+    "Write a pull request run's data diff to MotherDuck to dig into there: for each model that changed, a table of"
+    " every row added, every row removed and, with a key, every changed row with each column before and after."
+    " The tables go beside the pull request's build, in its database's duck_wrangler_diff schema or a"
+    " ci_pr_<number>_diff schema, and its cleanup drops them. Only the latest run of a job for an open pull request"
+    " can be saved. It waits in the environment's queue; follow it with get_run. A save already waiting is"
+    " returned rather than queued again.",
+    {"run_id": RUN_ID},
+    ("run_id",),
+    read_only=False,
+    idempotent=True,
+    open_world=True,
+)
+def save_data_diff(call: Call) -> dict[str, Any]:
+    run = _run(call, call.required_number("run_id"))
+    try:
+        save_run = operations.save_diff(call.conn, run["id"], call.actor_id, call.via)
+    except operations.CantSave as e:
+        raise ToolError("invalid", str(e)) from None
+    return {"run_id": run["id"], "save_run_id": save_run, "url": _url(call, f"/runs/{save_run}")}
 
 
 def _toggle(call: Call, done: bool, now: str, already: str) -> dict[str, Any]:
@@ -976,6 +1084,10 @@ JOB_PROPERTIES = {
     },
     "on_pull_request": {"type": "boolean", "description": "Run on pull requests (CI)."},
     "pull_request_builds_into": {"type": "string", "enum": ["database", "schema"]},
+    "diff_sample_rows": {
+        "type": "integer",
+        "description": "How many rows added, removed and changed a pull request's data diff keeps per model, 0 to 100.",
+    },
     "on_flights_landed": {
         "type": ["string", "null"],
         "enum": ["each", "all", None],
@@ -1030,6 +1142,7 @@ def _job_form(call: Call, current: dict[str, Any], environment_id: int, project_
         ("name", str(get("name", current.get("name", "")))),
         ("defer_environment_id", defer_id),
         ("pr_isolation", str(get("pull_request_builds_into", current.get("pr_isolation", "database")))),
+        ("diff_samples", str(get("diff_sample_rows", current.get("diff_samples", 20)))),
         *[("steps", s) for s in steps],
     ]
     landed = get("on_flights_landed", current.get("on_flights_landed"))
@@ -1252,6 +1365,10 @@ ENVIRONMENT_CHANGES = {
         },
     },
     "remove_attachments": {"type": "array", "items": {"type": "string"}, "description": "Aliases."},
+    "for_viewers": {
+        "type": "boolean",
+        "description": "dbt environments: whether viewers see its jobs' health and when its data was last built.",
+    },
     "alert_recipients": {
         "type": "array",
         "items": {"type": "string"},
@@ -1281,8 +1398,8 @@ def _reads_from(call: Call, env: dict[str, Any]) -> str:
     "update_environment",
     "admin",
     "Change an environment",
-    "Change an environment's ref, database, schema, dbt target and version, the raw data it reads, its attachments"
-    " and its alert recipients. Only what's given changes. Its connection and token can only be changed in the UI."
+    "Change an environment's ref, database, schema, dbt target and version, the raw data it reads, whether viewers"
+    " see it, its attachments and its alert recipients. Only what's given changes. Its connection and token can only be changed in the UI."
     " Returns what changed.",
     {"project": PROJECT, "environment": ENVIRONMENT, **ENVIRONMENT_CHANGES},
     ("environment",),
@@ -1309,6 +1426,7 @@ def update_environment(call: Call) -> dict[str, Any]:
         "reads_from": _reads_from(call, env)
         if "reads_from" in a
         else ("none" if env["reads_nothing"] else str(env["reads_from_id"] or "")),
+        "for_viewers": "on" if a.get("for_viewers", env["for_viewers"]) else "",
     }
     values, errs = environments.validate(form, env["kind"])
     environments.check_reads_from(call.conn, values, errs)

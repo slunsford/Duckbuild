@@ -54,6 +54,7 @@ def starting_values(kind: str, env: dict[str, Any]) -> dict[str, Any]:
         "steps": ["build"],
         "enabled": True,
         "pr_isolation": "database",
+        "diff_samples": 20,
         "landed_wait_minutes": 2,
         "landed_deadline_hours": 3,
     }

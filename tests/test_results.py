@@ -360,6 +360,6 @@ def test_the_log_can_be_copied_or_downloaded(app, admin, sql, keys):
     assert download.headers["x-content-type-options"] == "nosniff"
 
     assert browser.get("/runs/999999/log.txt").status_code == 404
-    assert (
-        make_viewer(app, browser).get(f"/runs/{run_id}/log.txt").status_code == 200
-    )  # Anyone who can see the run.
+    # Logs are for the people who build the data, not viewers.
+    assert make_viewer(app, browser, "operator").get(f"/runs/{run_id}/log.txt").status_code == 200
+    assert make_viewer(app, browser).get(f"/runs/{run_id}/log.txt").status_code == 403

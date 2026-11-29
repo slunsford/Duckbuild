@@ -566,7 +566,8 @@ def test_new_job_form_offers_ci_and_merge_types_that_build_only_what_changed(adm
     assert 'value="build"' in custom
     assert _section(custom, "Merges and releases") and _section(custom, "Pull requests")
     assert (
-        'type="checkbox" name="on_pull_request"' in custom and 'type="checkbox" name="on_merges_and_releases"' in custom
+        'type="checkbox" name="on_pull_request"' in custom
+        and 'type="checkbox" name="on_merges_and_releases"' in custom
     )
     assert 'name="on_pull_request" checked' not in custom
 
@@ -603,7 +604,9 @@ def test_new_job_form_offers_ci_and_merge_types_that_build_only_what_changed(adm
         follow_redirects=False,
     )
     assert created.status_code == 303
-    job = sql.execute("select on_pull_request, on_merges_and_releases, defer_environment_id from jobs").fetchone()
+    job = sql.execute(
+        "select on_pull_request, on_merges_and_releases, defer_environment_id from jobs"
+    ).fetchone()
     assert (
         job["on_pull_request"] is True
         and job["on_merges_and_releases"] is False
@@ -651,7 +654,9 @@ def test_a_saved_job_is_edited_as_the_type_its_trigger_says(admin, sql, keys):
         data={"name": "PR", "steps": "build", "enabled": "on", "on_pull_request": "on"},
         follow_redirects=False,
     )
-    saved = sql.execute("select on_pull_request, on_merges_and_releases from jobs where id = %s", (pull,)).fetchone()
+    saved = sql.execute(
+        "select on_pull_request, on_merges_and_releases from jobs where id = %s", (pull,)
+    ).fetchone()
     assert saved["on_pull_request"] is True and saved["on_merges_and_releases"] is False
 
 
@@ -985,7 +990,11 @@ def test_a_job_is_made_in_the_environment_picked_on_the_form_and_can_move(admin,
 def test_merge_and_ci_jobs_are_marked_and_have_no_schedule_tab(admin, sql, keys):
     browser, _ = admin
     make_env(sql, keys, slug="ci")
-    for name, flags in (("Checks", "on_pull_request"), ("Release", "on_merges_and_releases"), ("Nightly", "")):
+    for name, flags in (
+        ("Checks", "on_pull_request"),
+        ("Release", "on_merges_and_releases"),
+        ("Nightly", ""),
+    ):
         data = {"name": name, "steps": "build", "enabled": "on", **({flags: "on"} if flags else {})}
         browser.post("/main/ci/jobs", data=data)
     ids = {r["name"]: r["id"] for r in sql.execute("select id, name from jobs").fetchall()}

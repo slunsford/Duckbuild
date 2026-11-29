@@ -185,15 +185,15 @@ def test_developers_are_granted_the_raw_data(admin, sql, worker):
     assert [o["summary"] for o in plan["operations"]] == ["Revoke read on ingest from role developers"]
 
 
-def test_anyone_signed_in_can_download_the_profile(app, admin, sql):
+def test_operators_can_download_the_profile_and_viewers_are_not_offered_it(app, admin, sql):
     browser, _ = admin
     with_raw_data(browser, sql)
-    page = browser.post("/admin/users/invite", data={"email": "grace@example.com", "role": "viewer"})
+    page = browser.post("/admin/users/invite", data={"email": "grace@example.com", "role": "operator"})
     path = re.search(r'value="(http://testserver/invite/[^"]+)"', page.text).group(1).removeprefix(ORIGIN)
     viewer = app.browser()
     app.register(viewer, f"{path}/options", {"display_name": "Grace"}, Authenticator(ORIGIN))
 
-    # The environment's page, its profile and the account page's setup are for everyone; editing is for admins.
+    # The environment's page, its profile and the account page's setup are for developers; editing is for admins.
     page = viewer.get("/local")
     assert (
         page.status_code == 200
@@ -204,6 +204,13 @@ def test_anyone_signed_in_can_download_the_profile(app, admin, sql):
     assert viewer.get("/local/profiles.yml").status_code == 200
     account = viewer.get("/account").text
     assert "Develop Main locally" in account and 'href="/local/profiles.yml"' in account
+    # Viewers don't build the project, so they get neither.
+    page = browser.post("/admin/users/invite", data={"email": "lin@example.com", "role": "viewer"})
+    path = re.search(r'value="(http://testserver/invite/[^"]+)"', page.text).group(1).removeprefix(ORIGIN)
+    reader = app.browser()
+    app.register(reader, f"{path}/options", {"display_name": "Lin"}, Authenticator(ORIGIN))
+    assert reader.get("/local/profiles.yml").status_code == 403
+    assert "Develop Main locally" not in reader.get("/account").text
     # Only a local environment has a profile to download.
     assert browser.get("/ingest/profiles.yml").status_code == 404
     assert app.browser().get("/local/profiles.yml", follow_redirects=False).status_code in (302, 303)

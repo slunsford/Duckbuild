@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 
 from duck_wrangler import audit, auth, branding, local, passkeys, tokens
 from duck_wrangler.passkeys import CEREMONY_COOKIE, PasskeyError
-from duck_wrangler.web.context import Ctx, NotFound, Public, Viewer
+from duck_wrangler.web.context import Ctx, NotFound, Operator, Public, Viewer
 
 router = APIRouter()
 
@@ -315,13 +315,14 @@ def _account_page(
     ).fetchall()
     for key in keys:
         key["provider"] = passkeys.provider(key["aaguid"])
-    # The current project's local environments, so anyone can set up their machine from here.
+    # The current project's local environments, so a developer can set up their machine from here. Viewers don't
+    # build the project, so they aren't offered one.
     profiles = (
         [
             {"env": env, "profile": local.build(ctx.conn, env)}
             for env in local.environments(ctx.conn, ctx.project_id)
         ]
-        if ctx.project_id
+        if ctx.project_id and ctx.can("operator")
         else []
     )
     return ctx.render(
@@ -344,7 +345,7 @@ def _account_page(
 
 
 @router.post("/account/tokens")
-async def create_token(ctx: Viewer) -> Response:
+async def create_token(ctx: Operator) -> Response:
     assert ctx.user is not None
     data = await ctx.request.form()
     form = {k: str(v) for k, v in data.items()}

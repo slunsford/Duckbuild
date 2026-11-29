@@ -16,9 +16,18 @@ def test_commit_links_follow_the_repository():
     from duck_wrangler.github import commit_url
 
     sha = "3f9a2c1d8e7b"
-    assert commit_url("git@github.com:acme/analytics.git", sha) == f"https://github.com/acme/analytics/commit/{sha}"
-    assert commit_url("https://github.com/acme/analytics.git", sha) == f"https://github.com/acme/analytics/commit/{sha}"
-    assert commit_url("https://tok@gitlab.example.com/data/dbt.git", sha) == f"https://gitlab.example.com/data/dbt/commit/{sha}"
+    assert (
+        commit_url("git@github.com:acme/analytics.git", sha)
+        == f"https://github.com/acme/analytics/commit/{sha}"
+    )
+    assert (
+        commit_url("https://github.com/acme/analytics.git", sha)
+        == f"https://github.com/acme/analytics/commit/{sha}"
+    )
+    assert (
+        commit_url("https://tok@gitlab.example.com/data/dbt.git", sha)
+        == f"https://gitlab.example.com/data/dbt/commit/{sha}"
+    )
     assert commit_url("ssh://git@gitlab.example.com/data/dbt.git", sha) is None
     assert commit_url(None, sha) is None
 

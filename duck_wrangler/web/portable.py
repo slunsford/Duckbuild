@@ -32,6 +32,7 @@ JOB_FIELDS = (
     "schedules_paused",
     "on_pull_request",
     "pr_isolation",
+    "diff_samples",
     "on_merges_and_releases",
     "on_flights_landed",
     "landed_wait_minutes",
@@ -79,6 +80,7 @@ def export(conn: Conn, project_id: int) -> dict[str, Any]:
 
 def _export_environment(conn: Conn, env: dict[str, Any], slugs: dict[int, str]) -> dict[str, Any]:
     out: dict[str, Any] = {"kind": env["kind"], **{k: env[k] for k in ENVIRONMENT_FIELDS}}
+    out["for_viewers"] = env["for_viewers"]
     out["connection"] = env["connection_name"]
     if env["kind"] == "local":
         out["developers"] = [
@@ -287,7 +289,13 @@ def _check_environment(
     if kind not in ingest.KINDS:
         check.problem(where, "kind should be dbt, flights or local.")
         kind = "dbt"
-    values, errs = environments.validate({k: check.text(e.get(k)) for k in ENVIRONMENT_FIELDS}, kind)
+    values, errs = environments.validate(
+        {
+            **{k: check.text(e.get(k)) for k in ENVIRONMENT_FIELDS},
+            "for_viewers": "on" if e.get("for_viewers") is True else "",
+        },
+        kind,
+    )
     values.pop("reads_from", None)
     values["kind"] = kind
     for field, message in errs.items():
@@ -418,6 +426,9 @@ def _check_job(check: _Checker, j: dict[str, Any], env_where: str) -> dict[str, 
         "schedules_paused": j.get("schedules_paused") is True,
         "on_pull_request": j.get("on_pull_request") is True,
         "pr_isolation": "schema" if j.get("pr_isolation") == "schema" else "database",
+        "diff_samples": j["diff_samples"]
+        if isinstance(j.get("diff_samples"), int) and 0 <= j["diff_samples"] <= 100
+        else 20,
         "on_merges_and_releases": j.get("on_merges_and_releases") is True,
         "on_flights_landed": j.get("on_flights_landed")
         if j.get("on_flights_landed") in ("each", "all")
@@ -551,13 +562,21 @@ def apply_import(conn: Conn, settings, user_id: int, plan: dict[str, Any]) -> di
         env_ids: dict[str, int] = {}
         for env in plan["environments"]:
             v = env["values"]
-            columns = (*environments.FIELDS, "reads_nothing", "kind", "project_id", "connection_id")
+            columns = (
+                *environments.FIELDS,
+                "reads_nothing",
+                "for_viewers",
+                "kind",
+                "project_id",
+                "connection_id",
+            )
             row = conn.execute(
                 f"insert into environments ({', '.join(columns)}) values ({', '.join(['%s'] * len(columns))})"
                 " returning *",
                 [
                     *(v[k] for k in environments.FIELDS),
                     v["reads_nothing"],
+                    v["for_viewers"],
                     v["kind"],
                     project["id"],
                     connection_ids.get(env["connection"]),
@@ -651,9 +670,9 @@ def _fill_environment(conn: Conn, env: dict[str, Any], env_ids: dict[str, int]) 
         v = job["values"]
         created = conn.execute(
             "insert into jobs (environment_id, name, steps, defer_environment_id, enabled, schedules_paused,"
-            " on_pull_request, pr_isolation, on_merges_and_releases, on_flights_landed, landed_wait_minutes,"
-            " landed_deadline_hours)"
-            " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id",
+            " on_pull_request, pr_isolation, diff_samples, on_merges_and_releases, on_flights_landed,"
+            " landed_wait_minutes, landed_deadline_hours)"
+            " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id",
             (
                 row["id"],
                 v["name"],
@@ -663,6 +682,7 @@ def _fill_environment(conn: Conn, env: dict[str, Any], env_ids: dict[str, int]) 
                 v["schedules_paused"],
                 v["on_pull_request"],
                 v["pr_isolation"],
+                v["diff_samples"],
                 v["on_merges_and_releases"],
                 v["on_flights_landed"],
                 v["landed_wait_minutes"],
