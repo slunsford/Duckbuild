@@ -114,6 +114,13 @@ JOB = obj(
             "boolean",
             "Whether it runs on merges and releases: a merge to the branch the environment follows, a push of its tag, or a published release.",
         ),
+        flights_landed=obj(
+            "When flights landing starts it; null if it doesn't.",
+            null=True,
+            start=field("string", "each: after each watched flight lands; all: once all of them have."),
+            flights=items(field("string"), "The flights it watches."),
+            wait_minutes=field("integer", "How long it waits for more landings before starting."),
+        ),
     ),
     schedules_paused=field("boolean"),
     schedules=items(SCHEDULE),

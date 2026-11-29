@@ -9,7 +9,7 @@
 {{ environment_breadcrumbs(env, "New job") }}
 <header class="page-header">
   <div>
-    <h1>New job {{ job_type({"on_pull_request": job_kind == "ci", "on_merges_and_releases": job_kind == "merge", "ref_kind": env.ref_kind}) }}</h1>
+    <h1>New job {{ job_type({"on_pull_request": job_kind == "ci", "on_merges_and_releases": job_kind == "merge", "on_flights_landed": job_kind == "flights", "ref_kind": env.ref_kind}) }}</h1>
   </div>
 </header>
 {% endif %}
@@ -88,6 +88,34 @@
     {% if job_kind == 'merge' %}<input type="hidden" name="on_merges_and_releases" value="on">{% else %}
     <label class="check"><input type="checkbox" name="on_merges_and_releases" {% if values.get('on_merges_and_releases') %}checked{% endif %} aria-describedby="ref-help"> Run on merges and releases</label>{% endif %}
     <p class="field-hint" id="ref-help">{% for e in environments %}<span data-follows="{{ e.id }}" {% if e.id != job_environment %}hidden{% endif %}>{{ e.name }} follows {% if e.ref_kind == 'branch' %}the branch <code>{{ e.ref_name }}</code>, so this runs after a merge or push to it{% elif e.ref_kind == 'tag' %}the tag <code>{{ e.ref_name }}</code>, so this runs when it's pushed{% elif e.ref_kind == 'release' %}the latest release, so this runs when a release is published{% else %}the latest release or prerelease, so this runs when either is published{% endif %}.</span>{% endfor %} It builds what the environment follows when it starts. If a run of this job is already waiting, that run covers the newer commit and another isn't queued.</p>
+  </fieldset>
+  {% endif %}
+
+  {% if job_kind in ('custom', 'flights') %}
+  <fieldset class="landed-trigger">
+    <legend>Flights landed</legend>
+    {% if job_kind == 'flights' %}<input type="hidden" name="on_flights_landed" value="on">{% else %}
+    <label class="check"><input type="checkbox" name="on_flights_landed" {% if values.get('on_flights_landed') %}checked{% endif %} aria-describedby="landed-help"> Run when flights land</label>{% endif %}
+    {% if flights_source and landable %}
+    <div class="choice-group {% if errors.get('landed_flights') %}has-error{% endif %}" role="group" aria-labelledby="landed-flights-label">
+      <p class="choice-label" id="landed-flights-label">Flights of {{ flights_source.name }}</p>
+      {% for f in landable %}
+      <label class="check"><input type="checkbox" name="landed_flights" value="{{ f.id }}" {% if f.id in values.get('landed_flights', []) %}checked{% endif %}> {{ f.name }}{% if f.missing_since %} <span class="muted">(not in the repository)</span>{% endif %}</label>
+      {% endfor %}
+      {% if errors.get('landed_flights') %}<p class="field-error">{{ errors.landed_flights }}</p>{% endif %}
+    </div>
+    <div class="choice-group" role="radiogroup" aria-labelledby="landed-mode-label">
+      <p class="choice-label" id="landed-mode-label">Start</p>
+      <label class="check"><input type="radio" name="landed_mode" value="each" {% if values.get('on_flights_landed') != 'all' %}checked{% endif %}> After each one lands</label>
+      <label class="check"><input type="radio" name="landed_mode" value="all" {% if values.get('on_flights_landed') == 'all' %}checked{% endif %}> Once all of them have landed</label>
+    </div>
+    {{ field("landed_wait_minutes", "Wait for more landings", values, errors, type="number", hint="Minutes without another landing before it starts, so flights that land close together start one run.", attrs='min="0" max="1440"') }}
+    {% elif flights_source %}
+    <p class="field-hint">{{ flights_source.name }} hasn't deployed any flights yet.</p>
+    {% else %}
+    <p class="field-hint">This environment doesn't read raw data from a flights environment.</p>
+    {% endif %}
+    <p class="field-hint" id="landed-help">When a chosen flight succeeds, Duck Wrangler makes its new data visible through the share and builds only the dbt sources that read the tables it wrote, and what's downstream of them, in each build, run or test step that doesn't choose its own <code>--select</code>. If it can't tell which tables a flight wrote, it builds everything the job builds.</p>
   </fieldset>
   {% endif %}
 

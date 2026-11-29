@@ -5,7 +5,7 @@ import shutil
 import time
 from typing import TYPE_CHECKING, Any
 
-from duck_wrangler import alerts, flights
+from duck_wrangler import alerts, flights, landings
 from duck_wrangler.db import Conn
 from duck_wrangler.worker import process
 from duck_wrangler.worker.errors import RunError
@@ -352,4 +352,46 @@ def read_runs(worker: Worker, conn: Conn, api: Any, flight: dict[str, Any], toke
                 alerts.on_flight_run_finished(conn, row["id"], worker.settings.base_url, quiet=first)
         except Exception:
             log.exception("Couldn't evaluate alerts for flight run %s", row["id"])
+        if values["status"] == "succeeded" and not first and landings.watched(conn, flight["id"]):
+            land(conn, api, flight, row["id"], values, text, truncated)
     conn.execute("update flights set checked_at = now() where id = %s", (flight["id"],))
+
+
+def land(
+    conn: Conn,
+    api: Any,
+    flight: dict[str, Any],
+    flight_run_id: int,
+    values: dict[str, Any],
+    log_text: str,
+    truncated: bool,
+) -> None:
+    """A watched flight succeeded: note which tables it wrote, publish them to the share's readers, and record a
+    landing for each job watching it."""
+    env = conn.execute(
+        "select e.target_database, s.name as share_name, s.update_mode from environments e"
+        " left join environment_shares s on s.environment_id = e.id and s.managed and s.removed_at is null"
+        " where e.id = %s order by s.id desc limit 1",
+        (flight["environment_id"],),
+    ).fetchone()
+    assert env is not None
+    database = env["target_database"]
+    # A truncated log may have lost some of its effects, so it only counts when it's whole.
+    wrote = None if truncated else landings.effects(log_text, database)
+    if wrote is None and values["run_uuid"]:
+        try:
+            wrote = landings.written(api.queries(flight["flight_id"], values["run_uuid"]), database)
+        except RunError as e:
+            log.info("Couldn't read the queries of %s's run %s: %s", flight["name"], values["run_number"], e)
+    wrote = landings.in_database(wrote, database)
+    try:
+        log.info(
+            "%s for %s's run %s",
+            api.publish(database, env["share_name"], env["update_mode"]),
+            flight["name"],
+            values["run_number"],
+        )
+    except RunError as e:
+        log.warning("Couldn't publish %s's new data to the share's readers: %s", flight["name"], e)
+    conn.execute("update flight_runs set wrote = %s where id = %s", (wrote, flight_run_id))
+    landings.record(conn, flight_run_id)

@@ -30,6 +30,7 @@
     </dd>
     <dt>Pull requests</dt><dd>{% if job.on_pull_request %}Runs on each pull request's latest commit, in its own {{ job.pr_isolation }}{% else %}Doesn't run{% endif %}</dd>
     <dt>Git</dt><dd>{% if job.on_merges_and_releases %}{{ {"branch": "Runs after a merge to " ~ (job.ref_name or "its branch"), "tag": "Runs when the tag " ~ (job.ref_name or "") ~ " is pushed", "release": "Runs when a release is published", "prerelease": "Runs when a release or prerelease is published"}[job.ref_kind] }}{% else %}Doesn't run on merges or releases{% endif %}</dd>
+    {% if job.on_flights_landed or landed %}<dt>Flights</dt><dd>{% if job.on_flights_landed %}{{ "Runs after each of " if job.on_flights_landed == "each" and landed|length > 1 else "Runs after " if job.on_flights_landed == "each" else "Runs once all of " }}{% for name in landed %}<code>{{ name }}</code>{{ " and " if loop.revindex == 2 else ", " if not loop.last }}{% endfor %}{{ " have landed" if job.on_flights_landed == "all" else " lands" }}{% if job.landed_wait_minutes %}, once nothing else has landed for {{ job.landed_wait_minutes }} minute{{ "s" if job.landed_wait_minutes != 1 }}{% endif %}{% else %}Doesn't run when flights land{% endif %}</dd>{% endif %}
     <dt>Defers to</dt><dd>{{ job.defer_name or "Nothing" }}</dd>
     <dt>Schedule</dt>
     <dd>
@@ -41,7 +42,7 @@
           {%- if loop.first %}{{ fact_edit("/jobs/%d/edit/schedule"|format(job.id), "Edit schedule") }}{% endif %}</li>
         {% endfor %}
       </ul>
-      {% else %}Only when started by hand{{ fact_edit("/jobs/%d/edit/schedule"|format(job.id), "Edit schedule") }}{% endif %}
+      {% else %}{{ "None" if job.on_pull_request or job.on_merges_and_releases or job.on_flights_landed else "Only when started by hand" }}{{ fact_edit("/jobs/%d/edit/schedule"|format(job.id), "Edit schedule") }}{% endif %}
       {% if job.schedules_paused %}<span class="fact-note">All paused, so the scheduler won't start this job.</span>{% endif %}
     </dd>
     {% if blackouts %}

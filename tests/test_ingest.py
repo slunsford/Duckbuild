@@ -50,7 +50,7 @@ def test_a_flights_environment_holds_raw_data_and_keeps_a_share(admin, sql):
     # A flights environment has no jobs, and job forms don't offer it.
     assert browser.get("/ingest/jobs/new").status_code == 404
     browser.post("/projects/main/environments", data=ENV)
-    assert "Ingest" not in browser.get("/prod/jobs/new").text
+    assert ">Ingest</option>" not in browser.get("/prod/jobs/new").text
 
     # Duck Wrangler keeps the share, so it can't be removed or changed by hand. People can still be granted.
     owned = "/ingest/owned"

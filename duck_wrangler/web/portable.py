@@ -33,6 +33,8 @@ JOB_FIELDS = (
     "on_pull_request",
     "pr_isolation",
     "on_merges_and_releases",
+    "on_flights_landed",
+    "landed_wait_minutes",
 )
 
 
@@ -122,6 +124,15 @@ def _export_environment(conn: Conn, env: dict[str, Any], slugs: dict[int, str]) 
         {
             **{k: j[k] for k in JOB_FIELDS},
             "defer_to": slugs.get(j["defer_environment_id"]),
+            # By name: flights are deployed from the repository, so their ids differ between instances.
+            "landed_flights": [
+                r["name"]
+                for r in conn.execute(
+                    "select f.name from job_flights w join flights f on f.id = w.flight_id where w.job_id = %s"
+                    " order by f.name",
+                    (j["id"],),
+                )
+            ],
             "schedules": conn.execute(
                 "select cron, timezone, enabled from job_schedules where job_id = %s order by id", (j["id"],)
             ).fetchall(),
@@ -388,6 +399,13 @@ def _check_job(check: _Checker, j: dict[str, Any], env_where: str) -> dict[str, 
         "on_pull_request": j.get("on_pull_request") is True,
         "pr_isolation": "schema" if j.get("pr_isolation") == "schema" else "database",
         "on_merges_and_releases": j.get("on_merges_and_releases") is True,
+        "on_flights_landed": j.get("on_flights_landed")
+        if j.get("on_flights_landed") in ("each", "all")
+        else None,
+        "landed_wait_minutes": j["landed_wait_minutes"]
+        if isinstance(j.get("landed_wait_minutes"), int) and 0 <= j["landed_wait_minutes"] <= 1440
+        else 2,
+        "landed_flights": [check.text(n) for n in check.items(j, "landed_flights", where)],
     }
     found = []
     for s in check.items(j, "schedules", where):
@@ -604,7 +622,8 @@ def _fill_environment(conn: Conn, env: dict[str, Any], env_ids: dict[str, int]) 
         v = job["values"]
         created = conn.execute(
             "insert into jobs (environment_id, name, steps, defer_environment_id, enabled, schedules_paused,"
-            " on_pull_request, pr_isolation, on_merges_and_releases) values (%s, %s, %s, %s, %s, %s, %s, %s, %s) returning id",
+            " on_pull_request, pr_isolation, on_merges_and_releases, on_flights_landed, landed_wait_minutes)"
+            " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id",
             (
                 row["id"],
                 v["name"],
@@ -615,9 +634,19 @@ def _fill_environment(conn: Conn, env: dict[str, Any], env_ids: dict[str, int]) 
                 v["on_pull_request"],
                 v["pr_isolation"],
                 v["on_merges_and_releases"],
+                v["on_flights_landed"],
+                v["landed_wait_minutes"],
             ),
         ).fetchone()
         assert created is not None
+        # The flights it watches, if the flights environment it reads has deployed them already; a deploy
+        # doesn't link them later, so the job's form shows which to choose again.
+        conn.execute(
+            "insert into job_flights (job_id, flight_id)"
+            " select %s, f.id from flights f join environments e on e.id = f.environment_id"
+            " where e.project_id = %s and f.name = any(%s) on conflict do nothing",
+            (created["id"], row["project_id"], v["landed_flights"]),
+        )
         for s in job["schedules"]:
             running = s["enabled"] and not v["schedules_paused"]
             conn.execute(

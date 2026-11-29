@@ -122,6 +122,24 @@ class FlightAPI:
         )
         return [r["line"] or "" for r in rows]
 
+    def queries(self, flight_id: Any, run_uuid: Any) -> list[str]:
+        """The queries a run made, from MotherDuck's query history, which not every plan has."""
+        tag = f"md-flights({flight_id},run_id={run_uuid})"
+        rows = self._rows(
+            "select query_text from md_information_schema.query_history"
+            f" where (user_agent = {text(tag)} or user_agent like {text(tag + ' %')}) and error_message is null"
+        )
+        return [r["query_text"] or "" for r in rows]
+
+    def publish(self, database: str, share: str | None, update_mode: str | None) -> str:
+        """Make what was just written visible to the share's readers. An automatic share follows the database's
+        snapshots, which can trail writes by a minute; a manual share moves only when it's updated."""
+        if share and update_mode == "manual":
+            self._rows(f"update share {ident(share)}")
+            return f"Updated the share {share}"
+        self._rows(f"create snapshot of {ident(database)}")
+        return f"Took a snapshot of {database}"
+
     def cancel(self, flight_id: Any, run_number: int) -> None:
         self._rows(
             f"call MD_CANCEL_FLIGHT_RUN(flight_id := {_uuid(flight_id)}, run_number := {int(run_number)}::UBIGINT)"

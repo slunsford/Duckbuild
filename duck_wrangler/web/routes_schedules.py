@@ -76,6 +76,7 @@ def show_job(job_id: int, ctx: Viewer) -> Response:
         triggers=triggers,
         recent_runs=recent,
         recipients=recipients_for(ctx.conn, job_id=job_id),
+        landed=operations.job_flight_names(ctx.conn, job_id),
         inherited_recipients=recipients_for(ctx.conn, environment_id=job["environment_id"]),
     )
 

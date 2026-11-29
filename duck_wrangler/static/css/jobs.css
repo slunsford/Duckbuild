@@ -2,7 +2,7 @@
 
 /* The New job form's starting points: one card per job type, the chosen one outlined. */
 .job-types {
-  max-width: 40rem; /* as wide as the form below it */
+  max-width: 60rem; /* as wide as the form below it */
   margin-bottom: 1.5rem;
 
   .job-types-title { margin: 0 0 0.5rem; font-size: 0.9rem; color: var(--text-muted); font-weight: 600; }
@@ -179,3 +179,14 @@
     }
   }
 }
+
+/* A labelled set of checkboxes or radio buttons in a form, such as the flights a job watches. */
+.choice-group {
+  margin-bottom: 1rem;
+
+  .choice-label { margin: 0 0 0.5rem; font-weight: 550; font-size: 0.925rem; }
+  .check { margin-bottom: 0.4rem; }
+  .field-error { margin-top: 0.25rem; }
+}
+
+.landed-trigger input[type="number"] { width: 8rem; }

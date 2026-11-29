@@ -9,7 +9,7 @@ from fastapi import APIRouter
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from psycopg import errors
 
-from duck_wrangler import audit, job_types, operations, runs, schedules, steps
+from duck_wrangler import audit, ingest, job_types, operations, runs, schedules, steps
 from duck_wrangler.db import Conn
 from duck_wrangler.web import ansi, results
 from duck_wrangler.web.context import Admin, Ctx, NotFound, Operator, Viewer
@@ -71,6 +71,13 @@ def _other_environments(conn: Conn, project_id: int) -> list[dict[str, Any]]:
     ).fetchall()
 
 
+def check_job(conn: Conn, project_id: int, values: dict[str, Any], errs: dict[str, Any]) -> None:
+    """What validating a job needs the database for."""
+    check_same_project(conn, project_id, values, errs)
+    if "environment_id" not in errs:
+        check_landed_flights(conn, values, errs)
+
+
 def check_same_project(conn: Conn, project_id: int, values: dict[str, Any], errs: dict[str, Any]) -> None:
     """A job's environment and the one it defers to must be in its project: state and refs are per repository."""
     for key, message in (
@@ -87,6 +94,30 @@ def check_same_project(conn: Conn, project_id: int, values: dict[str, Any], errs
             errs[key] = message
 
 
+def landable_flights(
+    conn: Conn, environment_id: int | None
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    """The flights environment a job's environment reads raw data from, and its flights: what the job can
+    watch."""
+    env = conn.execute("select * from environments where id = %s", (environment_id,)).fetchone()
+    source = ingest.reads_from(conn, env) if env else None
+    if source is None:
+        return None, []
+    return source, conn.execute(
+        "select id, name, missing_since from flights where environment_id = %s order by lower(name)",
+        (source["id"],),
+    ).fetchall()
+
+
+def check_landed_flights(conn: Conn, values: dict[str, Any], errs: dict[str, Any]) -> None:
+    """A job can only watch flights its environment reads the data of."""
+    if not values["landed_flights"]:
+        return
+    _, flights = landable_flights(conn, values["environment_id"])
+    if not set(values["landed_flights"]) <= {f["id"] for f in flights}:
+        errs["landed_flights"] = "Choose flights of the flights environment this environment reads from."
+
+
 def validate_job(form, default_environment_id: int) -> tuple[dict[str, Any], dict[str, str]]:
     job_steps, step_errors = steps.parse_all([str(v) for v in form.getlist("steps")])
     environment_id = str(form.get("environment_id", default_environment_id))
@@ -97,6 +128,13 @@ def validate_job(form, default_environment_id: int) -> tuple[dict[str, Any], dic
         "enabled": form.get("enabled") == "on",
         "on_pull_request": form.get("on_pull_request") == "on",
         "on_merges_and_releases": form.get("on_merges_and_releases") == "on",
+        "on_flights_landed": (
+            form.get("landed_mode") if form.get("landed_mode") in ("each", "all") else "each"
+        )
+        if form.get("on_flights_landed") == "on"
+        else None,
+        "landed_wait_minutes": str(form.get("landed_wait_minutes", "2")).strip(),
+        "landed_flights": [int(v) for v in form.getlist("landed_flights") if str(v).isdigit()],
         "pr_isolation": "schema" if form.get("pr_isolation") == "schema" else "database",
         "defer_environment_id": int(form["defer_environment_id"])
         if str(form.get("defer_environment_id", "")).isdigit()
@@ -107,6 +145,15 @@ def validate_job(form, default_environment_id: int) -> tuple[dict[str, Any], dic
         errs["environment_id"] = "Choose an environment."
     if not 1 <= len(values["name"]) <= 80:
         errs["name"] = "Between 1 and 80 characters."
+    wait = values["landed_wait_minutes"]
+    if wait.isdigit() and 0 <= int(wait) <= 1440:
+        values["landed_wait_minutes"] = int(wait)
+    else:
+        values["landed_wait_minutes"] = 2
+        if values["on_flights_landed"]:
+            errs["landed_wait_minutes"] = "A number of minutes, from 0 to 1440."
+    if values["on_flights_landed"] and not values["landed_flights"]:
+        errs["landed_flights"] = "Choose at least one flight."
     if not job_steps:
         errs["steps"] = "Add at least one step."
     elif step_errors:
@@ -129,6 +176,15 @@ def _job_form(
     """The job form. `kind` decides which trigger it shows; a saved job's comes from its triggers.
     `choose` offers the type cards, only on a fresh form, since a link would discard what was typed."""
     kind = kind or (job_types.kind_of(job) if job else job_types.CUSTOM)
+    source, flights = landable_flights(ctx.conn, values.get("environment_id") or env["id"])
+    if job and "landed_flights" not in values:
+        values = {
+            **values,
+            "landed_flights": [
+                r["flight_id"]
+                for r in ctx.conn.execute("select flight_id from job_flights where job_id = %s", (job["id"],))
+            ],
+        }
     return ctx.render(
         "jobs/form.html",
         env=env,
@@ -142,6 +198,8 @@ def _job_form(
         examples=STEP_EXAMPLES,
         environments=_other_environments(ctx.conn, env["project_id"]),
         job_environment=values.get("environment_id") or env["id"],
+        flights_source=source,
+        landable=flights,
         status_code=status,
         **_picker(),
     )
@@ -165,7 +223,7 @@ def _picker() -> dict[str, Any]:
 def list_jobs(ctx: Viewer, environment: str | None = None) -> Response:
     """Every job across environments, with when it runs next and how it last went."""
     rows = ctx.conn.execute(
-        "select j.id, j.name, j.enabled, j.schedules_paused, j.alert_state, j.on_pull_request, j.on_merges_and_releases, e.ref_kind::text as ref_kind, e.slug, p.slug as project_slug, e.name as environment_name,"
+        "select j.id, j.name, j.enabled, j.schedules_paused, j.alert_state, j.on_pull_request, j.on_merges_and_releases, j.on_flights_landed, e.ref_kind::text as ref_kind, e.slug, p.slug as project_slug, e.name as environment_name,"
         " (select min(s.next_run_at) from job_schedules s where s.job_id = j.id and s.enabled"
         "  and not j.schedules_paused) as next_run_at,"
         " (select count(*) from job_schedules s where s.job_id = j.id and s.enabled) as schedule_count,"
@@ -210,7 +268,7 @@ async def create_job(project: str, slug: str, ctx: Admin) -> Response:
     env = _environment(ctx.conn, project, slug, for_jobs=True)
     form = await ctx.request.form()
     values, errs = validate_job(form, env["id"])
-    check_same_project(ctx.conn, env["project_id"], values, errs)
+    check_job(ctx.conn, env["project_id"], values, errs)
     kind = job_types.normalize(str(form.get("job_type", "")))
     # What the schedule picker posted, to show again if the form has errors; its days are a list.
     days = [str(d) for d in form.getlist("days")]
@@ -256,7 +314,7 @@ async def update_job(job_id: int, ctx: Admin) -> Response:
     job = _job(ctx.conn, job_id)
     env = _environment(ctx.conn, job["project_slug"], job["slug"])
     values, errs = validate_job(await ctx.request.form(), job["environment_id"])
-    check_same_project(ctx.conn, env["project_id"], values, errs)
+    check_job(ctx.conn, env["project_id"], values, errs)
     if not errs:
         assert ctx.user is not None
         try:

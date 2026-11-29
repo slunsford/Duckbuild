@@ -21,7 +21,7 @@ from duck_wrangler.api.registry import Call, ToolError, tool
 from duck_wrangler.schedules import ScheduleError
 from duck_wrangler.web import ansi, results
 from duck_wrangler.web import routes_environments as environments
-from duck_wrangler.web.routes_runs import check_same_project, validate_job
+from duck_wrangler.web.routes_runs import check_job, landable_flights, validate_job
 
 PROJECT = {
     "type": "string",
@@ -437,6 +437,13 @@ def get_job(call: Call) -> dict[str, Any]:
             "pull_requests": job["on_pull_request"],
             "pull_request_builds_into": job["pr_isolation"] if job["on_pull_request"] else None,
             "merges_and_releases": job["on_merges_and_releases"],
+            "flights_landed": {
+                "start": job["on_flights_landed"],
+                "flights": operations.job_flight_names(call.conn, job["id"]),
+                "wait_minutes": job["landed_wait_minutes"],
+            }
+            if job["on_flights_landed"]
+            else None,
         },
         "schedules_paused": job["schedules_paused"],
         "schedules": _schedules(call, job),
@@ -966,6 +973,20 @@ JOB_PROPERTIES = {
     },
     "on_pull_request": {"type": "boolean", "description": "Run on pull requests (CI)."},
     "pull_request_builds_into": {"type": "string", "enum": ["database", "schema"]},
+    "on_flights_landed": {
+        "type": ["string", "null"],
+        "enum": ["each", "all", None],
+        "description": "Run when flights land: after each watched flight lands, once all have, or null for never.",
+    },
+    "landed_flights": {
+        "type": "array",
+        "items": {"type": "string"},
+        "description": "The flights it watches, by name, from the flights environment its environment reads.",
+    },
+    "landed_wait_minutes": {
+        "type": "integer",
+        "description": "Minutes without another landing before it starts, 0 to 1440. Default 2.",
+    },
     "on_merges_and_releases": {
         "type": "boolean",
         "description": "Run on merges and releases: a merge to the branch the environment follows, a push of its tag, or a published release.",
@@ -1003,6 +1024,37 @@ def _job_form(call: Call, current: dict[str, Any], environment_id: int, project_
         ("pr_isolation", str(get("pull_request_builds_into", current.get("pr_isolation", "database")))),
         *[("steps", s) for s in steps],
     ]
+    landed = get("on_flights_landed", current.get("on_flights_landed"))
+    if landed:
+        pairs += [("on_flights_landed", "on"), ("landed_mode", str(landed))]
+    pairs.append(
+        ("landed_wait_minutes", str(get("landed_wait_minutes", current.get("landed_wait_minutes", 2))))
+    )
+    names = get("landed_flights")
+    if names is None:
+        ids = (
+            [
+                r["flight_id"]
+                for r in call.conn.execute(
+                    "select flight_id from job_flights where job_id = %s", (current.get("id"),)
+                )
+            ]
+            if current.get("id")
+            else []
+        )
+    else:
+        if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+            raise ToolError("invalid", "landed_flights should be a list of flight names.")
+        _, flights = landable_flights(call.conn, environment_id)
+        by_name = {f["name"]: f["id"] for f in flights}
+        unknown = [n for n in names if n not in by_name]
+        if unknown:
+            raise ToolError(
+                "invalid",
+                f"landed_flights: no flight {', '.join(unknown)} in the flights environment this environment reads.",
+            )
+        ids = [by_name[n] for n in names]
+    pairs += [("landed_flights", str(i)) for i in ids]
     for key, column in (
         ("enabled", "enabled"),
         ("on_pull_request", "on_pull_request"),
@@ -1049,7 +1101,7 @@ def create_job(call: Call) -> dict[str, Any]:
     env = _environment(call, ("dbt",))
     form = _job_form(call, {}, env["id"], env["project_id"])
     values, errs = validate_job(form, env["id"])
-    check_same_project(call.conn, env["project_id"], values, errs)
+    check_job(call.conn, env["project_id"], values, errs)
     if errs:
         raise _form_errors(errs)
     try:
@@ -1113,7 +1165,7 @@ def update_job(call: Call) -> dict[str, Any]:
     values, errs = validate_job(
         _job_form(call, job, environment_id, job["project_id"]), job["environment_id"]
     )
-    check_same_project(call.conn, job["project_id"], values, errs)
+    check_job(call.conn, job["project_id"], values, errs)
     if errs:
         raise _form_errors(errs)
     changes: list[str] = []

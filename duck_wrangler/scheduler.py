@@ -13,7 +13,7 @@ from typing import Any
 
 from psycopg.rows import dict_row
 
-from duck_wrangler import db, reconcile, runs, schedules
+from duck_wrangler import db, landings, reconcile, runs, schedules
 from duck_wrangler.db import Conn
 from duck_wrangler.settings import Settings
 
@@ -39,7 +39,7 @@ class Scheduler:
         return Conn.connect(self.settings.database_url, autocommit=True, row_factory=dict_row)
 
     def tick(self, conn: Conn) -> int:
-        """Fire every due schedule. Returns how many were handled."""
+        """Fire every due schedule, and start the jobs whose flights have landed. Returns how many were handled."""
         now = self.now()
         self.fill_next_times(conn, now)
         handled = 0
@@ -54,7 +54,7 @@ class Scheduler:
             for schedule in due:
                 self.fire(conn, schedule, now)
                 handled += 1
-        return handled
+        return handled + landings.fire_due(conn, now)
 
     def check_drift(self, conn: Conn) -> int:
         """Queue a drift check for every project with a token to read with that hasn't been read lately.

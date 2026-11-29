@@ -190,6 +190,8 @@ JOB_FIELDS = (
     "on_pull_request",
     "pr_isolation",
     "on_merges_and_releases",
+    "on_flights_landed",
+    "landed_wait_minutes",
 )
 
 
@@ -204,11 +206,11 @@ def create_job(
     """Save a new job, with a first schedule if it has one. Raises psycopg's UniqueViolation if its environment
     already has a job of that name, so call it inside a transaction."""
     job = conn.execute(
-        "insert into jobs (environment_id, name, steps, defer_environment_id, enabled, on_pull_request,"
-        " pr_isolation, on_merges_and_releases) values (%s, %s, %s, %s, %s, %s, %s, %s) returning id",
+        f"insert into jobs ({', '.join(JOB_FIELDS)}) values ({', '.join(['%s'] * len(JOB_FIELDS))}) returning id",
         tuple(values[k] for k in JOB_FIELDS),
     ).fetchone()
     assert job is not None
+    set_job_flights(conn, job["id"], values.get("landed_flights") or [])
     if schedule is not None:
         conn.execute(
             "insert into job_schedules (job_id, cron, timezone, next_run_at) values (%s, %s, %s, %s)",
@@ -244,14 +246,48 @@ def update_job(
     ):
         values["defer_environment_id"] = values["environment_id"]
     conn.execute(
-        "update jobs set environment_id = %s, name = %s, steps = %s, defer_environment_id = %s, enabled = %s,"
-        " on_pull_request = %s, pr_isolation = %s, on_merges_and_releases = %s, updated_at = now() where id = %s",
+        f"update jobs set {', '.join(f'{k} = %s' for k in JOB_FIELDS)}, updated_at = now() where id = %s",
         (*(values[k] for k in JOB_FIELDS), job["id"]),
     )
     changed = {k: {"from": job[k], "to": values[k]} for k in JOB_FIELDS if job[k] != values[k]}
+    if values["on_flights_landed"] is None:
+        conn.execute("delete from flight_landings where job_id = %s and run_id is null", (job["id"],))
+    before = job_flight_names(conn, job["id"])
+    if set_job_flights(conn, job["id"], values.get("landed_flights") or []):
+        changed["landed_flights"] = {"from": before, "to": job_flight_names(conn, job["id"])}
     if changed:
         record(conn, actor_id, "job.update", "job", job["id"], changed, via)
     return changed
+
+
+def job_flight_names(conn: Conn, job_id: int) -> list[str]:
+    return [
+        r["name"]
+        for r in conn.execute(
+            "select f.name from job_flights w join flights f on f.id = w.flight_id where w.job_id = %s order by f.name",
+            (job_id,),
+        ).fetchall()
+    ]
+
+
+def set_job_flights(conn: Conn, job_id: int, flight_ids: list[int]) -> bool:
+    """Make the flights a job watches exactly these. Returns whether anything changed."""
+    removed = conn.execute(
+        "delete from job_flights where job_id = %s and not (flight_id = any(%s)) returning flight_id",
+        (job_id, flight_ids),
+    ).fetchall()
+    added = conn.execute(
+        "insert into job_flights (job_id, flight_id) select %s, unnest(%s::bigint[]) on conflict do nothing"
+        " returning flight_id",
+        (job_id, flight_ids),
+    ).fetchall()
+    if removed:
+        # A flight that's no longer watched doesn't start the job, even if it already landed.
+        conn.execute(
+            "delete from flight_landings where job_id = %s and run_id is null and not (flight_id = any(%s))",
+            (job_id, flight_ids),
+        )
+    return bool(removed or added)
 
 
 # Flights

@@ -9,8 +9,8 @@ from typing import Any
 
 CHANGED_ONLY = "build --select state:modified+"
 
-CUSTOM, CI, MERGE = "custom", "ci", "merge"
-KINDS = (CUSTOM, CI, MERGE)
+CUSTOM, CI, MERGE, FLIGHTS = "custom", "ci", "merge", "flights"
+KINDS = (CUSTOM, CI, MERGE, FLIGHTS)
 
 
 def _follows(env: dict[str, Any]) -> str:
@@ -35,6 +35,11 @@ def choices(env: dict[str, Any]) -> list[dict[str, str]]:
         },
         {"kind": CI, "title": "CI", "text": "Builds what changed in each pull request and reports on it."},
         {"kind": MERGE, "title": "Merge/Release", "text": f"Builds what changed after {_follows(env)}."},
+        {
+            "kind": FLIGHTS,
+            "title": "Flights landed",
+            "text": "Builds what reads the data flights just loaded.",
+        },
     ]
 
 
@@ -62,6 +67,8 @@ def starting_values(kind: str, env: dict[str, Any]) -> dict[str, Any]:
             "on_merges_and_releases": True,
             "defer_environment_id": env["id"],
         }
+    if kind == FLIGHTS:
+        return {**base, "name": "Flights landed build", "on_flights_landed": "each", "landed_wait_minutes": 2}
     return base
 
 
@@ -78,11 +85,15 @@ def label(job: dict[str, Any]) -> str | None:
     kind = kind_of(job)
     if kind == CI:
         return "CI"
+    if kind == FLIGHTS:
+        return "Flights"
     return merge_word(job) if kind == MERGE else None
 
 
 def has_triggers(job: dict[str, Any]) -> bool:
-    return bool(job.get("on_pull_request") or job.get("on_merges_and_releases"))
+    return bool(
+        job.get("on_pull_request") or job.get("on_merges_and_releases") or job.get("on_flights_landed")
+    )
 
 
 def normalize(kind: str | None) -> str:
@@ -90,10 +101,17 @@ def normalize(kind: str | None) -> str:
 
 
 def kind_of(job: dict[str, Any]) -> str:
-    """The type a saved job is edited as, from its triggers: one trigger is CI or merge, anything else custom."""
-    pull, ref = bool(job.get("on_pull_request")), bool(job.get("on_merges_and_releases"))
-    if pull and not ref:
+    """The type a saved job is edited as, from its triggers: one trigger is CI, merge or flights landed, anything
+    else custom."""
+    pull, ref, landed = (
+        bool(job.get("on_pull_request")),
+        bool(job.get("on_merges_and_releases")),
+        bool(job.get("on_flights_landed")),
+    )
+    if pull and not ref and not landed:
         return CI
-    if ref and not pull:
+    if ref and not pull and not landed:
         return MERGE
+    if landed and not pull and not ref:
+        return FLIGHTS
     return CUSTOM

@@ -4,7 +4,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from duck_wrangler import flights, gitevents, operations
+from duck_wrangler import flights, gitevents, ingest, operations
 from duck_wrangler.worker import flight_api
 from duck_wrangler.worker import flights as flight_work
 from duck_wrangler.worker.errors import RunError
@@ -28,6 +28,8 @@ class FakeAccount:
         self.cancelled: list[tuple[str, int]] = []
         self.fail_create: str | None = None
         self.tokens: list[str] = []
+        self.published: list[tuple] = []
+        self.query_history: list[str] | None = None
 
     @contextlib.contextmanager
     def open(self, token, work_dir):
@@ -89,6 +91,15 @@ class FakeAccount:
     def cancel(self, flight_id, number):
         self.cancelled.append((str(flight_id), number))
 
+    def queries(self, flight_id, run_uuid):
+        if self.query_history is None:
+            raise RunError("Query History is not available on your plan.")
+        return self.query_history
+
+    def publish(self, database, share, update_mode):
+        self.published.append((database, share, update_mode))
+        return f"Took a snapshot of {database}"
+
     # Test helpers
 
     def add_run(self, name, status, exit_code=None, scheduled=True, lines=("hello",)):
@@ -143,7 +154,10 @@ def flights_env(sql, keys, slug="ingest", **overrides) -> int:
         "dbt_version": None,
         **overrides,
     }
-    return make_env(sql, keys, slug=slug, **values)
+    env_id = make_env(sql, keys, slug=slug, **values)
+    env = sql.execute("select * from environments where id = %s", (env_id,)).fetchone()
+    ingest.ensure_managed_share(sql, env)
+    return env_id
 
 
 def deploy(worker, sql, env_id) -> int:

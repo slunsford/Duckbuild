@@ -15,7 +15,20 @@ from psycopg import errors
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from duck_wrangler import alerts, audit, ci, db, github, ingest, reconcile, runs, sealing, steps, webhooks
+from duck_wrangler import (
+    alerts,
+    audit,
+    ci,
+    db,
+    github,
+    ingest,
+    landings,
+    reconcile,
+    runs,
+    sealing,
+    steps,
+    webhooks,
+)
 from duck_wrangler.db import Conn
 from duck_wrangler.settings import Settings
 from duck_wrangler.worker import artifacts, flight_api, git, process, profiles, versions
@@ -328,6 +341,13 @@ class Worker:
                 "--target",
                 env["dbt_target"],
             ]
+            if run["trigger"] == "flights":
+                narrowed = self._narrow_to_landings(conn, run, env, run_steps, log_writer)
+                if narrowed is None:
+                    conn.execute("update run_steps set status = 'skipped' where run_id = %s", (run["id"],))
+                    self._finish(conn, run["id"], "success", exit_code=0)
+                    return
+                run_steps = narrowed
             run_steps = self._with_deps(conn, run["id"], run_steps, project_dir)
             state_args = self._state_args(conn, run, log_writer)
             child_env = self._child_env(run_dir, token)
@@ -775,6 +795,64 @@ class Worker:
         conn.execute("insert into run_steps (run_id, position, args) values (%s, 1, %s)", (run_id, ["deps"]))
         shifted = [{**step, "position": step["position"] + 1} for step in run_steps]
         return [{"position": 1, "args": ["deps"], "automatic": True}, *shifted]
+
+    def _narrow_to_landings(
+        self,
+        conn: Conn,
+        run: dict[str, Any],
+        env: dict[str, Any],
+        run_steps: list[dict[str, Any]],
+        log_writer: process.RunLog,
+    ) -> list[dict[str, Any]] | None:
+        """Narrow a flights-landed run to the sources reading what landed. None when nothing reads it.
+
+        The sources come from the latest successful build's manifest: this environment's, else the one the job
+        defers to. When the tables or the manifest are unknown, the steps run as the job defines them.
+        """
+        names, tables, source = landings.landed_tables(conn, run["id"])
+        if names:
+            log_writer.write(f"Landed: {', '.join(names)}")
+        if tables is None or source is None:
+            log_writer.write("Couldn't tell which tables landed, so building everything the job builds.")
+            return run_steps
+        state = conn.execute(
+            "select s.run_id from environment_state s join jobs j on j.id = %s"
+            " where s.environment_id in (j.environment_id, j.defer_environment_id)"
+            " order by s.environment_id = j.environment_id desc limit 1",
+            (run["job_id"],),
+        ).fetchone()
+        select = (
+            landings.selectors(
+                artifacts.run_artifacts_dir(self.settings.artifacts_dir, state["run_id"]) / "manifest.json",
+                tables,
+                source["database"],
+                source["alias"],
+            )
+            if state
+            else None
+        )
+        if select is None:
+            log_writer.write(
+                "There's no successful build to find the sources in yet, so building everything the job builds."
+            )
+            return run_steps
+        if not select:
+            log_writer.write(
+                f"No dbt source reads {', '.join(tables) or 'what landed'}, so there's nothing to build."
+            )
+            return None
+        log_writer.write(f"Building what reads {', '.join(tables)}: {' '.join(select)}")
+        narrowed = []
+        for step in run_steps:
+            args = landings.narrow(step["args"], select)
+            if args is not None:
+                conn.execute(
+                    "update run_steps set args = %s where run_id = %s and position = %s",
+                    (args, run["id"], step["position"]),
+                )
+                step = {**step, "args": args}
+            narrowed.append(step)
+        return narrowed
 
     def _settle_steps(self, conn: Conn, run_id: int, status: str) -> None:
         """Close out steps a run won't finish: the one running takes the run's status, the rest are skipped."""
