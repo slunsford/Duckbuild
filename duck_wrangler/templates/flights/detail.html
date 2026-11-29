@@ -81,6 +81,11 @@
   {% endif %}
 </section>
 
+{% set blackout_intro = "Duck Wrangler's schedules don't start this flight inside these windows. Runs started by hand, and a schedule set in MotherDuck, still go ahead." %}
+{% set blackouts_url = url ~ "/blackouts" %}
+{% set blackout_delete_url = url ~ "/blackouts" %}
+{% include "_blackouts.html" %}
+
 {% set back = url %}
 {% set subject = "flight" %}
 {% set alerts_heading = "Alert recipients" %}

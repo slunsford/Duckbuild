@@ -1,0 +1,31 @@
+{# A job's or a flight's blackout windows. Set blackouts, blackout_intro, blackouts_url (where new windows are
+   posted) and blackout_delete_url (the prefix of each window's delete route). #}
+{% from "_macros.html" import timezone_select %}
+<section class="panel" id="blackouts">
+  <h2>Blackout windows</h2>
+  <p class="panel-intro">{{ blackout_intro }}</p>
+  {% if blackouts %}
+  <ul class="plain-list">
+    {% for b in blackouts %}
+    <li>{{ b.label }}
+      {% if ctx.can("operator") %}<form class="inline" method="post" action="{{ blackout_delete_url }}/{{ b.id }}/delete"><button class="link-button danger"><i class="fa-regular fa-trash-can" aria-hidden="true"></i>Remove</button></form>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  {% if ctx.can("operator") %}
+  <form class="inline-form" method="post" action="{{ blackouts_url }}">
+    <div class="field"><label for="starts_at">From</label><input id="starts_at" name="starts_at" type="time" required value="{{ form.get('starts_at', '') }}"></div>
+    <div class="field"><label for="ends_at">Until</label><input id="ends_at" name="ends_at" type="time" required value="{{ form.get('ends_at', '') }}"></div>
+    <div class="field"><label for="blackout-timezone">Time zone</label>{{ timezone_select("blackout-timezone", "timezone", timezones, form.get("timezone", "UTC")) }}</div>
+    <div class="field">
+      <label for="blackout-days">Days</label>
+      <select id="blackout-days" name="days">
+        {% for key, label in day_sets.items() %}<option value="{{ key }}" {% if form.get("days") == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </div>
+    <button class="button">Add window</button>
+  </form>
+  {% endif %}
+  {% if errors.blackout %}<p class="form-error" role="alert">{{ errors.blackout }}</p>{% endif %}
+</section>

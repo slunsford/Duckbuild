@@ -1,12 +1,13 @@
 """A job's read-only page, and the Schedule tab of its editor: schedules and blackout windows."""
 
 from datetime import UTC, datetime, time
-from typing import Annotated, Any
+from typing import Annotated, Any, LiteralString
 
 from fastapi import APIRouter, Form
 from fastapi.responses import RedirectResponse, Response
 
 from duck_wrangler import audit, operations, schedules
+from duck_wrangler.db import Conn
 from duck_wrangler.schedules import DAY_SETS, ScheduleError
 from duck_wrangler.web.context import Ctx, NotFound, Operator, Viewer
 from duck_wrangler.web.routes_alerts import recipients_for
@@ -37,20 +38,6 @@ def _schedules(ctx: Ctx, job: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
-def _blackouts(ctx: Ctx, job_id: int) -> list[dict[str, Any]]:
-    return [
-        {
-            "id": b["id"],
-            "label": schedules.Blackout(b["timezone"], b["days"], b["starts_at"], b["ends_at"]).label(),
-        }
-        for b in ctx.conn.execute(
-            "select id, timezone, days::text as days, starts_at, ends_at from job_blackouts"
-            " where job_id = %s order by starts_at",
-            (job_id,),
-        )
-    ]
-
-
 @router.get("/jobs/{job_id}")
 def show_job(job_id: int, ctx: Viewer) -> Response:
     """The job as it is: its steps, when it runs, who hears about it, and what it did."""
@@ -72,7 +59,7 @@ def show_job(job_id: int, ctx: Viewer) -> Response:
         "jobs/detail.html",
         job=job,
         schedules=_schedules(ctx, job),
-        blackouts=_blackouts(ctx, job_id),
+        blackouts=blackouts_for(ctx.conn, "job_blackouts", "job_id", job_id),
         triggers=triggers,
         recent_runs=recent,
         recipients=recipients_for(ctx.conn, job_id=job_id),
@@ -97,7 +84,7 @@ def _schedule_tab(
         tab="schedule",
         editing=editing,
         schedules=_schedules(ctx, job),
-        blackouts=_blackouts(ctx, job_id),
+        blackouts=blackouts_for(ctx.conn, "job_blackouts", "job_id", job_id),
         day_sets=DAY_SETS,
         weekdays=schedules.WEEKDAYS,
         frequencies=schedules.FREQUENCIES,
@@ -205,6 +192,39 @@ def delete_schedule(schedule_id: int, ctx: Operator) -> Response:
     return RedirectResponse(f"/jobs/{s['job_id']}/edit/schedule", status_code=303)
 
 
+def blackouts_for(
+    conn: Conn, table: LiteralString, column: LiteralString, owner_id: int
+) -> list[dict[str, Any]]:
+    """A job's or a flight's blackout windows, each with its id and its label in words."""
+    return [
+        {
+            "id": b["id"],
+            "label": schedules.Blackout(b["timezone"], b["days"], b["starts_at"], b["ends_at"]).label(),
+        }
+        for b in conn.execute(
+            f"select id, timezone, days::text as days, starts_at, ends_at from {table}"
+            f" where {column} = %s order by starts_at",
+            (owner_id,),
+        )
+    ]
+
+
+def posted_blackout(
+    starts_at: str, ends_at: str, timezone: str, days: str
+) -> tuple[dict[str, str], tuple[time, time, str, str] | str]:
+    """The blackout form as submitted, and the window it makes, or why it makes none."""
+    form = {"starts_at": starts_at, "ends_at": ends_at, "timezone": timezone, "days": days}
+    try:
+        start, end = time.fromisoformat(starts_at), time.fromisoformat(ends_at)
+        if start == end:
+            raise ScheduleError("The window needs different start and end times.")
+        schedules.zone(timezone.strip())
+        days = _days(days)
+    except ValueError as e:
+        return form, str(e) if isinstance(e, ScheduleError) else "Times look like 22:00."
+    return form, (start, end, timezone.strip(), days)
+
+
 @router.post("/jobs/{job_id}/blackouts")
 def add_blackout(
     job_id: int,
@@ -215,19 +235,13 @@ def add_blackout(
     days: Annotated[str, Form()],
 ) -> Response:
     _job(ctx.conn, job_id)
-    form = {"starts_at": starts_at, "ends_at": ends_at, "timezone": timezone, "days": days}
-    try:
-        start, end = time.fromisoformat(starts_at), time.fromisoformat(ends_at)
-        if start == end:
-            raise ScheduleError("The window needs different start and end times.")
-        schedules.zone(timezone.strip())
-        days = _days(days)
-    except ValueError as e:
-        message = str(e) if isinstance(e, ScheduleError) else "Times look like 22:00."
-        return _schedule_tab(ctx, job_id, errors={"blackout": message}, form=form, status=422)
+    form, window = posted_blackout(starts_at, ends_at, timezone, days)
+    if isinstance(window, str):
+        return _schedule_tab(ctx, job_id, errors={"blackout": window}, form=form, status=422)
+    start, end, timezone, days = window
     ctx.conn.execute(
         "insert into job_blackouts (job_id, timezone, days, starts_at, ends_at) values (%s, %s, %s, %s, %s)",
-        (job_id, timezone.strip(), days, start, end),
+        (job_id, timezone, days, start, end),
     )
     assert ctx.user is not None
     audit.record(ctx.conn, ctx.user["id"], "blackout.create", "job", job_id, form)

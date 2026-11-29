@@ -1,17 +1,17 @@
 """A flights environment's flights: deploying them, their pages, and their runs in MotherDuck."""
 
-from typing import Any
+from typing import Annotated, Any
 from urllib.parse import quote
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Form
 from fastapi.responses import RedirectResponse, Response
 
-from duck_wrangler import flights, operations, schedules
+from duck_wrangler import audit, flights, operations, schedules
 from duck_wrangler.db import Conn
 from duck_wrangler.schedules import ScheduleError
 from duck_wrangler.web.context import Ctx, NotFound, Operator, Viewer
 from duck_wrangler.web.routes_alerts import recipients_for
-from duck_wrangler.web.routes_schedules import _posted_schedule
+from duck_wrangler.web.routes_schedules import _posted_schedule, blackouts_for, posted_blackout
 
 # At /<project>/<environment>/…; included with the other environment pages.
 scoped = APIRouter(prefix="/{project}")
@@ -117,6 +117,8 @@ def _flight_page(
         recipients=recipients_for(ctx.conn, flight_id=flight["id"]),
         inherited_recipients=recipients_for(ctx.conn, environment_id=flight["environment_id"]),
         schedules=_flight_schedules(ctx.conn, flight["id"]),
+        blackouts=blackouts_for(ctx.conn, "flight_blackouts", "flight_id", flight["id"]),
+        day_sets=schedules.DAY_SETS,
         form=form or {},
         errors=errors or {},
         status_code=status,
@@ -203,3 +205,46 @@ def cancel_flight_run(project: str, slug: str, name: str, run_id: int, ctx: Oper
     operations.cancel_flight_run(ctx.conn, run["id"], ctx.user["id"])
     url = flight_url(flight, ctx.env_path(flight["project_slug"], flight["slug"]))
     return RedirectResponse(f"{url}/runs/{run_id}", status_code=303)
+
+
+@scoped.post("/{slug}/flights/{name}/blackouts")
+def add_flight_blackout(
+    project: str,
+    slug: str,
+    name: str,
+    ctx: Operator,
+    starts_at: Annotated[str, Form()],
+    ends_at: Annotated[str, Form()],
+    timezone: Annotated[str, Form()],
+    days: Annotated[str, Form()],
+) -> Response:
+    flight = _flight(ctx.conn, project, slug, name)
+    form, window = posted_blackout(starts_at, ends_at, timezone, days)
+    if isinstance(window, str):
+        return _flight_page(ctx, project, slug, name, form=form, errors={"blackout": window}, status=422)
+    start, end, timezone, days = window
+    ctx.conn.execute(
+        "insert into flight_blackouts (flight_id, timezone, days, starts_at, ends_at) values (%s, %s, %s, %s, %s)",
+        (flight["id"], timezone, days, start, end),
+    )
+    assert ctx.user is not None
+    audit.record(ctx.conn, ctx.user["id"], "flight.blackout.create", "flight", flight["id"], form)
+    url = flight_url(flight, ctx.env_path(flight["project_slug"], flight["slug"]))
+    return RedirectResponse(f"{url}#blackouts", status_code=303)
+
+
+@scoped.post("/{slug}/flights/{name}/blackouts/{blackout_id}/delete")
+def delete_flight_blackout(project: str, slug: str, name: str, blackout_id: int, ctx: Operator) -> Response:
+    flight = _flight(ctx.conn, project, slug, name)
+    row = ctx.conn.execute(
+        "delete from flight_blackouts where id = %s and flight_id = %s returning id",
+        (blackout_id, flight["id"]),
+    ).fetchone()
+    if row is None:
+        raise NotFound()
+    assert ctx.user is not None
+    audit.record(
+        ctx.conn, ctx.user["id"], "flight.blackout.delete", "flight", flight["id"], {"blackout": blackout_id}
+    )
+    url = flight_url(flight, ctx.env_path(flight["project_slug"], flight["slug"]))
+    return RedirectResponse(f"{url}#blackouts", status_code=303)

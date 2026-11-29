@@ -9,7 +9,7 @@ import logging
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, LiteralString
 
 from psycopg.rows import dict_row
 
@@ -72,7 +72,16 @@ class Scheduler:
                     " and status in ('requested', 'pending', 'running') limit 1",
                     (schedule["flight_id"],),
                 ).fetchone()
-                if busy:
+                if blackout := self._blackout(
+                    conn, "flight_blackouts", "flight_id", schedule["flight_id"], now
+                ):
+                    log.info(
+                        "Flight schedule %s for %s: skipped, inside the blackout window %s",
+                        schedule["id"],
+                        schedule["name"],
+                        blackout.label(),
+                    )
+                elif busy:
                     log.info(
                         "Flight schedule %s for %s: skipped, a run is still going",
                         schedule["id"],
@@ -131,7 +140,7 @@ class Scheduler:
         outcome, reason, run_id = "queued", None, None
         if not schedule["job_enabled"]:
             outcome, reason = "skipped", "The job is disabled."
-        elif blackout := self._blackout(conn, schedule["job_id"], now):
+        elif blackout := self._blackout(conn, "job_blackouts", "job_id", schedule["job_id"], now):
             outcome, reason = "skipped", f"Inside the blackout window {blackout.label()}."
         elif active := conn.execute(
             "select id, status::text as status from runs"
@@ -165,10 +174,13 @@ class Scheduler:
             f" ({reason})" if reason else "",
         )
 
-    def _blackout(self, conn: Conn, job_id: int, moment: datetime) -> schedules.Blackout | None:
+    def _blackout(
+        self, conn: Conn, table: LiteralString, column: LiteralString, owner_id: int, moment: datetime
+    ) -> schedules.Blackout | None:
+        """The first of a job's or a flight's blackout windows that covers the moment, if any does."""
         for row in conn.execute(
-            "select timezone, days::text as days, starts_at, ends_at from job_blackouts where job_id = %s",
-            (job_id,),
+            f"select timezone, days::text as days, starts_at, ends_at from {table} where {column} = %s",
+            (owner_id,),
         ).fetchall():
             blackout = schedules.Blackout(**row)
             if blackout.covers(moment):

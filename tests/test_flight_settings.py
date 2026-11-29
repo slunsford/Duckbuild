@@ -170,3 +170,43 @@ def test_progress_lines_become_steps():
         ("extract", "ok", "1240", None, [], 30.0),
         ("load", "failed", None, "timeout after 30s", ["ingest.main.orders"], None),
     ]
+
+
+def test_flight_blackouts_skip_scheduled_times(app, admin, sql, settings):
+    browser, _ = admin
+    add_connection(browser)
+    browser.post("/projects/main/environments", data=FLIGHTS)
+    env = sql.execute("select id from environments where slug = 'ingest'").fetchone()
+    sql.execute(
+        "insert into flights (environment_id, name, path, flight_id) values (%s, 'orders', 'flights/orders', %s)",
+        (env["id"], str(uuid.uuid4())),
+    )
+    browser.post(
+        "/main/ingest/flights/orders/schedules", data={"every": "daily", "at": "06:30", "timezone": "UTC"}
+    )
+    bad = browser.post(
+        "/main/ingest/flights/orders/blackouts",
+        data={"starts_at": "06:00", "ends_at": "06:00", "timezone": "UTC", "days": "every_day"},
+    )
+    assert bad.status_code == 422 and "different start and end times" in bad.text
+    added = browser.post(
+        "/main/ingest/flights/orders/blackouts",
+        data={"starts_at": "06:00", "ends_at": "07:00", "timezone": "UTC", "days": "every_day"},
+        follow_redirects=False,
+    )
+    assert added.status_code == 303, added.text
+    assert "Every day 06:00–07:00 UTC" in browser.get("/main/ingest/flights/orders").text
+
+    schedule = sql.execute("select * from flight_schedules").fetchone()
+    scheduler = Scheduler(settings)
+    scheduler.fire_flights(sql, schedule["next_run_at"] + timedelta(minutes=1))
+    assert sql.execute("select count(*) as n from flight_runs").fetchone()["n"] == 0
+    # The time is used up, so the schedule moves on to tomorrow instead of firing when the window ends.
+    assert (
+        sql.execute("select next_run_at from flight_schedules").fetchone()["next_run_at"]
+        > schedule["next_run_at"]
+    )
+
+    blackout = sql.execute("select id from flight_blackouts").fetchone()
+    browser.post(f"/main/ingest/flights/orders/blackouts/{blackout['id']}/delete")
+    assert sql.execute("select count(*) as n from flight_blackouts").fetchone()["n"] == 0
