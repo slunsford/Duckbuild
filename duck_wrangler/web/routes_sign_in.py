@@ -1,0 +1,259 @@
+"""How people sign in: the Sign-in settings, and single sign-on through an OIDC provider."""
+
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Form
+from fastapi.responses import JSONResponse, RedirectResponse, Response
+
+from duck_wrangler import audit, auth, oidc
+from duck_wrangler.oidc import OIDCError
+from duck_wrangler.web.context import Admin, Ctx, NotFound, Public
+from duck_wrangler.web.routes_auth import _safe_next, _set_session
+
+router = APIRouter()
+
+CALLBACK = "/auth/oidc/callback"
+NEW_ACCOUNTS = {
+    "invite": "Only people an admin has invited",
+    "viewer": "Anyone the provider signs in, as a Viewer",
+}
+
+
+def _redirect_uri(ctx: Ctx) -> str:
+    return ctx.settings.base_url + CALLBACK
+
+
+# Signing in
+
+
+@router.get("/auth/oidc/start")
+def start(ctx: Public, next: str | None = None) -> Response:
+    if ctx.instance["sign_in_method"] != "oidc":
+        return RedirectResponse("/login", status_code=303)
+    try:
+        url = oidc.begin(ctx.conn, ctx.instance, _redirect_uri(ctx), next_path=_safe_next(next))
+    except OIDCError as e:
+        return ctx.render("auth/login.html", next=_safe_next(next), error=str(e), status_code=502)
+    return RedirectResponse(url, status_code=303)
+
+
+@router.get(CALLBACK)
+def callback(
+    ctx: Public,
+    state: str | None = None,
+    code: str | None = None,
+    error: str | None = None,
+    error_description: str | None = None,
+) -> Response:
+    try:
+        login = oidc.take(ctx.conn, state)
+    except OIDCError as e:
+        return ctx.render("auth/login.html", next="/", error=str(e), status_code=400)
+    try:
+        if error or not code:
+            raise OIDCError(f"The provider said: {error_description or error or 'no code came back'}")
+        identity = oidc.finish(ctx.conn, ctx.instance, login, code, _redirect_uri(ctx))
+        if login["purpose"] == "test":
+            if ctx.user is None or ctx.user["id"] != login["user_id"]:
+                raise OIDCError("Sign in to Duck Wrangler as the admin who started the test.")
+            oidc.finish_test(ctx.conn, login, identity)
+            audit.record(
+                ctx.conn, ctx.user["id"], "sign_in.test", "instance", None, {"identity": identity.email}
+            )
+            return RedirectResponse("/admin/sign-in?tested=1", status_code=303)
+        if ctx.instance["sign_in_method"] != "oidc":
+            raise OIDCError("This instance signs in with passkeys.")
+        user_id = oidc.account_for(ctx.conn, identity, ctx.instance["oidc_new_accounts"])
+    except OIDCError as e:
+        if login["purpose"] == "test" and ctx.user is not None:
+            return _page(ctx, error=f"The test sign-in didn't work. {e}", status=400)
+        return ctx.render("auth/login.html", next=login["next"], error=str(e), status_code=400)
+    oidc.signed_in(ctx.conn, user_id)
+    response = RedirectResponse(_safe_next(login["next"]), status_code=303)
+    _set_session(response, ctx, auth.create_session(ctx.conn, user_id))
+    return response
+
+
+@router.get("/oidc/jwks.json")
+def jwks(ctx: Public) -> Response:
+    return JSONResponse(oidc.jwks(ctx.conn), headers={"Cache-Control": "public, max-age=300"})
+
+
+# The Sign-in settings page
+
+
+def _page(
+    ctx: Ctx,
+    *,
+    form: dict[str, Any] | None = None,
+    error: str | None = None,
+    notice: str | None = None,
+    status=200,
+) -> Response:
+    assert ctx.user is not None
+    me = ctx.conn.execute(
+        "select oidc_issuer, oidc_subject from users where id = %s", (ctx.user["id"],)
+    ).fetchone()
+    assert me is not None
+    keys = oidc.keys(ctx.conn)
+    linked = bool(me["oidc_subject"]) and me["oidc_issuer"] == ctx.instance["oidc_issuer"]
+    without_passkeys = ctx.conn.execute(
+        "select display_name from users u where disabled_at is null"
+        " and not exists (select 1 from passkeys p where p.user_id = u.id) order by display_name"
+    ).fetchall()
+    return ctx.render(
+        "admin/sign_in.html",
+        settings_tab="/admin/sign-in",
+        form=form
+        or {
+            "oidc_issuer": ctx.instance["oidc_issuer"] or "",
+            "oidc_client_id": ctx.instance["oidc_client_id"] or "",
+            "oidc_display_name": ctx.instance["oidc_display_name"] or "",
+            "oidc_new_accounts": ctx.instance["oidc_new_accounts"],
+        },
+        new_accounts=NEW_ACCOUNTS,
+        configured=oidc.configured(ctx.instance),
+        keys=keys,
+        verified=any(k["verified_at"] for k in keys),
+        waiting=bool(keys) and keys[0]["verified_at"] is None,
+        linked=linked,
+        without_passkeys=[r["display_name"] for r in without_passkeys],
+        redirect_uri=_redirect_uri(ctx),
+        jwks_url=ctx.settings.base_url + "/oidc/jwks.json",
+        provider=oidc.provider_name(ctx.instance),
+        error=error,
+        notice=notice
+        or (
+            "Test sign-in worked. You're linked to your account at the provider."
+            if ctx.request.query_params.get("tested")
+            else None
+        ),
+        status_code=status,
+    )
+
+
+@router.get("/admin/sign-in")
+def sign_in_settings(ctx: Admin) -> Response:
+    return _page(ctx)
+
+
+@router.post("/admin/sign-in/provider")
+def save_provider(
+    ctx: Admin,
+    oidc_display_name: Annotated[str, Form()] = "",
+    oidc_new_accounts: Annotated[str, Form()] = "invite",
+    oidc_issuer: Annotated[str | None, Form()] = None,
+    oidc_client_id: Annotated[str | None, Form()] = None,
+) -> Response:
+    """Save the provider's settings. The issuer and client ID only change while people sign in with passkeys,
+    so a mistake there can't lock everyone out."""
+    instance = ctx.instance
+    form = {
+        "oidc_issuer": (instance["oidc_issuer"] or "") if oidc_issuer is None else oidc_issuer,
+        "oidc_client_id": (instance["oidc_client_id"] or "") if oidc_client_id is None else oidc_client_id,
+        "oidc_display_name": oidc_display_name,
+        "oidc_new_accounts": oidc_new_accounts,
+    }
+    locked = instance["sign_in_method"] == "oidc"
+    issuer, client_id = instance["oidc_issuer"], instance["oidc_client_id"]
+    try:
+        if oidc_new_accounts not in NEW_ACCOUNTS:
+            raise OIDCError("Choose who can sign in.")
+        if not locked and oidc_issuer is not None and oidc_client_id is not None:
+            issuer, client_id = oidc.clean_issuer(oidc_issuer), oidc_client_id.strip()
+            if not client_id or len(client_id) > 200:
+                raise OIDCError(
+                    "Enter the client ID (in Entra ID, the application ID) of the app registration."
+                )
+            oidc.discover(issuer, fresh=True)
+    except OIDCError as e:
+        return _page(ctx, form=form, error=str(e), status=422)
+    changed = (issuer, client_id) != (instance["oidc_issuer"], instance["oidc_client_id"])
+    ctx.conn.execute(
+        "update instance set oidc_issuer = %s, oidc_client_id = %s, oidc_display_name = %s, oidc_new_accounts = %s",
+        (issuer, client_id, oidc_display_name.strip()[:60] or None, oidc_new_accounts),
+    )
+    if changed:
+        # Another provider or app: every key needs a test sign-in against it again.
+        ctx.conn.execute("update oidc_keys set verified_at = null")
+    if oidc.newest_key(ctx.conn) is None:
+        oidc.make_key(ctx.conn, ctx.settings.rp_id)
+    assert ctx.user is not None
+    audit.record(
+        ctx.conn,
+        ctx.user["id"],
+        "sign_in.provider",
+        "instance",
+        None,
+        {"issuer": issuer, "client_id": client_id, "new_accounts": oidc_new_accounts},
+    )
+    return RedirectResponse("/admin/sign-in", status_code=303)
+
+
+@router.post("/admin/sign-in/keys")
+def new_key(ctx: Admin) -> Response:
+    """A new certificate, used once a test sign-in with it works: to rotate before the current one expires."""
+    newest = oidc.newest_key(ctx.conn)
+    if newest is None or newest["verified_at"] is not None:
+        oidc.make_key(ctx.conn, ctx.settings.rp_id)
+        assert ctx.user is not None
+        audit.record(ctx.conn, ctx.user["id"], "sign_in.key", "instance", None)
+    return RedirectResponse("/admin/sign-in#certificate", status_code=303)
+
+
+@router.get("/admin/sign-in/keys/{key_id}/certificate.pem")
+def certificate(key_id: int, ctx: Admin) -> Response:
+    row = ctx.conn.execute("select certificate_pem from oidc_keys where id = %s", (key_id,)).fetchone()
+    if row is None:
+        raise NotFound()
+    host = ctx.settings.rp_id
+    return Response(
+        row["certificate_pem"],
+        media_type="application/x-pem-file",
+        headers={"Content-Disposition": f'attachment; filename="{host}-sign-in-{key_id}.pem"'},
+    )
+
+
+@router.post("/admin/sign-in/test")
+def test(ctx: Admin) -> Response:
+    """Sign in at the provider with the newest certificate. Success links this admin and puts that key in use."""
+    key = oidc.newest_key(ctx.conn)
+    if key is None or not oidc.configured(ctx.instance):
+        return _page(ctx, error="Save the provider's settings first.", status=422)
+    assert ctx.user is not None
+    try:
+        url = oidc.begin(
+            ctx.conn,
+            ctx.instance,
+            _redirect_uri(ctx),
+            purpose="test",
+            user_id=ctx.user["id"],
+            key_id_=key["id"],
+        )
+    except OIDCError as e:
+        return _page(ctx, error=str(e), status=502)
+    return RedirectResponse(url, status_code=303)
+
+
+@router.post("/admin/sign-in/method")
+def set_method(ctx: Admin, method: Annotated[str, Form()]) -> Response:
+    assert ctx.user is not None
+    if method == "oidc":
+        me = ctx.conn.execute(
+            "select oidc_issuer, oidc_subject from users where id = %s", (ctx.user["id"],)
+        ).fetchone()
+        ready = (
+            oidc.configured(ctx.instance)
+            and oidc.signing_key(ctx.conn) is not None
+            and me is not None
+            and me["oidc_subject"] is not None
+            and me["oidc_issuer"] == ctx.instance["oidc_issuer"]
+        )
+        if not ready:
+            return _page(ctx, error="Test sign-in first, so you know you can get back in.", status=422)
+    elif method != "passkeys":
+        return _page(ctx, error="Choose passkeys or single sign-on.", status=422)
+    if method != ctx.instance["sign_in_method"]:
+        ctx.conn.execute("update instance set sign_in_method = %s", (method,))
+        audit.record(ctx.conn, ctx.user["id"], "sign_in.method", "instance", None, {"method": method})
+    return RedirectResponse("/admin/sign-in", status_code=303)

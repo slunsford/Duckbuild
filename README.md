@@ -32,7 +32,7 @@ docker compose up -d
 docker compose logs web                         # shows the one-time setup code
 ```
 
-Caddy serves the app over HTTPS at `DOMAIN` and gets its certificate on its own. Open `DUCK_WRANGLER_BASE_URL/setup`, enter the code and register the first admin's passkey. `DUCK_WRANGLER_BASE_URL` can't change afterward without losing every passkey, so choose the final host name first. Add more dbt versions with `bin/install-dbt <version>`.
+Caddy serves the app over HTTPS at `DOMAIN` and gets its certificate on its own. Open `DUCK_WRANGLER_BASE_URL/setup`, enter the code and register the first admin's passkey. `DUCK_WRANGLER_BASE_URL` can't change afterward without losing every passkey, so choose the final host name first. Add more dbt versions with `bin/install-dbt <version>`. To have people sign in through an OIDC provider such as Entra ID instead, set it up and test it under Settings › Sign-in; if it ever stops working, `docker compose exec web duck-wrangler use-passkeys` switches back.
 
 Back up two things: the Postgres volume (`docker compose exec postgres pg_dump -U duck_wrangler duck_wrangler`), which holds all config and every sealed token, and the secrets key pair, which is the only way to open them.
 

@@ -1,4 +1,4 @@
-"""Command line: `duck-wrangler web`, `duck-wrangler migrate`, `duck-wrangler keygen`."""
+"""Command line: `duck-wrangler web`, `migrate`, `keygen`, `use-passkeys` and the long-running services."""
 
 import argparse
 import contextlib
@@ -24,6 +24,9 @@ def main() -> None:
         sub.add_argument("--reload", action="store_true", help="Restart on code changes (development)")
     commands.add_parser("migrate", help="Apply database migrations")
     commands.add_parser("keygen", help="Print a new key pair for sealing secrets")
+    commands.add_parser(
+        "use-passkeys", help="Switch sign-in back to passkeys, if single sign-on stops working"
+    )
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -47,6 +50,19 @@ def main() -> None:
         case "migrate":
             applied = db.migrate(get_settings().database_url)
             print("\n".join(applied) if applied else "Nothing to apply.")
+        case "use-passkeys":
+            from psycopg.rows import dict_row
+
+            from duck_wrangler import audit
+
+            with db.Conn.connect(get_settings().database_url, row_factory=dict_row) as conn:
+                conn.execute("update instance set sign_in_method = 'passkeys'")
+                audit.record(
+                    conn, None, "sign_in.method", "instance", None, {"method": "passkeys", "via": "cli"}
+                )
+            print(
+                "People sign in with passkeys again. Anyone without a passkey can't sign in until single sign-on is back."
+            )
         case "keygen":
             keys = sealing.generate_keypair()
             print("# Give the public key to every service and the private key only to the worker.")

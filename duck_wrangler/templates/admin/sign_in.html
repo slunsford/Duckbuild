@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% from "_macros.html" import copy_field, datetime %}
+{% block title %}Sign-in{% endblock %}
+{% block content %}
+{% include "admin/_settings_header.html" %}
+{% if notice %}<p class="flash" role="status">{{ notice }}</p>{% endif %}
+{% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
+{% set oidc_on = instance.sign_in_method == "oidc" %}
+<div class="sign-in-settings">
+
+<section class="panel">
+  <h2>How people sign in</h2>
+  {% if oidc_on %}
+  <p class="panel-intro">People sign in with {{ provider }}. Passkeys aren't used. If the provider stops working, <code>duck-wrangler use-passkeys</code> in the web container switches back.</p>
+  <form method="post" action="/admin/sign-in/method" data-confirm="Switch to passkeys? Only people with a passkey can sign in then.">
+    <input type="hidden" name="method" value="passkeys">
+    <button class="button"><i class="fa-solid fa-key" aria-hidden="true"></i>Switch to passkeys</button>
+  </form>
+  {% if without_passkeys %}<p class="field-hint">{{ without_passkeys|join(", ") }} {{ "has" if without_passkeys|length == 1 else "have" }} no passkey, so they couldn't sign in with passkeys.</p>{% endif %}
+  {% else %}
+  <p class="panel-intro">People sign in with passkeys. To use single sign-on instead, set up the provider below and test it; then switch.</p>
+  <form method="post" action="/admin/sign-in/method">
+    <input type="hidden" name="method" value="oidc">
+    <button class="button button-primary" {% if not (configured and verified and linked) %}disabled aria-describedby="switch-help"{% endif %}><i class="fa-solid fa-right-to-bracket" aria-hidden="true"></i>Switch to single sign-on</button>
+  </form>
+  {% if not (configured and verified and linked) %}<p class="field-hint" id="switch-help">A test sign-in has to work first, so you know you can get back in.</p>{% endif %}
+  {% endif %}
+</section>
+
+<section class="panel" id="provider">
+  <h2>Identity provider</h2>
+  <p class="panel-intro">Any OpenID Connect provider that accepts a certificate in place of a client secret, such as Microsoft Entra ID, Okta or Keycloak. Register Duck Wrangler there as a web app with this redirect URI:</p>
+  {{ copy_field(redirect_uri, "Redirect URI", "Copy redirect URI") }}
+  <form class="form" method="post" action="/admin/sign-in/provider">
+    <div class="field">
+      <label for="oidc_issuer">Issuer URL</label>
+      <input id="oidc_issuer" name="oidc_issuer" type="url" required value="{{ form.oidc_issuer }}" placeholder="https://login.microsoftonline.com/<tenant id>/v2.0" aria-describedby="issuer-help" {% if oidc_on %}disabled{% endif %}>
+      <p class="field-hint" id="issuer-help">Only tokens from exactly this issuer are accepted. In Entra ID it carries your tenant ID, so only your organization can sign in.{% if oidc_on %} Switch to passkeys to change it.{% endif %}</p>
+    </div>
+    <div class="field">
+      <label for="oidc_client_id">Client ID</label>
+      <input id="oidc_client_id" name="oidc_client_id" required value="{{ form.oidc_client_id }}" autocomplete="off" aria-describedby="client-help" {% if oidc_on %}disabled{% endif %}>
+      <p class="field-hint" id="client-help">In Entra ID, the app registration's Application (client) ID.</p>
+    </div>
+    <div class="field">
+      <label for="oidc_display_name">Button name</label>
+      <input id="oidc_display_name" name="oidc_display_name" maxlength="60" value="{{ form.oidc_display_name }}" placeholder="Microsoft" aria-describedby="name-help">
+      <p class="field-hint" id="name-help">The sign-in button says “Sign in with” this.</p>
+    </div>
+    <div class="choice-group" role="radiogroup" aria-labelledby="new-accounts-label">
+      <p class="choice-label" id="new-accounts-label">Who can sign in</p>
+      {% for value, label in new_accounts.items() %}
+      <label class="check"><input type="radio" name="oidc_new_accounts" value="{{ value }}" {% if form.oidc_new_accounts == value %}checked{% endif %}> {{ label }}</label>
+      {% endfor %}
+      <p class="field-hint">An invite is matched by email address the first time someone signs in, as is an account made before single sign-on.</p>
+    </div>
+    <div class="form-actions"><button class="button button-primary">Save</button></div>
+  </form>
+</section>
+
+{% if keys %}
+<section class="panel" id="certificate">
+  <h2>Certificate</h2>
+  <p class="panel-intro">Duck Wrangler proves itself to the provider with this certificate instead of a client secret. Upload it to the app registration (in Entra ID, under Certificates &amp; secrets), or give a provider that reads keys from a URL this one:</p>
+  {{ copy_field(jwks_url, "JWKS URL", "Copy JWKS URL") }}
+  <table class="data-table key-table">
+    <thead><tr><th>Thumbprint</th><th>Status</th><th>Expires</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+    <tbody>
+      {% for k in keys %}
+      <tr>
+        <td class="card-head"><code>{{ k.thumbprint }}</code></td>
+        <td data-label="Status">{% if k.verified_at %}<span class="status status-ok"><i class="fa-solid fa-check" aria-hidden="true"></i>In use</span>{% else %}<span class="status status-warn"><i class="fa-regular fa-clock" aria-hidden="true"></i>Waiting for a test sign-in</span>{% endif %}</td>
+        <td data-label="Expires">{{ datetime(k.expires_at) }}</td>
+        <td class="row-actions"><a class="button button-small" href="/admin/sign-in/keys/{{ k.id }}/certificate.pem" download><i class="fa-solid fa-download" aria-hidden="true"></i>Download</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <div class="key-actions">
+    <form method="post" action="/admin/sign-in/test">
+      <button class="button {% if not linked or waiting %}button-primary{% endif %}"><i class="fa-solid fa-vial" aria-hidden="true"></i>Test sign-in</button>
+    </form>
+    {% if not waiting %}
+    <form method="post" action="/admin/sign-in/keys">
+      <button class="button"><i class="fa-solid fa-rotate" aria-hidden="true"></i>Make a new certificate</button>
+    </form>
+    {% endif %}
+  </div>
+  <p class="field-hint">A test signs you in at the provider with the newest certificate and links you to your account there. Once it works, that certificate is the one in use and older ones are removed. To rotate, make a new certificate, upload it alongside the old one, then test.</p>
+</section>
+{% endif %}
+</div>
+{% endblock %}

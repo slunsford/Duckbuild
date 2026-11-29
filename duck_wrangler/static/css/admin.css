@@ -134,3 +134,16 @@
   > li + li { margin-top: 0.75rem; }
   ul { margin: 0.4rem 0 0; padding-left: 1.1rem; }
 }
+
+/* Settings › Sign-in: the provider's URLs to copy, and the certificates. */
+.sign-in-settings {
+  .copy-row { margin-bottom: 1.25rem; }
+  /* A thumbprint is one long word; let it break so the table fits the panel. */
+  .key-table code { overflow-wrap: anywhere; font-size: 0.8em; }
+  .key-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin: 1.25rem 0 0.75rem;
+  }
+}

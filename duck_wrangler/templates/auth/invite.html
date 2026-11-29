@@ -5,6 +5,10 @@
 <section class="auth-card">
   {% if invite %}
   <h1>Join {{ instance.name }}</h1>
+  {% if instance.sign_in_method == "oidc" %}
+  <p>You're invited as <strong>{{ invite.email }}</strong> with the {{ invite.role }} role. Sign in with {{ instance.oidc_display_name or "single sign-on" }} as that address to finish.</p>
+  <a class="button button-primary" href="/auth/oidc/start"><i class="fa-solid fa-right-to-bracket" aria-hidden="true"></i>Sign in with {{ instance.oidc_display_name or "single sign-on" }}</a>
+  {% else %}
   <p>You're invited as <strong>{{ invite.email }}</strong> with the {{ invite.role }} role. Create a passkey to finish.</p>
   <form class="passkey-form" data-passkey="register" data-options-url="/invite/{{ token }}/options" data-finish-url="/passkeys/register">
     <div class="field">
@@ -14,6 +18,7 @@
     <p class="form-error" role="alert" hidden></p>
     <button class="button button-primary">Create passkey</button>
   </form>
+  {% endif %}
   {% else %}
   <h1>This invite can't be used</h1>
   <p>It has expired or was already accepted. Ask an admin for a new one.</p>

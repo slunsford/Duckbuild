@@ -104,6 +104,8 @@ def invite_page(token: str, ctx: Public) -> Response:
 
 @router.post("/invite/{token}/options")
 def invite_options(token: str, display_name: Annotated[str, Form()], ctx: Public) -> Response:
+    if ctx.instance["sign_in_method"] != "passkeys":
+        return _error("This instance signs in with single sign-on.", 409)
     invite = auth.open_invite(ctx.conn, token)
     if invite is None:
         return _error("This invite has expired or was already used.", 404)
@@ -218,6 +220,8 @@ def login_page(ctx: Public, next: str | None = None) -> Response:
 
 @router.post("/passkeys/login/options")
 def login_options(ctx: Public) -> Response:
+    if ctx.instance["sign_in_method"] != "passkeys":
+        return _error("This instance signs in with single sign-on.", 409)
     ceremony_id, options = passkeys.begin_login(ctx.conn, ctx.settings)
     return _options_response(ctx, ceremony_id, options)
 
@@ -230,6 +234,7 @@ async def login(ctx: Public, request: Request, next: str | None = None) -> Respo
         user_id = passkeys.finish_login(ctx.conn, ctx.settings, ceremony, credential)
     except PasskeyError as e:
         return _error(str(e))
+    ctx.conn.execute("update users set last_sign_in_at = now() where id = %s", (user_id,))
     response = JSONResponse({"redirect": _safe_next(next)})
     _set_session(response, ctx, auth.create_session(ctx.conn, user_id))
     response.delete_cookie(CEREMONY_COOKIE)

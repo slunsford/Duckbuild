@@ -213,7 +213,8 @@ def _image_response(content_type: str, data: bytes, *, immutable: bool) -> Respo
 def _users_page(ctx: Ctx, *, invite_link: str | None = None, error: str | None = None, status: int = 200):
     users = ctx.conn.execute(
         "select u.id, u.email, u.display_name, u.role::text as role, u.photo_version, u.created_at, u.disabled_at,"
-        " (select max(last_used_at) from passkeys p where p.user_id = u.id) as last_sign_in"
+        " greatest(u.last_sign_in_at, (select max(last_used_at) from passkeys p where p.user_id = u.id))"
+        " as last_sign_in"
         " from users u order by u.disabled_at nulls first, u.display_name"
     ).fetchall()
     invites = ctx.conn.execute(

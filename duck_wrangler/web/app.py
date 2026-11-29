@@ -36,6 +36,7 @@ from duck_wrangler.web import (
     routes_reference,
     routes_runs,
     routes_schedules,
+    routes_sign_in,
     trends,
 )
 from duck_wrangler.web.context import Forbidden, LoginRequired, NotFound, login_url
@@ -169,6 +170,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # The exact path, so a client posting to /mcp isn't redirected to /mcp/.
     app.router.routes.append(Route(mcp_server.PATH, mcp_app, methods=["GET", "POST", "DELETE"]))
     app.include_router(routes_auth.router)
+    app.include_router(routes_sign_in.router)
     app.include_router(routes_dashboard.router)
     app.include_router(routes_environments.router)
     app.include_router(routes_environments.legacy)

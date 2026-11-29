@@ -30,6 +30,12 @@
 </header>
 {% for error in photo_errors %}<p class="form-error photo-error" role="alert">{{ error }}</p>{% endfor %}
 
+{% if instance.sign_in_method == "oidc" %}
+<section class="panel">
+  <h2>Sign-in</h2>
+  <p class="panel-intro">You sign in with {{ instance.oidc_display_name or "single sign-on" }}, as {{ user.email }}. Your password and second factor are managed there.</p>
+</section>
+{% else %}
 <section class="panel">
   <h2>Passkeys</h2>
   {% if request.query_params.get("error") == "last-passkey" %}
@@ -88,6 +94,7 @@
     <button class="button"><i class="fa-solid fa-key" aria-hidden="true"></i>Add a passkey</button>
   </form>
 </section>
+{% endif %}
 
 {#- Tokens for agents and apps, such as Claude Code, to use the API and MCP server as you. #}
 {% set scope_hints = {
