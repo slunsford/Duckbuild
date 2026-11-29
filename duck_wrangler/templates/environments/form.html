@@ -24,7 +24,7 @@
   <fieldset>
     <legend>Identity</legend>
     <div class="field {% if errors.get('kind') %}has-error{% endif %}">
-      <label for="kind">What it's for</label>
+      <label for="kind">Type</label>
       <select id="kind" name="kind" {% if env %}disabled{% endif %}>
         <option value="dbt" {% if values.get('kind', 'dbt') == 'dbt' %}selected{% endif %}>dbt: builds models with dbt jobs</option>
         <option value="flights" {% if values.get('kind') == 'flights' %}selected{% endif %}>Flights: deploys and runs the project's flights</option>
@@ -39,8 +39,8 @@
     {{ field("name", "Name", values, errors, required=True, hint="Shown in the UI, e.g. Production.") }}
     {{ field("slug", "Slug", values, errors, required=True, hint="Used in URLs, e.g. prod. Follows the name until you set your own. Changing it changes the environment's links.", attrs='data-slug-from="name"') }}
     <div class="field" data-for="dbt">
-      <label class="check"><input type="checkbox" name="for_viewers" {% if values.get('for_viewers') %}checked{% endif %}> Viewers see it</label>
-      <p class="field-hint">For an environment whose data goes into BI, usually production. Viewers see its jobs' health and when its data was last built, never logs, results or settings.</p>
+      <label class="check"><input type="checkbox" name="for_viewers" {% if values.get('for_viewers') %}checked{% endif %}> Visible to viewers</label>
+      <p class="field-hint">Viewers see its jobs' health and when its data was last built, never logs, results or settings.</p>
     </div>
   </fieldset>
 

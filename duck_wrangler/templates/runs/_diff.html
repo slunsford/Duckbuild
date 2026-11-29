@@ -19,7 +19,7 @@
     <h2>Data diff</h2>
     {% if diff_save and not diff_save.blocker and diff_save.status not in ("queued", "running") %}
     <form method="post" action="/runs/{{ run.id }}/diff/save">
-      <button class="button button-small"><i class="fa-solid fa-table" aria-hidden="true"></i>{% if diff_save.saved_to %}Save again{% else %}Save to MotherDuck{% endif %}</button>
+      <button class="button button-small"><i class="fa-solid fa-table" aria-hidden="true"></i>Save to MotherDuck</button>
     </form>
     {% endif %}
   </header>
@@ -30,9 +30,9 @@
   {% endif %}
   {% if diff_save and diff_save.save_run_id %}
   <p class="diff-saved">
-    {% if diff_save.status in ("queued", "running") %}Saving every differing row to MotherDuck: <a href="/runs/{{ diff_save.save_run_id }}">Run #{{ diff_save.save_run_id }}</a>.
-    {% elif diff_save.saved_to %}Every differing row is in <code>{{ diff_save.saved_to }}</code>{% if diff_save.saved_tables %}: {% for t in diff_save.saved_tables %}<code>{{ t }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}. <a href="/runs/{{ diff_save.save_run_id }}">Run #{{ diff_save.save_run_id }}</a>
-    {% else %}Saving to MotherDuck didn't finish: <a href="/runs/{{ diff_save.save_run_id }}">Run #{{ diff_save.save_run_id }}</a>.{% endif %}
+    {% if diff_save.status in ("queued", "running") %}Saving to MotherDuck: <a href="/runs/{{ diff_save.save_run_id }}">Run #{{ diff_save.save_run_id }}</a>.
+    {% elif diff_save.saved_to %}Saved to <code>{{ diff_save.saved_to }}</code>{% if diff_save.saved_tables %}: {% for t in diff_save.saved_tables %}<code>{{ t }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}. <a href="/runs/{{ diff_save.save_run_id }}">Run #{{ diff_save.save_run_id }}</a>
+    {% else %}Save failed: <a href="/runs/{{ diff_save.save_run_id }}">Run #{{ diff_save.save_run_id }}</a>.{% endif %}
   </p>
   {% endif %}
   {% if diff.models %}
@@ -50,17 +50,17 @@
         <span class="diff-num">{{ "{:,}".format(m.removed_rows or 0) }}</span>
         <span class="diff-num">{% if m.primary_key %}{{ "{:,}".format(m.changed_rows or 0) }}{% else %}—{% endif %}</span>
         {% else %}
-        <span class="diff-label">{{ {"added": "New model", "removed": "Removed", "error": "Couldn't compare", "skipped": "Not compared"}[m.change] }}</span>
+        <span class="diff-label">{{ {"added": "Added", "removed": "Removed", "error": "Error", "skipped": "Skipped"}[m.change] }}</span>
         {% endif %}
       </summary>
       <div class="diff-detail">
         {% if m.note %}<p class="diff-note">{{ m.note }}</p>{% endif %}
         <dl class="result-facts">
           <dt>Model</dt><dd><code>{{ m.unique_id }}</code></dd>
-          {% if m.head_relation %}<dt>This pull request</dt><dd><code>{{ m.head_relation }}</code></dd>{% endif %}
-          {% if m.base_relation %}<dt>Compared with</dt><dd><code>{{ m.base_relation }}</code></dd>{% endif %}
+          {% if m.head_relation %}<dt>PR relation</dt><dd><code>{{ m.head_relation }}</code></dd>{% endif %}
+          {% if m.base_relation %}<dt>Base relation</dt><dd><code>{{ m.base_relation }}</code></dd>{% endif %}
           {% if m.change == "compared" %}
-          <dt>Matched by</dt><dd>{% if m.primary_key %}{% for k in m.primary_key %}<code>{{ k }}</code>{% if not loop.last %}, {% endif %}{% endfor %} <span class="muted">({{ m.key_source }})</span>{% else %}whole rows: without a key, a changed row counts as one removed and one added{% endif %}</dd>
+          <dt>Key</dt><dd>{% if m.primary_key %}{% for k in m.primary_key %}<code>{{ k }}</code>{% if not loop.last %}, {% endif %}{% endfor %} <span class="muted">({{ m.key_source }})</span>{% else %}None (whole rows compared){% endif %}</dd>
           {% endif %}
           {% if m.column_changes %}<dt>Columns</dt><dd>{{ m.column_changes|join(", ") }}</dd>{% endif %}
         </dl>
@@ -98,8 +98,8 @@
           </table>
         </div>
         {% endif %}
-        {% if m.samples.added %}<h3 class="diff-sample-title">Rows only in this pull request</h3>{{ sample_table(m.samples.added) }}{% endif %}
-        {% if m.samples.removed %}<h3 class="diff-sample-title">Rows only in Run #{{ diff.base_run_id }}</h3>{{ sample_table(m.samples.removed) }}{% endif %}
+        {% if m.samples.added %}<h3 class="diff-sample-title">Added rows</h3>{{ sample_table(m.samples.added) }}{% endif %}
+        {% if m.samples.removed %}<h3 class="diff-sample-title">Removed rows</h3>{{ sample_table(m.samples.removed) }}{% endif %}
       </div>
     </details>
     {% endfor %}

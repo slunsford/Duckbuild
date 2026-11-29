@@ -443,7 +443,7 @@ def diff_section(conn: Conn, base_url: str, run: dict[str, Any]) -> list[str]:
             ]
         else:
             cells = [
-                {"added": "New model", "removed": "Removed", "error": "Couldn't compare"}.get(
+                {"added": "Added", "removed": "Removed", "error": "Error"}.get(
                     m["change"], ""
                 ),
                 "",

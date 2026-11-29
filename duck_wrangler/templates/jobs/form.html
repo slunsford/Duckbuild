@@ -135,7 +135,7 @@
       </select>
       <p class="field-hint" id="isolation-help">A database is <code>&lt;target database&gt;_pr_&lt;number&gt;</code>, and models keep the schemas they would have anywhere else. Schemas are <code>ci_pr_&lt;number&gt;</code> (and <code>ci_pr_&lt;number&gt;_&lt;custom schema&gt;</code>) in the target database. Closing the pull request drops what its runs made: a database only if Duck Wrangler made it, and otherwise just those schemas.</p>
     </div>
-    {{ field("diff_samples", "Sample rows in the data diff", values, errors, type="number", hint="How many rows added, removed and changed the diff keeps for each model, from 0 to 100. They're shown to operators and admins, and kept in Duck Wrangler's database, so use 0 for data that shouldn't leave MotherDuck. Saving a diff to MotherDuck writes every differing row however many are kept here.", attrs='min="0" max="100"') }}
+    {{ field("diff_samples", "Diff sample rows", values, errors, type="number", hint="How many rows added, removed and changed the diff keeps for each model, from 0 to 100. They're shown to operators and admins, and kept in Duck Wrangler's database, so use 0 for data that shouldn't leave MotherDuck. Saving a diff to MotherDuck writes every differing row however many are kept here.", attrs='min="0" max="100"') }}
   </fieldset>
   {% endif %}
 

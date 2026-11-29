@@ -56,7 +56,7 @@ def test_viewers_see_the_health_of_marked_environments_only(app, admin, sql):
     viewer = make_viewer(app, browser)
 
     page = viewer.get("/").text
-    assert "Production" in page and "Data last built" in page and "Nightly" in page
+    assert "Production" in page and "Last build" in page and "Nightly" in page
     assert f'href="/runs/{failed}"' in page and f'href="/runs/{ok}"' in page
     # Staging isn't marked, and a CI job builds nothing BI reads.
     assert "Staging" not in page and "PR build" not in page

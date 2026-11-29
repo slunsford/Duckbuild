@@ -499,8 +499,8 @@ def test_an_operator_saves_a_diff_through_the_queue(app, admin, sql, keys, worke
     assert run_row(sql, save_run)["status"] == "success", log_text(sql, save_run)
     assert written == [(["analytics_ci_pr_7", "duck_wrangler_diff"], ["orders"])]
     page = operator.get(f"/runs/{run}").text
-    assert "Every differing row is in <code>analytics_ci_pr_7.duck_wrangler_diff</code>" in page
-    assert "<code>orders__changed</code>" in page and "Save again" in page
+    assert "Saved to <code>analytics_ci_pr_7.duck_wrangler_diff</code>" in page
+    assert "<code>orders__changed</code>" in page and "Save to MotherDuck" in page
     assert "Save data diff" in operator.get(f"/runs/{save_run}").text
 
     # A newer run of the job replaces the tables it compared, and a closed pull request has been cleaned up.

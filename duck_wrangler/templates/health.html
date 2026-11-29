@@ -10,8 +10,8 @@
 <section class="panel data-health">
   <header class="panel-header"><h2>{{ e.name }}</h2></header>
   <dl class="details health-freshness">
-    <dt>Data last built</dt><dd>{% if e.last_built %}{{ datetime(e.last_built) }}{% else %}<span class="muted">Not yet</span>{% endif %}</dd>
-    {% if e.raw_landed %}<dt>Raw data last landed</dt><dd>{{ datetime(e.raw_landed) }}</dd>{% endif %}
+    <dt>Last build</dt><dd>{% if e.last_built %}{{ datetime(e.last_built) }}{% else %}<span class="muted">Never</span>{% endif %}</dd>
+    {% if e.raw_landed %}<dt>Last ingest</dt><dd>{{ datetime(e.raw_landed) }}</dd>{% endif %}
   </dl>
   {% if e.jobs %}
   <table class="data-table">
@@ -28,12 +28,12 @@
     </tbody>
   </table>
   {% else %}
-  <p class="muted">No jobs build this environment yet.</p>
+  <p class="muted">No jobs.</p>
   {% endif %}
 </section>
 {% else %}
 <section class="panel">
-  <p class="muted">There's nothing to show yet. An admin chooses which environments viewers see.</p>
+  <p class="muted">No environments are visible to viewers.</p>
 </section>
 {% endfor %}
 {% endblock %}

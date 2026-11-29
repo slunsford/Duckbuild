@@ -155,7 +155,10 @@ input[type="radio"] { width: 1rem; height: 1rem; margin: 0; accent-color: var(--
 
   label { font-weight: 550; font-size: 0.925rem; }
 
-  input, select { width: 100%; }
+  /* Text fields fill the column; a checkbox or radio keeps its own size beside its label. */
+  input:not([type="checkbox"], [type="radio"]), select { width: 100%; }
+  /* A checkbox heading a field sits as close to its hint as a label does. */
+  > .check { margin-bottom: 0; }
 
   &.has-error input, &.has-error select { border-color: var(--danger); }
 
