@@ -171,8 +171,6 @@ def _sections(site: Site, tab: str) -> tuple[str, list[dict[str, Any]]]:
         order = sorted(groups, key=lambda g: (g == last, g.lower()))
         return [{"title": g, "code": key == "group", "rows": groups[g]} for g in order]
 
-    if tab == "marts/":
-        return "Marts", by(site.of_layer("mart"), "group")
     if tab == "models/":
         sections = []
         for layer in ("mart", "intermediate", "staging"):
@@ -329,7 +327,7 @@ def docs_page(path: str, ctx: Public) -> Response:
         if view["view"] == "page":
             common["tab"] = "pages/"
         elif r and r["kind"] == "model":
-            common["tab"] = "marts/" if r["layer"] == "mart" else "models/"
+            common["tab"] = "models/"
         elif r:
             common["tab"] = f"{r['kind']}s/"
         trail = [(c["title"], base + c["path"]) for c in view.get("crumbs") or []]

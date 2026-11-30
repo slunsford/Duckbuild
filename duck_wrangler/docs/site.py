@@ -70,12 +70,10 @@ class Site:
         return path in self.views or path in {t[0] for t in self.tabs()}
 
     def tabs(self) -> list[tuple[str, str, str, int | None]]:
-        """The site's tabs (path, label, icon, and how many it lists), marts and metrics first; empty ones are left
-        out."""
-        marts = len(self.of_layer("mart"))
+        """The site's tabs (path, label, icon, and how many it lists), metrics first; empty ones are left out. Marts
+        have no tab of their own: the overview features them and they head the models tab."""
         counts = {kind: len(self.of_kind(kind)) for kind in TITLES}
         tabs: list[tuple[str, str, str, int | None]] = [("", "Overview", GLYPHS["overview"], None)]
-        tabs += [("marts/", "Marts", GLYPHS["mart"], marts)] if marts else []
         for kind in ("metric", "model", "source", "seed", "snapshot", "macro"):
             if counts[kind]:
                 tabs.append((f"{kind}s/", TITLES[kind], GLYPHS[kind], counts[kind]))

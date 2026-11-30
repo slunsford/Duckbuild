@@ -3,8 +3,8 @@
 from fastapi import APIRouter
 from fastapi.responses import Response
 
-from duck_wrangler.web.context import Viewer
-from duck_wrangler.web.routes_docs import jump_entries
+from duck_wrangler.web.context import Ctx, Viewer
+from duck_wrangler.web.routes_docs import jump_entries, readable_sites, site_url
 
 router = APIRouter()
 
@@ -49,6 +49,24 @@ SETTINGS = [
 ]
 
 
+def _docs_pages(ctx: Ctx) -> list[tuple[str, str, str, str]]:
+    """The docs this person may read: one entry, or one per site once there are several."""
+    assert ctx.user is not None
+    sites = readable_sites(ctx.conn, ctx.user)
+    if len(sites) <= 1:
+        return [("/docs", "Docs", "fa-solid fa-book", "documentation models metrics sources")]
+    several = len(ctx.projects) > 1
+    return [
+        (
+            site_url(len(ctx.projects), s["project_slug"], s["environment_slug"]),
+            f"{s['environment_name']} docs",
+            "fa-solid fa-book",
+            f"documentation models metrics sources {s['project_name'] if several else ''}".strip(),
+        )
+        for s in sites
+    ]
+
+
 @router.get("/jump")
 def jump(ctx: Viewer, docs: str = "") -> Response:
     """The menu's entries, as a fragment the dialog loads the first time it opens. On a docs page, `docs` is the
@@ -57,10 +75,10 @@ def jump(ctx: Viewer, docs: str = "") -> Response:
     docs_group = jump_entries(ctx, docs) if docs.startswith("/docs/") else None
     several = len(ctx.projects) > 1
     if not ctx.can("operator"):
-        # Viewers have the dashboard and their account; jobs, runs and environments are for operators.
+        # Viewers have the dashboard, docs and their account; jobs, runs and environments are for operators.
         return ctx.render(
             "_jump.html",
-            pages=[p for p in PAGES if p[0] in ("/", "/account")],
+            pages=[PAGES[0], *_docs_pages(ctx), *[p for p in PAGES if p[0] == "/account"]],
             settings=[],
             environments=[],
             jobs=[],
@@ -78,7 +96,7 @@ def jump(ctx: Viewer, docs: str = "") -> Response:
     ).fetchall()
     return ctx.render(
         "_jump.html",
-        pages=PAGES,
+        pages=[PAGES[0], *_docs_pages(ctx), *PAGES[1:]],
         settings=SETTINGS if admin else [],
         environments=environments,
         jobs=jobs,

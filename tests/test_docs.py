@@ -450,19 +450,20 @@ def test_pages_are_rendered_in_the_app_with_a_strict_policy(served):
 
 def test_the_overview_leads_with_marts_and_metrics(served):
     page = served.get("/docs/prod/").text
-    assert page.index("Marts") < page.index("Metrics") < page.index("Also documented")
+    assert page.index('id="docs-marts"') < page.index('id="docs-metrics"') < page.index("Also documented")
     assert 'href="/docs/prod/model/orders/"' in page and 'href="/docs/prod/metric/revenue/"' in page
     tabs = page[page.index('<nav class="tabs docs-tabs"') : page.index("</nav>", page.index('<nav class="tabs docs-tabs"'))]
     assert [
         t
-        for t in ("Overview", "Marts", "Metrics", "Models", "Sources", "Macros", "Lineage", "Pages")
+        for t in ("Overview", "Metrics", "Models", "Sources", "Macros", "Lineage", "Pages")
         if t in tabs
     ]
-    assert tabs.index("Marts") < tabs.index("Metrics") < tabs.index("Models") < tabs.index("Sources")
-    assert '<i class="fa-solid fa-table" aria-hidden="true"></i>Marts' in tabs
+    assert tabs.index("Metrics") < tabs.index("Models") < tabs.index("Sources")
+    assert "Marts" not in tabs  # They head the models tab instead.
     models = served.get("/docs/prod/models/").text
     assert 'id="mart"' in models
-    for tab in ("marts/", "metrics/", "sources/", "macros/", "lineage/", "pages/", "pages/guides/metrics/"):
+    assert served.get("/docs/prod/marts/").status_code == 404
+    for tab in ("metrics/", "sources/", "macros/", "lineage/", "pages/", "pages/guides/metrics/"):
         assert served.get(f"/docs/prod/{tab}").status_code == 200, tab
 
 
@@ -475,7 +476,9 @@ def test_the_jump_menu_lists_the_sites_marts_and_metrics_first(served):
         < docs.index("/docs/prod/source/")
     )
     assert "/docs/prod/pages/guides/" in docs
-    assert "Prod docs" not in served.get("/jump").text
+    everywhere = served.get("/jump").text
+    assert 'aria-label="Prod docs"' not in everywhere  # Only the site's overview, under Pages.
+    assert 'href="/docs/prod/"' in everywhere and "/docs/prod/model/" not in everywhere
     assert 'data-src="/jump?docs=/docs/prod/"' in served.get("/docs/prod/").text
 
 

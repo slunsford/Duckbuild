@@ -28,8 +28,8 @@ def test_jump_menu_leaves_out_what_a_viewer_cannot_open(app, admin):
     browser.post("/prod/jobs", data={"name": "Nightly build", "steps": ["build"], "enabled": "on"})
     viewer = make_viewer(app, browser)
     menu = viewer.get("/jump").text
-    # Viewers have the dashboard and their account: jobs, runs, environments and settings aren't for them.
-    assert 'href="/"' in menu and 'href="/account"' in menu
+    # Viewers have the dashboard, docs and their account: jobs, runs, environments and settings aren't for them.
+    assert 'href="/"' in menu and 'href="/docs"' in menu and 'href="/account"' in menu
     assert "Nightly build" not in menu and 'href="/runs"' not in menu and 'href="/prod"' not in menu
     assert "/admin/" not in menu
 

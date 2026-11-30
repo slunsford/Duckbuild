@@ -20,7 +20,7 @@
 <section class="docs-featured" aria-labelledby="docs-marts">
   <div class="docs-featured-head">
     <h2 id="docs-marts">Marts</h2>
-    {% if mart_count > marts|length %}<a href="{{ link('marts/') }}">All {{ mart_count }} marts</a>{% endif %}
+    {% if mart_count > marts|length %}<a href="{{ link('models/#mart') }}">All {{ mart_count }} marts</a>{% endif %}
   </div>
   <ul class="docs-cards">
     {%- for r in marts %}
