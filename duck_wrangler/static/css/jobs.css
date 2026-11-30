@@ -35,7 +35,7 @@
 
 /* "When it runs" on the New job form: Triggers and Schedule share one box, one panel showing at a time. */
 .when-tabs {
-  .tab-bar {
+  .when-tab-strip {
     display: flex;
     gap: 0.25rem;
     margin-bottom: 1rem;

@@ -1,6 +1,8 @@
 {% extends "base.html" %}
+{% from "_macros.html" import breadcrumbs %}
 {% block title %}{{ env.name }}{% endblock %}
 {% block content %}
+{{ breadcrumbs([("Environments", "/environments"), (env.name, None)]) }}
 <header class="page-header">
   <div>
     <h1>{{ env.name }}</h1>

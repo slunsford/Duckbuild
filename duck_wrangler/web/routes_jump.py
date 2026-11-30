@@ -4,6 +4,7 @@ from fastapi import APIRouter
 from fastapi.responses import Response
 
 from duck_wrangler.web.context import Viewer
+from duck_wrangler.web.routes_docs import jump_entries
 
 router = APIRouter()
 
@@ -49,9 +50,11 @@ SETTINGS = [
 
 
 @router.get("/jump")
-def jump(ctx: Viewer) -> Response:
-    """The menu's entries, as a fragment the dialog loads the first time it opens."""
+def jump(ctx: Viewer, docs: str = "") -> Response:
+    """The menu's entries, as a fragment the dialog loads the first time it opens. On a docs page, `docs` is the
+    site's path, and its entries come first."""
     admin = ctx.can("admin")
+    docs_group = jump_entries(ctx, docs) if docs.startswith("/docs/") else None
     several = len(ctx.projects) > 1
     if not ctx.can("operator"):
         # Viewers have the dashboard and their account; jobs, runs and environments are for operators.
@@ -62,6 +65,7 @@ def jump(ctx: Viewer) -> Response:
             environments=[],
             jobs=[],
             several=several,
+            docs=docs_group,
         )
     environments = ctx.conn.execute(
         "select e.name, e.slug, p.slug as project_slug, p.name as project_name"
@@ -79,4 +83,5 @@ def jump(ctx: Viewer) -> Response:
         environments=environments,
         jobs=jobs,
         several=several,
+        docs=docs_group,
     )

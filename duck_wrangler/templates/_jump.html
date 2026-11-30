@@ -3,6 +3,14 @@
 <li><a class="jump-item" href="{{ href }}" data-terms="{{ label }} {{ hint }} {{ terms }}"><i class="{{ glyph }}" aria-hidden="true"></i><span class="jump-label">{{ label }}</span>{% if hint %}<span class="jump-hint">{{ hint }}</span>{% endif %}</a></li>
 {%- endmacro -%}
 <div class="jump-groups">
+  {% if docs %}
+  <section class="jump-group" aria-label="{{ docs.title }}">
+    <h2>{{ docs.title }}</h2>
+    <ul>
+      {% for href, label, glyph, hint, terms in docs.entries %}{{ entry(href, label, glyph, hint, terms) }}{% endfor %}
+    </ul>
+  </section>
+  {% endif %}
   <section class="jump-group" aria-label="Pages">
     <h2>Pages</h2>
     <ul>

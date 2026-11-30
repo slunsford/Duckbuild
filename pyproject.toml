@@ -21,6 +21,8 @@ dependencies = [
     "pytz>=2026.6",
     "mcp>=2.3.0",
     "pyjwt[crypto]>=2.15.1",
+    "markdown-it-py>=4.0.0",
+    "nh3>=0.3.8",
 ]
 
 [project.scripts]

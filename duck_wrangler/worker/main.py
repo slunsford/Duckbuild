@@ -34,6 +34,7 @@ from duck_wrangler.db import Conn
 from duck_wrangler.settings import Settings
 from duck_wrangler.worker import artifacts, flight_api, git, process, profiles, versions
 from duck_wrangler.worker import diff as data_diff
+from duck_wrangler.worker import docs as docs_site
 from duck_wrangler.worker import flights as flight_work
 from duck_wrangler.worker.errors import RunError
 from duck_wrangler.worker.motherduck import (
@@ -279,7 +280,8 @@ class Worker:
             if run["schema_override"]:
                 env = {**env, "dbt_schema": run["schema_override"]}
             project = conn.execute(
-                "select repo_url, dbt_project_dir from projects where id = %s", (env["project_id"],)
+                "select name, repo_url, dbt_project_dir, pages_dir from projects where id = %s",
+                (env["project_id"],),
             ).fetchone()
             assert project is not None
 
@@ -322,7 +324,7 @@ class Worker:
                 "update runs set dbt_version = %s, duckdb_version = %s where id = %s",
                 (choice.dbt_version, choice.duckdb_version, run["id"]),
             )
-            _, sha, checkout = self._checkout(conn, run, env, project, log_writer, run_dir)
+            ref, sha, checkout = self._checkout(conn, run, env, project, log_writer, run_dir)
             project_dir = (checkout / project["dbt_project_dir"]).resolve()
             if not project_dir.is_relative_to(checkout.resolve()):
                 raise RunError("The dbt project directory must be inside the repository.")
@@ -431,6 +433,21 @@ class Worker:
             if run["pr_number"] is not None and status in ("success", "failed") and token:
                 # Before the run finishes, so the check run and the comment can say what changed.
                 self._data_diff(conn, run["id"], token, dest, log_writer, heartbeat)
+            if kept_manifest and status != "cancelled":
+                # The environment's docs (a pull request's preview, for its runs), from this run's manifest and the
+                # pages in its checkout.
+                docs_site.publish(
+                    conn,
+                    self.settings.artifacts_dir,
+                    run=run,
+                    env=env,
+                    project=project,
+                    checkout=checkout,
+                    manifest_path=dest / "manifest.json",
+                    git_sha=sha,
+                    git_ref=ref,
+                    write_log=log_writer.write,
+                )
             self._finish(conn, run["id"], status, exit_code=exit_code)
             if (
                 status == "success"
@@ -581,10 +598,13 @@ class Worker:
         try:
             env = conn.execute(ENVIRONMENT_FOR_RUN, (run["environment_id"],)).fetchone()
             assert env is not None
-            token = self._open_token(env)
-            log_writer.secrets.append(token)
             number = run["pr_number"]
             log_writer.write(f"Cleaning up pull request #{number} in {env['name']}")
+            # First, since it needs no token.
+            if docs_site.remove_preview(conn, self.settings.artifacts_dir, env["id"], number):
+                log_writer.write("Removed the docs preview")
+            token = self._open_token(env)
+            log_writer.secrets.append(token)
             name = run["database_override"]
             if name:
                 made = conn.execute(

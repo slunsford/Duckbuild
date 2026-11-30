@@ -1,0 +1,611 @@
+"""The docs site: rendered by the worker after each run, served to people who may read it."""
+
+import json
+from dataclasses import replace
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from duck_wrangler import runs
+from duck_wrangler.docs import content, graph
+from duck_wrangler.docs.build import Inputs, Resource, build_site, layer_of
+from tests.conftest import git
+from tests.test_runs_web import make_viewer
+from tests.test_worker import TOKEN, log_text, make_env, make_job, run_row
+
+MANIFEST = {
+    "metadata": {"project_name": "analytics"},
+    "nodes": {
+        "model.analytics.orders": {
+            "resource_type": "model",
+            "name": "orders",
+            "package_name": "analytics",
+            "original_file_path": "models/marts/orders.sql",
+            "description": "One row per order. See [customers](model:customers).",
+            "columns": {"id": {"name": "id", "description": "The order's key", "data_type": "integer"}},
+            "database": "analytics_prod",
+            "schema": "main",
+            "alias": "orders",
+            "config": {"materialized": "table"},
+            "raw_code": "select * from {{ ref('customers') }}",
+            "depends_on": {"nodes": ["model.analytics.customers"]},
+        },
+        "model.analytics.customers": {
+            "resource_type": "model",
+            "name": "customers",
+            "package_name": "analytics",
+            "original_file_path": "models/marts/customers.sql",
+            "columns": {},
+            "config": {"materialized": "view"},
+        },
+        "test.analytics.not_null_orders_id": {
+            "resource_type": "test",
+            "name": "not_null_orders_id",
+            "column_name": "id",
+            "attached_node": "model.analytics.orders",
+            "test_metadata": {"name": "not_null", "kwargs": {}},
+        },
+    },
+    "sources": {
+        "source.analytics.raw.orders": {
+            "resource_type": "source",
+            "source_name": "raw",
+            "name": "orders",
+            "package_name": "analytics",
+            "description": "Orders as they land",
+        }
+    },
+    "metrics": {
+        "metric.analytics.revenue": {
+            "name": "revenue",
+            "label": "Revenue",
+            "type": "simple",
+            "type_params": {"measure": {"name": "order_total"}},
+            "config": {"meta": {"domain": "Finance"}},
+            "package_name": "analytics",
+        }
+    },
+    "semantic_models": {
+        "semantic_model.analytics.orders": {
+            "name": "orders",
+            "depends_on": {"nodes": ["model.analytics.orders"]},
+            "dimensions": [{"name": "ordered_at", "type": "time", "label": "Ordered at"}],
+            "measures": [{"name": "order_total", "agg": "sum"}],
+        }
+    },
+    "macros": {
+        "macro.analytics.cents": {
+            "name": "cents",
+            "package_name": "analytics",
+            "macro_sql": "{% macro cents() %}{% endmacro %}",
+        },
+        "macro.dbt.run_query": {"name": "run_query", "package_name": "dbt"},
+    },
+    "child_map": {"model.analytics.customers": ["model.analytics.orders"]},
+    "parent_map": {"model.analytics.orders": ["model.analytics.customers"]},
+}
+
+
+@pytest.fixture
+def settings(settings, tmp_path):
+    """The app serves docs from the same artifacts directory the worker fixture renders into."""
+    return replace(settings, artifacts_dir=tmp_path / "artifacts")
+
+
+def write_pages(pages: Path) -> None:
+    (pages / "guides").mkdir(parents=True)
+    (pages / "index.md").write_text(
+        "# Handbook\n\nStart at [orders](model:orders) or [the guides](guides/index.md).\n"
+    )
+    (pages / "guides" / "index.md").write_text("---\ntitle: Guides\n---\n# Everything\n")
+    (pages / "guides" / "metrics.md").write_text(
+        "---\norder: 1\n---\n# Metrics\n\n[Back home](../index.md), [revenue](metric:revenue),"
+        " [gone](nowhere.md) and ![a chart](chart.png)\n"
+    )
+    (pages / "guides" / "chart.png").write_bytes(b"\x89PNG")
+    (pages / "raw.html").write_text(
+        "<html><head><title>Raw page</title></head><body>"
+        '<h2 onclick="steal()">Hello</h2><script>steal()</script>'
+        '<a href="javascript:steal()">bad</a><p style="color: red; position: fixed">red</p>'
+        '<iframe src="https://example.com"></iframe></body></html>'
+    )
+    (pages / "evil.js").write_text("steal()")
+    (pages / "page.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'><script>steal()</script></svg>")
+
+
+def build(tmp_path: Path, **overrides) -> tuple[Path, dict]:
+    """Build the site into tmp_path/site, and return its directory and its data."""
+    pages = tmp_path / "pages"
+    if not pages.exists():
+        write_pages(pages)
+    out = tmp_path / "site"
+    now = datetime.now(UTC)
+    inputs = Inputs(
+        manifest=MANIFEST,
+        results={
+            "model.analytics.orders": {"status": "success", "finished_at": now, "rows": 1200, "run_id": 4},
+            "model.analytics.customers": {"status": "error", "finished_at": now, "rows": None, "run_id": 4},
+            "test.analytics.not_null_orders_id": {
+                "status": "pass",
+                "finished_at": now,
+                "rows": None,
+                "run_id": 4,
+            },
+        },
+        pages_dir=pages,
+        git_sha="0123456789abcdef",
+        rendered_at=now,
+        **overrides,
+    )
+    built = build_site(inputs, out)
+    (tmp_path / "broken.json").write_text(json.dumps(built.broken_links))
+    return out, json.loads((out / "site.json").read_text())
+
+
+# Building
+
+
+def test_the_site_has_a_page_per_resource_and_project_macros_only(tmp_path):
+    _, data = build(tmp_path)
+    assert set(data["views"]) == {
+        "lineage/",
+        "model/orders/",
+        "model/customers/",
+        "source/raw.orders/",
+        "metric/revenue/",
+        "macro/cents/",
+        "pages/",
+        "pages/guides/",
+        "pages/guides/metrics/",
+        "pages/raw/",
+    }
+    orders = data["views"]["model/orders/"]
+    assert orders["relation"] == "analytics_prod.main.orders"
+    assert 'href="../customers/"' in orders["description_html"]
+    assert orders["columns"][0]["tests"] == [{"name": "not_null", "column": "id", "status": "pass"}]
+    assert orders["semantic_models"][0]["dimensions"][0]["label"] == "Ordered at"
+    assert orders["metrics"][0]["path"] == "metric/revenue/"
+    resources = {r["path"]: r for r in data["resources"]}
+    assert resources["model/orders/"]["result"]["rows"] == 1200
+    assert resources["metric/revenue/"]["domain"] == "Finance"
+
+
+def test_every_link_is_relative_so_the_site_works_wherever_it_is_served(tmp_path):
+    _, data = build(tmp_path)
+    page = data["views"]["pages/guides/metrics/"]["body_html"]
+    assert 'href="../../"' in page  # ../index.md is the Pages tab's own page
+    assert 'href="../../../metric/revenue/"' in page
+    assert 'src="../chart.png"' in page
+    assert "<h1>" not in page  # Its title is the page's header
+    home = data["views"]["pages/"]
+    assert home["title"] == "Handbook"
+    assert 'href="../model/orders/"' in home["body_html"] and 'href="guides/"' in home["body_html"]
+    assert data["views"]["pages/guides/metrics/"]["crumbs"] == [
+        {"title": "Handbook", "path": "pages/"},
+        {"title": "Guides", "path": "pages/guides/"},
+    ]
+
+
+def test_links_that_go_nowhere_are_reported(tmp_path):
+    build(tmp_path)
+    broken = json.loads((tmp_path / "broken.json").read_text())
+    assert broken == [{"page": "guides/metrics.md", "link": "nowhere.md"}]
+
+
+def test_summaries_read_as_plain_text():
+    assert content.plain("See [customers](model:customers). Uses `id`, mostly.") == "See customers. Uses id, mostly."
+
+
+def test_hand_written_html_is_sanitized(tmp_path):
+    _, data = build(tmp_path)
+    raw = data["views"]["pages/raw/"]
+    assert "steal" not in raw["body_html"] and "onclick" not in raw["body_html"]
+    assert "iframe" not in raw["body_html"]
+    assert "<h2>Hello</h2>" in raw["body_html"] and '<p style="color:red">red</p>' in raw["body_html"]
+    assert raw["title"] == "Raw page"
+
+
+def test_only_safe_files_are_published(tmp_path):
+    site, _ = build(tmp_path)
+    assert (site / "pages" / "guides" / "chart.png").is_file()
+    assert (site / "pages" / "page.svg").is_file()  # Served sandboxed, so its script can't run
+    assert not (site / "pages" / "evil.js").exists()
+
+
+def test_symbolic_links_out_of_the_pages_directory_are_skipped(tmp_path):
+    pages = tmp_path / "pages"
+    write_pages(pages)
+    secret = tmp_path / "secret.md"
+    secret.write_text("# The worker's private key")
+    (pages / "leak.md").symlink_to(secret)
+    (pages / "linked").symlink_to(tmp_path)
+    site, data = build(tmp_path)
+    assert "pages/leak/" not in data["views"] and not (site / "pages" / "linked").exists()
+
+
+def test_lineage_is_drawn_for_each_resource_and_the_whole_project(tmp_path):
+    _, data = build(tmp_path)
+    orders = data["views"]["model/orders/"]["graph_html"]
+    assert '<svg class="docs-graph-svg"' in orders
+    assert '<g class="graph-node layer-mart is-focus" data-node="n0" aria-current="page">' in orders
+    assert '<a class="graph-node layer-mart" data-node="n1" href="../customers/">' in orders
+    assert data["views"]["model/orders/"]["graph_groups"] == ["mart"]
+    assert "status-danger" in orders  # customers failed its last build
+    assert ">mart</text>" in orders  # Models go by their layer
+
+    whole = data["views"]["lineage/"]["graph_html"]
+    assert whole.count('class="graph-node ') == 3  # Two models and a source, no metric or macro
+    assert 'href="../model/orders/"' in whole and 'href="../source/raw.orders/"' in whole
+
+
+def model(name: str, folder: str = "models", **node) -> Resource:
+    return Resource(
+        "model", f"model.p.{name}", name, "", {"original_file_path": f"{folder}/{name}.sql", **node}
+    )
+
+
+def test_a_models_layer_comes_from_its_meta_folder_name_or_lineage():
+    source, model_ = ["source.p.raw.orders"], ["model.p.upstream"]
+    assert layer_of(model("orders", "models/marts/sales"), model_, []) == ("mart", "folder")
+    assert layer_of(model("orders", "models/staging"), model_, []) == ("staging", "folder")
+    assert layer_of(model("int_orders"), model_, ["model.p.x"]) == ("intermediate", "name")
+    assert layer_of(model("dim_customers"), model_, ["model.p.x"]) == ("mart", "name")
+    assert layer_of(model("fact_orders"), model_, ["model.p.x"]) == ("mart", "name")
+    meta = model("stg_x", "models/staging", config={"meta": {"layer": "marts"}})
+    assert layer_of(meta, source, []) == ("mart", "meta")
+    # With nothing else to go on: from sources only is staging; used by a semantic model, or by nothing, a mart.
+    assert layer_of(model("orders"), source, ["model.p.x"]) == ("staging", "lineage")
+    assert layer_of(model("orders"), model_, ["semantic_model.p.orders", "model.p.x"]) == ("mart", "lineage")
+    assert layer_of(model("orders"), model_, []) == ("mart", "lineage")
+    assert layer_of(model("orders"), model_, ["model.p.x"]) == ("intermediate", "lineage")
+    seed = Resource("seed", "seed.p.x", "x", "", {})
+    assert layer_of(seed, [], []) == (None, None)
+
+
+def chain(edges: dict[str, list[str]]):
+    children: dict[str, list[str]] = {}
+    for child, parents in edges.items():
+        for p in parents:
+            children.setdefault(p, []).append(child)
+    return (lambda k: edges.get(k, [])), (lambda k: children.get(k, []))
+
+
+def test_each_node_sits_one_column_past_the_furthest_thing_that_feeds_it():
+    # a -> b -> d, a -> d, d -> e, and c (three steps up from e) is out of reach from d at depth 1.
+    parents, children = chain({"b": ["a"], "d": ["a", "b"], "e": ["d"], "a": ["c"]})
+    columns, edges = graph.neighborhood("d", parents, children, depth=2)
+    assert columns == {"d": 0, "b": -1, "a": -2, "c": -3, "e": 1}
+    assert ("a", "d") in edges and ("a", "b") in edges and ("d", "e") in edges
+
+    columns, _ = graph.neighborhood("d", parents, children, depth=1)
+    assert set(columns) == {"a", "b", "d", "e"}
+
+    # A source that feeds only a late model sits just left of it, not at the far left.
+    whole = graph.layers(["s", "a", "b", "c", "late"], chain({"b": ["a"], "c": ["b"], "late": ["c", "s"]})[0])
+    assert whole == {"a": 0, "b": 1, "c": 2, "late": 3, "s": 2}
+
+
+def test_a_crowded_column_folds_into_one_box():
+    boxes = {"f": graph.Box("f", "focus", "model", focus=True)}
+    boxes |= {
+        f"c{i}": graph.Box(f"c{i}", f"child {i:02}", "model", href=f"c{i}/", column=1) for i in range(30)
+    }
+    svg = graph.draw(boxes, {("f", f"c{i}") for i in range(30)}, "Lineage", max_rows=12)
+    assert svg.count('class="graph-node"') == 11
+    assert "19 more" in svg
+
+
+def test_relative_paths():
+    assert content.relative("model/orders/", "source/raw.x/") == "../../source/raw.x/"
+    assert content.relative("", "model/orders/") == "model/orders/"
+    assert content.relative("model/", "") == "../"
+    assert content.relative("model/orders/", "model/orders/") == "./"
+
+
+# The worker
+
+
+def open_pull_request(sql, number: int, sha: str) -> None:
+    sql.execute(
+        "insert into pull_requests (project_id, number, title, url, head_sha, state)"
+        " select id, %s, 'Change', 'https://example.com/pr', %s, 'open' from projects order by id limit 1",
+        (number, sha),
+    )
+
+
+def run_with_manifest(worker, sql, keys, repo, **env) -> tuple[int, int]:
+    (repo / "transform" / "fake_dbt.json").write_text(json.dumps({"manifest": MANIFEST}))
+    write_pages(repo / "pages")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "docs")
+    env_id = make_env(sql, keys, **env)
+    run_id = runs.enqueue_job(sql, make_job(sql, env_id), "manual")
+    assert worker.run_once()
+    return env_id, run_id
+
+
+def test_a_run_renders_its_environments_docs(worker, sql, keys, repo):
+    env_id, run_id = run_with_manifest(worker, sql, keys, repo)
+    assert run_row(sql, run_id)["status"] == "success"
+    site = sql.execute("select * from docs_sites where environment_id = %s", (env_id,)).fetchone()
+    assert site["run_id"] == run_id and site["pr_number"] is None
+    assert site["broken_links"] == [{"page": "guides/metrics.md", "link": "nowhere.md"}]
+    build = worker.settings.artifacts_dir / "docs" / str(env_id) / site["build"]
+    assert (build / "site.json").is_file() and (build / "pages" / "guides" / "chart.png").is_file()
+    log = log_text(sql, run_id)
+    assert "Updated the docs:" in log and "A link in guides/metrics.md goes nowhere: nowhere.md" in log
+
+    # The next run switches to a new build and keeps the one before it, for anyone still reading it.
+    first = site["build"]
+    builds = []
+    again = make_job(sql, env_id, name="Again")
+    for _ in range(3):
+        runs.enqueue_job(sql, again, "manual")
+        worker.run_once()
+        builds.append(
+            sql.execute("select build from docs_sites where environment_id = %s", (env_id,)).fetchone()[
+                "build"
+            ]
+        )
+    kept = sorted(p.name for p in (worker.settings.artifacts_dir / "docs" / str(env_id)).iterdir())
+    assert kept == sorted(builds[-2:]) and first not in kept
+
+
+def test_a_pull_request_run_renders_a_preview_and_cleanup_removes_it(worker, sql, keys, repo):
+    env_id, _ = run_with_manifest(worker, sql, keys, repo)
+    sha = git(repo, "rev-parse", "HEAD")
+    open_pull_request(sql, 12, sha)
+    pr_run = runs.enqueue(
+        sql,
+        environment_id=env_id,
+        steps=[["build"]],
+        trigger="pull_request",
+        pr_number=12,
+        pr_sha=sha,
+        database_override="analytics_prod_pr_12",
+    )
+    worker.run_once()
+    assert run_row(sql, pr_run)["status"] == "success", log_text(sql, pr_run)
+    sites = {
+        r["pr_number"]: r
+        for r in sql.execute("select * from docs_sites where environment_id = %s", (env_id,))
+    }
+    assert set(sites) == {None, 12} and sites[12]["build"].startswith("pr12-")
+    environment_build = sites[None]["build"]
+
+    cleanup = runs.enqueue(
+        sql, environment_id=env_id, steps=[], trigger="pull_request", kind="cleanup", pr_number=12
+    )
+    worker.run_once()
+    assert "Removed the docs preview" in log_text(sql, cleanup)
+    assert [r["pr_number"] for r in sql.execute("select pr_number from docs_sites")] == [None]
+    kept = [p.name for p in (worker.settings.artifacts_dir / "docs" / str(env_id)).iterdir()]
+    assert kept == [environment_build]
+
+
+def test_a_cancelled_run_leaves_the_docs_alone(worker, sql, keys, repo):
+    (repo / "transform" / "fake_dbt.json").write_text(json.dumps({"manifest": MANIFEST, "exit": 1}))
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "fail")
+    env_id = make_env(sql, keys)
+    run_id = runs.enqueue_job(sql, make_job(sql, env_id), "manual")
+    worker.run_once()
+    # A failed build's manifest is whole, so its docs are still rendered.
+    assert run_row(sql, run_id)["status"] == "failed"
+    assert sql.execute("select count(*) as n from docs_sites").fetchone()["n"] == 1
+
+
+# Serving
+
+
+@pytest.fixture
+def served(app, admin, worker, sql, keys, repo):
+    """Production (marked for viewers) and Staging, each with a rendered site, and a preview of Staging."""
+    run_with_manifest(worker, sql, keys, repo, slug="prod", for_viewers=True)
+    staging = make_env(sql, keys, slug="staging")
+    runs.enqueue_job(sql, make_job(sql, staging), "manual")
+    worker.run_once()
+    sha = git(repo, "rev-parse", "HEAD")
+    open_pull_request(sql, 3, sha)
+    runs.enqueue(
+        sql,
+        environment_id=staging,
+        steps=[["build"]],
+        trigger="pull_request",
+        pr_number=3,
+        pr_sha=sha,
+        database_override="analytics_staging_pr_3",
+    )
+    worker.run_once()
+    assert sql.execute("select count(*) as n from docs_sites").fetchone()["n"] == 3
+    return admin[0]
+
+
+def test_pages_are_rendered_in_the_app_with_a_strict_policy(served):
+    page = served.get("/docs/prod/model/orders/")
+    assert page.status_code == 200 and "analytics_prod.main.orders" in page.text
+    assert 'class="sidebar"' in page.text  # The app's own layout, with its navigation
+    assert '<span aria-current="page">orders</span>' in page.text  # Its trail back to the site
+    assert 'href="/runs/' in page.text  # Operators and admins can follow it to the run
+    policy = page.headers["content-security-policy"]
+    assert (
+        "script-src 'self'" in policy
+        and "object-src 'none'" in policy
+        and "unsafe-inline" not in policy.split("style-src")[0]
+    )
+    assert page.headers["x-content-type-options"] == "nosniff"
+
+    # Prose links are relative to the page's own directory, so it needs its slash.
+    redirect = served.get("/docs/prod/model/orders", follow_redirects=False)
+    assert redirect.status_code == 308 and redirect.headers["location"] == "/docs/prod/model/orders/"
+    assert served.get("/docs/prod", follow_redirects=False).headers["location"] == "/docs/prod/"
+
+    svg = served.get("/docs/prod/pages/page.svg")
+    assert (
+        svg.headers["content-type"] == "image/svg+xml" and "sandbox" in svg.headers["content-security-policy"]
+    )
+    assert served.get("/docs/prod/site.json").status_code == 404
+
+
+def test_the_overview_leads_with_marts_and_metrics(served):
+    page = served.get("/docs/prod/").text
+    assert page.index("Marts") < page.index("Metrics") < page.index("Also documented")
+    assert 'href="/docs/prod/model/orders/"' in page and 'href="/docs/prod/metric/revenue/"' in page
+    tabs = page[page.index('<nav class="tabs docs-tabs"') : page.index("</nav>", page.index('<nav class="tabs docs-tabs"'))]
+    assert [
+        t
+        for t in ("Overview", "Marts", "Metrics", "Models", "Sources", "Macros", "Lineage", "Pages")
+        if t in tabs
+    ]
+    assert tabs.index("Marts") < tabs.index("Metrics") < tabs.index("Models") < tabs.index("Sources")
+    assert '<i class="fa-solid fa-table" aria-hidden="true"></i>Marts' in tabs
+    models = served.get("/docs/prod/models/").text
+    assert 'id="mart"' in models
+    for tab in ("marts/", "metrics/", "sources/", "macros/", "lineage/", "pages/", "pages/guides/metrics/"):
+        assert served.get(f"/docs/prod/{tab}").status_code == 200, tab
+
+
+def test_the_jump_menu_lists_the_sites_marts_and_metrics_first(served):
+    menu = served.get("/jump", params={"docs": "/docs/prod/model/orders/"}).text
+    docs = menu[menu.index("Prod docs") : menu.index("</section>")]
+    assert (
+        docs.index("/docs/prod/model/")
+        < docs.index("/docs/prod/metric/revenue/")
+        < docs.index("/docs/prod/source/")
+    )
+    assert "/docs/prod/pages/guides/" in docs
+    assert "Prod docs" not in served.get("/jump").text
+    assert 'data-src="/jump?docs=/docs/prod/"' in served.get("/docs/prod/").text
+
+
+def test_paths_outside_a_site_are_not_found(served):
+    # (A client resolves a literal /../ itself; an encoded one reaches the server.)
+    for path in (
+        "/docs/prod/%2e%2e/%2e%2e/",
+        "/docs/prod/model/%2e%2e/%2e%2e/%2e%2e/%2e%2e/etc/passwd",
+        "/docs/prod/.hidden",
+        "/docs/prod/model/nope/",
+        "/docs/nowhere/",
+    ):
+        assert served.get(path).status_code == 404, path
+
+
+def test_signed_out_visitors_are_sent_to_sign_in(app, served):
+    response = app.browser().get("/docs/prod/model/orders/", follow_redirects=False)
+    assert (
+        response.status_code == 303 and response.headers["location"] == "/login?next=/docs/prod/model/orders/"
+    )
+
+
+def test_viewers_read_only_the_docs_of_environments_marked_for_them(app, served):
+    viewer = make_viewer(app, served)
+    assert viewer.get("/docs/prod/").status_code == 200
+    assert 'href="/runs/' not in viewer.get("/docs/prod/model/orders/").text
+    assert viewer.get("/docs/staging/").status_code == 404
+    assert viewer.get("/docs/staging/pr-3/").status_code == 404
+    assert viewer.get("/docs", follow_redirects=False).headers["location"] == "/docs/prod/"
+    operator = make_viewer(app, served, role="operator")
+    assert operator.get("/docs/staging/pr-3/model/orders/").status_code == 200
+
+
+def test_the_docs_list_and_the_environment_picker(served):
+    listing = served.get("/docs").text
+    assert 'href="/docs/prod/"' in listing and 'href="/docs/staging/"' in listing
+    page = served.get("/docs/prod/model/orders/").text
+    picker = page[
+        page.index('class="docs-picker"') : page.index("</details>", page.index('class="docs-picker"'))
+    ]
+    assert '<a href="/docs/prod/model/orders/" aria-current="page">Prod</a>' in picker
+    assert '<a href="/docs/staging/model/orders/">Staging</a>' in picker
+    preview = served.get("/docs/staging/pr-3/").text
+    assert "Staging docs · pull request #3" in preview
+
+
+def test_the_pages_directory_is_a_project_setting(admin, sql):
+    browser, _ = admin
+    form = {"name": "Main", "slug": "main", "repo_url": "https://example.com/a.git", "dbt_project_dir": "."}
+    assert browser.post("/admin/projects/main", data={**form, "pages_dir": "."}).status_code == 422
+    assert browser.post("/admin/projects/main", data={**form, "pages_dir": "../x"}).status_code == 422
+    browser.post("/admin/projects/main", data={**form, "pages_dir": "docs/pages/"})
+    assert sql.execute("select pages_dir from projects").fetchone()["pages_dir"] == "docs/pages"
+
+
+def test_the_token_never_reaches_the_rendered_site(worker, sql, keys, repo):
+    run_with_manifest(worker, sql, keys, repo)
+    for file in (worker.settings.artifacts_dir / "docs").rglob("*"):
+        if file.is_file():
+            assert TOKEN.encode() not in file.read_bytes()
+
+
+def test_a_build_this_version_cannot_read_asks_for_a_rebuild(app, served, sql, worker):
+    row = sql.execute("select * from docs_sites where pr_number is null order by id limit 1").fetchone()
+    (
+        worker.settings.artifacts_dir / "docs" / str(row["environment_id"]) / row["build"] / "site.json"
+    ).unlink()
+    page = served.get("/docs/prod/")
+    assert page.status_code == 200 and "These docs need rebuilding" in page.text
+    assert served.get("/docs/prod/model/orders/", follow_redirects=False).headers["location"] == "/docs/prod/"
+
+    rebuilt = served.post("/docs/prod/rebuild", follow_redirects=False)
+    run = sql.execute("select * from runs order by id desc limit 1").fetchone()
+    assert rebuilt.headers["location"] == f"/runs/{run['id']}" and run["trigger"] == "manual"
+    steps = sql.execute("select args from run_steps where run_id = %s", (run["id"],)).fetchall()
+    assert [s["args"] for s in steps] == [["parse"]]
+    # Asking again while that run waits doesn't queue another.
+    assert (
+        served.post("/docs/prod/rebuild", follow_redirects=False).headers["location"] == f"/runs/{run['id']}"
+    )
+    assert make_viewer(app, served).post("/docs/prod/rebuild").status_code in (403, 404)
+
+
+def test_model_pages_have_a_filter_over_their_tables(served):
+    page = served.get("/docs/prod/model/orders/").text
+    assert 'data-docs-filter role="search" hidden' in page
+    assert page.count("data-filter-row") >= 3 and "data-filter-group" in page
+
+
+def test_graphs_are_colored_by_status_or_by_layer_as_the_reader_last_chose(app, served):
+    page = served.get("/docs/prod/model/orders/").text
+    assert '<input type="radio" name="graph-color" value="status" checked>' in page and "Color by" in page
+    assert '<span class="docs-swatch layer-mart"></span>Mart' in page
+    served.cookies.set("dw_graph_color", "layer")
+    page = served.get("/docs/prod/lineage/").text
+    assert '<input type="radio" name="graph-color" value="layer" checked>' in page
+    assert '<span class="docs-swatch layer-source"></span>Source' in page
+
+
+def test_the_filters_hint_gives_way_to_a_clear_button(served):
+    page = served.get("/docs/prod/model/orders/").text
+    box = page[page.index("data-docs-filter") : page.index("docs-filter-empty")]
+    assert '<kbd class="docs-filter-hint" aria-hidden="true">/</kbd>' in box
+    assert 'class="docs-filter-clear" type="button" aria-label="Clear the filter" hidden' in box
+
+
+def test_a_node_skipped_after_an_upstream_failure_keeps_its_last_real_result(sql, keys):
+    from duck_wrangler import runs
+    from duck_wrangler.worker.docs import latest_results
+    from tests.test_worker import make_env, make_job
+
+    env = make_env(sql, keys)
+    job = make_job(sql, env)
+
+    def finished(nodes, minutes_ago):
+        run = runs.enqueue_job(sql, job, "manual")
+        sql.execute(
+            "update runs set status = 'failed', finished_at = now() - make_interval(mins => %s) where id = %s",
+            (minutes_ago, run),
+        )
+        for unique_id, status in nodes.items():
+            sql.execute(
+                "insert into run_nodes (run_id, step, unique_id, resource_type, status) values (%s, 1, %s, 'model', %s)",
+                (run, unique_id, status),
+            )
+        return run
+
+    first = finished({"model.shop.stg": "success", "model.shop.orders": "success"}, 10)
+    second = finished({"model.shop.stg": "error", "model.shop.orders": "skipped", "model.shop.new": "skipped"}, 1)
+    latest = latest_results(sql, env, second, None)
+    assert latest["model.shop.stg"]["status"] == "error"
+    assert (latest["model.shop.orders"]["status"], latest["model.shop.orders"]["run_id"]) == ("success", first)
+    assert "model.shop.new" not in latest  # Never built: it shows as not run.

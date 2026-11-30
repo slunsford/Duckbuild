@@ -19,6 +19,8 @@ from duck_wrangler import auth, db, diffs, github, job_types
 from duck_wrangler.api import http as api_http
 from duck_wrangler.api import mcp_server
 from duck_wrangler.api import reference as api_reference
+from duck_wrangler.docs import build as docs_build
+from duck_wrangler.docs import site as docs_site
 from duck_wrangler.settings import Settings, get_settings
 from duck_wrangler.web import (
     ansi,
@@ -26,6 +28,7 @@ from duck_wrangler.web import (
     routes_alerts,
     routes_auth,
     routes_dashboard,
+    routes_docs,
     routes_environments,
     routes_flights,
     routes_github,
@@ -148,6 +151,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.templates.env.filters["prose"] = api_reference.prose
     app.state.templates.env.filters["diff_headline"] = diffs.headline
     app.state.templates.env.filters["diff_rows"] = diffs.rows_summary
+    app.state.templates.env.filters["docs_status"] = docs_build.status_class
+    app.state.templates.env.filters["breakable"] = docs_site.breakable
     app.state.templates.env.globals["job_type_label"] = job_types.label
     app.state.templates.env.globals["commit_url"] = github.commit_url
     app.state.templates.env.globals["merge_name"] = job_types.merge_name
@@ -174,6 +179,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(routes_auth.router)
     app.include_router(routes_sign_in.router)
     app.include_router(routes_dashboard.router)
+    app.include_router(routes_docs.router)
     app.include_router(routes_environments.router)
     app.include_router(routes_environments.legacy)
     app.include_router(routes_runs.router)

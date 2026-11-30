@@ -3,7 +3,7 @@
 {% from "_status.html" import flight_status, flight_trigger %}
 {% block title %}{{ flight.name }} · {{ flight.environment_name }}{% endblock %}
 {% block content %}
-{{ breadcrumbs([(flight.environment_name, env_url(flight.project_slug, flight.slug)), (flight.name, None)]) }}
+{{ breadcrumbs([("Environments", "/environments"), (flight.environment_name, env_url(flight.project_slug, flight.slug)), (flight.name, None)]) }}
 <header class="page-header">
   <div>
     <h1>{{ flight.name }}{% if flight.last_status %} {{ flight_status(flight.last_status) }}{% endif %}</h1>

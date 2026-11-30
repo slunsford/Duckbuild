@@ -30,6 +30,7 @@ RESERVED_SLUGS = frozenset(
         "avatars",
         "blackouts",
         "brand",
+        "docs",
         "environments",
         "favicon",
         "healthz",

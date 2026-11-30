@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% from "docs/_docs.html" import item_header, site_title with context %}
+{% from "docs/_docs.html" import filter_box, lineage_graph with context %}
+{% block title %}{{ r.title }} · {{ site_title() }}{% endblock %}
+{% block content %}
+{{ item_header(r.title, "metric", v.domain) }}
+{% if v.description_html %}<div class="docs-prose docs-description">{{ v.description_html }}</div>{% endif %}
+<section class="panel">
+  <h2>Definition</h2>
+  <dl class="details">
+    {% if r.label %}<dt>Name</dt><dd><code>{{ r.name }}</code></dd>{% endif %}
+    <dt>Type</dt><dd>{{ v.type or "—" }}</dd>
+    {% if v.measures %}<dt>Measure{{ "s" if v.measures|length > 1 }}</dt><dd>{% for m in v.measures %}<code>{{ m }}</code>{{ ", " if not loop.last }}{% endfor %}</dd>{% endif %}
+    {% if v.inputs %}<dt>Built from</dt><dd>{% for i in v.inputs %}{% if i.path %}<a href="{{ link(i.path) }}">{{ i.title }}</a>{% else %}<code>{{ i.title }}</code>{% endif %}{{ ", " if not loop.last }}{% endfor %}</dd>{% endif %}
+    {% if v.filter %}<dt>Filter</dt><dd><code>{{ v.filter }}</code></dd>{% endif %}
+    {% if v.model %}<dt>Model</dt><dd><a href="{{ link(v.model.path) }}">{{ v.model.title }}</a></dd>{% endif %}
+  </dl>
+</section>
+{% if v.dimensions %}
+{{ filter_box("Filter dimensions") }}
+<section class="panel" data-filter-group>
+  <h2>Dimensions</h2>
+  <table class="data-table">
+    <thead><tr><th>Dimension</th><th>Type</th><th>Description</th></tr></thead>
+    <tbody>
+      {%- for d in v.dimensions %}
+      <tr data-filter-row><td data-label="Dimension">{{ d.label or d.name }}{% if d.label %} <code class="docs-name">{{ d.name }}</code>{% endif %}</td><td data-label="Type">{{ d.type or "" }}</td><td data-label="Description">{{ d.description or "" }}</td></tr>
+      {%- endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+{% if v.graph_html %}
+<section class="panel docs-lineage">
+  <h2>Lineage</h2>
+  {{ lineage_graph(v) }}
+</section>
+{% endif %}
+{% endblock %}

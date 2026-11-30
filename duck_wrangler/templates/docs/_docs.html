@@ -1,0 +1,129 @@
+{#- Pieces every docs page shares. Import them `with context`: they use `link`, `site`, `env` and `docs_row`. -#}
+{% from "_macros.html" import breadcrumbs, datetime %}
+
+{%- macro site_title() -%}
+{{ env.name }} docs{% if docs_row.pr_number %} · pull request #{{ docs_row.pr_number }}{% endif %}
+{%- endmacro %}
+
+{# The other environments' docs, at this same page where they have it. #}
+{% macro picker() -%}
+{%- if pickers|length > 1 or docs_row.pr_number %}
+<details class="docs-picker">
+  <summary><i class="fa-solid fa-layer-group" aria-hidden="true"></i><span>{{ env.name }}{% if docs_row.pr_number %} · #{{ docs_row.pr_number }}{% endif %}</span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></summary>
+  <ul>
+    {%- for p in pickers %}
+    <li><a href="{{ p.url }}"{% if p.current %} aria-current="page"{% endif %}>{{ p.name }}</a></li>
+    {%- endfor %}
+  </ul>
+</details>
+{%- endif %}
+{%- endmacro %}
+
+{# A tab's page: the site's title, where it was built from, and its tabs. #}
+{% macro site_header() -%}
+<header class="page-header">
+  <div>
+    <h1>{{ site_title() }}</h1>
+    <p class="page-subtitle">
+      {%- if ctx.projects|length > 1 %}{{ env.project_name }} · {% endif -%}
+      {%- if site.data.git_sha %}Built from <code>{{ site.data.git_sha[:8] }}</code>{% if site.data.git_ref %} on {{ site.data.git_ref }}{% endif %} · {% endif -%}
+      {{ datetime(site.rendered_at) }}
+    </p>
+  </div>
+  <div class="header-actions">{{ picker() }}</div>
+</header>
+<nav class="tabs docs-tabs" aria-label="Docs">
+  {%- for path, label, glyph, count in tabs %}
+  <a href="{{ link(path) }}" {% if tab == path %}aria-current="page"{% endif %}><i class="{{ glyph }}" aria-hidden="true"></i>{{ label }}{% if count %}<span class="tab-count">{{ count }}</span>{% endif %}</a>
+  {%- endfor %}
+</nav>
+{%- endmacro %}
+
+{# A page of the site: its trail back to the site and the pages above it, then its title. #}
+{% macro item_header(title, kind=None, subtitle=None, trail=[]) -%}
+{{ breadcrumbs([(site_title(), link(''))] + trail + [(title, None)]) }}
+<header class="page-header">
+  <div>
+    <h1>{{ title }}{% if kind %} <span class="docs-kind">{{ kind }}</span>{% endif %}</h1>
+    {% if subtitle %}<p class="page-subtitle">{{ subtitle }}</p>{% endif %}
+  </div>
+  <div class="header-actions">{{ picker() }}</div>
+</header>
+{%- endmacro %}
+
+{# Filters the page's tables and lists as you type (docs.js), so it's shown only once that has loaded. `/` focuses
+   it. #}
+{% macro filter_box(placeholder) -%}
+<div class="docs-filter" data-docs-filter role="search" hidden>
+  <label class="docs-filter-field">
+    <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+    <input type="search" placeholder="{{ placeholder }}" aria-label="{{ placeholder }}" autocomplete="off" spellcheck="false">
+  </label>
+  <kbd class="docs-filter-hint" aria-hidden="true">/</kbd>
+  <button class="docs-filter-clear" type="button" aria-label="Clear the filter" hidden><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+  <span class="docs-filter-count" aria-live="polite"></span>
+</div>
+<p class="docs-filter-empty muted" hidden>Nothing on this page matches.</p>
+{%- endmacro %}
+
+{# A lineage graph, with a choice of coloring it by each node's last build or by its layer, and a legend for
+   whichever is chosen. The choice works without script (styles key off the checked button); docs.js keeps it in a
+   cookie, so every graph opens the way the reader last left it. #}
+{% macro lineage_graph(v) -%}
+{%- set GRAPH_GROUP_LABELS = {"mart": "Mart", "metric": "Metric", "intermediate": "Intermediate", "staging": "Staging", "source": "Source", "seed": "Seed", "snapshot": "Snapshot", "other": "Other"} %}
+<div class="docs-graph-block">
+  <div class="docs-graph-bar">
+    <span class="docs-graph-color-label" id="graph-color-label">Color by</span>
+    <div class="docs-graph-color" role="radiogroup" aria-labelledby="graph-color-label">
+      <label><input type="radio" name="graph-color" value="status" {% if graph_color != "layer" %}checked{% endif %}><span>Status</span></label>
+      <label><input type="radio" name="graph-color" value="layer" {% if graph_color == "layer" %}checked{% endif %}><span>Layer</span></label>
+    </div>
+    <ul class="docs-graph-legend for-status" aria-label="Status">
+      <li><span class="docs-swatch status-ok"></span>Passed</li>
+      <li><span class="docs-swatch status-warn"></span>Warning</li>
+      <li><span class="docs-swatch status-danger"></span>Failed</li>
+      <li><span class="docs-swatch status-none"></span>Not run</li>
+    </ul>
+    <ul class="docs-graph-legend for-layer" aria-label="Layer">
+      {%- for g in v.graph_groups %}
+      <li><span class="docs-swatch layer-{{ g }}"></span>{{ GRAPH_GROUP_LABELS[g] }}</li>
+      {%- endfor %}
+    </ul>
+  </div>
+  {{ v.graph_html }}
+</div>
+{%- endmacro %}
+
+{# A node's latest result, as a status chip. #}
+{% macro result_chip(result) -%}
+{%- if result -%}
+<span class="status status-{{ result.status|docs_status }}">{{ result.status }}</span>
+{%- endif -%}
+{%- endmacro %}
+
+{# A link to another resource's page, or its name when the site has no page for it. #}
+{% macro resource_link(item) -%}
+{%- if item.path -%}
+<a href="{{ link(item.path) }}">{{ item.title }}</a> <span class="docs-kind">{{ item.kind }}</span>
+{%- else -%}
+<span>{{ item.title }}</span> <span class="docs-kind">{{ item.kind }}</span>
+{%- endif -%}
+{%- endmacro %}
+
+{# The hand-written pages, as nested lists; a folder with an index page links to it. #}
+{% macro page_tree(items) -%}
+<ul class="docs-tree">
+  {%- for item in items %}
+  <li>
+    {%- if item.children %}
+    <details {% if here.startswith(item.prefix) %}open{% endif %}>
+      <summary>{% if item.path %}<a href="{{ link(item.path) }}" {% if here == item.path %}aria-current="page"{% endif %}>{{ item.title }}</a>{% else %}{{ item.title }}{% endif %}</summary>
+      {{ page_tree(item.children) }}
+    </details>
+    {%- else %}
+    <a href="{{ link(item.path) }}" {% if here == item.path %}aria-current="page"{% endif %}>{{ item.title }}</a>
+    {%- endif %}
+  </li>
+  {%- endfor %}
+</ul>
+{%- endmacro %}

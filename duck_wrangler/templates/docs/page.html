@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% from "docs/_docs.html" import site_header, item_header, site_title, page_tree with context %}
+{% block title %}{{ v.title }} · {{ site_title() }}{% endblock %}
+{% block content %}
+{% if here == "pages/" %}{{ site_header() }}{% else %}{{ item_header(v.title, trail=trail) }}{% endif %}
+<div class="docs-pages{{ ' has-tree' if site.data.tree }}">
+  {% if v.body_html %}<article class="docs-prose">{% if here == "pages/" %}<h1>{{ v.title }}</h1>{% endif %}{{ v.body_html }}</article>{% endif %}
+  {% if site.data.tree %}
+  <nav class="docs-pages-nav" aria-label="Pages">
+    {% if here != "pages/" %}<a class="docs-pages-home" href="{{ link('pages/') }}">{{ site.views['pages/'].title }}</a>{% endif %}
+    {{ page_tree(site.data.tree) }}
+  </nav>
+  {% endif %}
+</div>
+{% endblock %}

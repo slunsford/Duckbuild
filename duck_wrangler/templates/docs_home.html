@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% from "_macros.html" import datetime %}
+{% block title %}Docs{% endblock %}
+{% block content %}
+<header class="page-header"><h1>Docs</h1></header>
+{% if sites %}
+<table class="data-table">
+  <thead><tr><th>Environment</th>{% if ctx.projects|length > 1 %}<th>Project</th>{% endif %}<th>Rendered</th></tr></thead>
+  <tbody>
+    {% for s in sites %}
+    <tr>
+      <td data-label="Environment"><a href="{{ s.url }}">{{ s.environment_name }}</a></td>
+      {% if ctx.projects|length > 1 %}<td data-label="Project">{{ s.project_name }}</td>{% endif %}
+      <td data-label="Rendered">{{ datetime(s.rendered_at) }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<section class="empty-state">
+  <h2>No docs yet</h2>
+  <p>An environment's docs are rendered after each of its runs.</p>
+</section>
+{% endif %}
+{% endblock %}

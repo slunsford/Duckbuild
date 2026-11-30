@@ -14,6 +14,7 @@
   {{ field("slug", "Slug", values, errors, required=True, hint="Used in environment URLs, e.g. analytics. Follows the name until you set your own. Changing it changes those URLs.", attrs='data-slug-from="name"') }}
   {{ field("repo_url", "Repository URL", values, errors, required=True, hint="e.g. https://github.com/acme/analytics.git") }}
   {{ field("dbt_project_dir", "dbt project directory", values, errors, required=True, hint="Where dbt_project.yml lives, relative to the repository root.") }}
+  {{ field("pages_dir", "Docs pages directory", values, errors, required=True, hint="Markdown and HTML pages published with the docs, relative to the repository root.") }}
   <div class="form-actions">
     <button class="button button-primary">{% if project %}Save{% else %}Create project{% endif %}</button>
     <a class="button" href="/admin/projects{% if project %}/{{ project.slug }}{% endif %}">Cancel</a>

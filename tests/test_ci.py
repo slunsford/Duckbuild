@@ -296,6 +296,9 @@ def test_an_opened_pull_request_builds_its_commit_in_its_own_database(
         and "PR build" in comment["body"]
         and "✅ Passed" in comment["body"]
     )
+    # The run rendered a preview of the environment's docs, and the comment links to it.
+    env_slug = sql.execute("select slug from environments where id = %s", (env_id,)).fetchone()["slug"]
+    assert f"(http://testserver/docs/{env_slug}/pr-7/)" in comment["body"]
     assert sql.execute("select comment_id from pull_requests").fetchone()["comment_id"] is not None
 
 
@@ -699,7 +702,11 @@ def test_a_merge_to_the_followed_branch_runs_the_jobs_that_ask(app, sql, keys, w
     deliver(app, push_event("refs/heads/main"), event="push")
     worker.process_webhooks()
 
-    assert runs_of(sql) == [(staging, "git", "queued")]
+    # The environment that follows main without a job asking gets a parse, which re-renders its docs.
+    assert runs_of(sql) == [(staging, "git", "queued"), (None, "git", "queued")]
+    parse = sql.execute("select environment_id from runs where job_id is null").fetchone()
+    assert parse["environment_id"] == quiet
+    assert sql.execute("select args from run_steps where run_id = 2").fetchone()["args"] == ["parse"]
     log = sql.execute("select kind, outcome, reason, run_id from trigger_log").fetchone()
     assert (
         (log["kind"], log["outcome"]) == ("git", "queued") and "main" in log["reason"] and log["run_id"] == 1
@@ -779,7 +786,8 @@ def test_a_disabled_job_does_not_follow_the_ref(app, sql, keys, worker, github_s
     follower(sql, keys, "staging", "branch", "main", enabled=False)
     deliver(app, push_event("refs/heads/main"), event="push")
     worker.process_webhooks()
-    assert runs_of(sql) == []
+    # Only the parse that re-renders the environment's docs.
+    assert runs_of(sql) == [(None, "git", "queued")]
 
 
 def test_a_forged_push_starts_nothing(app, sql, keys, worker, github_setup):

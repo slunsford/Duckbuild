@@ -21,6 +21,9 @@ services:
       DUCK_WRANGLER_BASE_URL: ${DUCK_WRANGLER_BASE_URL:?set in .env}
       # The web app seals secrets but can't open them: it gets the public key only.
       DUCK_WRANGLER_SECRETS_PUBLIC_KEY: ${DUCK_WRANGLER_SECRETS_PUBLIC_KEY:?run `duck-wrangler keygen` and set in .env}
+    volumes:
+      # The worker renders the docs here; the web app only serves them.
+      - artifacts:/var/lib/duck-wrangler/artifacts:ro
     expose:
       - "8000"
     healthcheck:

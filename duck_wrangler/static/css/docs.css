@@ -1,0 +1,533 @@
+/* The docs: each environment's site, as pages of the app. Tab pages carry the site's header and tabs; a model's,
+   metric's or hand-written page has a trail back to the site. */
+
+/* How many a tab lists, quiet beside its name and on its baseline (a tab centers its contents, which would sit the
+   smaller count off the line). */
+.docs-tabs a { align-items: baseline; }
+.tabs .tab-count {
+  margin-left: 0.1rem;
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The other environments' docs. */
+.docs-picker {
+  position: relative;
+
+  summary {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    height: 2.25rem;
+    padding: 0 0.75rem;
+    font-weight: 500;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-sm);
+    cursor: pointer;
+    list-style: none;
+
+    &::-webkit-details-marker { display: none; }
+    &:hover { border-color: var(--border-strong); }
+    &:focus-visible { outline: none; box-shadow: var(--focus-ring); border-color: var(--accent); }
+    > .fa-layer-group { font-size: 0.85em; color: var(--text-muted); }
+    > .fa-chevron-down { font-size: 0.65em; color: var(--text-muted); transition: transform 150ms; }
+  }
+  &[open] summary > .fa-chevron-down { transform: rotate(180deg); }
+
+  ul {
+    position: absolute;
+    top: calc(100% + 0.35rem);
+    right: 0;
+    z-index: 20;
+    display: grid;
+    /* As wide as the longest name, never narrower than the button, never wider than the screen. */
+    width: max-content;
+    min-width: 100%;
+    max-width: calc(100vw - 2 * var(--gutter));
+    margin: 0;
+    padding: 0.3rem;
+    list-style: none;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-lg);
+  }
+  a {
+    display: block;
+    padding: 0.45rem 0.65rem;
+    overflow: hidden;
+    color: var(--text);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    border-radius: var(--radius-sm);
+    &:hover { text-decoration: none; background: var(--hover); }
+    &[aria-current] { color: var(--accent-strong); background: var(--accent-soft); font-weight: 550; }
+  }
+}
+/* On a phone the header's actions wrap below the title, at the left, so the list opens rightward from there. */
+@media (width < 48rem) {
+  .docs-picker ul { right: auto; left: 0; }
+}
+
+/* The overview leads with marts and metrics, as cards; everything else is a row of counts below them. */
+.docs-featured {
+  margin-bottom: 2rem;
+}
+.docs-featured-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--gap);
+  margin-bottom: 0.75rem;
+  h2 { margin: 0; }
+  a { font-size: 0.9rem; font-weight: 500; }
+}
+
+.docs-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+  gap: var(--gap);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  li { display: grid; }
+}
+.docs-card {
+  display: grid;
+  align-content: start;
+  gap: 0.35rem;
+  padding: 1rem 1.15rem;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  transition: border-color 120ms;
+
+  &:hover { text-decoration: none; border-color: var(--accent); }
+  &:focus-visible { outline: none; border-color: var(--accent); box-shadow: var(--focus-ring); }
+}
+.docs-card-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: break-word;
+  > span:last-child { min-width: 0; }
+}
+.docs-card-summary {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 0.9rem;
+  color: var(--text-muted);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+.docs-card-meta {
+  font-size: 0.8rem;
+  color: var(--text-faint);
+  code { font-size: 0.95em; }
+}
+/* A mart's last build, as a dot before its name. */
+.docs-dot {
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--text-faint);
+  &.status-ok { background: var(--ok); }
+  &.status-warn { background: var(--warn); }
+  &.status-danger { background: var(--danger); }
+}
+
+.docs-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  a {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 0.45rem;
+    padding: 0.5rem 0.9rem;
+    color: var(--text-muted);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    &:hover { text-decoration: none; color: var(--text); border-color: var(--border-strong); }
+  }
+  .docs-count-number { font-weight: 650; color: var(--text); font-variant-numeric: tabular-nums; }
+}
+
+.docs-failing {
+  border-color: color-mix(in oklab, var(--danger), transparent 60%);
+  h2 { color: var(--danger); }
+  .status { margin-left: 0.25rem; }
+}
+
+/* The filter over a model's tables and lists. Rows and panels it hides stay hidden whatever display they're given. */
+.docs-filter {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 1.5rem;
+  &[hidden] { display: none; }
+}
+.docs-filter-field {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex: 0 1 26rem;
+  height: 2.5rem;
+  padding: 0 0.5rem 0 0.8rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+  cursor: text;
+  transition: border-color 120ms;
+
+  > i { font-size: 0.85em; color: var(--text-faint); }
+  /* The field draws the border and focus ring, so the input inside sheds the ones every text field has, in every
+     state (forms.css styles :focus too, more specifically than this). */
+  input[type="search"] {
+    &, &:hover, &:focus, &:focus-visible {
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      height: 100%;
+      padding: 0;
+      font: inherit;
+      color: var(--text);
+      background: none;
+      border: 0;
+      border-radius: 0;
+      outline: none;
+      box-shadow: none;
+      appearance: none;
+    }
+    &::-webkit-search-cancel-button { display: none; }
+  }
+  &:hover { border-color: var(--border-strong); }
+  &:focus-within { border-color: var(--accent); box-shadow: var(--focus-ring); }
+}
+/* The `/` hint and the × sit in the same place at the field's right end: the hint while it's empty, the × once
+   there's something to clear. */
+.docs-filter-hint {
+  flex: none;
+  margin-left: -2.25rem;
+  font-size: 0.75rem;
+  pointer-events: none;
+  &[hidden] { display: none; }
+}
+.docs-filter-clear {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 1.75rem;
+  height: 1.75rem;
+  margin-left: -2.5rem;
+  padding: 0;
+  color: var(--text-muted);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  &[hidden] { display: none; }
+  &:hover { color: var(--text); background: var(--hover); }
+  &:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+}
+.docs-filter-count { font-size: 0.85rem; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.docs-filter-empty { margin: -0.75rem 0 1.5rem; }
+[data-filter-row][hidden], [data-filter-group][hidden] { display: none !important; }
+/* The last row still showing ends its list or table, as the last row does unfiltered. */
+.plain-list > li[data-filter-row]:not(:has(~ li:not([hidden]))) { border-bottom: 0; }
+tr[data-filter-row]:not(:has(~ tr:not([hidden]))) > td { border-bottom: 0; }
+
+/* Hand-written pages: the page, with the tree of pages beside it, or below it on narrow screens. */
+.docs-pages.has-tree {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 15rem;
+  gap: 2.5rem;
+  align-items: start;
+}
+.docs-pages-nav {
+  position: sticky;
+  top: 1.5rem;
+  font-size: 0.9rem;
+
+  a {
+    display: block;
+    padding: 0.3rem 0.6rem;
+    color: var(--text-muted);
+    border-radius: var(--radius-sm);
+    &:hover { color: var(--text); background: var(--hover); text-decoration: none; }
+    &[aria-current] { color: var(--text); font-weight: 550; background: var(--accent-soft); }
+  }
+  .docs-pages-home { margin-bottom: 0.25rem; font-weight: 550; color: var(--text); }
+  ul { margin: 0; padding: 0; list-style: none; }
+}
+@media (width < 56rem) {
+  .docs-pages.has-tree { grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
+  .docs-pages-nav { position: static; padding-top: 1.25rem; border-top: 1px solid var(--border); }
+}
+
+/* Folders of hand-written pages open where the current page is, and indent their pages. */
+.docs-tree {
+  display: grid;
+  gap: 0.1rem;
+
+  .docs-tree { margin-left: 0.75rem; padding-left: 0.4rem; border-left: 1px solid var(--border); }
+  summary {
+    display: flex;
+    align-items: center;
+    padding: 0.35rem 0.6rem;
+    color: var(--text-muted);
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    list-style: none;
+    &::-webkit-details-marker { display: none; }
+    &::after { content: "\f054"; margin-left: auto; font: var(--fa-font-solid); font-size: 0.65em; color: var(--text-faint); transition: rotate 120ms; }
+    &:hover { color: var(--text); background: var(--hover); }
+    /* A folder with its own page: the link fills the row, and the chevron stays beside it. */
+    a { flex: 1; margin: -0.35rem 0 -0.35rem -0.6rem; }
+  }
+  details[open] > summary::after { rotate: 90deg; }
+}
+
+
+/* A resource's kind beside its name: quiet, so the name leads. */
+.docs-kind {
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+.docs-name { font-size: 0.8em; color: var(--text-muted); }
+.docs-type { color: var(--text-muted); }
+.docs-summary { color: var(--text-muted); }
+
+
+.docs-description { max-width: 46rem; margin-bottom: 1.5rem; }
+
+/* Running text from Markdown and HTML: readable measure, spaced blocks, and tables and code that scroll. */
+.docs-prose {
+  max-width: 46rem;
+  overflow-wrap: break-word;
+
+  > :last-child { margin-bottom: 0; }
+  h1 { margin-bottom: 1rem; }
+  h2 { margin: 2rem 0 0.6rem; font-size: 1.3rem; }
+  h3 { margin: 1.5rem 0 0.5rem; font-size: 1.05rem; }
+  ul, ol { margin: 0 0 1em; padding-left: 1.4em; }
+  li + li { margin-top: 0.25em; }
+  img { max-width: 100%; height: auto; border-radius: var(--radius); }
+  blockquote { margin: 0 0 1em; padding: 0.25rem 1rem; color: var(--text-muted); border-left: 3px solid var(--border-strong); }
+  a { text-decoration: underline; text-decoration-color: color-mix(in oklab, currentColor, transparent 60%); }
+  pre {
+    margin: 0 0 1em;
+    padding: 0.85rem 1rem;
+    overflow-x: auto;
+    color: var(--log-fg);
+    background: var(--log-bg);
+    border-radius: var(--radius);
+  }
+  table {
+    display: block;
+    max-width: 100%;
+    margin: 0 0 1em;
+    overflow-x: auto;
+    border-collapse: collapse;
+    th, td { padding: 0.45rem 0.75rem; text-align: left; border-bottom: 1px solid var(--border); }
+    th { font-weight: 600; }
+  }
+  hr { margin: 2rem 0; border: 0; border-top: 1px solid var(--border); }
+}
+/* Inside a table cell, a description is a short note. */
+td.docs-prose p:last-child { margin-bottom: 0; }
+
+.docs-code {
+  margin: 0;
+  padding: 0.85rem 1rem;
+  overflow-x: auto;
+  color: var(--log-fg);
+  background: var(--log-bg);
+  border-radius: var(--radius);
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+
+.docs-source {
+  summary {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    cursor: pointer;
+    list-style: none;
+    &::-webkit-details-marker { display: none; }
+    &::after { content: "\f054"; font: var(--fa-font-solid); font-size: 0.7em; color: var(--text-faint); transition: rotate 120ms; }
+    h2 { margin: 0; }
+  }
+  &[open] > summary { margin-bottom: 0.9rem; }
+  &[open] > summary::after { rotate: 90deg; }
+  h3 { margin: 1.25rem 0 0.5rem; }
+}
+
+.docs-tests {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.docs-columns td[data-label="Tests"] .status { margin: 0 0.25rem 0.25rem 0; }
+
+/* A panel ends at its content: a list's own bottom margin would leave a gap. */
+.panel > .plain-list:last-child, .panel > .docs-prose:last-child,
+.docs-lineage-columns > div > :last-child { margin-bottom: 0; }
+
+/* The semantic model's entities, dimensions and measures line up as one table. */
+.docs-semantic {
+  h3 { margin: 1.5rem 0 0.25rem; }
+  h2 + h3, .docs-prose + h3 { margin-top: 0.75rem; }
+  .data-table { table-layout: fixed; }
+  th:nth-child(1) { width: 35%; }
+  th:nth-child(2) { width: 20%; }
+}
+
+/* Lineage graphs: drawn as SVG when the site is built, upstream on the left. A wide one scrolls inside its panel. */
+.docs-graph-block {
+  margin-bottom: 1.5rem;
+  &:last-child { margin-bottom: 0; }
+}
+.docs-graph {
+  overflow-x: auto;
+  margin: 0;
+  padding-block: 0.25rem;
+  overscroll-behavior-x: contain;
+  svg { display: block; height: auto; margin-inline: auto; font-family: var(--font-sans); }
+}
+
+/* Above a graph: what it's colored by, and the legend for that. Each node carries its status (on its stripe) and its
+   layer (as a class), and the checked button picks which shows. */
+.docs-graph-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem 1.25rem;
+  margin-bottom: 1rem;
+}
+.docs-graph-color-label { margin-right: -0.75rem; font-size: 0.85rem; color: var(--text-muted); }
+.docs-graph-color {
+  display: inline-flex;
+  padding: 2px;
+  background: var(--surface-sunken);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+
+  label { display: grid; cursor: pointer; }
+  input { position: absolute; opacity: 0; pointer-events: none; }
+  span {
+    padding: 0.25rem 0.7rem;
+    font-size: 0.85rem;
+    font-weight: 500;
+    color: var(--text-muted);
+    border-radius: var(--radius-sm);
+    transition: color 120ms, background 120ms;
+  }
+  label:hover span { color: var(--text); }
+  input:checked + span { color: var(--text); background: var(--surface); box-shadow: var(--shadow-sm); }
+  input:focus-visible + span { box-shadow: var(--focus-ring); }
+}
+.docs-graph-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 0.9rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  li { display: inline-flex; align-items: center; gap: 0.4rem; }
+}
+.docs-swatch {
+  width: 0.7rem;
+  height: 0.7rem;
+  border-radius: 3px;
+  background: var(--swatch, var(--border-strong));
+}
+.docs-graph-block:has(input[value="layer"]:checked) .for-status,
+.docs-graph-block:not(:has(input[value="layer"]:checked)) .for-layer { display: none; }
+
+/* The colors: status in the app's own, layers in its chart series. */
+.status-ok { --swatch: var(--ok); }
+.status-warn { --swatch: var(--warn); }
+.status-danger { --swatch: var(--danger); }
+.layer-mart { --layer: var(--series-1); }
+.layer-metric { --layer: var(--series-7); }
+.layer-intermediate { --layer: var(--series-4); }
+.layer-staging { --layer: var(--series-3); }
+.layer-source { --layer: var(--series-2); }
+.layer-seed { --layer: var(--series-5); }
+.layer-snapshot { --layer: var(--series-6); }
+.layer-other { --layer: var(--series-other); }
+.docs-swatch[class*="layer-"] { --swatch: var(--layer); }
+.docs-graph-block:has(input[value="layer"]:checked) .graph-node[class*="layer-"] {
+  .graph-status { fill: var(--layer); }
+  .graph-box { fill: color-mix(in oklab, var(--layer), var(--surface) 88%); stroke: color-mix(in oklab, var(--layer), var(--border-strong) 55%); }
+  &.is-focus .graph-box { stroke: var(--accent); stroke-width: 2; }
+  &:is(a):hover .graph-box, &.is-lit .graph-box { stroke: var(--accent); }
+}
+
+.graph-edge {
+  fill: none;
+  stroke: var(--border-strong);
+  stroke-width: 1.25;
+  &.is-near { stroke: color-mix(in oklab, var(--accent), var(--border-strong) 45%); }
+  &.is-lit { stroke: var(--accent); stroke-width: 2; }
+}
+
+.graph-node {
+  .graph-box { fill: var(--surface); stroke: var(--border-strong); }
+  .graph-status { fill: var(--border-strong); }
+  .status-ok { fill: var(--ok); }
+  .status-warn { fill: var(--warn); }
+  .status-danger { fill: var(--danger); }
+  .graph-title { fill: var(--text); font-size: 13px; font-weight: 500; }
+  .graph-kind { fill: var(--text-muted); font-size: 11px; }
+  &.is-focus {
+    .graph-box { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; }
+    .graph-title { font-weight: 650; }
+  }
+  &.is-more {
+    .graph-box { fill: var(--surface-sunken); stroke-dasharray: 4 3; }
+    .graph-title { fill: var(--text-muted); font-weight: 400; }
+  }
+}
+a.graph-node {
+  cursor: pointer;
+  &:hover .graph-box, &.is-lit .graph-box { stroke: var(--accent); fill: var(--accent-soft); }
+  &:focus { outline: none; }
+  &:focus-visible .graph-box { stroke: var(--accent); stroke-width: 3; }
+}
+
+.docs-lineage-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: var(--gap) 2rem;
+  h3 { color: var(--text-muted); font-weight: 600; }
+  .plain-list li { padding-block: 0.2rem; }
+}
+
+
+.page-header h1 .docs-kind { vertical-align: 0.3em; }

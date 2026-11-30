@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% from "docs/_docs.html" import item_header, site_title with context %}
+{% block title %}{{ r.name }} · {{ site_title() }}{% endblock %}
+{% block content %}
+{{ item_header(r.name, "macro", v.file) }}
+{% if v.description_html %}<div class="docs-prose docs-description">{{ v.description_html }}</div>{% endif %}
+{% if v.arguments %}
+<section class="panel">
+  <h2>Arguments</h2>
+  <table class="data-table">
+    <thead><tr><th>Name</th><th>Type</th><th>Description</th></tr></thead>
+    <tbody>
+      {%- for a in v.arguments %}
+      <tr><td data-label="Name"><code>{{ a.name }}</code></td><td data-label="Type">{% if a.type %}<code>{{ a.type }}</code>{% endif %}</td><td data-label="Description" class="docs-prose">{{ a.description_html }}</td></tr>
+      {%- endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+{% if v.code %}
+<section class="panel">
+  <h2>Code</h2>
+  <pre class="docs-code"><code>{{ v.code }}</code></pre>
+</section>
+{% endif %}
+{% endblock %}

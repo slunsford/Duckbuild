@@ -294,7 +294,7 @@ def test_non_admins_see_environments_but_cannot_change_them(app, admin, sql):
 
 
 def test_every_trail_is_the_same_breadcrumbs(admin, sql):
-    """Trails are the shared breadcrumbs, naming only the items above a page: never a section or list."""
+    """Trails are the shared breadcrumbs, naming the items above a page; under Jobs they start at Environments."""
     from duck_wrangler import runs
 
     browser, _ = admin
@@ -314,21 +314,21 @@ def test_every_trail_is_the_same_breadcrumbs(admin, sql):
         return [part.split("<")[0] for part in nav.split('">')[1:] if part.split("<")[0].strip()]
 
     # Each page's trail is its parent's with one more step.
-    assert trail("/prod/edit") == ["Production", "Edit"]
-    assert trail("/prod/jobs/new") == ["Production", "New job"]
-    assert trail(f"/jobs/{job['id']}") == ["Production", "Deploy Prod"]
-    assert trail(f"/jobs/{job['id']}/edit") == ["Production", "Deploy Prod", "Edit"]
-    assert trail(f"/runs/{by_job}") == ["Production", "Deploy Prod", f"Run #{by_job}"]
-    assert trail(f"/runs/{on_its_own}") == ["Production", f"Run #{on_its_own}"]
+    assert trail("/prod") == ["Environments", "Production"]
+    assert trail("/prod/edit") == ["Environments", "Production", "Edit"]
+    assert trail("/prod/jobs/new") == ["Environments", "Production", "New job"]
+    assert trail(f"/jobs/{job['id']}") == ["Environments", "Production", "Deploy Prod"]
+    assert trail(f"/jobs/{job['id']}/edit") == ["Environments", "Production", "Deploy Prod", "Edit"]
+    assert trail(f"/runs/{by_job}") == ["Environments", "Production", "Deploy Prod", f"Run #{by_job}"]
+    assert trail(f"/runs/{on_its_own}") == ["Environments", "Production", f"Run #{on_its_own}"]
+    assert trail("/projects/main/environments/new") == ["Environments", "New environment"]
+    assert trail("/projects/main/environments/reconcile") == ["Environments", "Reconcile with MotherDuck"]
     assert trail("/admin/projects/main/edit") == ["Main", "Edit"]
     # A page with nothing above it has no trail.
     for path in (
-        "/prod",
         "/admin/projects/main",
         "/admin/projects/new",
         f"/admin/connections/{connection}",
         "/admin/connections/new",
-        "/projects/main/environments/new",
-        "/projects/main/environments/reconcile",
     ):
         assert trail(path) == [], path

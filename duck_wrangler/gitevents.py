@@ -65,7 +65,7 @@ def _start(
     conn: Conn, project_id: int, where: LiteralString, params: tuple, why: str, what: str
 ) -> tuple[str, str]:
     jobs = conn.execute(
-        "select j.id, j.name from jobs j join environments e on e.id = j.environment_id"
+        "select j.id, j.name, j.environment_id from jobs j join environments e on e.id = j.environment_id"
         f" where j.on_merges_and_releases and j.enabled and e.project_id = %s and {where} order by j.id",
         (project_id, *params),
     ).fetchall()
@@ -83,10 +83,6 @@ def _start(
         if deploys
         else ""
     )
-    if not jobs:
-        if deploys:
-            return "done", f"{why}:{deployed}"
-        return "ignored", f"No enabled job runs on {what}."
     started = 0
     for job in jobs:
         # A run that's still waiting will build the newest commit, so it covers this one. A run that's
@@ -105,4 +101,40 @@ def _start(
                 run_id,
             ),
         )
-    return "done", f"{why}: queued {started} of {len(jobs)} job{'s' if len(jobs) != 1 else ''}.{deployed}"
+    # A dbt environment whose ref moved gets its docs re-rendered from the new commit, even when no job runs on
+    # it: a parse needs no token and writes the manifest the docs are built from.
+    reparsed = _reparse(conn, project_id, where, params, {j["environment_id"] for j in jobs})
+    docs = f" Updating the docs of {reparsed} environment{'s' if reparsed != 1 else ''}." if reparsed else ""
+    if not jobs:
+        if deploys or reparsed:
+            return "done", f"{why}:{deployed}{docs}"
+        return "ignored", f"No enabled job runs on {what}."
+    return (
+        "done",
+        f"{why}: queued {started} of {len(jobs)} job{'s' if len(jobs) != 1 else ''}.{deployed}{docs}",
+    )
+
+
+def _reparse(conn: Conn, project_id: int, where: LiteralString, params: tuple, building: set[int]) -> int:
+    """Queue a `dbt parse` in each dbt environment that follows what moved and has no job building it now.
+
+    A run that's already waiting there will check out the new commit and render the docs from it, so it covers
+    this one."""
+    envs = conn.execute(
+        "select e.id from environments e where e.kind = 'dbt' and e.project_id = %s"
+        f" and {where} order by e.id",
+        (project_id, *params),
+    ).fetchall()
+    queued = 0
+    for env in envs:
+        if env["id"] in building:
+            continue
+        waiting = conn.execute(
+            "select 1 from runs where environment_id = %s and status = 'queued' and kind = 'dbt'"
+            " and pr_number is null limit 1",
+            (env["id"],),
+        ).fetchone()
+        if not waiting:
+            runs.enqueue(conn, environment_id=env["id"], steps=[["parse"]], trigger="git")
+            queued += 1
+    return queued

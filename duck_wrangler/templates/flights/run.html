@@ -5,6 +5,7 @@
 {% block title %}{{ label }} · {{ flight.name }}{% endblock %}
 {% block content %}
 {{ breadcrumbs([
+  ("Environments", "/environments"),
   (flight.environment_name, env_url(flight.project_slug, flight.slug)),
   (flight.name, url),
   (label, None),

@@ -1,6 +1,8 @@
 {% extends "base.html" %}
+{% from "_macros.html" import breadcrumbs %}
 {% block title %}Reconcile with MotherDuck{% endblock %}
 {% block content %}
+{{ breadcrumbs([("Environments", "/environments"), ("Reconcile with MotherDuck", None)]) }}
 <header class="page-header">
   <h1>Reconcile with MotherDuck</h1>
 </header>

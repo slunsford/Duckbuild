@@ -70,6 +70,7 @@ def test_export_holds_every_setting_but_no_token(admin, sql):
         "name": "Main",
         "repo_url": "https://example.com/a.git",
         "dbt_project_dir": ".",
+        "pages_dir": "pages",
     }
     assert [c["name"] for c in doc["connections"]] == ["Flights", "Prod writer"]
     envs = {e["slug"]: e for e in doc["environments"]}

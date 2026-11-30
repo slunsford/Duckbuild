@@ -146,7 +146,7 @@
   {% set tab = form.get('when_tab') or ('schedule' if job_kind == 'custom' else 'triggers') %}
   <fieldset class="when-tabs">
     <legend>When it runs</legend>
-    <div class="tab-bar" role="presentation">
+    <div class="when-tab-strip" role="presentation">
       <input type="radio" name="when_tab" id="when-triggers" value="triggers" {% if tab == 'triggers' %}checked{% endif %}>
       <label for="when-triggers">Triggers</label>
       <input type="radio" name="when_tab" id="when-schedule" value="schedule" {% if tab == 'schedule' %}checked{% endif %}>

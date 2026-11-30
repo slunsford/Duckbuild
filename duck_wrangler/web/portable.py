@@ -53,7 +53,7 @@ class NotImportable(ValueError):
 
 def export(conn: Conn, project_id: int) -> dict[str, Any]:
     project = conn.execute(
-        "select slug, name, repo_url, dbt_project_dir from projects where id = %s", (project_id,)
+        "select slug, name, repo_url, dbt_project_dir, pages_dir from projects where id = %s", (project_id,)
     ).fetchone()
     assert project is not None
     envs = conn.execute(
@@ -224,7 +224,9 @@ def plan_import(conn: Conn, doc: dict[str, Any], slug: str = "", name: str = "")
     """Check a parsed file against this instance and work out what importing it makes. Raises NotImportable."""
     check = _Checker()
     source = check.obj(doc.get("project"), "Project")
-    project_form = {k: check.text(source.get(k)) for k in ("slug", "name", "repo_url", "dbt_project_dir")}
+    project_form = {
+        k: check.text(source.get(k)) for k in ("slug", "name", "repo_url", "dbt_project_dir", "pages_dir")
+    }
     project_form.update({k: v for k, v in (("slug", slug.strip()), ("name", name.strip())) if v})
     project, errs = validate_project(project_form)
     for field, message in errs.items():
@@ -545,8 +547,15 @@ def apply_import(conn: Conn, settings, user_id: int, plan: dict[str, Any]) -> di
     with conn.transaction():
         values = plan["project"]
         project = conn.execute(
-            "insert into projects (slug, name, repo_url, dbt_project_dir) values (%s, %s, %s, %s) returning *",
-            (values["slug"], values["name"], values["repo_url"], values["dbt_project_dir"]),
+            "insert into projects (slug, name, repo_url, dbt_project_dir, pages_dir)"
+            " values (%s, %s, %s, %s, %s) returning *",
+            (
+                values["slug"],
+                values["name"],
+                values["repo_url"],
+                values["dbt_project_dir"],
+                values["pages_dir"],
+            ),
         ).fetchone()
         assert project is not None
         connection_ids, added = {}, []

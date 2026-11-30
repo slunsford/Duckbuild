@@ -1,0 +1,122 @@
+{% extends "base.html" %}
+{% from "docs/_docs.html" import item_header, site_title, result_chip, resource_link with context %}
+{% from "_macros.html" import datetime %}
+{% from "docs/_docs.html" import filter_box, lineage_graph with context %}
+{% block title %}{{ r.title }} · {{ site_title() }}{% endblock %}
+{% block content %}
+{{ item_header(r.title, r.layer or r.kind, v.relation) }}
+
+{% if v.description_html %}<div class="docs-prose docs-description">{{ v.description_html }}</div>{% endif %}
+
+<section class="panel">
+  <h2>Details</h2>
+  <dl class="details">
+    {% if r.result %}
+    <dt>Last {{ "test" if r.kind == "source" else "build" }}</dt>
+    <dd>{{ result_chip(r.result) }} {{ datetime(r.result.finished_at) }}{% if r.result.run_id and ctx.can("operator") %} · <a href="/runs/{{ r.result.run_id }}">Run #{{ r.result.run_id }}</a>{% endif %}</dd>
+    {% endif %}
+    {% if r.result and r.result.rows is not none %}<dt>Rows</dt><dd>{{ "{:,}".format(r.result.rows) }} in the last build</dd>{% endif %}
+    {% if v.row_count is not none %}<dt>Row count</dt><dd>{{ v.row_count }}</dd>{% endif %}
+    {% if r.layer %}<dt>Layer</dt><dd>{{ r.layer|capitalize }} <span class="muted">· {{ layer_from[r.layer_from] }}</span></dd>{% endif %}
+    {% if v.materialized %}<dt>Materialized</dt><dd>{{ v.materialized }}</dd>{% endif %}
+    {% if v.loader %}<dt>Loader</dt><dd>{{ v.loader }}</dd>{% endif %}
+    {% if v.tags %}<dt>Tags</dt><dd>{% for t in v.tags %}<code>{{ t }}</code>{{ " " if not loop.last }}{% endfor %}</dd>{% endif %}
+    {% if v.file %}<dt>File</dt><dd><code>{{ v.file }}</code></dd>{% endif %}
+    {% if r.package and r.package != site.data.root_package %}<dt>Package</dt><dd>{{ r.package }}</dd>{% endif %}
+  </dl>
+</section>
+
+{% if v.columns or v.table_tests or v.semantic_models or v.metrics or v.parents or v.children %}{{ filter_box("Filter columns, tests, metrics and lineage") }}{% endif %}
+
+{% if v.metrics %}
+<section class="panel" data-filter-group>
+  <h2>Metrics</h2>
+  <ul class="plain-list">
+    {%- for m in v.metrics %}<li data-filter-row><a href="{{ link(m.path) }}">{{ m.title }}</a>{% if m.label %} <code class="docs-name">{{ m.name }}</code>{% endif %}</li>{% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+<section class="panel" data-filter-group>
+  <h2>Columns</h2>
+  {% if v.columns %}
+  <table class="data-table docs-columns">
+    <thead><tr><th>Column</th><th>Type</th><th>Description</th><th>Tests</th></tr></thead>
+    <tbody>
+      {%- for c in v.columns %}
+      <tr data-filter-row>
+        <td data-label="Column"><code>{{ c.name }}</code></td>
+        <td data-label="Type">{% if c.type %}<code class="docs-type">{{ c.type|lower }}</code>{% endif %}</td>
+        <td data-label="Description" class="docs-prose">{{ c.description_html }}</td>
+        <td data-label="Tests">{% for t in c.tests %}<span class="status status-{{ t.status|docs_status }}" title="{{ t.status or 'Not run yet' }}">{{ t.name }}</span> {% endfor %}</td>
+      </tr>
+      {%- endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">No columns are documented, and no catalog has been generated yet.</p>
+  {% endif %}
+</section>
+
+{% if v.table_tests %}
+<section class="panel" data-filter-group>
+  <h2>Tests</h2>
+  <ul class="docs-tests">
+    {%- for t in v.table_tests %}
+    <li data-filter-row><span class="status status-{{ t.status|docs_status }}">{{ t.status or "not run" }}</span> {{ t.name }}</li>
+    {%- endfor %}
+  </ul>
+</section>
+{% endif %}
+
+{% for sm in v.semantic_models %}
+<section class="panel docs-semantic" data-filter-group>
+  <h2>Semantic model <code>{{ sm.name }}</code></h2>
+  {% if sm.description_html %}<div class="docs-prose">{{ sm.description_html }}</div>{% endif %}
+  {% for title, items in (("Entities", sm.entities), ("Dimensions", sm.dimensions), ("Measures", sm.measures)) if items %}
+  <div data-filter-group>
+  <h3>{{ title }}</h3>
+  {%- set second = "Aggregation" if title == "Measures" else "Type" %}
+  <table class="data-table">
+    <thead><tr><th>Name</th><th>{{ second }}</th><th>Description</th></tr></thead>
+    <tbody>
+      {%- for i in items %}
+      <tr data-filter-row><td data-label="Name">{{ i.label or i.name }}{% if i.label %} <code class="docs-name">{{ i.name }}</code>{% endif %}</td><td data-label="{{ second }}">{{ i.agg if title == "Measures" else i.type }}</td><td data-label="Description">{{ i.description or "" }}</td></tr>
+      {%- endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endfor %}
+</section>
+{% endfor %}
+
+{% if v.parents or v.children %}
+<section class="panel docs-lineage">
+  <h2>Lineage</h2>
+  {{ lineage_graph(v) }}
+  <div class="docs-lineage-columns">
+    <div data-filter-group>
+      <h3>Built from</h3>
+      {% if v.parents %}<ul class="plain-list">{% for p in v.parents %}<li data-filter-row>{{ resource_link(p) }}</li>{% endfor %}</ul>{% else %}<p class="muted">Nothing upstream.</p>{% endif %}
+    </div>
+    <div data-filter-group>
+      <h3>Used by</h3>
+      {% if v.children %}<ul class="plain-list">{% for c in v.children %}<li data-filter-row>{{ resource_link(c) }}</li>{% endfor %}</ul>{% else %}<p class="muted">Nothing downstream.</p>{% endif %}
+    </div>
+  </div>
+</section>
+{% endif %}
+
+{% if v.raw_code %}
+<section class="panel">
+  <details class="docs-source">
+    <summary><h2>Code</h2></summary>
+    <pre class="docs-code"><code>{{ v.raw_code }}</code></pre>
+    {% if v.compiled_code %}
+    <h3>Compiled</h3>
+    <pre class="docs-code"><code>{{ v.compiled_code }}</code></pre>
+    {% endif %}
+  </details>
+</section>
+{% endif %}
+{% endblock %}

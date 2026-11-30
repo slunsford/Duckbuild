@@ -18,6 +18,17 @@
 }
 :is(input:not([type="checkbox"], [type="radio"], [type="color"], [type="hidden"]), select) { height: 2.5rem; }
 
+/* iPad and iPhone Safari draw time and date fields with their own chrome, which ignores the height and width above:
+   taller than the fields beside them and wide enough to run under the next one. Without it they size like any field,
+   and their value starts at the left like everything else. */
+input:is([type="time"], [type="date"], [type="datetime-local"]) {
+  -webkit-appearance: none;
+  appearance: none;
+  min-width: 0;
+  &::-webkit-date-and-time-value { margin: 0; text-align: left; }
+}
+input[type="time"] { width: 8.5rem; }
+
 /* Phones zoom into any field under 16px when it takes focus, so fields are 16px there. */
 @media (width < 48rem) {
   :is(input:not([type="checkbox"], [type="radio"], [type="color"], [type="hidden"]), select, textarea) { font-size: 16px; }

@@ -76,6 +76,7 @@
   <script src="{{ asset('js/image-drop.js') }}" defer></script>
   <script src="{{ asset('js/nav.js') }}" defer></script>
   <script src="{{ asset('js/jump.js') }}" defer></script>
+  <script src="{{ asset('js/docs.js') }}" defer></script>
 </head>
 <body class="{{ 'has-sidebar' if user else 'no-sidebar' }}">
   {% if user %}
@@ -94,6 +95,7 @@
     {{ project_picker('sidebar-picker') }}
     <nav class="site-nav" aria-label="Main">
       <a href="/" title="Dashboard" {% if path == '/' %}aria-current="page"{% endif %}><i class="fa-solid fa-gauge-high" aria-hidden="true"></i><span>Dashboard</span></a>
+      <a href="/docs" title="Docs" {% if path.startswith('/docs') %}aria-current="page"{% endif %}><i class="fa-solid fa-book" aria-hidden="true"></i><span>Docs</span></a>
       {% if user.role != "viewer" %}<a href="/jobs" title="Jobs" {% if in_jobs %}aria-current="page"{% endif %}><i class="fa-solid fa-rocket" aria-hidden="true"></i><span>Jobs</span></a>{% endif %}
       {% if user.role == "admin" %}
       <a href="/admin/projects" title="Settings" {% if path.startswith('/admin') %}aria-current="page"{% endif %}><i class="fa-solid fa-gear" aria-hidden="true"></i><span>Settings</span></a>
@@ -109,6 +111,7 @@
   </aside>
   <nav class="tab-bar" aria-label="Main">
     <a href="/" title="Dashboard" {% if path == '/' %}aria-current="page"{% endif %}><i class="fa-solid fa-gauge-high" aria-hidden="true"></i><span>Dashboard</span></a>
+      <a href="/docs" title="Docs" {% if path.startswith('/docs') %}aria-current="page"{% endif %}><i class="fa-solid fa-book" aria-hidden="true"></i><span>Docs</span></a>
     {% if user.role != "viewer" %}<a href="/jobs" title="Jobs" {% if in_jobs %}aria-current="page"{% endif %}><i class="fa-solid fa-rocket" aria-hidden="true"></i><span>Jobs</span></a>{% endif %}
     {% if user.role == "admin" %}
     <a href="/admin/projects" title="Settings" {% if path.startswith('/admin') %}aria-current="page"{% endif %}><i class="fa-solid fa-gear" aria-hidden="true"></i><span>Settings</span></a>
@@ -122,7 +125,8 @@
       <input type="search" placeholder="Go to a page, job or project…" aria-label="Go to" autocomplete="off" spellcheck="false" aria-controls="jump-results">
       <button class="jump-close" type="button" data-jump-close aria-label="Close"><kbd>esc</kbd><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
     </div>
-    <div class="jump-results" id="jump-results" data-src="/jump"></div>
+    {#- On a docs page, the menu also lists that site's models, metrics and pages. #}
+    <div class="jump-results" id="jump-results" data-src="/jump{% if docs_base is defined %}?docs={{ docs_base|urlencode }}{% endif %}"></div>
   </dialog>
   {% else %}
   <header class="site-header">

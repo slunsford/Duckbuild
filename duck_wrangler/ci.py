@@ -402,9 +402,28 @@ class Reporter:
             "| --- | --- | --- | --- |",
             *rows,
         ]
+        previews = self.conn.execute(
+            "select e.slug, e.name, p.slug as project_slug, (select count(*) from projects) as projects"
+            " from docs_sites d join environments e on e.id = d.environment_id join projects p on p.id = e.project_id"
+            " where p.id = %s and d.pr_number = %s order by lower(e.name)",
+            (self.project_id, number),
+        ).fetchall()
+        if previews:
+            links = ", ".join(
+                f"[{d['name']}]({self.base_url}"
+                f"{docs_preview_path(d['projects'], d['project_slug'], d['slug'], number)})"
+                for d in previews
+            )
+            lines += ["", f"Docs preview: {links}"]
         for r in sorted(latest, key=lambda r: r["job_name"]):
             lines += diff_section(self.conn, self.base_url, r)
         return "\n".join(lines)
+
+
+def docs_preview_path(projects: int, project_slug: str, environment_slug: str, number: int) -> str:
+    """Where a pull request's preview of an environment's docs is served (see web/routes_docs.py)."""
+    base = f"/docs/{environment_slug}/" if projects == 1 else f"/docs/{project_slug}/{environment_slug}/"
+    return f"{base}pr-{number}/"
 
 
 def _cell(text: str) -> str:
@@ -443,9 +462,7 @@ def diff_section(conn: Conn, base_url: str, run: dict[str, Any]) -> list[str]:
             ]
         else:
             cells = [
-                {"added": "Added", "removed": "Removed", "error": "Error"}.get(
-                    m["change"], ""
-                ),
+                {"added": "Added", "removed": "Removed", "error": "Error"}.get(m["change"], ""),
                 "",
                 "",
                 "",
