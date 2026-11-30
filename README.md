@@ -53,9 +53,9 @@ On a fresh Ubuntu 24.04 Droplet (2 GB of RAM or more, created with an SSH key):
 
 ### Deploying on every push
 
-`.github/workflows/deploy.yml` builds the image on each push to `main`, publishes it to `ghcr.io/<owner>/<repo>`, copies `compose.yaml` and `Caddyfile` to the host, then runs `docker compose pull` and `up -d`. Set up once:
+`.github/workflows/deploy.yml` builds the image on each push to `main`, publishes it to `ghcr.io/<owner>/<repo>` (lowercased), copies `compose.yaml` and `Caddyfile` to the host, then runs `docker compose pull` and `up -d`. Set up once:
 
-1. Set `DUCKBUILD_IMAGE=ghcr.io/<owner>/<repo>:latest` in the host's `.env`. If the package is private, the host needs `docker login ghcr.io` with a token that has `read:packages`.
+1. Set `DUCKBUILD_IMAGE=ghcr.io/<owner>/<repo>:latest`, all lowercase, in the host's `.env`. If the package is private, the host needs `docker login ghcr.io` with a token that has `read:packages`.
 2. Make an SSH key for deploys and add its public half to the deploy user's `authorized_keys`.
 3. In the repository's **Settings → Secrets and variables → Actions**, add the private key as the secret `DEPLOY_SSH_KEY`, and these as variables: `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_KNOWN_HOSTS` (the output of `ssh-keyscan <host>`) and, if it isn't `~/duckbuild`, `DEPLOY_DIR`.
 
