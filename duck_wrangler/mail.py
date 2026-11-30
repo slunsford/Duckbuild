@@ -2,7 +2,9 @@
 
 Both come from the same Message, so they never say different things. The HTML
 uses tables and inline styles, which is what email clients reliably support,
-and everything from a run (node names, dbt's error messages) is escaped.
+with a dark palette in a prefers-color-scheme block for the clients that read
+one (Apple Mail, Outlook for Mac and Outlook.com). Everything from a run (node
+names, dbt's error messages) is escaped.
 """
 
 from dataclasses import dataclass, field
@@ -13,11 +15,12 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 TEMPLATES = Path(__file__).parent / "templates" / "email"
 
-# Status colors with a text label beside them, never color alone.
+# Status colors with a text label beside them, never color alone. The dark_
+# pair is for clients that honor prefers-color-scheme in email.
 TONES = {
-    "failure": {"label": "Failed", "fg": "#9f1f1f", "bg": "#fdecec"},
-    "recovery": {"label": "Recovered", "fg": "#0f5f2f", "bg": "#e6f4ea"},
-    "test": {"label": "Test", "fg": "#1f4f9f", "bg": "#e8effc"},
+    "failure": {"label": "Failed", "fg": "#9f1f1f", "bg": "#fdecec", "dark_fg": "#ffb4b4", "dark_bg": "#3d1a1a"},
+    "recovery": {"label": "Recovered", "fg": "#0f5f2f", "bg": "#e6f4ea", "dark_fg": "#9fdcb2", "dark_bg": "#16331f"},
+    "test": {"label": "Test", "fg": "#1f4f9f", "bg": "#e8effc", "dark_fg": "#adc6ff", "dark_bg": "#1b2b4a"},
 }
 
 

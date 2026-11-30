@@ -295,6 +295,24 @@ def test_email_escapes_what_comes_from_a_run():
     assert "<script>alert(1)</script>" in text  # Plain text needs no escaping.
 
 
+def test_email_has_a_dark_palette_for_clients_that_read_one():
+    message = mail.Message(
+        kind="recovery",
+        instance_name="Acme",
+        accent="#3b6fd8",
+        subject="s",
+        headline="h",
+        intro="x",
+        link="https://example.com/runs/1",
+        link_label="View run",
+    )
+    _, html = mail.render(message)
+    assert '<meta name="color-scheme" content="light dark">' in html
+    assert "@media (prefers-color-scheme: dark)" in html and "[data-ogsc] .text" in html
+    dark = mail.TONES["recovery"]
+    assert f"background: {dark['dark_bg']} !important; color: {dark['dark_fg']} !important;" in html
+
+
 def test_button_text_reads_on_any_accent():
     assert mail.on_color("#3b6fd8") == "#ffffff"
     assert mail.on_color("#f5d90a") == "#1d1d1b"
