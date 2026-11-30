@@ -67,7 +67,7 @@ CI runs as a GitHub App. In **Settings → GitHub**, make a webhook secret, then
 
 ## Serving metrics
 
-On a project's **Edit** page, choose the dbt environment its semantic layer serves (usually production) and the connection queries run as. The environment's own connection reads its database directly. Another reads through a share Duck Wrangler keeps, which the project's reconcile plan creates and grants. On a MotherDuck Business or Enterprise plan, that share can hold only the tables and columns the semantic models read. Queries always run with a short-lived, read-only token the worker mints. Agents and apps then list metrics and run metric queries with a token that can query metrics, which viewers can make too.
+The semantic layer needs a MotherDuck Business or Enterprise plan, since every query runs with a read-scaling token, which only those plans can make. On a project's **Edit** page, choose the dbt environment its semantic layer serves (usually production) and the connection queries run as. The environment's own connection reads its database directly. Another reads through a share Duck Wrangler keeps, which the project's reconcile plan creates and grants. That share can also hold only the tables and columns the semantic models read. Queries always run with a short-lived, read-only token the worker mints. Agents and apps then list metrics and run metric queries with a token that can query metrics, which viewers can make too.
 
 An install from before the semantic layer needs its key pair. On the host, run `docker compose run --rm web duck-wrangler keygen semantic >> .env`, which adds only that pair and leaves the secrets keys alone, then `docker compose up -d`.
 

@@ -38,6 +38,11 @@ RECHECK = "30 minutes"
 RETRY = "5 minutes"
 # Mint a new token when the current one has less than this left.
 RENEW_WITHIN = "6 hours"
+# Read-scaling tokens, which make every query read-only on MotherDuck's side, come with these plans only.
+NEEDS_PLAN = (
+    "The semantic layer needs a MotherDuck Business or Enterprise plan: MotherDuck refused to make a"
+    " read-only token for this connection."
+)
 
 
 def mint_read_token(token: str) -> tuple[str, datetime]:
@@ -56,11 +61,37 @@ def mint_read_token(token: str) -> tuple[str, datetime]:
         with urllib.request.urlopen(request, timeout=30) as response:
             body = json.load(response)
     except urllib.error.HTTPError as e:
-        raise RunError(f"MotherDuck refused to make a read-only token ({e.code} {e.reason}).") from None
+        said = _said(e)
+        if e.code == 403:
+            raise RunError(NEEDS_PLAN + (f" MotherDuck said: {said}" if said else "")) from None
+        raise RunError(
+            f"MotherDuck refused to make a read-only token ({e.code} {e.reason})"
+            + (f": {said}" if said else ".")
+        ) from None
     except (urllib.error.URLError, OSError) as e:
         raise RunError(f"Couldn't reach MotherDuck to make a read-only token: {e}") from None
     expires = datetime.fromisoformat(body["expire_at"].replace("Z", "+00:00"))
     return body["token"], expires
+
+
+def _said(error: urllib.error.HTTPError) -> str:
+    """MotherDuck's own explanation from an error response, if it gave one."""
+    try:
+        text = error.read(2000).decode(errors="replace").strip()
+    except OSError:
+        return ""
+    try:
+        body = json.loads(text)
+    except ValueError:
+        return text[:300]
+    if isinstance(body, dict):
+        for key in ("message", "error", "detail"):
+            value = body.get(key)
+            if isinstance(value, dict):
+                value = value.get("message")
+            if isinstance(value, str) and value.strip():
+                return value.strip()[:300]
+    return text[:300]
 
 
 def refresh_tokens(worker: Worker, conn: Conn) -> None:

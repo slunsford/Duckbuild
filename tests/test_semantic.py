@@ -383,3 +383,24 @@ def test_keygen_prints_the_semantic_key_pair(capsys, monkeypatch):
     main()
     out = capsys.readouterr().out
     assert "SECRETS" not in out and "DUCK_WRANGLER_SEMANTIC_PRIVATE_KEY=" in out
+
+
+def test_a_refused_token_names_the_plans_it_needs(monkeypatch):
+    import io
+    import urllib.error
+
+    import pytest
+
+    from duck_wrangler.worker import semantic as semantic_work
+    from duck_wrangler.worker.errors import RunError
+
+    def refuse(request, timeout):
+        body = io.BytesIO(b'{"message": "Read scaling tokens cannot create tokens"}')
+        raise urllib.error.HTTPError(request.full_url, 403, "Forbidden", {}, body)
+
+    monkeypatch.setattr(semantic_work.urllib.request, "urlopen", refuse)
+    with pytest.raises(RunError) as refused:
+        semantic_work.mint_read_token("md-token")
+    assert str(refused.value) == (
+        semantic_work.NEEDS_PLAN + " MotherDuck said: Read scaling tokens cannot create tokens"
+    )
