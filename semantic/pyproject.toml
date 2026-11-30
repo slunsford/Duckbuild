@@ -1,7 +1,7 @@
 [project]
-name = "duck-wrangler-semantic"
+name = "duckbuild-semantic"
 version = "0.1.0"
-description = "Duck Wrangler's semantic layer: MetricFlow over each environment's semantic manifest"
+description = "Duckbuild's semantic layer: MetricFlow over each environment's semantic manifest"
 # MetricFlow doesn't support Python 3.15 yet, so this service runs on 3.14 in a virtualenv of its own.
 requires-python = ">=3.14,<3.15"
 dependencies = [
@@ -13,7 +13,7 @@ dependencies = [
 ]
 
 [project.scripts]
-duck-wrangler-semantic = "duck_wrangler_semantic.server:main"
+duckbuild-semantic = "duckbuild_semantic.server:main"
 
 [dependency-groups]
 dev = ["pytest>=9.2"]
@@ -23,7 +23,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["duck_wrangler_semantic"]
+packages = ["duckbuild_semantic"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,0 +1,135 @@
+"""Per-request context: the connection, the signed-in user, the instance's branding."""
+
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from typing import Annotated, Any
+from urllib.parse import quote
+
+from fastapi import Depends, Request
+from fastapi.responses import HTMLResponse
+from fastapi.templating import Jinja2Templates
+
+from duckbuild import auth
+from duckbuild.db import Conn
+from duckbuild.settings import Settings
+
+PROJECT_COOKIE = "duckbuild_project"
+
+
+class LoginRequired(Exception):
+    def __init__(self, next_path: str):
+        self.next_path = next_path
+
+
+class Forbidden(Exception):
+    pass
+
+
+class NotFound(Exception):
+    pass
+
+
+@dataclass
+class Ctx:
+    request: Request
+    conn: Conn
+    settings: Settings
+    templates: Jinja2Templates
+    instance: dict[str, Any]
+    user: dict[str, Any] | None
+    # Every project, by name, and the one the pages show: the one picked in the nav, else the first.
+    projects: list[dict[str, Any]] = field(default_factory=list)
+    project: dict[str, Any] | None = None
+    flash: list[str] = field(default_factory=list)
+
+    def env_path(self, project_slug: str, environment_slug: str) -> str:
+        """An environment's page: /<environment> while there is one project, else /<project>/<environment>."""
+        if len(self.projects) == 1:
+            return f"/{environment_slug}"
+        return f"/{project_slug}/{environment_slug}"
+
+    def project_path(self, project_slug: str | None = None) -> str:
+        """A project's page in Settings, which lists its environments: the current project's, unless another is
+        named."""
+        slug = project_slug or (self.project["slug"] if self.project else None)
+        return f"/admin/projects/{slug}" if slug else "/admin/projects"
+
+    def environments_path(self, project_slug: str | None = None) -> str:
+        """A project's environments, on the Jobs page's Environments tab; /new and /reconcile hang off it."""
+        slug = project_slug or (self.project["slug"] if self.project else None)
+        return f"/projects/{slug}/environments" if slug else "/environments"
+
+    def use_project(self, slug: str) -> dict[str, Any]:
+        """Show the project a page's path names, in the nav too. Raises NotFound if there isn't one."""
+        project = next((p for p in self.projects if p["slug"] == slug), None)
+        if project is None:
+            raise NotFound()
+        self.project = project
+        return project
+
+    @property
+    def project_id(self) -> int | None:
+        return self.project["id"] if self.project else None
+
+    def can(self, role: str) -> bool:
+        return auth.has_role(self.user, role)
+
+    def render(self, name: str, status_code: int = 200, **context: Any) -> HTMLResponse:
+        return self.templates.TemplateResponse(
+            self.request,
+            name,
+            {"ctx": self, "instance": self.instance, "user": self.user, **context},
+            status_code=status_code,
+        )
+
+
+def get_conn(request: Request) -> Iterator[Conn]:
+    # Commits when the request finishes without an exception, rolls back otherwise.
+    with request.app.state.pool.connection() as conn:
+        yield conn
+
+
+def current_project(projects: list[dict[str, Any]], slug: str | None) -> dict[str, Any] | None:
+    """The project named by the cookie, or the first one if it's missing or was deleted."""
+    return next((p for p in projects if p["slug"] == slug), projects[0] if projects else None)
+
+
+def get_ctx(request: Request, conn: Annotated[Conn, Depends(get_conn)]) -> Ctx:
+    instance = conn.execute("select * from instance").fetchone()
+    assert instance is not None
+    projects = conn.execute("select id, slug, name from projects order by lower(name), id").fetchall()
+    return Ctx(
+        request=request,
+        conn=conn,
+        settings=request.app.state.settings,
+        templates=request.app.state.templates,
+        instance=instance,
+        user=auth.user_for_session(conn, request.cookies.get(auth.SESSION_COOKIE)),
+        projects=projects,
+        project=current_project(projects, request.cookies.get(PROJECT_COOKIE)),
+    )
+
+
+def require(role: str):
+    def dependency(ctx: Annotated[Ctx, Depends(get_ctx)]) -> Ctx:
+        if ctx.user is None:
+            path = ctx.request.scope.get("duckbuild_original_path", ctx.request.url.path)
+            if ctx.request.url.query:
+                path += "?" + ctx.request.url.query
+            raise LoginRequired(path)
+        if not ctx.can(role):
+            raise Forbidden()
+        return ctx
+
+    return dependency
+
+
+# Route parameter types: `ctx: Viewer` signs the request in and requires at least that role.
+Public = Annotated[Ctx, Depends(get_ctx)]
+Viewer = Annotated[Ctx, Depends(require("viewer"))]
+Operator = Annotated[Ctx, Depends(require("operator"))]
+Admin = Annotated[Ctx, Depends(require("admin"))]
+
+
+def login_url(next_path: str) -> str:
+    return "/login?next=" + quote(next_path, safe="/")

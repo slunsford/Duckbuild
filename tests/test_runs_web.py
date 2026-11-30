@@ -100,7 +100,7 @@ def test_project_settings(admin, sql):
 
 
 def test_run_lists_show_how_a_run_started_as_an_icon(admin, sql):
-    from duck_wrangler import runs
+    from duckbuild import runs
     from tests.test_environments import ENV
 
     browser, _ = admin
@@ -118,7 +118,7 @@ def test_run_lists_show_how_a_run_started_as_an_icon(admin, sql):
 
 
 def test_a_merge_or_release_run_says_which(admin, sql):
-    from duck_wrangler import runs
+    from duckbuild import runs
     from tests.test_environments import ENV
 
     browser, _ = admin

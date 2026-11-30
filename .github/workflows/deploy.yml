@@ -6,7 +6,7 @@
 #     DEPLOY_HOST         the host's name or address
 #     DEPLOY_USER         the SSH user, which must be able to run `docker`
 #     DEPLOY_KNOWN_HOSTS  the host's key line, from `ssh-keyscan <host>`
-#     DEPLOY_DIR          optional; where compose.yaml and .env live on the host (default ~/duck-wrangler)
+#     DEPLOY_DIR          optional; where compose.yaml and .env live on the host (default ~/duckbuild)
 
 name: Deploy
 
@@ -63,7 +63,7 @@ jobs:
           printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy
           chmod 600 ~/.ssh/id_deploy
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-          dir="${DEPLOY_DIR:-duck-wrangler}"
+          dir="${DEPLOY_DIR:-duckbuild}"
           scp -i ~/.ssh/id_deploy compose.yaml Caddyfile "$DEPLOY_USER@$HOST:$dir/"
           ssh -i ~/.ssh/id_deploy "$DEPLOY_USER@$HOST" \
             "cd '$dir' && docker compose pull --quiet && docker compose up -d --remove-orphans && docker image prune -f"

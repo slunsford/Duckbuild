@@ -9,7 +9,7 @@
 
 users:
   - name: deploy
-    gecos: Duck Wrangler deploys
+    gecos: Duckbuild deploys
     shell: /bin/bash
     lock_passwd: true
 
@@ -21,4 +21,4 @@ runcmd:
   - install -m 600 -o deploy -g deploy /root/.ssh/authorized_keys /home/deploy/.ssh/authorized_keys
   - curl -fsSL https://get.docker.com | sh
   - usermod -aG docker deploy
-  - install -d -o deploy -g deploy /home/deploy/duck-wrangler
+  - install -d -o deploy -g deploy /home/deploy/duckbuild

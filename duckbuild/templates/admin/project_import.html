@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% from "_macros.html" import field %}
+{% block title %}Import a project{% endblock %}
+{% block content %}
+{% set settings_tab = "/admin/projects" %}{% include "admin/_settings_header.html" %}
+<header class="page-header"><h1>Import a project</h1></header>
+<p class="page-intro">Make a new project from a file another project was exported to, here or on another Duckbuild. It brings the environments, their databases, shares and attachments, the jobs with their schedules, and who hears about them.</p>
+<p class="page-intro">Connections are matched by name. One this instance doesn't have is added without a token, since a file never holds one: set it before the environments run. Nothing changes in MotherDuck until you apply a reconcile plan.</p>
+{% if problems %}
+<section class="import-problems" role="alert">
+  <h2>The file can't be imported</h2>
+  <ul>{% for p in problems %}<li>{{ p }}</li>{% endfor %}</ul>
+</section>
+{% endif %}
+<form class="form" method="post" action="/admin/projects/import" enctype="multipart/form-data">
+  <div class="field">
+    <label for="file">Exported project</label>
+    <div class="dropzone">
+      <p class="dropzone-prompt"><i class="fa-regular fa-file-code" aria-hidden="true"></i>A <code>.duckbuild.json</code> file from a project's Export button.</p>
+      <input id="file" name="file" type="file" accept=".json,application/json" required>
+    </div>
+  </div>
+  {{ field("name", "Name", values, {}, hint="Leave empty to keep the name in the file.") }}
+  {{ field("slug", "Slug", values, {}, hint="Leave empty to keep the file's slug. A project with that slug can't already be here.") }}
+  <div class="form-actions">
+    <button class="button button-primary"><i class="fa-solid fa-file-import" aria-hidden="true"></i>Import</button>
+    <a class="button" href="/admin/projects">Cancel</a>
+  </div>
+</form>
+{% endblock %}

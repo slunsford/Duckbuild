@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Refresh duck_wrangler/passkey_providers.json: passkey providers' names and icons, by AAGUID.
+"""Refresh duckbuild/passkey_providers.json: passkey providers' names and icons, by AAGUID.
 
 A passkey's AAGUID says what made it (Apple Passwords, 1Password, a YubiKey 5). This comes from the
 community-kept list at github.com/passkeydeveloper/passkey-authenticator-aaguids. Names cover its whole list,
@@ -16,7 +16,7 @@ import urllib.request
 from pathlib import Path
 
 BASE = "https://raw.githubusercontent.com/passkeydeveloper/passkey-authenticator-aaguids/main"
-OUT = Path(__file__).resolve().parent.parent / "duck_wrangler" / "passkey_providers.json"
+OUT = Path(__file__).resolve().parent.parent / "duckbuild" / "passkey_providers.json"
 
 
 def fetch(name: str) -> dict:

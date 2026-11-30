@@ -1,0 +1,239 @@
+{% extends "base.html" %}
+{% from "_macros.html" import avatar, copy_button, copy_field, datetime %}
+{% block title %}Your account{% endblock %}
+{% block content %}
+<header class="page-header">
+  <div class="account-identity">
+    {#- The photo is its own control: click it to choose a file, or drop an image on it (photo.js). #}
+    <div class="photo-field">
+      <form method="post" action="/account/photo" enctype="multipart/form-data" data-photo-drop>
+        <label class="photo-zone {{ 'has-photo' if user.photo_version }}" title="{{ 'Change photo' if user.photo_version else 'Add a photo' }}">
+          {% if user.photo_version %}{{ avatar(user, "avatar-large") }}
+          {% else %}<span class="avatar avatar-large photo-placeholder" aria-hidden="true"><i class="fa-solid fa-camera"></i></span>{% endif %}
+          <span class="photo-hover" aria-hidden="true"><i class="fa-solid fa-camera"></i></span>
+          <input class="visually-hidden" type="file" name="file" accept="image/png,image/jpeg,image/webp,image/gif"
+                 aria-label="{{ 'Change photo' if user.photo_version else 'Add a photo' }}" onchange="this.form.requestSubmit()">
+        </label>
+      </form>
+      {% if user.photo_version %}
+      <form class="photo-remove" method="post" action="/account/photo/remove">
+        <button aria-label="Remove photo" title="Remove photo"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+      </form>
+      {% endif %}
+    </div>
+    <div>
+      <h1>{{ user.display_name }}</h1>
+      <p class="page-subtitle">{{ user.email }} · {{ user.role }}</p>
+    </div>
+  </div>
+  <form class="header-actions" method="post" action="/logout"><button class="button"><i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i>Sign out</button></form>
+</header>
+{% for error in photo_errors %}<p class="form-error photo-error" role="alert">{{ error }}</p>{% endfor %}
+
+{% if instance.sign_in_method == "oidc" %}
+<section class="panel">
+  <h2>Sign-in</h2>
+  <p class="panel-intro">You sign in with {{ instance.oidc_display_name or "single sign-on" }}, as {{ user.email }}. Your password and second factor are managed there.</p>
+</section>
+{% else %}
+<section class="panel">
+  <h2>Passkeys</h2>
+  {% if request.query_params.get("error") == "last-passkey" %}
+  <p class="form-error" role="alert">You can't remove your only passkey.</p>
+  {% endif %}
+  <table class="data-table">
+    <thead><tr><th>Passkey</th><th>Added</th><th>Last used</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+    <tbody>
+      {% for key in passkeys %}
+      {% set p = key.provider %}
+      <tr id="passkey-{{ key.id }}">
+        <td><div class="passkey-name">
+          {%- if p and p.icon_light %}
+          <picture class="passkey-icon">
+            <source srcset="{{ p.icon_dark }}" media="(prefers-color-scheme: dark)">
+            <img src="{{ p.icon_light }}" alt="" width="20" height="20">
+          </picture>
+          {%- else %}
+          <span class="passkey-icon"><i class="fa-solid fa-key" aria-hidden="true"></i></span>
+          {%- endif %}
+          {% if key.id == renaming %}
+          <form class="passkey-rename" method="post" action="/account/passkeys/{{ key.id }}/rename">
+            <input name="label" value="{{ key.label }}" maxlength="64" aria-label="Passkey name" placeholder="{{ p.name if p else 'Passkey' }}" autofocus>
+            <button class="button button-small button-primary">Save</button>
+            <a class="button button-small" href="/account">Cancel</a>
+          </form>
+          {% else %}
+          <span class="passkey-label">{{ key.label }}{% if p and p.name != key.label %}<span class="passkey-provider">{{ p.name }}</span>{% endif %}</span>
+          {% endif %}
+        </div></td>
+        <td data-label="Added">{{ datetime(key.created_at) }}</td>
+        <td data-label="Last used">{{ datetime(key.last_used_at) }}</td>
+        <td class="row-actions">
+          {#- Remove asks first (confirm.js): it reads Confirm, with Cancel in Rename's place. Each pair shares one
+              slot as wide as the wider of the two, so nothing in the row moves when they swap. #}
+          {% if key.id != renaming and passkeys|length > 1 %}
+          <span class="swap">
+            <a class="button button-small" href="/account?rename={{ key.id }}#passkey-{{ key.id }}"><i class="fa-regular fa-pen-to-square" aria-hidden="true"></i>Rename</a>
+            <button type="button" class="button button-small" data-confirm-cancel><i class="fa-solid fa-xmark" aria-hidden="true"></i>Cancel</button>
+          </span>
+          {% elif key.id != renaming %}
+          <a class="button button-small" href="/account?rename={{ key.id }}#passkey-{{ key.id }}"><i class="fa-regular fa-pen-to-square" aria-hidden="true"></i>Rename</a>
+          {% endif %}
+          {% if passkeys|length > 1 %}
+          <form method="post" action="/account/passkeys/{{ key.id }}/delete" data-confirm>
+            <button class="button button-small button-danger"><i class="fa-regular fa-trash-can" aria-hidden="true"></i><span class="swap"><span>Remove</span><span>Confirm</span></span></button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <form class="passkey-form" data-passkey="register" data-options-url="/account/passkeys/options" data-finish-url="/passkeys/register">
+    <p class="form-error" role="alert" hidden></p>
+    <button class="button"><i class="fa-solid fa-key" aria-hidden="true"></i>Add a passkey</button>
+  </form>
+</section>
+{% endif %}
+
+{#- Web Push: the same alerts as this person's email, on each device they turn it on for. #}
+<section class="panel push-devices" id="notifications">
+  <h2>Notifications</h2>
+  {% if request.query_params.get("push") == "test" %}<p class="flash" role="status">Test notification sent. It arrives within a few seconds.</p>{% endif %}
+  <p>Devices you turn this on for get the same failure and recovery alerts as your email. On iPhone and iPad, add this app to your Home Screen first, then turn it on from there.</p>
+  {% if push_devices %}
+  <table class="data-table">
+    <thead><tr><th>Device</th><th>Added</th><th>Last sent</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+    <tbody>
+      {% for d in push_devices %}
+      <tr data-push-endpoint="{{ d.endpoint }}">
+        <td class="card-head">{{ d.label }} <span class="status status-ok" data-push-this hidden>This device</span></td>
+        <td data-label="Added">{{ datetime(d.created_at) }}</td>
+        <td data-label="Last sent">{% if d.last_sent_at %}{{ datetime(d.last_sent_at) }}{% else %}Never{% endif %}{% if d.last_error %} <span class="status status-warn" title="{{ d.last_error }}">Failing</span>{% endif %}</td>
+        <td class="row-actions">
+          <form method="post" action="/account/push/{{ d.id }}/test"><button class="button button-small"><i class="fa-regular fa-bell" aria-hidden="true"></i>Send test</button></form>
+          <form method="post" action="/account/push/{{ d.id }}/delete" data-confirm><button class="button button-small button-danger"><i class="fa-solid fa-trash" aria-hidden="true"></i>Remove</button></form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  {% if push_key %}
+  <div class="push-enable" data-push data-push-key="{{ push_key }}">
+    <p class="form-error" role="alert" hidden></p>
+    <p class="muted" data-push-unsupported hidden>This browser can't receive notifications. On iPhone and iPad, open the app from your Home Screen.</p>
+    <button class="button" data-push-enable hidden><i class="fa-solid fa-bell" aria-hidden="true"></i>Turn on for this device</button>
+  </div>
+  {% endif %}
+</section>
+
+{#- Tokens for agents and apps, such as Claude Code, to use the API and MCP server as you. #}
+{% set scope_hints = {
+  "read": "Sees settings, jobs, runs, logs and results",
+  "operate": "Also sees data diffs, and starts, cancels and pauses runs, jobs and schedules",
+  "admin": "Also changes jobs and environments",
+} %}
+{#- Viewers hold no control scope: their tokens only query metrics through the semantic layer. #}
+<section class="panel api-tokens" id="api-tokens">
+  <header class="panel-header">
+    <h2>API tokens</h2>
+    <a class="button" href="/api"><i class="fa-solid fa-book" aria-hidden="true"></i>API reference</a>
+  </header>
+  <p class="panel-intro">{% if token_scopes %}An agent such as Claude Code, or an app, uses a token to reach Duckbuild's MCP server and API as you. Your role caps what any token can do.{% else %}An agent such as Claude, or an app, uses a token to query metrics through Duckbuild's MCP server and API as you.{% endif %}</p>
+
+  {% if new_token %}
+  <div class="new-token" role="status">
+    <p><strong>{{ new_token.label }}</strong> is ready. Copy it now: it isn't shown again.</p>
+    {{ copy_field(new_token.secret, "API token", "Copy token") }}
+    <p class="field-hint">To add Duckbuild to Claude Code:</p>
+    <div class="code-block" data-copy-scope>
+      <div class="code-actions">{{ copy_button("Copy command", "pre") }}</div>
+      <pre><code>claude mcp add --transport http duckbuild {{ ctx.settings.base_url }}/mcp --header "Authorization: Bearer {{ new_token.secret }}"</code></pre>
+    </div>
+    <p class="field-hint">Or call the JSON API, with the token in an <code>Authorization: Bearer</code> header:</p>
+    <dl class="api-endpoints">
+      <dt><code>GET {{ ctx.settings.base_url }}/api/v1</code></dt><dd>Lists the routes it may call</dd>
+      <dt><code>GET {{ ctx.settings.base_url }}/api/v1/projects</code></dt><dd>And so on, as the <a href="/api">API reference</a> describes</dd>
+    </dl>
+  </div>
+  {% endif %}
+
+  {% if api_tokens %}
+  <table class="data-table">
+    <thead><tr><th>Token</th><th>Can</th><th>Reaches</th><th>Last used</th><th>Expires</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+    <tbody>
+      {% for t in api_tokens %}
+      <tr {% if t.expired %}class="is-disabled"{% endif %}>
+        <td class="card-head">{{ t.label }} <code class="muted">••••{{ t.hint }}</code></td>
+        <td data-label="Can">{% set can = ([t.control_scope|capitalize] if t.control_scope else []) + (["Query metrics"] if t.query else []) %}{{ can|join(", ") }}{% if t.control_scope and t.control_scope not in token_scopes %} <span class="muted">({% if token_scopes %}acts as {{ token_scopes[-1] }}{% else %}sees nothing of Duckbuild{% endif %}: your role caps it)</span>{% endif %}</td>
+        <td data-label="Reaches">{% if not t.limited %}Every project{% elif t.project_names %}{{ t.project_names|join(", ") }}{% else %}<span class="muted">No project: its projects were deleted</span>{% endif %}</td>
+        <td data-label="Last used">{{ datetime(t.last_used_at) if t.last_used_at else "Never" }}</td>
+        <td data-label="Expires">{% if t.expired %}<span class="status status-warn">Expired</span>{% elif t.expires_at %}{{ datetime(t.expires_at) }}{% else %}Never{% endif %}</td>
+        <td class="row-actions">
+          <form method="post" action="/account/tokens/{{ t.id }}/revoke" data-confirm>
+            <button class="button button-small button-danger"><i class="fa-regular fa-trash-can" aria-hidden="true"></i><span class="swap"><span>Revoke</span><span>Confirm</span></span></button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+
+  <form class="token-form" method="post" action="/account/tokens#api-tokens">
+    <div class="field {% if token_errors.get('label') %}has-error{% endif %}">
+      <label for="token-label">Name</label>
+      <input id="token-label" name="label" maxlength="80" required value="{{ token_form.get('label', '') }}" placeholder="Claude Code on my laptop">
+      {% if token_errors.get('label') %}<p class="field-error">{{ token_errors.label }}</p>{% endif %}
+    </div>
+    <div class="field {% if token_errors.get('control_scope') %}has-error{% endif %}">
+      {% if token_scopes %}
+      <label for="token-scope">It can</label>
+      <select id="token-scope" name="control_scope">
+        {% for scope in token_scopes %}<option value="{{ scope }}" {% if token_form.get('control_scope') == scope %}selected{% endif %}>{{ scope|capitalize }}</option>{% endfor %}
+        <option value="" {% if token_form.get('control_scope') == '' %}selected{% endif %}>None</option>
+      </select>
+      {% else %}
+      <input type="hidden" name="control_scope" value="">
+      {% endif %}
+      <label class="check"><input type="checkbox" name="query" {% if token_form.get('query') %}checked{% endif %}> Query metrics</label>
+      {% if token_errors.get('control_scope') %}<p class="field-error">{{ token_errors.control_scope }}</p>
+      {% else %}
+      <dl class="scope-hints">
+        {% for scope in token_scopes %}<dt>{{ scope|capitalize }}</dt><dd>{{ scope_hints[scope] }}</dd>{% endfor %}
+        {% if token_scopes %}<dt>None</dt><dd>Sees nothing of Duckbuild itself</dd>{% endif %}
+        <dt>Query metrics</dt><dd>Lists metrics and runs metric queries through the semantic layer. Separate from the rest: no other scope includes it</dd>
+      </dl>
+      {% endif %}
+    </div>
+    <div class="field {% if token_errors.get('expires') %}has-error{% endif %}">
+      <label for="token-expires">Expires</label>
+      <select id="token-expires" name="expires">
+        {% for days in token_expiry %}<option value="{{ days }}" {% if token_form.get('expires') == days|string %}selected{% endif %}>In {{ days }} days</option>{% endfor %}
+        <option value="" {% if token_form.get('expires') == '' %}selected{% endif %}>Never</option>
+      </select>
+    </div>
+    {% if ctx.projects|length > 1 %}
+    <fieldset class="token-reach {% if token_errors.get('projects') %}has-error{% endif %}">
+      <legend>Reaches</legend>
+      <label class="check"><input type="radio" name="reach" value="all" {% if token_form.get('reach') != 'some' %}checked{% endif %}> Every project</label>
+      <label class="check"><input type="radio" name="reach" value="some" {% if token_form.get('reach') == 'some' %}checked{% endif %}> Only these:</label>
+      <div class="token-projects">
+        {% for p in ctx.projects %}<label class="check"><input type="checkbox" name="projects" value="{{ p.id }}" {% if p.id in token_form.get('projects', []) %}checked{% endif %}> {{ p.name }}</label>{% endfor %}
+      </div>
+      {% if token_errors.get('projects') %}<p class="field-error">{{ token_errors.projects }}</p>
+      {% else %}<p class="field-hint">A token limited to some projects sees nothing of the others.</p>{% endif %}
+    </fieldset>
+    {% endif %}
+    <button class="button"><i class="fa-solid fa-plus" aria-hidden="true"></i>Make a token</button>
+  </form>
+</section>
+
+{#- Developing the current project on your own machine: the profiles.yml its local environments generate. #}
+{% for item in local_profiles %}
+{% with env = item.env, profile = item.profile, heading = "Develop " ~ item.env.project_name ~ " locally" ~ (": " ~ item.env.name if local_profiles|length > 1 else "") %}
+{% include "environments/_profile.html" %}
+{% endwith %}
+{% endfor %}
+{% endblock %}

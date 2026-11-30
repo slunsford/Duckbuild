@@ -1,0 +1,214 @@
+"""API tokens: what agents and apps use instead of signing in.
+
+A token is shown once when it's made and kept only as a hash. It acts as its owner: its control scope is capped by
+the owner's current role (an operator up to operate, an admin up to admin), so demoting a person narrows their tokens
+at once, and disabling them ends their tokens. A viewer holds no control scope at all: viewers are for the data going
+into BI, so their tokens hold only the semantic layer's query scope.
+
+A token can also be limited to some projects: it then sees and acts on nothing outside them. Otherwise it reaches
+every project, as people do.
+
+There are two kinds of scope. The control scopes, read < operate < admin, each include the ones below them. Query,
+for the semantic layer, is a separate branch that none of them include, so a read token can't query data and a
+query token can't see how Duckbuild is set up.
+"""
+
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from duckbuild import audit, auth
+from duckbuild.db import Conn
+
+PREFIX = "duckbuild_"
+CONTROL_SCOPES = ("read", "operate", "admin")
+# The most a role's tokens may do to Duckbuild itself.
+ROLE_CAP: dict[str, str | None] = {"viewer": None, "operator": "operate", "admin": "admin"}
+EXPIRY_DAYS = (30, 90, 365)
+LABEL_MAX = 80
+# last_used_at is written at most this often per token, so a busy agent doesn't write on every call.
+TOUCH_EVERY = timedelta(minutes=1)
+
+
+class TokenError(Exception):
+    """Why a bearer token can't be used, as a sentence to send back."""
+
+
+@dataclass(frozen=True)
+class Identity:
+    """Who is calling the API, and what the token lets them do now."""
+
+    token_id: int
+    label: str
+    user: dict[str, Any]
+    control: str | None
+    query: bool
+    # The projects it's limited to, or None for every project.
+    projects: frozenset[int] | None = None
+
+    def sees(self, project_id: int) -> bool:
+        return self.projects is None or project_id in self.projects
+
+    def allows(self, scope: str) -> bool:
+        if scope == "query":
+            return self.query
+        return self.control is not None and CONTROL_SCOPES.index(self.control) >= CONTROL_SCOPES.index(scope)
+
+    @property
+    def scopes(self) -> list[str]:
+        held = CONTROL_SCOPES[: CONTROL_SCOPES.index(self.control) + 1] if self.control else ()
+        return [*held, *(["query"] if self.query else [])]
+
+
+def cap(control: str | None, role: str) -> str | None:
+    """A control scope, narrowed to what the owner's role allows."""
+    allowed = ROLE_CAP[role]
+    if control is None or allowed is None:
+        return None
+    return control if CONTROL_SCOPES.index(control) <= CONTROL_SCOPES.index(allowed) else allowed
+
+
+def scopes_for(role: str) -> tuple[str, ...]:
+    """The control scopes a person in this role can give a token. None for a viewer."""
+    allowed = ROLE_CAP[role]
+    return CONTROL_SCOPES[: CONTROL_SCOPES.index(allowed) + 1] if allowed else ()
+
+
+def validate(
+    form: dict[str, str], role: str, project_ids: list[str] | None = None, known: set[int] | None = None
+) -> tuple[dict[str, Any], dict[str, str]]:
+    """The token form. `project_ids` are the projects ticked when it's limited to some; `known` is every project."""
+    limited = form.get("reach") == "some"
+    chosen = sorted({int(p) for p in project_ids or [] if p.isdigit()})
+    values: dict[str, Any] = {
+        "label": (form.get("label") or "").strip(),
+        # Empty for none: a token for querying metrics only.
+        "control_scope": form.get("control_scope", "read") or "",
+        "query": form.get("query") == "on",
+        "expires": form.get("expires") or "",
+        "reach": "some" if limited else "all",
+        "projects": chosen if limited else [],
+    }
+    errs: dict[str, str] = {}
+    if limited and (not chosen or (known is not None and not set(chosen) <= known)):
+        errs["projects"] = "Choose the projects it may reach, or let it reach every project."
+    if not 1 <= len(values["label"]) <= LABEL_MAX:
+        errs["label"] = f"Name it, in up to {LABEL_MAX} characters, e.g. Claude Code on my laptop."
+    if values["control_scope"] and values["control_scope"] not in scopes_for(role):
+        errs["control_scope"] = "Choose what it may do. Your role caps it."
+    elif not values["control_scope"] and not values["query"]:
+        errs["control_scope"] = "Choose what it may do: see Duckbuild, query metrics, or both."
+    if values["expires"] not in ("", *(str(d) for d in EXPIRY_DAYS)):
+        errs["expires"] = "Choose when it expires."
+    return values, errs
+
+
+def create(
+    conn: Conn,
+    user_id: int,
+    label: str,
+    control_scope: str | None,
+    expires_days: int | None,
+    project_ids: list[int] | None = None,
+    query: bool = False,
+) -> tuple[dict, str]:
+    """Make a token, limited to `project_ids` when given. Returns its row and the token itself, which is never
+    stored and can't be shown again."""
+    secret = PREFIX + auth.new_token()
+    expires_at = datetime.now(UTC) + timedelta(days=expires_days) if expires_days else None
+    row = conn.execute(
+        "insert into api_tokens (user_id, label, token_hash, hint, control_scope, query, expires_at, limited)"
+        " values (%s, %s, %s, %s, %s, %s, %s, %s) returning *",
+        (
+            user_id,
+            label,
+            auth.token_hash(secret),
+            secret[-4:],
+            control_scope or None,
+            query,
+            expires_at,
+            bool(project_ids),
+        ),
+    ).fetchone()
+    assert row is not None
+    for project_id in project_ids or []:
+        conn.execute(
+            "insert into api_token_projects (token_id, project_id) values (%s, %s)", (row["id"], project_id)
+        )
+    audit.record(
+        conn,
+        user_id,
+        "api_token.create",
+        "api_token",
+        row["id"],
+        {
+            "label": label,
+            "scope": control_scope or None,
+            "query": query,
+            "expires_at": expires_at.isoformat() if expires_at else None,
+            "projects": project_ids or "all",
+        },
+    )
+    return row, secret
+
+
+def for_user(conn: Conn, user_id: int) -> list[dict[str, Any]]:
+    """A person's tokens, each with the names of the projects it's limited to."""
+    return conn.execute(
+        "select t.*, t.expires_at is not null and t.expires_at <= now() as expired,"
+        " array(select p.name from api_token_projects tp join projects p on p.id = tp.project_id"
+        "   where tp.token_id = t.id order by lower(p.name)) as project_names"
+        " from api_tokens t where t.user_id = %s and t.revoked_at is null order by t.created_at desc",
+        (user_id,),
+    ).fetchall()
+
+
+def revoke(conn: Conn, user_id: int, token_id: int) -> dict[str, Any] | None:
+    row = conn.execute(
+        "update api_tokens set revoked_at = now() where id = %s and user_id = %s and revoked_at is null"
+        " returning id, label",
+        (token_id, user_id),
+    ).fetchone()
+    if row:
+        audit.record(conn, user_id, "api_token.revoke", "api_token", token_id, {"label": row["label"]})
+    return row
+
+
+def authenticate(conn: Conn, header: str | None) -> Identity:
+    """The identity behind an `Authorization: Bearer …` header. Raises TokenError if it can't be used."""
+    scheme, _, secret = (header or "").partition(" ")
+    if scheme.lower() != "bearer" or not secret.strip():
+        raise TokenError("Send an API token as Authorization: Bearer <token>. Make one on your account page.")
+    row = conn.execute(
+        "select t.*, u.email, u.display_name, u.role::text as role, u.disabled_at"
+        " from api_tokens t join users u on u.id = t.user_id where t.token_hash = %s",
+        (auth.token_hash(secret.strip()),),
+    ).fetchone()
+    now = datetime.now(UTC)
+    if row is None or row["revoked_at"] is not None:
+        raise TokenError("That token isn't valid. It may have been revoked.")
+    if row["expires_at"] is not None and row["expires_at"] <= now:
+        raise TokenError("That token has expired. Make a new one on your account page.")
+    if row["disabled_at"] is not None:
+        raise TokenError("The token's owner has been disabled.")
+    if row["last_used_at"] is None or now - row["last_used_at"] > TOUCH_EVERY:
+        conn.execute("update api_tokens set last_used_at = now() where id = %s", (row["id"],))
+    user = {k: row[k] for k in ("email", "display_name", "role")} | {"id": row["user_id"]}
+    projects = (
+        frozenset(
+            r["project_id"]
+            for r in conn.execute(
+                "select project_id from api_token_projects where token_id = %s", (row["id"],)
+            )
+        )
+        if row["limited"]
+        else None
+    )
+    return Identity(
+        token_id=row["id"],
+        label=row["label"],
+        user=user,
+        control=cap(row["control_scope"], row["role"]),
+        query=row["query"],
+        projects=projects,
+    )

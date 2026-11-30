@@ -12,12 +12,12 @@ from fastapi.testclient import TestClient
 from psycopg.rows import dict_row
 from pytest_postgresql import factories
 
-from duck_wrangler import db, sealing
-from duck_wrangler.db import Conn
-from duck_wrangler.settings import Settings
-from duck_wrangler.web.app import create_app
-from duck_wrangler.worker import versions
-from duck_wrangler.worker.main import Worker
+from duckbuild import db, sealing
+from duckbuild.db import Conn
+from duckbuild.settings import Settings
+from duckbuild.web.app import create_app
+from duckbuild.worker import versions
+from duckbuild.worker.main import Worker
 from tests.authenticator import Authenticator
 
 postgresql_proc = factories.postgresql_proc()
@@ -79,7 +79,7 @@ class App:
 
 @pytest.fixture
 def app(settings, caplog) -> Iterator[App]:
-    caplog.set_level(logging.WARNING, logger="duck_wrangler.web.app")
+    caplog.set_level(logging.WARNING, logger="duckbuild.web.app")
     with TestClient(create_app(settings), base_url=ORIGIN, headers={"Origin": ORIGIN}) as client:
         match = SETUP_CODE.search(caplog.text)
         yield App(client, match.group(0) if match else None)

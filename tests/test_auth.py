@@ -1,6 +1,6 @@
 import re
 
-from duck_wrangler import auth
+from duckbuild import auth
 from tests.authenticator import Authenticator
 from tests.conftest import ORIGIN
 

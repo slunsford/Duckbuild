@@ -9,9 +9,9 @@ from pathlib import Path
 
 from nacl.public import PrivateKey, SealedBox
 
-from duck_wrangler import reconcile, sealing, semantic
-from duck_wrangler.worker import artifacts
-from duck_wrangler.worker import semantic as semantic_work
+from duckbuild import reconcile, sealing, semantic
+from duckbuild.worker import artifacts
+from duckbuild.worker import semantic as semantic_work
 from tests.test_api import agent, call, fake_semantic, make_token, serve_semantic
 from tests.test_environments import ENV
 from tests.test_portable import export, upload
@@ -68,7 +68,7 @@ def test_a_project_turns_its_semantic_layer_on_and_off(admin, sql):
     assert "<code>analytics_prod</code> directly" in page and "The worker makes one within a minute" in page
     assert kept_share(sql) is None
 
-    # Another connection reads through a share Duck Wrangler keeps.
+    # Another connection reads through a share Duckbuild keeps.
     reader = add_reader(browser)
     assert turn_on(browser, reader, "semantic_models").status_code == 303
     share = kept_share(sql)
@@ -161,7 +161,7 @@ def test_the_worker_mints_read_only_tokens_only_the_semantic_service_can_open(ad
     # Without the semantic key there's nothing to seal to, and the project page says so.
     with worker.connect() as conn:
         semantic_work.refresh_tokens(worker, conn)
-    assert minted == [] and "DUCK_WRANGLER_SEMANTIC_PUBLIC_KEY" in browser.get("/admin/projects/main").text
+    assert minted == [] and "DUCKBUILD_SEMANTIC_PUBLIC_KEY" in browser.get("/admin/projects/main").text
 
     key = PrivateKey.generate()
     worker.settings = replace(
@@ -315,7 +315,7 @@ def test_the_query_tools(app, admin, sql, monkeypatch):
     page = viewer.post(
         "/account/tokens", data={"label": "Viewer BI", "control_scope": "", "query": "on"}
     ).text
-    viewer_token = agent(app, "dw_" + page.split('value="dw_')[1].split('"')[0])
+    viewer_token = agent(app, "duckbuild_" + page.split('value="duckbuild_')[1].split('"')[0])
     assert call(viewer_token, "list_metrics").status_code == 404
     sql.execute("update environments set for_viewers = true where slug = 'prod'")
     assert call(viewer_token, "list_metrics").status_code == 200
@@ -368,21 +368,21 @@ def test_export_and_import_keep_the_semantic_layer(admin, sql):
 def test_keygen_prints_the_semantic_key_pair(capsys, monkeypatch):
     import sys
 
-    from duck_wrangler.__main__ import main
+    from duckbuild.__main__ import main
 
-    monkeypatch.setattr(sys, "argv", ["duck-wrangler", "keygen"])
+    monkeypatch.setattr(sys, "argv", ["duckbuild", "keygen"])
     main()
     out = capsys.readouterr().out
-    public = out.split("DUCK_WRANGLER_SEMANTIC_PUBLIC_KEY=")[1].split()[0]
-    private = out.split("DUCK_WRANGLER_SEMANTIC_PRIVATE_KEY=")[1].split()[0]
+    public = out.split("DUCKBUILD_SEMANTIC_PUBLIC_KEY=")[1].split()[0]
+    private = out.split("DUCKBUILD_SEMANTIC_PRIVATE_KEY=")[1].split()[0]
     assert sealing.open_sealed(private, sealing.seal(public, "x")) == "x"
-    assert "DUCK_WRANGLER_SECRETS_PRIVATE_KEY=" in out
+    assert "DUCKBUILD_SECRETS_PRIVATE_KEY=" in out
 
     # An existing install adds only this pair, so its secrets keys can't be replaced by mistake.
-    monkeypatch.setattr(sys, "argv", ["duck-wrangler", "keygen", "semantic"])
+    monkeypatch.setattr(sys, "argv", ["duckbuild", "keygen", "semantic"])
     main()
     out = capsys.readouterr().out
-    assert "SECRETS" not in out and "DUCK_WRANGLER_SEMANTIC_PRIVATE_KEY=" in out
+    assert "SECRETS" not in out and "DUCKBUILD_SEMANTIC_PRIVATE_KEY=" in out
 
 
 def test_a_refused_token_names_the_plans_it_needs(monkeypatch):
@@ -391,8 +391,8 @@ def test_a_refused_token_names_the_plans_it_needs(monkeypatch):
 
     import pytest
 
-    from duck_wrangler.worker import semantic as semantic_work
-    from duck_wrangler.worker.errors import RunError
+    from duckbuild.worker import semantic as semantic_work
+    from duckbuild.worker.errors import RunError
 
     def refuse(request, timeout):
         body = io.BytesIO(b'{"message": "Read scaling tokens cannot create tokens"}')

@@ -14,9 +14,9 @@ import duckdb
 import pytest
 from nacl.public import PrivateKey, SealedBox
 
-from duck_wrangler_semantic import guard
-from duck_wrangler_semantic.server import make_handler
-from duck_wrangler_semantic.service import Service, ServiceError, lock_down
+from duckbuild_semantic import guard
+from duckbuild_semantic.server import make_handler
+from duckbuild_semantic.service import Service, ServiceError, lock_down
 
 SHOP = Path(__file__).parent / "shop"
 RUN = 7

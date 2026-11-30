@@ -4,7 +4,7 @@ import re
 
 import yaml
 
-from duck_wrangler import ingest, local, runs
+from duckbuild import ingest, local, runs
 from tests.authenticator import Authenticator
 from tests.conftest import ORIGIN
 from tests.test_environments import ENV
@@ -51,9 +51,7 @@ def test_a_local_environment_has_no_connection_and_generates_the_developers_prof
     assert response.status_code == 200
     assert response.headers["content-disposition"] == 'attachment; filename="profiles.yml"'
     text = response.text
-    assert text.startswith(
-        "# dbt profile for Main, from Duck Wrangler's Local development local environment."
-    )
+    assert text.startswith("# dbt profile for Main, from Duckbuild's Local development local environment.")
     assert "MOTHERDUCK_TOKEN" in text and "token" not in yaml.safe_load(text)["main"]
     # Named for the project until a run reads dbt_project.yml.
     profile = yaml.safe_load(text)

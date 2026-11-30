@@ -2,14 +2,14 @@ from importlib import resources
 
 from psycopg.rows import dict_row
 
-from duck_wrangler.db import Conn
+from duckbuild.db import Conn
 
 
 def test_existing_install_becomes_one_project_with_a_connection_per_environment(postgresql):
     info = postgresql.info
     url = f"postgresql://{info.user}@{info.host}:{info.port}/{info.dbname}"
     files = sorted(
-        (f for f in resources.files("duck_wrangler.migrations").iterdir() if f.name.endswith(".sql")),
+        (f for f in resources.files("duckbuild.migrations").iterdir() if f.name.endswith(".sql")),
         key=lambda f: f.name,
     )
     before = [f for f in files if f.name < "0015"]

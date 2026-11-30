@@ -9,9 +9,9 @@ import pytest
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
-from duck_wrangler import ci, github, runs, sealing
-from duck_wrangler.worker import git as worker_git
-from duck_wrangler.worker.motherduck import CREATED
+from duckbuild import ci, github, runs, sealing
+from duckbuild.worker import git as worker_git
+from duckbuild.worker.motherduck import CREATED
 from tests.conftest import git
 from tests.test_worker import log_text, make_env, make_job, run_row
 
@@ -267,11 +267,7 @@ def test_an_opened_pull_request_builds_its_commit_in_its_own_database(
     )
     assert run["job_id"] == job_id and run["environment_id"] == env_id
     [check] = hub.to("/check-runs", "POST")
-    assert (
-        check["name"] == "Duck Wrangler: PR build"
-        and check["head_sha"] == sha
-        and check["status"] == "queued"
-    )
+    assert check["name"] == "Duckbuild: PR build" and check["head_sha"] == sha and check["status"] == "queued"
     assert check["details_url"] == f"http://testserver/runs/{run['id']}"
 
     assert worker.run_once()
@@ -424,7 +420,7 @@ def test_closing_a_pull_request_drops_the_database_it_made(app, sql, keys, worke
     assert sql.execute("select state from pull_requests").fetchone()["state"] == "closed"
 
 
-def test_cleanup_never_drops_a_database_duck_wrangler_did_not_make(
+def test_cleanup_never_drops_a_database_duckbuild_did_not_make(
     app, sql, keys, worker, hub, github_setup, repo
 ):
     """The database was already there when the run began, so prepare_account didn't create it."""

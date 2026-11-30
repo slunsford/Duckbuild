@@ -1,4 +1,4 @@
-from duck_wrangler import gitevents, sealing
+from duckbuild import gitevents, sealing
 from tests.test_environments import ENV
 from tests.test_worker import make_env, make_job
 
@@ -142,7 +142,7 @@ def test_project_slugs_cannot_shadow_the_apps_own_paths(app, admin):
         response = browser.post("/admin/projects", data={**OTHER, "slug": word, "dbt_project_dir": "."})
         assert response.status_code == 422 and "own pages, so it can" in response.text
     # Every fixed top-level path of the app is reserved, so a future route can't be shadowed by a project.
-    from duck_wrangler.web.routes_projects import RESERVED_SLUGS
+    from duckbuild.web.routes_projects import RESERVED_SLUGS
 
     def paths(routes):
         for route in routes:
@@ -295,7 +295,7 @@ def test_non_admins_see_environments_but_cannot_change_them(app, admin, sql):
 
 def test_every_trail_is_the_same_breadcrumbs(admin, sql):
     """Trails are the shared breadcrumbs, naming the items above a page; under Jobs they start at Environments."""
-    from duck_wrangler import runs
+    from duckbuild import runs
 
     browser, _ = admin
     browser.post("/projects/main/environments", data=ENV)

@@ -4,10 +4,10 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from duck_wrangler import flights, gitevents, ingest, operations
-from duck_wrangler.worker import flight_api
-from duck_wrangler.worker import flights as flight_work
-from duck_wrangler.worker.errors import RunError
+from duckbuild import flights, gitevents, ingest, operations
+from duckbuild.worker import flight_api
+from duckbuild.worker import flights as flight_work
+from duckbuild.worker.errors import RunError
 from tests.conftest import git
 from tests.test_ingest import FLIGHTS
 from tests.test_worker import TOKEN, log_text, make_env, run_row
@@ -206,7 +206,7 @@ def test_scan_reads_each_flight_directory(tmp_path):
         "flowchart TD\n  a --> b",
     )
     assert flight.notes == [
-        "Left its schedule alone: Duck Wrangler doesn't deploy schedules from the repository.",
+        "Left its schedule alone: Duckbuild doesn't deploy schedules from the repository.",
         "Ignored colour in flight.metadata.json.",
     ]
     assert flights.scan(tmp_path, "../elsewhere") == (
@@ -264,7 +264,7 @@ def test_deploy_creates_updates_and_leaves_alone(worker, sql, keys, repo):
     assert "orders: Left its schedule alone" in log
     assert TOKEN not in log and account.tokens == [TOKEN]
     # A new flight changes nothing that exists yet, but the database is kept safe before anything changes.
-    assert account.snapshots == [("ingest", f"duck_wrangler_deploy_{first}")]
+    assert account.snapshots == [("ingest", f"duckbuild_deploy_{first}")]
     row = sql.execute("select * from flights").fetchone()
     assert (row["name"], row["path"], row["version"], row["deployed_run_id"]) == (
         "orders",
@@ -302,7 +302,7 @@ def test_deploy_takes_over_refuses_and_reports(worker, sql, keys, repo):
     account = FakeAccount()
     worker.flight_api = account.open
     env_id = flights_env(sql, keys)
-    # Pushed by hand with the CLI before: Duck Wrangler takes it over rather than making a second one.
+    # Pushed by hand with the CLI before: Duckbuild takes it over rather than making a second one.
     account.create("orders", {"source_code": "old"})
     write_flight(repo, "orders")
     write_flight(repo, "events")
@@ -402,7 +402,7 @@ def test_runs_are_followed_and_alert_on_changes(worker, sql, keys, repo):
     assert to["email"] == "ops@example.com"
 
 
-def test_runs_started_and_cancelled_from_duck_wrangler(worker, sql, keys, repo, admin):
+def test_runs_started_and_cancelled_from_duckbuild(worker, sql, keys, repo, admin):
     account = FakeAccount()
     worker.flight_api = account.open
     env_id = flights_env(sql, keys)

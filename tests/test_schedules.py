@@ -4,9 +4,9 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from duck_wrangler import schedules
-from duck_wrangler.scheduler import Scheduler
-from duck_wrangler.schedules import Blackout, ScheduleError
+from duckbuild import schedules
+from duckbuild.scheduler import Scheduler
+from duckbuild.schedules import Blackout, ScheduleError
 from tests.test_runs_web import make_viewer
 from tests.test_worker import make_env, make_job
 

@@ -2,7 +2,7 @@ import io
 
 from PIL import Image
 
-from duck_wrangler import branding
+from duckbuild import branding
 
 
 def png(size=(600, 600), color=(200, 30, 30, 255)) -> bytes:

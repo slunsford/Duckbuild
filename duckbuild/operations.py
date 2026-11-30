@@ -1,0 +1,484 @@
+"""Changes to jobs and runs that both the UI and the API make, so the two can't drift apart.
+
+Each records itself in the audit log under the person acting. `via` says how it arrived when it wasn't the UI,
+e.g. {"via": "api", "token": "Claude Code", "tool": "run_job"}, so an agent's changes can be told from a person's.
+"""
+
+from datetime import UTC, datetime
+from typing import Any
+
+from duckbuild import audit, diffs, runs, schedules
+from duckbuild.db import Conn
+
+
+def record(
+    conn: Conn,
+    actor_id: int,
+    action: str,
+    target_type: str,
+    target_id: str | int,
+    detail: dict[str, Any] | None = None,
+    via: dict[str, Any] | None = None,
+) -> None:
+    """Record a change in the audit log, with how it arrived when that wasn't the UI."""
+    audit.record(conn, actor_id, action, target_type, target_id, {**(detail or {}), **(via or {})})
+
+
+def start_job(conn: Conn, job_id: int, actor_id: int, via: dict[str, Any] | None = None) -> int:
+    """Queue a run of a job as it's defined. It waits in its environment's queue like any other run."""
+    run_id = runs.enqueue_job(conn, job_id, "manual", actor_id)
+    record(conn, actor_id, "run.start", "run", run_id, {"job": job_id}, via)
+    return run_id
+
+
+def cancel_run(conn: Conn, run_id: int, actor_id: int, via: dict[str, Any] | None = None) -> str | None:
+    """Cancel a queued run, or ask a running one to stop. Returns what happened, or None if it had finished."""
+    status = runs.request_cancel(conn, run_id)
+    if status:
+        record(conn, actor_id, "run.cancel", "run", run_id, {}, via)
+    return status
+
+
+class CantSave(ValueError):
+    """Why a diff can't be saved to MotherDuck, as a sentence."""
+
+
+def save_diff(conn: Conn, run_id: int, actor_id: int, via: dict[str, Any] | None = None) -> int:
+    """Queue a run that writes a pull request run's data diff to MotherDuck. Returns the save run's id: the one
+    already waiting, if there is one. Raises CantSave with the reason."""
+    if (pending := diffs.pending_save(conn, run_id)) is not None:
+        return pending
+    if (reason := diffs.save_blocker(conn, run_id)) is not None:
+        raise CantSave(reason)
+    source = conn.execute("select * from runs where id = %s", (run_id,)).fetchone()
+    assert source is not None
+    save_run = runs.enqueue(
+        conn,
+        environment_id=source["environment_id"],
+        steps=[],
+        trigger="manual",
+        triggered_by=actor_id,
+        kind="diff_save",
+        pr_number=source["pr_number"],
+        schema_override=source["schema_override"],
+        database_override=source["database_override"],
+    )
+    conn.execute("update data_diffs set save_run_id = %s where run_id = %s", (save_run, run_id))
+    record(conn, actor_id, "run.save_diff", "run", run_id, {"save_run": save_run}, via)
+    return save_run
+
+
+def set_job_enabled(
+    conn: Conn, job: dict[str, Any], enabled: bool, actor_id: int, via: dict[str, Any] | None = None
+) -> bool:
+    """Stop a job from starting new runs, from any trigger, or let it again. Returns whether anything changed."""
+    if job["enabled"] == enabled:
+        return False
+    conn.execute("update jobs set enabled = %s, updated_at = now() where id = %s", (enabled, job["id"]))
+    record(
+        conn,
+        actor_id,
+        "job.update",
+        "job",
+        job["id"],
+        {"enabled": {"from": job["enabled"], "to": enabled}},
+        via,
+    )
+    return True
+
+
+def set_schedules_paused(
+    conn: Conn, job: dict[str, Any], paused: bool, actor_id: int, via: dict[str, Any] | None = None
+) -> bool:
+    """Pause or resume all of a job's schedules at once, keeping each one and whether it's paused on its own.
+
+    Resuming starts from now, so the job doesn't run for the times it was paused. Returns whether anything changed.
+    """
+    if job["schedules_paused"] == paused:
+        return False
+    conn.execute("update jobs set schedules_paused = %s where id = %s", (paused, job["id"]))
+    for s in conn.execute(
+        "select id, cron, timezone from job_schedules where job_id = %s and enabled", (job["id"],)
+    ).fetchall():
+        next_at = None if paused else schedules.next_run(s["cron"], s["timezone"], datetime.now(UTC))
+        conn.execute("update job_schedules set next_run_at = %s where id = %s", (next_at, s["id"]))
+    record(conn, actor_id, "schedules.pause" if paused else "schedules.resume", "job", job["id"], {}, via)
+    return True
+
+
+def set_schedule_paused(
+    conn: Conn,
+    schedule: dict[str, Any],
+    job: dict[str, Any],
+    paused: bool,
+    actor_id: int,
+    via: dict[str, Any] | None = None,
+) -> bool:
+    """Pause or resume one schedule. Resuming starts from now; while the job's schedules are all paused, it gets
+    a next time only when they resume. Returns whether anything changed."""
+    enabled = not paused
+    if schedule["enabled"] == enabled:
+        return False
+    running = enabled and not job["schedules_paused"]
+    next_at = (
+        schedules.next_run(schedule["cron"], schedule["timezone"], datetime.now(UTC)) if running else None
+    )
+    conn.execute(
+        "update job_schedules set enabled = %s, next_run_at = %s where id = %s",
+        (enabled, next_at, schedule["id"]),
+    )
+    action = "schedule.resume" if enabled else "schedule.pause"
+    record(conn, actor_id, action, "job", schedule["job_id"], {"schedule": schedule["id"]}, via)
+    return True
+
+
+def add_schedule(
+    conn: Conn, job_id: int, cron: str, timezone: str, actor_id: int, via: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Add a schedule to a job. Raises ScheduleError if the cron or time zone isn't valid."""
+    cron = schedules.validate_cron(cron)
+    schedules.zone(timezone)
+    paused = conn.execute("select schedules_paused from jobs where id = %s", (job_id,)).fetchone()
+    next_at = schedules.next_run(cron, timezone, datetime.now(UTC))
+    if next_at is None:
+        raise schedules.ScheduleError("That schedule never runs.")
+    row = conn.execute(
+        "insert into job_schedules (job_id, cron, timezone, next_run_at) values (%s, %s, %s, %s) returning *",
+        (job_id, cron, timezone, None if paused and paused["schedules_paused"] else next_at),
+    ).fetchone()
+    assert row is not None
+    record(
+        conn,
+        actor_id,
+        "schedule.create",
+        "job",
+        job_id,
+        {"schedule": row["id"], "cron": cron, "timezone": timezone},
+        via,
+    )
+    return row
+
+
+def update_schedule(
+    conn: Conn,
+    schedule: dict[str, Any],
+    job: dict[str, Any],
+    cron: str,
+    timezone: str,
+    actor_id: int,
+    via: dict[str, Any] | None = None,
+) -> None:
+    """Change a schedule in place. It keeps whether it's paused and takes its next time from the new expression."""
+    cron = schedules.validate_cron(cron)
+    schedules.zone(timezone)
+    running = schedule["enabled"] and not job["schedules_paused"]
+    next_at = schedules.next_run(cron, timezone, datetime.now(UTC))
+    if next_at is None:
+        raise schedules.ScheduleError("That schedule never runs.")
+    conn.execute(
+        "update job_schedules set cron = %s, timezone = %s, next_run_at = %s where id = %s",
+        (cron, timezone, next_at if running else None, schedule["id"]),
+    )
+    record(
+        conn,
+        actor_id,
+        "schedule.update",
+        "job",
+        schedule["job_id"],
+        {
+            "schedule": schedule["id"],
+            "from": {"cron": schedule["cron"], "timezone": schedule["timezone"]},
+            "to": {"cron": cron, "timezone": timezone},
+        },
+        via,
+    )
+
+
+def delete_schedule(
+    conn: Conn, schedule: dict[str, Any], actor_id: int, via: dict[str, Any] | None = None
+) -> None:
+    conn.execute("delete from job_schedules where id = %s", (schedule["id"],))
+    record(
+        conn,
+        actor_id,
+        "schedule.delete",
+        "job",
+        schedule["job_id"],
+        {"schedule": schedule["id"], "cron": schedule["cron"]},
+        via,
+    )
+
+
+# The columns a job's form and the API set, in the order the SQL below takes them.
+JOB_FIELDS = (
+    "environment_id",
+    "name",
+    "steps",
+    "defer_environment_id",
+    "enabled",
+    "on_pull_request",
+    "pr_isolation",
+    "diff_samples",
+    "on_merges_and_releases",
+    "on_flights_landed",
+    "landed_wait_minutes",
+    "landed_deadline_hours",
+)
+
+
+def create_job(
+    conn: Conn,
+    values: dict[str, Any],
+    schedule: tuple[str, str, datetime] | None,
+    actor_id: int,
+    via: dict[str, Any] | None = None,
+    environment_slug: str | None = None,
+) -> int:
+    """Save a new job, with a first schedule if it has one. Raises psycopg's UniqueViolation if its environment
+    already has a job of that name, so call it inside a transaction."""
+    job = conn.execute(
+        f"insert into jobs ({', '.join(JOB_FIELDS)}) values ({', '.join(['%s'] * len(JOB_FIELDS))}) returning id",
+        tuple(values[k] for k in JOB_FIELDS),
+    ).fetchone()
+    assert job is not None
+    set_job_flights(conn, job["id"], values.get("landed_flights") or [])
+    if schedule is not None:
+        conn.execute(
+            "insert into job_schedules (job_id, cron, timezone, next_run_at) values (%s, %s, %s, %s)",
+            (job["id"], *schedule),
+        )
+    record(
+        conn,
+        actor_id,
+        "job.create",
+        "job",
+        job["id"],
+        {
+            **({"environment": environment_slug} if environment_slug else {}),
+            **values,
+            **({"schedule": schedule[0]} if schedule else {}),
+        },
+        via,
+    )
+    return job["id"]
+
+
+def update_job(
+    conn: Conn, job: dict[str, Any], values: dict[str, Any], actor_id: int, via: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Save a job's settings. Returns what changed, as {field: {from, to}}. Raises UniqueViolation like create_job.
+
+    A job that deferred to the environment it was in keeps deferring to its own environment when it moves.
+    """
+    values = dict(values)
+    if (
+        values["environment_id"] not in (None, job["environment_id"])
+        and values["defer_environment_id"] == job["environment_id"]
+    ):
+        values["defer_environment_id"] = values["environment_id"]
+    conn.execute(
+        f"update jobs set {', '.join(f'{k} = %s' for k in JOB_FIELDS)}, updated_at = now() where id = %s",
+        (*(values[k] for k in JOB_FIELDS), job["id"]),
+    )
+    changed = {k: {"from": job[k], "to": values[k]} for k in JOB_FIELDS if job[k] != values[k]}
+    if values["on_flights_landed"] is None:
+        conn.execute("delete from flight_landings where job_id = %s and run_id is null", (job["id"],))
+    before = job_flight_names(conn, job["id"])
+    if set_job_flights(conn, job["id"], values.get("landed_flights") or []):
+        changed["landed_flights"] = {"from": before, "to": job_flight_names(conn, job["id"])}
+    if changed:
+        record(conn, actor_id, "job.update", "job", job["id"], changed, via)
+    return changed
+
+
+def job_flight_names(conn: Conn, job_id: int) -> list[str]:
+    return [
+        r["name"]
+        for r in conn.execute(
+            "select f.name from job_flights w join flights f on f.id = w.flight_id where w.job_id = %s order by f.name",
+            (job_id,),
+        ).fetchall()
+    ]
+
+
+def set_job_flights(conn: Conn, job_id: int, flight_ids: list[int]) -> bool:
+    """Make the flights a job watches exactly these. Returns whether anything changed."""
+    removed = conn.execute(
+        "delete from job_flights where job_id = %s and not (flight_id = any(%s)) returning flight_id",
+        (job_id, flight_ids),
+    ).fetchall()
+    added = conn.execute(
+        "insert into job_flights (job_id, flight_id) select %s, unnest(%s::bigint[]) on conflict do nothing"
+        " returning flight_id",
+        (job_id, flight_ids),
+    ).fetchall()
+    if removed:
+        # A flight that's no longer watched doesn't start the job, even if it already landed.
+        conn.execute(
+            "delete from flight_landings where job_id = %s and run_id is null and not (flight_id = any(%s))",
+            (job_id, flight_ids),
+        )
+    return bool(removed or added)
+
+
+# Flights
+
+
+def deploy_flights(
+    conn: Conn, environment_id: int, trigger: str, actor_id: int | None, via: dict[str, Any] | None = None
+) -> tuple[int, bool]:
+    """Queue a deploy of a flights environment's flights. A deploy still waiting already covers the newest
+    commit, so it's returned instead of queueing another. Returns the run and whether it's new."""
+    waiting = conn.execute(
+        "select id from runs where environment_id = %s and kind = 'deploy' and status = 'queued' order by id limit 1",
+        (environment_id,),
+    ).fetchone()
+    if waiting:
+        return waiting["id"], False
+    run_id = runs.enqueue(
+        conn, environment_id=environment_id, steps=[], trigger=trigger, triggered_by=actor_id, kind="deploy"
+    )
+    if actor_id is not None:
+        record(conn, actor_id, "flights.deploy", "run", run_id, {"environment": environment_id}, via)
+    return run_id, True
+
+
+# Guides
+
+
+def publish_guides(
+    conn: Conn, environment_id: int, trigger: str, actor_id: int | None, via: dict[str, Any] | None = None
+) -> tuple[int, bool]:
+    """Queue a publish of a guides environment's guides. A publish still waiting already covers the newest commit,
+    so it's returned instead of queueing another. Returns the run and whether it's new."""
+    waiting = conn.execute(
+        "select id from runs where environment_id = %s and kind = 'publish' and status = 'queued' order by id limit 1",
+        (environment_id,),
+    ).fetchone()
+    if waiting:
+        return waiting["id"], False
+    run_id = runs.enqueue(
+        conn, environment_id=environment_id, steps=[], trigger=trigger, triggered_by=actor_id, kind="publish"
+    )
+    if actor_id is not None:
+        record(conn, actor_id, "guides.publish", "run", run_id, {"environment": environment_id}, via)
+    return run_id, True
+
+
+def delete_guide(conn: Conn, guide: dict[str, Any], actor_id: int, via: dict[str, Any] | None = None) -> int:
+    """Ask for a guide that's no longer in the repository to be deleted from MotherDuck. Only the worker holds the
+    token, so the deleting happens in a publish, which this queues. Returns that run."""
+    conn.execute("update guides set delete_requested_by = %s where id = %s", (actor_id, guide["id"]))
+    record(
+        conn,
+        actor_id,
+        "guides.delete",
+        "guide",
+        guide["path"],
+        {"environment": guide["environment_id"], "title": guide["title"], "guide_id": str(guide["guide_id"])},
+        via,
+    )
+    return publish_guides(conn, guide["environment_id"], "manual", actor_id, via)[0]
+
+
+def start_flight(conn: Conn, flight: dict[str, Any], actor_id: int, via: dict[str, Any] | None = None) -> int:
+    """Ask the worker to start a run of a flight in MotherDuck. Returns the run Duckbuild records for it."""
+    row = conn.execute(
+        "insert into flight_runs (flight_id, requested_by, started_by, trigger) values (%s, %s,"
+        " (select display_name from users where id = %s), 'manual') returning id",
+        (flight["id"], actor_id, actor_id),
+    ).fetchone()
+    assert row is not None
+    conn.execute(f"notify {runs.NOTIFY_CHANNEL}")
+    record(
+        conn, actor_id, "flight.run", "flight", flight["id"], {"name": flight["name"], "run": row["id"]}, via
+    )
+    return row["id"]
+
+
+def cancel_flight_run(
+    conn: Conn, flight_run_id: int, actor_id: int, via: dict[str, Any] | None = None
+) -> str | None:
+    """Cancel a flight run that hasn't started yet, or ask MotherDuck to stop one. Returns the new status, or None
+    if it had already finished."""
+    row = conn.execute(
+        "update flight_runs set"
+        " status = case when status = 'requested' then 'cancelled' else status end,"
+        " ended_at = case when status = 'requested' then now() else ended_at end,"
+        " cancel_requested = status <> 'requested'"
+        " where id = %s and status in ('requested', 'pending', 'running') returning status, flight_id",
+        (flight_run_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    conn.execute(f"notify {runs.NOTIFY_CHANNEL}")
+    record(conn, actor_id, "flight.cancel", "flight", row["flight_id"], {"run": flight_run_id}, via)
+    return row["status"]
+
+
+def add_flight_schedule(
+    conn: Conn,
+    flight: dict[str, Any],
+    cron: str,
+    timezone: str,
+    actor_id: int,
+    via: dict[str, Any] | None = None,
+) -> int:
+    """Give a flight a schedule on Duckbuild's clock. Raises ScheduleError for a bad cron or time zone."""
+    cron = schedules.validate_cron(cron)
+    schedules.zone(timezone)
+    row = conn.execute(
+        "insert into flight_schedules (flight_id, cron, timezone, next_run_at) values (%s, %s, %s, %s) returning id",
+        (flight["id"], cron, timezone, schedules.next_run(cron, timezone, datetime.now(UTC))),
+    ).fetchone()
+    assert row is not None
+    record(
+        conn,
+        actor_id,
+        "flight.schedule.add",
+        "flight",
+        flight["id"],
+        {"cron": cron, "timezone": timezone},
+        via,
+    )
+    return row["id"]
+
+
+def set_flight_schedule_enabled(
+    conn: Conn, schedule: dict[str, Any], enabled: bool, actor_id: int, via: dict[str, Any] | None = None
+) -> bool:
+    """Pause or resume one of a flight's schedules. Resuming starts from its next time after now."""
+    if schedule["enabled"] == enabled:
+        return False
+    next_at = (
+        schedules.next_run(schedule["cron"], schedule["timezone"], datetime.now(UTC)) if enabled else None
+    )
+    conn.execute(
+        "update flight_schedules set enabled = %s, next_run_at = %s where id = %s",
+        (enabled, next_at, schedule["id"]),
+    )
+    record(
+        conn,
+        actor_id,
+        "flight.schedule.resume" if enabled else "flight.schedule.pause",
+        "flight",
+        schedule["flight_id"],
+        {"schedule": schedule["id"]},
+        via,
+    )
+    return True
+
+
+def delete_flight_schedule(
+    conn: Conn, schedule: dict[str, Any], actor_id: int, via: dict[str, Any] | None = None
+) -> None:
+    conn.execute("delete from flight_schedules where id = %s", (schedule["id"],))
+    record(
+        conn,
+        actor_id,
+        "flight.schedule.delete",
+        "flight",
+        schedule["flight_id"],
+        {"cron": schedule["cron"]},
+        via,
+    )

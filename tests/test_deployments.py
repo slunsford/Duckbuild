@@ -1,4 +1,4 @@
-from duck_wrangler import runs
+from duckbuild import runs
 from tests.conftest import git
 from tests.test_ci import REPO, github_setup, hub, pem  # noqa: F401 (fixtures)
 from tests.test_worker import make_env, make_job, set_behaviour
@@ -78,7 +78,7 @@ def test_switched_off_or_without_permission(worker, sql, keys, repo, hub, github
 
 
 def test_name_carries_the_project_when_projects_share_a_repository(sql):
-    from duck_wrangler.deployments import environment_name
+    from duckbuild.deployments import environment_name
 
     row = {"project_name": "Analytics", "environment_name": "Production", "sharing_repo": 2}
     assert environment_name(row) == "Analytics / Production"

@@ -4,9 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from duck_wrangler import gitevents, guides, operations
-from duck_wrangler.worker import guide_api
-from duck_wrangler.worker.errors import RunError
+from duckbuild import gitevents, guides, operations
+from duckbuild.worker import guide_api
+from duckbuild.worker.errors import RunError
 from tests.conftest import git
 from tests.test_ci import deliver, github_setup, hub, pem, pull_request  # noqa: F401 (fixtures)
 from tests.test_ingest import add_connection, env_row
@@ -282,7 +282,7 @@ def test_publish_creates_updates_and_leaves_alone(worker, sql, keys, repo):
     )
     made = account.get(nrr["guide_id"])
     assert made["description"] == "How we compute NRR." and made["external_id"] == sha
-    assert made["comment"] == f"Published by Duck Wrangler from {sha[:12]}"
+    assert made["comment"] == f"Published by Duckbuild from {sha[:12]}"
     assert made["references"][0]["table"] == "fct_revenue"
 
     second = publish(worker, sql, env_id)
@@ -454,7 +454,7 @@ def test_a_guides_environment_from_the_form(admin, sql, worker, repo):
     assert "fa-book-open" in listed and "Publishes <code>docs/guides/</code>" in listed
 
     # Reconcile has nothing to read for it.
-    from duck_wrangler import reconcile
+    from duckbuild import reconcile
 
     assert [e["slug"] for e in reconcile.load_environments(sql, env["project_id"])] == []
 
@@ -595,7 +595,7 @@ def test_a_pull_request_checks_its_guides_and_says_what_would_change(
     run = sql.execute("select * from runs where kind = 'guides_check'").fetchone()
     assert (run["environment_id"], run["pr_number"], run["pr_sha"]) == (env_id, 7, sha)
     [queued] = hub.to("/check-runs", "POST")
-    assert queued["name"] == "Duck Wrangler: Guides" and queued["status"] == "queued"
+    assert queued["name"] == "Duckbuild: Guides" and queued["status"] == "queued"
 
     assert worker.run_once()
     log = log_text(sql, run["id"])

@@ -37,7 +37,7 @@ locked = next(p["version"] for p in tomllib.load(open("uv.lock", "rb"))["package
 built = md.version("duckdb")
 assert built == locked, f"The duckdb stage built {built} but uv.lock has {locked}: update DUCKDB_VERSION in the Dockerfile."
 PY
-COPY duck_wrangler ./duck_wrangler
+COPY duckbuild ./duckbuild
 COPY README.md ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --inexact --no-dev --no-install-package duckdb
@@ -55,7 +55,7 @@ WORKDIR /app/semantic
 COPY semantic/pyproject.toml semantic/uv.lock semantic/.python-version ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --no-install-project
-COPY semantic/duck_wrangler_semantic ./duck_wrangler_semantic
+COPY semantic/duckbuild_semantic ./duckbuild_semantic
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --no-editable
 
@@ -67,16 +67,16 @@ ENV PYTHONUNBUFFERED=1
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-RUN useradd --system --uid 10001 duck-wrangler \
-    && mkdir -p /var/lib/duck-wrangler/artifacts /var/lib/duck-wrangler/work \
-    && chown -R duck-wrangler /var/lib/duck-wrangler
+RUN useradd --system --uid 10001 duckbuild \
+    && mkdir -p /var/lib/duckbuild/artifacts /var/lib/duckbuild/work \
+    && chown -R duckbuild /var/lib/duckbuild
 
 # The virtualenv has absolute paths, so it goes to the same place it was built.
 COPY --from=build /app /app
 COPY --from=semantic /opt/python /opt/python
 COPY --from=semantic /app/semantic/.venv /app/semantic/.venv
 WORKDIR /app
-USER duck-wrangler
+USER duckbuild
 ENV PATH="/app/.venv/bin:$PATH"
 EXPOSE 8000
-CMD ["duck-wrangler", "web"]
+CMD ["duckbuild", "web"]

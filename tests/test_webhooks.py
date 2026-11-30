@@ -5,8 +5,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
-from duck_wrangler import job_webhooks, runs, sealing
-from duck_wrangler.job_webhooks import CallResult
+from duckbuild import job_webhooks, runs, sealing
+from duckbuild.job_webhooks import CallResult
 from tests.test_worker import make_env, make_job, set_behaviour
 
 HOOK = "https://api.vercel.com/v1/integrations/deploy/prj_abc123/secretkey"
@@ -208,7 +208,7 @@ def test_http_call_posts_json_and_reports_redirects(monkeypatch):
     finally:
         server.shutdown()
     headers, body = received[0]
-    assert headers["Content-Type"] == "application/json" and headers["X-Duck-Wrangler-Delivery"] == "9"
+    assert headers["Content-Type"] == "application/json" and headers["X-Duckbuild-Delivery"] == "9"
     assert body == b'{"a": 1}'
     assert len(received) == 2  # The redirect wasn't followed.
 

@@ -8,8 +8,8 @@ import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
-from duck_wrangler import diffs, runs
-from duck_wrangler.api import http, registry
+from duckbuild import diffs, runs
+from duckbuild.api import http, registry
 from tests.conftest import ORIGIN
 from tests.test_environments import ENV
 from tests.test_local import LOCAL, with_raw_data
@@ -27,7 +27,7 @@ def make_token(browser, label="Claude Code", scope="read", expires="90", query=F
     data = {"label": label, "control_scope": scope, "expires": expires} | ({"query": "on"} if query else {})
     page = browser.post("/account/tokens", data=data)
     assert page.status_code == 200, page.text
-    match = re.search(r'value="(dw_[^"]+)"', page.text)
+    match = re.search(r'value="(duckbuild_[^"]+)"', page.text)
     assert match, "the new token is shown once"
     return match.group(1)
 
@@ -79,7 +79,7 @@ def test_a_role_caps_the_scopes_its_tokens_can_have(app, admin, sql):
     assert refused.status_code == 422 and "Your role caps it" in refused.text
     assert 'value="admin"' not in operator.get("/account").text
     assert 'value="admin"' in browser.get("/account").text
-    # Viewers are for the data going into BI: their tokens only query metrics, never see Duck Wrangler itself.
+    # Viewers are for the data going into BI: their tokens only query metrics, never see Duckbuild itself.
     viewer = make_viewer(app, browser)
     refused = viewer.post("/account/tokens", data={"label": "x", "control_scope": "read", "query": "on"})
     assert refused.status_code == 422 and "Your role caps it" in refused.text
@@ -100,7 +100,7 @@ def test_the_api_needs_a_valid_token(app, admin, sql):
     browser, _ = admin
     assert app.browser().get("/api/v1").status_code == 401  # A session cookie isn't enough.
     assert browser.get("/api/v1").status_code == 401
-    bad = agent(app, "dw_nope").get("/api/v1")
+    bad = agent(app, "duckbuild_nope").get("/api/v1")
     assert bad.status_code == 401 and bad.headers["www-authenticate"].startswith("Bearer")
 
     token = make_token(browser, expires="30")
@@ -402,7 +402,7 @@ def test_a_token_limited_to_some_projects_sees_nothing_of_the_others(app, admin,
             "projects": [main],
         },
     )
-    token = re.search(r'value="(dw_[^"]+)"', page.text).group(1)
+    token = re.search(r'value="(duckbuild_[^"]+)"', page.text).group(1)
     client = agent(app, token)
 
     assert [p["slug"] for p in call(client, "list_projects").json()["projects"]] == ["main"]
@@ -472,7 +472,7 @@ def fake_semantic(monkeypatch, sent=None):
     """Stand in for the semantic service, which runs MetricFlow on another Python."""
     import json
 
-    from duck_wrangler import semantic
+    from duckbuild import semantic
 
     def transport(url, body, timeout):
         request = json.loads(body)
@@ -651,7 +651,7 @@ def test_every_result_matches_its_output_schema(app, admin, sql, monkeypatch):
     ]
     assert {name for name, _ in calls} == set(registry.REGISTRY), "every tool is checked"
     sql.execute(
-        "update data_diffs set saved_to = 'shop_pr_7.duck_wrangler_diff', saved_tables = '{orders__added}'"
+        "update data_diffs set saved_to = 'shop_pr_7.duckbuild_diff', saved_tables = '{orders__added}'"
         " where run_id = %s",
         (run,),
     )
@@ -688,7 +688,7 @@ def test_the_reference_page_lists_every_tool(app, admin):
 
     # The same reference, as Markdown for the copy button: every tool, its route, and untrusted fields marked.
     markdown = page.text.split('class="reference-markdown"')[1].split("</textarea>")[0]
-    assert "# Duck Wrangler API" in markdown and "Copy as Markdown" in page.text
+    assert "# Duckbuild API" in markdown and "Copy as Markdown" in page.text
     for name in registry.REGISTRY:
         assert f"MCP tool `{name}`" in markdown, name
     assert "`GET /api/v1/projects/{project}/runs`" in markdown and "`lines[].text` (untrusted)" in markdown

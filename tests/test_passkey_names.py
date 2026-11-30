@@ -1,6 +1,6 @@
 import uuid
 
-from duck_wrangler import passkeys
+from duckbuild import passkeys
 from tests.authenticator import Authenticator
 from tests.conftest import ORIGIN
 

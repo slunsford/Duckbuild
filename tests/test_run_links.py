@@ -2,7 +2,7 @@ from tests.test_environments import ENV
 
 
 def test_runs_list_links_each_run_to_its_job(admin, sql):
-    from duck_wrangler import runs
+    from duckbuild import runs
 
     browser, _ = admin
     browser.post("/projects/main/environments", data=ENV)
@@ -13,7 +13,7 @@ def test_runs_list_links_each_run_to_its_job(admin, sql):
 
 
 def test_commit_links_follow_the_repository():
-    from duck_wrangler.github import commit_url
+    from duckbuild.github import commit_url
 
     sha = "3f9a2c1d8e7b"
     assert (
@@ -33,7 +33,7 @@ def test_commit_links_follow_the_repository():
 
 
 def test_runs_show_durations_in_minutes_and_hours(admin, sql):
-    from duck_wrangler import runs
+    from duckbuild import runs
 
     browser, _ = admin
     browser.post("/projects/main/environments", data=ENV)

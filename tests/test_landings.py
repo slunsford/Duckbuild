@@ -1,8 +1,8 @@
 import json
 from datetime import UTC, datetime, timedelta
 
-from duck_wrangler import landings, runs
-from duck_wrangler.scheduler import Scheduler
+from duckbuild import landings, runs
+from duckbuild.scheduler import Scheduler
 from tests.test_flights import FakeAccount, deploy, flights_env, follow, write_flight
 from tests.test_worker import log_text, make_env, make_job, run_row
 

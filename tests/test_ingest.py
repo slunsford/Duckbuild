@@ -1,7 +1,7 @@
 """Flights environments, and the dbt environments that read the raw data they hold."""
 
-from duck_wrangler import ingest
-from duck_wrangler.worker import profiles
+from duckbuild import ingest
+from duckbuild.worker import profiles
 from tests.test_environments import ENV
 from tests.test_reconcile import seen_share
 
@@ -52,7 +52,7 @@ def test_a_flights_environment_holds_raw_data_and_keeps_a_share(admin, sql):
     browser.post("/projects/main/environments", data=ENV)
     assert ">Ingest</option>" not in browser.get("/prod/jobs/new").text
 
-    # Duck Wrangler keeps the share, so it can't be removed or changed by hand. People can still be granted.
+    # Duckbuild keeps the share, so it can't be removed or changed by hand. People can still be granted.
     owned = "/ingest/owned"
     assert "keeps this share" in browser.post(f"{owned}/shares/{1}/remove").text
     assert (

@@ -5,8 +5,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
-from duck_wrangler import alerts, mail, runs, sealing
-from duck_wrangler.alerts import SendResult
+from duckbuild import alerts, mail, runs, sealing
+from duckbuild.alerts import SendResult
 from tests.test_worker import make_env, make_job, set_behaviour
 
 RESEND_KEY = "re_test_key_abcdefgh"
@@ -20,7 +20,7 @@ def deliveries(sql):
 
 
 def sample(sql):
-    return alerts.test_message(sql, "https://duck-wrangler.example.com")
+    return alerts.test_message(sql, "https://duckbuild.example.com")
 
 
 def run_job(worker, sql, job):
@@ -54,7 +54,7 @@ def test_alerts_on_new_failure_and_recovery_only(worker, sql, repo, job):
     # Job and environment recipients, without duplicates.
     assert sorted(d["email"] for d in sent) == ["ops@example.com", "team@example.com"]
     assert sent[0]["kind"] == "failure"
-    assert sent[0]["subject"] == "[Duck Wrangler] Failed: Nightly in Prod"
+    assert sent[0]["subject"] == "[Duckbuild] Failed: Nightly in Prod"
     assert f"/runs/{first_failure}" in sent[0]["body"] and "model.analytics.orders: error" in sent[0]["body"]
     # Text and HTML say the same things: the failed step, the failing node, a link to the run.
     assert "Step: 1 of 1: dbt build" in sent[0]["body"]
@@ -128,7 +128,7 @@ def test_delivery_sends_one_email_per_address(sql, configured):
     assert [c["to"] for c in sender.calls] == ["a@example.com", "b@example.com"]
     call = sender.calls[0]
     assert call["api_key"] == RESEND_KEY and call["sender"] == "\"Acme 'Data'\" <alerts@example.com>"
-    assert call["idempotency_key"].startswith("duck-wrangler-alert-delivery-")
+    assert call["idempotency_key"].startswith("duckbuild-alert-delivery-")
     assert "Email is working" in call["text"] and call["html"].startswith("<!doctype html>")
     assert {d["status"] for d in deliveries(sql)} == {"sent"}
     assert alerts.deliver_pending(sql, configured, send=sender) == 0

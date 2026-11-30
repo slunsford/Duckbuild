@@ -1,0 +1,225 @@
+{% extends "base.html" %}
+{% from "_macros.html" import breadcrumbs, field, datetime, secret_status %}
+{% block title %}{% if env %}Edit {{ env.name }}{% else %}New environment{% endif %}{% endblock %}
+{% block content %}
+{#- A field whose hint depends on what the environment is for: each hint shows only for its kinds (data-for). #}
+{% macro hinted_field(name, label, hints, required=False) -%}
+<div class="field {% if errors.get(name) %}has-error{% endif %}">
+  <label for="{{ name }}">{{ label }}</label>
+  <input id="{{ name }}" name="{{ name }}" value="{{ values.get(name) or '' }}" {% if required %}required{% endif %} aria-describedby="{{ name }}-help">
+  {% if errors.get(name) %}<p class="field-error" id="{{ name }}-help">{{ errors[name] }}</p>
+  {% else %}<div id="{{ name }}-help">{% for kinds, hint in hints.items() %}<p class="field-hint" data-for="{{ kinds }}">{{ hint }}</p>{% endfor %}</div>{% endif %}
+</div>
+{%- endmacro %}
+{% if env %}
+{% include "environments/_edit_header.html" %}
+{% else %}
+{{ breadcrumbs([("Environments", "/environments"), ("New environment", None)]) }}
+<header class="page-header">
+  <h1>{% if env %}Edit {{ env.name }}{% else %}New environment{% endif %}</h1>
+</header>
+
+{% endif %}
+
+<form class="form environment-form" method="post" action="{% if env %}{{ env_url(env.project_slug, env.slug) }}{% else %}{{ ctx.environments_path() }}{% endif %}">
+  <fieldset>
+    <legend>Identity</legend>
+    <div class="field {% if errors.get('kind') %}has-error{% endif %}">
+      <label for="kind">Type</label>
+      <select id="kind" name="kind" {% if env %}disabled{% endif %}>
+        <option value="dbt" {% if values.get('kind', 'dbt') == 'dbt' %}selected{% endif %}>dbt: builds models with dbt jobs</option>
+        <option value="flights" {% if values.get('kind') == 'flights' %}selected{% endif %}>Flights: deploys and runs the project's flights</option>
+        <option value="local" {% if values.get('kind') == 'local' %}selected{% endif %}>Local: developers' own machines, and the profiles.yml they download</option>
+        <option value="guides" {% if values.get('kind') == 'guides' %}selected{% endif %}>Guides: publishes the project's guides to MotherDuck</option>
+      </select>
+      {% if env %}<p class="field-hint">Fixed once the environment is created.</p>{% else %}
+      <p class="field-hint" data-for="flights">A flights environment deploys and runs the flights in <code>flights/</code>, and owns the database they write to, which it shares with the dbt environments that read from it. Duckbuild doesn't deploy flights yet; for now it owns and shares the database.</p>
+      <p class="field-hint" data-for="guides">A guides environment publishes the Markdown files in <code>guides/</code> as MotherDuck guides, which agents read to answer questions about the data. It owns no database and has no jobs.</p>
+      <p class="field-hint" data-for="local">A local environment describes how developers build with the dbt CLI on their own machines, and generates the <code>profiles.yml</code> they download. It has no connection or jobs: each developer connects with their own MotherDuck token.</p>
+      {% endif %}
+      {% if errors.get('kind') %}<p class="field-error">{{ errors.kind }}</p>{% endif %}
+    </div>
+    {{ field("name", "Name", values, errors, required=True, hint="Shown in the UI, e.g. Production.") }}
+    {{ field("slug", "Slug", values, errors, required=True, hint="Used in URLs, e.g. prod. Follows the name until you set your own. Changing it changes the environment's links.", attrs='data-slug-from="name"') }}
+    <div class="field" data-for="dbt">
+      <label class="check"><input type="checkbox" name="for_viewers" {% if values.get('for_viewers') %}checked{% endif %}> Visible to viewers</label>
+      <p class="field-hint">Viewers see its jobs' health and when its data was last built, never logs, results or settings.</p>
+    </div>
+  </fieldset>
+
+  <fieldset data-for="dbt flights guides">
+    <legend>Git</legend>
+    <div class="field {% if errors.get('ref_kind') %}has-error{% endif %}">
+      <label for="ref_kind">Follows</label>
+      <select id="ref_kind" name="ref_kind">
+        {% for kind, label in ref_kinds.items() %}
+        <option value="{{ kind }}" {% if values.get('ref_kind') == kind %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+      {% if errors.get('ref_kind') %}<p class="field-error">{{ errors.ref_kind }}</p>{% endif %}
+    </div>
+    {{ field("ref_name", "Branch or tag", values, errors, hint="The branch or tag to follow, e.g. main.", attrs='data-enabled-when="ref_kind:branch tag"') }}
+    <p class="field-hint" data-for="flights">For a flights environment, the commit whose <code>flights/</code> folder gets deployed.</p>
+    <p class="field-hint" data-for="guides">For a guides environment, the commit whose <code>guides/</code> folder gets published.</p>
+    <div class="field">
+      <label class="check"><input type="checkbox" name="github_deployments" {% if values.get('github_deployments', true) %}checked{% endif %}> Report deployments to GitHub</label>
+      <p class="field-hint">Shows what it runs on the repository&#39;s deployments, through the GitHub App. Runs from merges, releases and by hand count, and scheduled runs only when they build a new commit.</p>
+    </div>
+  </fieldset>
+
+  <fieldset>
+    <legend>MotherDuck</legend>
+    <div class="field {% if errors.get('connection_id') %}has-error{% endif %}" data-for="dbt flights guides">
+      <label for="connection_id">Connection</label>
+      <select id="connection_id" name="connection_id">
+        {% for c in connections %}
+        <option value="{{ c.id }}" {% if values.get('connection_id')|string == c.id|string %}selected{% endif %}>{% if c.organization %}{{ c.organization }} · {% endif %}{{ c.name }} ({{ c.service_account }}){% if not c.has_token %} — no token{% endif %}</option>
+        {% endfor %}
+        <option value="new" {% if values.get('connection_id') == 'new' or not connections %}selected{% endif %}>New connection…</option>
+      </select>
+      <p class="field-hint">The service account runs act as. Connections are shared, so this one can serve other environments too. Manage them in Settings.</p>
+      {% if errors.get('connection_id') %}<p class="field-error">{{ errors.connection_id }}</p>{% endif %}
+    </div>
+    <div class="new-connection" data-for="dbt flights guides">
+      {{ field("new_name", "Connection name", values, errors, hint="e.g. Acme prod writer. Added to the shared list.") }}
+      {{ field("new_organization", "Organization", values, errors, hint="Optional label, e.g. the MotherDuck organization.") }}
+      {{ field("new_service_account", "Service account", values, errors, hint="The account runs act as. It owns the databases dbt builds into.") }}
+      {{ field("new_token", "Token", {}, errors, type="password", hint="Optional now; runs can't start until it's set. Sealed so only the worker can read it.", attrs='autocomplete="off"') }}
+    </div>
+    {#- Not marked required: it's hidden for a guides environment, which has none, and the server checks it. #}
+    <div data-for="dbt flights local">
+    {{ hinted_field("target_database", "Database", hints={
+      "dbt flights": "Where dbt builds, e.g. analytics_prod, or where flights write, e.g. ingest. Created for the service account if it doesn't exist. Flights environments in several projects can share one.",
+      "local": "Where each developer builds, e.g. dbt_dev. Every developer has one of this name in their own MotherDuck account, so the profile is the same for everyone.",
+    }) }}
+    </div>
+  </fieldset>
+
+  <fieldset data-for="local">
+    <legend>Targets</legend>
+    <input type="hidden" name="targets_form" value="1">
+    <p class="field-hint">Each target is an output of the profile, so a developer chooses where a build runs with <code>--target</code> instead of editing the file.</p>
+    <div class="target-option">
+      <label class="check"><input type="checkbox" name="md_target_on" {% if values.get('md_target_on') %}checked{% endif %}> In MotherDuck</label>
+      {{ field("md_target", "Target name", values, errors, hint="Builds into the database in the developer's own MotherDuck account.") }}
+    </div>
+    <div class="target-option">
+      <label class="check"><input type="checkbox" name="file_target_on" {% if values.get('file_target_on') %}checked{% endif %}> In a DuckDB file</label>
+      {{ field("file_target", "Target name", values, errors, hint="Builds into a .duckdb file of the same name on the developer's machine, which is quicker to iterate on and costs nothing in MotherDuck. It still reads shares from MotherDuck.") }}
+    </div>
+    <div class="field">
+      <label for="default_target">Default target</label>
+      <select id="default_target" name="default_target">
+        <option value="md" {% if values.get('default_target') != 'file' %}selected{% endif %}>In MotherDuck</option>
+        <option value="file" {% if values.get('default_target') == 'file' %}selected{% endif %}>In a DuckDB file</option>
+      </select>
+      <p class="field-hint">What the profile's <code>target:</code> names, used when dbt is run without <code>--target</code>.</p>
+    </div>
+    {{ field("threads", "Threads", values, errors, type="number", hint="How many models dbt builds at once.", attrs='min="1" max="64"') }}
+  </fieldset>
+
+  <fieldset data-for="flights">
+    <legend>Flights</legend>
+    {{ field("flights_dir", "Flights directory", values, errors, hint="Where the flights are in the repository. Each directory in it with a flight.metadata.json is deployed as a flight.") }}
+  </fieldset>
+
+  <fieldset data-for="guides">
+    <legend>Guides</legend>
+    {{ field("guides_dir", "Guides directory", values, errors, hint="Where the guides are in the repository. Each .md file in it is published as a guide, and its folder is its topic: revenue/nrr.md is in revenue.") }}
+  </fieldset>
+
+  <fieldset data-for="flights">
+    <legend>Flight config</legend>
+    {% set rows = values.get('flight_config') or [] %}
+    <div class="field pair-rows {% if errors.get('flight_config') %}has-error{% endif %}" data-rows>
+      <div class="pair-head" aria-hidden="true"><span>Name</span><span>Value</span></div>
+      <ol data-row-list>
+        {% for c in rows + ([{}] if not rows else []) %}
+        <li class="pair-row">
+          <input name="config_name" value="{{ c.get('name', '') }}" placeholder="TARGET_DATABASE" aria-label="Name" autocomplete="off" spellcheck="false">
+          <input name="config_value" value="{{ c.get('value', '') }}" placeholder="ingest" aria-label="Value" autocomplete="off" spellcheck="false">
+          <button type="button" class="icon-button" data-remove-row aria-label="Remove" title="Remove"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+        </li>
+        {% endfor %}
+      </ol>
+      <button type="button" class="button button-small" data-add-row><i class="fa-solid fa-plus" aria-hidden="true"></i>Add a setting</button>
+      {% if errors.get('flight_config') %}<p class="field-error">{{ errors.flight_config }}</p>
+      {% else %}<p class="field-hint">Every flight deployed here gets these as environment variables, over the <code>config</code> in its <code>flight.metadata.json</code>, so the same flight can write to <code>ingest_dev</code> here and <code>ingest</code> elsewhere. Anyone who can run a flight can read its config, so keep secrets in MotherDuck's flight secrets. Saving a change deploys the flights again.</p>{% endif %}
+    </div>
+  </fieldset>
+
+  <fieldset data-for="flights">
+    <legend>Sharing with dbt</legend>
+    {{ field("source_name", "Name dbt sources use", values, errors, hint="As in database: ingest. Each dbt environment that reads from this one gets its share attached under this name. Leave empty to use the database's name.") }}
+  </fieldset>
+
+  <fieldset data-for="dbt local">
+    <legend>dbt</legend>
+    <div data-for="dbt">{{ field("dbt_target", "Target name", values, errors, hint="Passed to dbt as the target, so target-aware macros keep working.") }}</div>
+    {{ field("dbt_schema", "Schema", values, errors, hint="Optional, e.g. prod; models with their own schema get it as a prefix, e.g. prod_stg. Leave empty for main.") }}
+    {{ hinted_field("dbt_version", "dbt version", hints={
+      "dbt": "Leave empty to use the newest installed dbt whose DuckDB MotherDuck supports, or pin one, e.g. 2.0.11. DuckDB comes with dbt.",
+      "local": "The version developers should install, shown next to the download, e.g. 2.0.11. Leave empty to show what the deployed environments use.",
+    }) }}
+  </fieldset>
+
+  <fieldset data-for="dbt local">
+    <legend>Reads data from</legend>
+    {% set project_id = env.project_id if env else values.get('project_id') %}
+    {% set own = flights|selectattr("project_id", "equalto", project_id)|list %}
+    <div class="field {% if errors.get('reads_from') %}has-error{% endif %}">
+      <label for="reads_from">Raw data</label>
+      <select id="reads_from" name="reads_from">
+        <option value="" {% if not values.get('reads_from') %}selected{% endif %}>{% if own|length == 1 %}This project's flights environment, {{ own[0].name }}{% else %}This project's flights environment{% endif %}</option>
+        {% for f in flights %}
+        <option value="{{ f.id }}" {% if values.get('reads_from') == f.id|string %}selected{% endif %}>{% if f.project_id != project_id %}{{ f.project_name }} · {% endif %}{{ f.name }} ({{ f.target_database }})</option>
+        {% endfor %}
+        <option value="none" {% if values.get('reads_from') == 'none' %}selected{% endif %}>Nothing</option>
+      </select>
+      {% if own|length != 1 %}<p class="field-hint">The project's flights environment is used once the project has exactly one.</p>{% endif %}
+      <p class="field-hint" data-for="dbt">Its database's share is granted to this environment's service account and attached under the name its dbt sources use, so you don't add either by hand.</p>
+      <p class="field-hint" data-for="local">Its database's share is granted to the developers' MotherDuck users and roles, which you list on the Databases tab, and the profile attaches it by URL under the name dbt sources use.</p>
+      {% if errors.get('reads_from') %}<p class="field-error">{{ errors.reads_from }}</p>{% endif %}
+    </div>
+
+    {#- Any other database or share, each attached under an alias. The rows grow and shrink (forms.js); with no
+        script, the blank row still adds one. #}
+    {% set rows = values.get('attachments') or [] %}
+    <div class="field pair-rows {% if errors.get('attachments') %}has-error{% endif %}" data-rows>
+      <span class="field-title">Other databases and shares</span>
+      <div class="pair-head" aria-hidden="true"><span>Alias</span><span>Database or share</span></div>
+      <ol data-row-list>
+        {% for a in rows + ([{}] if not rows else []) %}
+        <li class="pair-row">
+          <input name="attach_alias" value="{{ a.get('alias', '') }}" placeholder="lookups" aria-label="Alias" autocomplete="off">
+          <input name="attach_source" value="{{ a.get('source', '') }}" placeholder="md:_share/lookups/…" aria-label="Database or share" autocomplete="off">
+          <button type="button" class="icon-button" data-remove-row aria-label="Remove" title="Remove"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+        </li>
+        {% endfor %}
+      </ol>
+      <button type="button" class="button button-small" data-add-row><i class="fa-solid fa-plus" aria-hidden="true"></i>Add a database or share</button>
+      {% if errors.get('attachments') %}<p class="field-error">{{ errors.attachments }}</p>
+      {% else %}<p class="field-hint">Each is attached under its alias, so sources that declare a <code>database:</code> resolve the same way here as elsewhere. Give a database as <code>md:&lt;name&gt;</code>, or a share by its URL, <code>md:_share/&lt;name&gt;/&lt;id&gt;</code>.<span data-for="local"> A developer's account hasn't attached a service account's shares, so give a share by its URL, or by the name of one Duckbuild records.</span></p>{% endif %}
+    </div>
+  </fieldset>
+
+  <div class="form-actions">
+    <button class="button button-primary">{% if env %}Save{% else %}Create environment{% endif %}</button>
+    <a class="button" href="{% if env %}{{ env_url(env.project_slug, env.slug) }}{% else %}/environments{% endif %}">Cancel</a>
+  </div>
+</form>
+
+{% if env %}
+<section class="panel danger-zone">
+  <h2>Delete environment</h2>
+  <p>This removes Duckbuild's record of the environment. Its connection stays for other environments. Databases and shares in MotherDuck are left as they are.</p>
+  <form class="inline-form" method="post" action="{{ env_url(env.project_slug, env.slug) }}/delete">
+    <div class="field">
+      <label for="confirm">Type <code>{{ env.slug }}</code> to confirm</label>
+      <input id="confirm" name="confirm" autocomplete="off" required pattern="{{ env.slug }}">
+    </div>
+    <button class="button button-danger">Delete</button>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

@@ -1,6 +1,6 @@
 import psycopg
 
-from duck_wrangler import db, sealing
+from duckbuild import db, sealing
 
 
 def test_migrations_apply_once(database_url):
@@ -9,7 +9,7 @@ def test_migrations_apply_once(database_url):
         row = conn.execute("select name, sign_in_method from instance").fetchone()
     assert row is not None
     name, method = row
-    assert (name, method) == ("Duck Wrangler", "passkeys")
+    assert (name, method) == ("Duckbuild", "passkeys")
 
 
 def test_sealed_secret_opens_only_with_private_key():
@@ -36,7 +36,7 @@ def test_processes_stop_when_the_database_is_newer_than_their_code(database_url)
     import psycopg
     import pytest
 
-    from duck_wrangler import db
+    from duckbuild import db
 
     with psycopg.connect(database_url, autocommit=True) as conn:
         db.check_schema(conn)  # Up to date: fine.
@@ -47,7 +47,7 @@ def test_processes_stop_when_the_database_is_newer_than_their_code(database_url)
 
 
 def test_log_colors_become_spans_and_text_stays_escaped():
-    from duck_wrangler.web import ansi
+    from duckbuild.web import ansi
 
     line = "\x1b[32m\x1b[1m Succeeded\x1b[0m model \x1b[36mmain.<orders>\x1b[0m & done"
     html = str(ansi.to_html(line))
@@ -62,7 +62,7 @@ def test_log_colors_become_spans_and_text_stays_escaped():
 
 
 def test_dbt_result_lines_are_marked_for_wrapping():
-    from duck_wrangler.web import ansi
+    from duckbuild.web import ansi
 
     assert '<span class="log-result">' in str(
         ansi.log_line("    \x1b[32mPassed\x1b[0m test  not_null_orders_id [3 of 9 in 0.2s]")

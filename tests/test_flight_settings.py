@@ -1,8 +1,8 @@
 import uuid
 from datetime import timedelta
 
-from duck_wrangler import flights
-from duck_wrangler.scheduler import Scheduler
+from duckbuild import flights
+from duckbuild.scheduler import Scheduler
 from tests.test_flights import FakeAccount, deploy, flights_env, write_flight
 from tests.test_ingest import FLIGHTS, add_connection
 from tests.test_worker import log_text, run_row
@@ -94,7 +94,7 @@ def test_flight_schedules_start_runs(app, admin, sql, settings):
         (env["id"], str(uuid.uuid4())),
     ).fetchone()["id"]
     page = browser.get("/main/ingest/flights/orders").text
-    assert "No schedules in Duck Wrangler." in page and "Add a schedule" in page
+    assert "No schedules in Duckbuild." in page and "Add a schedule" in page
     added = browser.post(
         "/main/ingest/flights/orders/schedules",
         data={"every": "daily", "at": "06:30", "timezone": "Europe/Paris"},

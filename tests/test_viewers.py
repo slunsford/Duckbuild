@@ -1,6 +1,6 @@
 """Viewers are for the data going into BI: the health and freshness of the environments marked for them."""
 
-from duck_wrangler import runs
+from duckbuild import runs
 from tests.test_environments import ENV
 from tests.test_runs_web import make_viewer
 

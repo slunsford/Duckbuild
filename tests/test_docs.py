@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from duck_wrangler import runs
-from duck_wrangler.docs import content, graph
-from duck_wrangler.docs.build import Inputs, Resource, build_site, layer_of
+from duckbuild import runs
+from duckbuild.docs import content, graph
+from duckbuild.docs.build import Inputs, Resource, build_site, layer_of
 from tests.conftest import git
 from tests.test_runs_web import make_viewer
 from tests.test_worker import TOKEN, log_text, make_env, make_job, run_row
@@ -572,7 +572,7 @@ def test_graphs_are_colored_by_status_or_by_layer_as_the_reader_last_chose(app, 
     page = served.get("/docs/prod/model/orders/").text
     assert '<input type="radio" name="graph-color" value="status" checked>' in page and "Color by" in page
     assert '<span class="docs-swatch layer-mart"></span>Mart' in page
-    served.cookies.set("dw_graph_color", "layer")
+    served.cookies.set("duckbuild_graph_color", "layer")
     page = served.get("/docs/prod/lineage/").text
     assert '<input type="radio" name="graph-color" value="layer" checked>' in page
     assert '<span class="docs-swatch layer-source"></span>Source' in page
@@ -586,8 +586,8 @@ def test_the_filters_hint_gives_way_to_a_clear_button(served):
 
 
 def test_a_node_skipped_after_an_upstream_failure_keeps_its_last_real_result(sql, keys):
-    from duck_wrangler import runs
-    from duck_wrangler.worker.docs import latest_results
+    from duckbuild import runs
+    from duckbuild.worker.docs import latest_results
     from tests.test_worker import make_env, make_job
 
     env = make_env(sql, keys)

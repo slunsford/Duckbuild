@@ -1,5 +1,5 @@
 [project]
-name = "duck-wrangler"
+name = "duckbuild"
 version = "0.1.0"
 description = "A self-hosted replacement for dbt Cloud on MotherDuck"
 readme = "README.md"
@@ -28,7 +28,7 @@ dependencies = [
 ]
 
 [project.scripts]
-duck-wrangler = "duck_wrangler.__main__:main"
+duckbuild = "duckbuild.__main__:main"
 
 [dependency-groups]
 dev = [
@@ -45,7 +45,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["duck_wrangler"]
+packages = ["duckbuild"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

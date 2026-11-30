@@ -12,8 +12,8 @@ from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from duck_wrangler import auth, oidc
-from duck_wrangler.oidc import OIDCError
+from duckbuild import auth, oidc
+from duckbuild.oidc import OIDCError
 from tests.authenticator import Authenticator
 from tests.conftest import ORIGIN
 

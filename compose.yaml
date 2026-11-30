@@ -1,12 +1,12 @@
-# Duck Wrangler on one host. Copy .env.example to .env and fill it in first.
+# Duckbuild on one host. Copy .env.example to .env and fill it in first.
 
 x-image: &image
   # Production sets this to the image the Deploy workflow publishes; the default builds locally.
-  image: ${DUCK_WRANGLER_IMAGE:-duck-wrangler:local}
+  image: ${DUCKBUILD_IMAGE:-duckbuild:local}
   build: .
 
 x-database: &database
-  DATABASE_URL: postgresql://duck_wrangler:${POSTGRES_PASSWORD:?set in .env}@postgres/duck_wrangler
+  DATABASE_URL: postgresql://duckbuild:${POSTGRES_PASSWORD:?set in .env}@postgres/duckbuild
 
 services:
   web:
@@ -17,12 +17,12 @@ services:
         condition: service_healthy
     environment:
       <<: *database
-      DUCK_WRANGLER_BASE_URL: ${DUCK_WRANGLER_BASE_URL:?set in .env}
+      DUCKBUILD_BASE_URL: ${DUCKBUILD_BASE_URL:?set in .env}
       # The web app seals secrets but can't open them: it gets the public key only.
-      DUCK_WRANGLER_SECRETS_PUBLIC_KEY: ${DUCK_WRANGLER_SECRETS_PUBLIC_KEY:?run `duck-wrangler keygen` and set in .env}
+      DUCKBUILD_SECRETS_PUBLIC_KEY: ${DUCKBUILD_SECRETS_PUBLIC_KEY:?run `duckbuild keygen` and set in .env}
     volumes:
       # The worker renders the docs here; the web app only serves them.
-      - artifacts:/var/lib/duck-wrangler/artifacts:ro
+      - artifacts:/var/lib/duckbuild/artifacts:ro
     expose:
       - "8000"
     healthcheck:
@@ -32,36 +32,36 @@ services:
 
   worker:
     <<: *image
-    command: ["duck-wrangler", "worker"]
+    command: ["duckbuild", "worker"]
     restart: unless-stopped
     depends_on:
       postgres:
         condition: service_healthy
     environment:
       <<: *database
-      DUCK_WRANGLER_BASE_URL: ${DUCK_WRANGLER_BASE_URL:?set in .env}
+      DUCKBUILD_BASE_URL: ${DUCKBUILD_BASE_URL:?set in .env}
       # Only the worker can open sealed tokens.
-      DUCK_WRANGLER_SECRETS_PUBLIC_KEY: ${DUCK_WRANGLER_SECRETS_PUBLIC_KEY:?set in .env}
-      DUCK_WRANGLER_SECRETS_PRIVATE_KEY: ${DUCK_WRANGLER_SECRETS_PRIVATE_KEY:?set in .env}
+      DUCKBUILD_SECRETS_PUBLIC_KEY: ${DUCKBUILD_SECRETS_PUBLIC_KEY:?set in .env}
+      DUCKBUILD_SECRETS_PRIVATE_KEY: ${DUCKBUILD_SECRETS_PRIVATE_KEY:?set in .env}
       # Read-only query tokens for the semantic layer are sealed to this; only that service can open them.
-      DUCK_WRANGLER_SEMANTIC_PUBLIC_KEY: ${DUCK_WRANGLER_SEMANTIC_PUBLIC_KEY:-}
+      DUCKBUILD_SEMANTIC_PUBLIC_KEY: ${DUCKBUILD_SEMANTIC_PUBLIC_KEY:-}
     volumes:
-      - artifacts:/var/lib/duck-wrangler/artifacts
-      - work:/var/lib/duck-wrangler/work
+      - artifacts:/var/lib/duckbuild/artifacts
+      - work:/var/lib/duckbuild/work
       # Pinned dbt v2 binaries, laid out as <version>/dbt.
-      - ${DUCK_WRANGLER_DBT_DIR:-./dbt}:/opt/dbt:ro
+      - ${DUCKBUILD_DBT_DIR:-./dbt}:/opt/dbt:ro
 
   # MetricFlow, on the internal network only: the web app checks API tokens and passes metric queries on. It holds
   # no connection's token, only the key that opens the short-lived read-only ones the worker mints.
   semantic:
     <<: *image
-    command: ["/app/semantic/.venv/bin/duck-wrangler-semantic"]
+    command: ["/app/semantic/.venv/bin/duckbuild-semantic"]
     restart: unless-stopped
     environment:
-      DUCK_WRANGLER_SEMANTIC_PRIVATE_KEY: ${DUCK_WRANGLER_SEMANTIC_PRIVATE_KEY:-}
+      DUCKBUILD_SEMANTIC_PRIVATE_KEY: ${DUCKBUILD_SEMANTIC_PRIVATE_KEY:-}
     volumes:
       # The semantic manifests of the builds it serves.
-      - artifacts:/var/lib/duck-wrangler/artifacts:ro
+      - artifacts:/var/lib/duckbuild/artifacts:ro
     expose:
       - "8001"
     healthcheck:
@@ -71,14 +71,14 @@ services:
 
   scheduler:
     <<: *image
-    command: ["duck-wrangler", "scheduler"]
+    command: ["duckbuild", "scheduler"]
     restart: unless-stopped
     depends_on:
       postgres:
         condition: service_healthy
     environment:
       <<: *database
-      DUCK_WRANGLER_BASE_URL: ${DUCK_WRANGLER_BASE_URL:?set in .env}
+      DUCKBUILD_BASE_URL: ${DUCKBUILD_BASE_URL:?set in .env}
 
   caddy:
     image: caddy:2.11
@@ -101,14 +101,14 @@ services:
     image: postgres:18
     restart: unless-stopped
     environment:
-      POSTGRES_USER: duck_wrangler
+      POSTGRES_USER: duckbuild
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
-      POSTGRES_DB: duck_wrangler
+      POSTGRES_DB: duckbuild
     volumes:
       # Postgres 18 images keep data in a versioned directory under /var/lib/postgresql.
       - postgres:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U duck_wrangler -d duck_wrangler"]
+      test: ["CMD-SHELL", "pg_isready -U duckbuild -d duckbuild"]
       interval: 5s
       timeout: 5s
       retries: 10

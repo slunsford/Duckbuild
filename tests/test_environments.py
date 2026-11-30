@@ -1,4 +1,4 @@
-from duck_wrangler import sealing
+from duckbuild import sealing
 
 ENV = {
     "name": "Production",
@@ -84,7 +84,7 @@ def test_unsealable_new_token_saves_nothing(app, admin, sql):
             "new_token": "md_nope",
         },
     )
-    assert bad.status_code == 422 and "DUCK_WRANGLER_SECRETS_PUBLIC_KEY" in bad.text
+    assert bad.status_code == 422 and "DUCKBUILD_SECRETS_PUBLIC_KEY" in bad.text
     assert sql.execute("select count(*) as n from environments").fetchone()["n"] == 0
 
 

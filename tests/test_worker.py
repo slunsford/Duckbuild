@@ -3,7 +3,7 @@ import threading
 import time
 from pathlib import Path
 
-from duck_wrangler import runs, sealing
+from duckbuild import runs, sealing
 from tests.conftest import git, install_dbt
 
 TOKEN = "md_service_token_9f8e7d6c"
@@ -96,7 +96,7 @@ def test_successful_build(worker, sql, keys, repo):
     assert "token: ****" in log and TOKEN not in log
     assert "md:analytics_prod" in log and "alias: ingest" in log and "read_only: true" in log
     env_keys = next(line for line in log.splitlines() if line.startswith("env keys:"))
-    assert "MOTHERDUCK_TOKEN" in env_keys and "DUCK_WRANGLER" not in env_keys
+    assert "MOTHERDUCK_TOKEN" in env_keys and "DUCKBUILD" not in env_keys
 
     kept = worker.settings.artifacts_dir / "runs" / str(run_id)
     assert (kept / "manifest.json").is_file() and (kept / "metadata" / "nodes.parquet").is_file()
@@ -338,7 +338,7 @@ def test_offline_runs_dont_touch_motherduck(worker, sql, keys):
 
 
 def test_probe_works_with_a_relative_dbt_path(worker, tmp_path, monkeypatch):
-    from duck_wrangler.worker import versions
+    from duckbuild.worker import versions
 
     monkeypatch.chdir(tmp_path)
     assert versions.bundled_duckdb(Path("dbt/2.0.0/dbt")) == "1.5.6"
@@ -417,7 +417,7 @@ def test_the_duckdb_client_can_read_timestamps_with_time_zones():
 def test_each_motherduck_account_gets_its_own_duckdb_instance(monkeypatch, tmp_path):
     # DuckDB keeps one instance per path in a process, so two accounts on plain `md:` collide. Each account's
     # path has to differ, stay the same between its own connections, and never contain the token.
-    from duck_wrangler.worker import motherduck
+    from duckbuild.worker import motherduck
 
     opened = []
     monkeypatch.setattr(motherduck.duckdb, "connect", lambda path, config: opened.append((path, config)))

@@ -1,0 +1,130 @@
+"""Copying finished runs to the duckbuild database in MotherDuck, as the project's chosen connection.
+
+Each batch replaces its runs' rows (delete, then insert, in one transaction), so copying a run again, after a retry
+or a change of connection and back, never doubles it. The rows go through local temporary tables and in with one
+INSERT … SELECT per table, rather than a round trip per row.
+"""
+
+import logging
+from typing import Any
+
+import duckdb
+
+from duckbuild import history
+from duckbuild.worker.errors import RunError
+
+log = logging.getLogger(__name__)
+
+# Column name and DuckDB type, in order, for each table.
+TABLES: dict[str, list[tuple[str, str]]] = {
+    "runs": [
+        ("run_id", "BIGINT"),
+        ("project", "VARCHAR"),
+        ("environment", "VARCHAR"),
+        ("job_id", "BIGINT"),
+        ("job", "VARCHAR"),
+        ("kind", "VARCHAR"),
+        ("trigger", "VARCHAR"),
+        ("status", "VARCHAR"),
+        ("git_ref", "VARCHAR"),
+        ("git_sha", "VARCHAR"),
+        ("pr_number", "INTEGER"),
+        ("dbt_version", "VARCHAR"),
+        ("duckdb_version", "VARCHAR"),
+        ("queued_at", "TIMESTAMPTZ"),
+        ("started_at", "TIMESTAMPTZ"),
+        ("finished_at", "TIMESTAMPTZ"),
+        ("seconds", "DOUBLE"),
+        ("error", "VARCHAR"),
+    ],
+    "run_steps": [
+        ("run_id", "BIGINT"),
+        ("position", "INTEGER"),
+        ("command", "VARCHAR"),
+        ("status", "VARCHAR"),
+        ("exit_code", "INTEGER"),
+        ("started_at", "TIMESTAMPTZ"),
+        ("finished_at", "TIMESTAMPTZ"),
+    ],
+    "run_nodes": [
+        ("run_id", "BIGINT"),
+        ("step", "INTEGER"),
+        ("unique_id", "VARCHAR"),
+        ("resource_type", "VARCHAR"),
+        ("status", "VARCHAR"),
+        ("seconds", "DOUBLE"),
+        ("message", "VARCHAR"),
+        ("failures", "BIGINT"),
+        ("rows_affected", "BIGINT"),
+        ("relation", "VARCHAR"),
+    ],
+}
+
+
+def write(conn: duckdb.DuckDBPyConnection, batch: dict[str, list[dict[str, Any]]], database: str) -> None:
+    """Create the database and its tables if they're missing, and replace the batch's runs in them."""
+    attached = conn.execute("select 1 from duckdb_databases() where database_name = ?", [database]).fetchone()
+    if not attached:
+        conn.execute(f'create database if not exists "{database}"')
+    run_ids = [r["run_id"] for r in batch["runs"]]
+    for table, columns in TABLES.items():
+        spec = ", ".join(f'"{c}" {t}' for c, t in columns)
+        conn.execute(f'create table if not exists "{database}".main."{table}" ({spec})')
+        conn.execute(f'create or replace temp table "staged_{table}" ({spec})')
+        rows = [tuple(row.get(c) for c, _ in columns) for row in batch[table]]
+        if rows:
+            marks = ", ".join("?" for _ in columns)
+            conn.executemany(f'insert into "staged_{table}" values ({marks})', rows)
+    conn.execute("begin")
+    try:
+        for table in TABLES:
+            conn.execute(
+                f'delete from "{database}".main."{table}" where run_id in (select unnest(?::bigint[]))',
+                [run_ids],
+            )
+            conn.execute(f'insert into "{database}".main."{table}" select * from "staged_{table}"')
+        conn.execute("commit")
+    except BaseException:
+        conn.execute("rollback")
+        raise
+
+
+def copy_batch(token: str, batch: dict[str, list[dict[str, Any]]], work_dir: Any) -> None:
+    from duckbuild.worker.motherduck import connect
+
+    with connect(token, work_dir) as conn:
+        try:
+            write(conn, batch, history.DATABASE)
+        except duckdb.Error as e:
+            raise RunError(f"Couldn't write to {history.DATABASE}: {str(e).splitlines()[0][:300]}") from e
+
+
+def copy_pending(worker: Any) -> int:
+    """Copy a batch of each project's finished runs that aren't in its duckbuild yet. Returns how many."""
+    copied = 0
+    with worker.connect() as conn:
+        projects = conn.execute(
+            "select p.id, p.history_connection_id from projects p where p.history_connection_id is not null"
+            f" and (p.history_error_at is null or p.history_error_at < now() - interval '{history.RETRY_AFTER}')"
+            " and exists (select 1 from runs r where r.project_id = p.id and r.finished_at is not null"
+            "             and r.history_copied_to is distinct from p.history_connection_id)"
+            " order by p.id"
+        ).fetchall()
+        for project in projects:
+            batch = history.waiting(conn, project["id"], project["history_connection_id"])
+            if not batch["runs"]:
+                continue
+            try:
+                token = worker._connection_token(conn, project["history_connection_id"])
+                worker.copy_history(token, batch, worker.settings.work_dir)
+            except RunError as e:
+                history.mark_failed(conn, project["id"], str(e))
+                continue
+            except Exception as e:
+                log.exception("Copying run history for project %s failed unexpectedly", project["id"])
+                history.mark_failed(conn, project["id"], f"Internal error: {type(e).__name__}")
+                continue
+            ids = [r["run_id"] for r in batch["runs"]]
+            history.mark_copied(conn, project["id"], project["history_connection_id"], ids)
+            copied += len(ids)
+    return copied

@@ -8,7 +8,7 @@ import jwt
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
-from duck_wrangler import alerts, mail, push
+from duckbuild import alerts, mail, push
 
 IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"
 MAC_CHROME = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_6) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0 Safari/537.36"
@@ -45,9 +45,9 @@ def turn_on(browser, device: Browser, user_agent=IPHONE):
 def failure_message():
     return mail.Message(
         kind="failure",
-        instance_name="Duck Wrangler",
+        instance_name="Duckbuild",
         accent="#2f6f6a",
-        subject="[Duck Wrangler] Failed: Nightly in Production",
+        subject="[Duckbuild] Failed: Nightly in Production",
         headline="Nightly in Production failed",
         intro="Run #12 failed. It's the first failure since the job last succeeded.",
         link="http://testserver/runs/12",

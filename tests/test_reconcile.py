@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 
-from duck_wrangler import reconcile
-from duck_wrangler.scheduler import Scheduler
+from duckbuild import reconcile
+from duckbuild.scheduler import Scheduler
 from tests.test_environments import ENV
 
 # The planner, on plain data
@@ -384,7 +384,7 @@ def test_check_then_apply(admin, sql, worker):
 
 
 def test_failed_operations_are_reported_and_the_rest_still_run(admin, sql, worker):
-    from duck_wrangler.worker.errors import RunError
+    from duckbuild.worker.errors import RunError
 
     browser, _ = admin
     setup_environment(browser)
@@ -564,7 +564,7 @@ def test_leftover_drops_need_confirming_and_kept_ones_are_never_offered():
 def test_checking_finds_leftovers_from_the_latest_run(admin, sql, worker):
     import json
 
-    from duck_wrangler.worker import artifacts
+    from duckbuild.worker import artifacts
 
     browser, _ = admin
     setup_environment(browser)

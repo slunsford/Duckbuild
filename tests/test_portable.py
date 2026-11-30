@@ -46,7 +46,7 @@ def build_project(browser, sql) -> None:
 def export(browser, slug="main") -> dict:
     response = browser.get(f"/admin/projects/{slug}/export")
     assert response.status_code == 200, response.text
-    assert response.headers["content-disposition"] == f'attachment; filename="{slug}.duck-wrangler.json"'
+    assert response.headers["content-disposition"] == f'attachment; filename="{slug}.duckbuild.json"'
     return response.json()
 
 
@@ -55,7 +55,7 @@ def upload(browser, doc, **fields):
     return browser.post(
         "/admin/projects/import",
         data=fields,
-        files={"file": ("p.duck-wrangler.json", data, "application/json")},
+        files={"file": ("p.duckbuild.json", data, "application/json")},
     )
 
 

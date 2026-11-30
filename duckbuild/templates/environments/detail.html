@@ -1,0 +1,156 @@
+{% extends "base.html" %}
+{% from "_macros.html" import breadcrumbs, commit, datetime, secret_status with context %}
+{% from "_status.html" import flight_status, run_status %}
+{% block title %}{{ env.name }}{% endblock %}
+{% block content %}
+{{ breadcrumbs([("Environments", "/environments"), (env.name, None)]) }}
+<header class="page-header">
+  <div>
+    <h1>{{ env.name }}</h1>
+    <p class="page-subtitle"><code>{{ env.slug }}</code>{% if env.kind == "flights" %} · Flights environment{% elif env.kind == "guides" %} · Guides environment{% endif %}</p>
+  </div>
+  {% if ctx.can("admin") %}<a class="button" href="{{ env_url(env.project_slug, env.slug) }}/edit"><i class="fa-solid fa-pen" aria-hidden="true"></i>Edit</a>{% endif %}
+</header>
+
+<section class="panel">
+  <h2>Settings</h2>
+  <dl class="details">
+    <dt>Follows</dt><dd>{{ ref_kinds[env.ref_kind] }}{% if env.ref_name %} <code>{{ env.ref_name }}</code>{% endif %}</dd>
+    <dt>Connection</dt><dd>{% if ctx.can("admin") %}<a href="/admin/connections/{{ env.connection_id }}">{{ env.connection_name }}</a>{% else %}{{ env.connection_name }}{% endif %}{% if env.organization %} <span class="muted">in {{ env.organization }}</span>{% endif %}</dd>
+    <dt>Service account</dt><dd><code>{{ env.service_account }}</code></dd>
+    {% if env.kind == "flights" %}
+    <dt>Flights write to</dt><dd><code>{{ env.target_database }}</code></dd>
+    <dt>Flights directory</dt><dd><code>{{ env.flights_dir }}/</code></dd>
+    <dt>dbt sources call it</dt><dd><code>{{ env.source_name }}</code></dd>
+    <dt>Share</dt><dd>{% if flights and flights.share_name %}<code>{{ flights.share_name }}</code>, kept by Duckbuild{% else %}None yet{% endif %}</dd>
+    <dt>Read by</dt>
+    <dd>{% if readers %}<ul class="plain-list">{% for r in readers %}<li><a href="{{ env_url(r.project_slug, r.slug) }}">{{ r.name }}</a>{% if r.project_slug != env.project_slug %} <span class="muted">in {{ r.project_name }}</span>{% endif %} {% if r.kind == "local" %}<span class="muted">by developers{% if r.developers %}: {% for d in r.developers %}{{ d.grantee_type }} <code>{{ d.grantee }}</code>{{ ", " if not loop.last }}{% endfor %}{% else %}, none listed yet{% endif %}</span>{% else %}<span class="muted">as <code>{{ r.service_account }}</code></span>{% endif %}</li>{% endfor %}</ul>{% else %}No dbt or local environment yet{% endif %}</dd>
+    {% elif env.kind == "guides" %}
+    <dt>Guides directory</dt><dd><code>{{ env.guides_dir }}/</code></dd>
+    {% else %}
+    <dt>Builds into</dt><dd><code>{{ env.target_database }}.{{ env.dbt_schema or "main" }}</code>{% if not env.dbt_schema %} <span class="muted">(dbt's default schema)</span>{% endif %}</dd>
+    <dt>dbt target</dt><dd><code>{{ env.dbt_target }}</code></dd>
+    <dt>dbt version</dt><dd>{{ env.dbt_version or "Newest that MotherDuck supports" }}</dd>
+    <dt>Reads raw data from</dt>
+    <dd>{% if reads %}<a href="{{ env_url(reads.flights.project_slug, reads.flights.slug) }}">{{ reads.flights.name }}</a>{% if reads.flights.project_slug != env.project_slug %} <span class="muted">in {{ reads.flights.project_name }}</span>{% endif %}: share <code>{{ reads.source[3:] }}</code> attached as <code>{{ reads.alias }}</code>{% elif reads_from %}{{ reads_from.name }} <span class="muted">(it has no share yet)</span>{% else %}Nothing{% endif %}</dd>
+    {% endif %}
+    <dt>Token</dt>
+    <dd>{% if env.token_hint is not none %}{{ secret_status(env.token_set_at, env.token_hint) }}
+      {% else %}<span class="status status-warn">Not set. Runs can't start until one is.</span>{% endif %}</dd>
+    {% if env.kind != "guides" %}
+    <dt>Attached</dt>
+    <dd>{% if attachments %}<ul class="plain-list">{% for a in attachments %}<li><code>{{ a.alias }}</code> <span class="muted">from</span> <code>{{ a.source }}</code></li>{% endfor %}</ul>{% else %}Nothing{% endif %}</dd>
+    {% endif %}
+    <dt>{{ {"flights": "Alerts for every flight", "guides": "Alerts about publishing"}.get(env.kind, "Alerts for every job") }}</dt>
+    <dd>{{ recipients|map(attribute="email")|join(", ") or "No one" }}</dd>
+  </dl>
+</section>
+
+{% if env.kind == "flights" %}
+<section class="panel" id="flights">
+  <header class="panel-header">
+    <h2>Flights</h2>
+    {% if ctx.can("operator") %}<form method="post" action="{{ env_url(env.project_slug, env.slug) }}/deploy"><button class="button"><i class="fa-solid fa-cloud-arrow-up" aria-hidden="true"></i>Deploy</button></form>{% endif %}
+  </header>
+  {% if env_flights %}
+  <table class="data-table">
+    <thead><tr><th>Flight</th><th>Last run</th><th>Started</th><th>Version</th></tr></thead>
+    <tbody>
+      {% for f in env_flights %}
+      <tr {% if f.missing_since %}class="is-disabled"{% endif %}>
+        <td class="card-head"><a href="{{ env_url(env.project_slug, env.slug) }}/flights/{{ f.name|urlencode }}">{{ f.name }}</a>{% if f.missing_since %} <span class="status status-muted">Not in the repository</span>{% endif %}</td>
+        <td data-label="Last run">{% if f.last_status %}{{ flight_status(f.last_status) }}{% else %}<span class="muted">Never</span>{% endif %}</td>
+        <td data-label="Started">{% if f.last_run_at %}{{ datetime(f.last_run_at) }}{% else %}—{% endif %}</td>
+        <td data-label="Version">{{ f.version or "—" }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">Nothing deployed yet. Deploying reads each directory in <code>{{ env.flights_dir }}/</code> with a <code>flight.metadata.json</code>. A deploy also starts on its own whenever what this environment follows moves.</p>
+  {% endif %}
+</section>
+{% elif env.kind == "guides" %}
+<section class="panel" id="guides">
+  <header class="panel-header">
+    <h2>Guides</h2>
+    {% if ctx.can("operator") %}<form method="post" action="{{ env_url(env.project_slug, env.slug) }}/publish"><button class="button"><i class="fa-solid fa-cloud-arrow-up" aria-hidden="true"></i>Publish</button></form>{% endif %}
+  </header>
+  {% if env_guides %}
+  <table class="data-table">
+    <thead><tr><th>Guide</th><th>Shared with</th><th>Published</th><th>Version</th>{% if ctx.can("admin") %}<th><span class="visually-hidden">Actions</span></th>{% endif %}</tr></thead>
+    <tbody>
+      {% for g in env_guides %}
+      <tr {% if g.missing_since %}class="is-disabled"{% endif %}>
+        <td class="card-head"><span>{{ g.title }} <code class="guide-path">{{ g.path }}</code></span>{% if g.missing_since %} <span class="status status-muted">Not in the repository</span>{% endif %}</td>
+        <td data-label="Shared with">{{ "Organization" if g.access == "organization" else "Owner only" }}</td>
+        <td data-label="Published">{% if g.published_at %}{{ datetime(g.published_at) }}{% if g.published_sha %} from <code>{{ g.published_sha[:12] }}</code>{% endif %}{% else %}—{% endif %}</td>
+        <td data-label="Version">{{ g.version or "—" }}</td>
+        {% if ctx.can("admin") %}
+        <td class="row-actions">
+          {% if g.delete_requested_by %}<span class="muted">Deleting</span>
+          {% elif g.missing_since %}<form method="post" action="{{ env_url(env.project_slug, env.slug) }}/guides/{{ g.id }}/delete" data-confirm>
+            <button class="button button-small button-danger" title="Deletes it from MotherDuck"><i class="fa-regular fa-trash-can" aria-hidden="true"></i><span class="swap"><span>Delete</span><span>Confirm</span></span></button>
+          </form>{% endif %}
+        </td>
+        {% endif %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">Nothing published yet. Publishing reads each <code>.md</code> file in <code>{{ env.guides_dir }}/</code>. A publish also starts on its own whenever what this environment follows moves.</p>
+  {% endif %}
+</section>
+{% else %}
+<section class="panel" id="jobs">
+  <header class="panel-header">
+    <h2>Jobs</h2>
+    {% if ctx.can("admin") %}<a class="button" href="{{ env_url(env.project_slug, env.slug) }}/jobs/new"><i class="fa-solid fa-plus" aria-hidden="true"></i>New job</a>{% endif %}
+  </header>
+  {% if jobs %}
+  <table class="data-table">
+    <thead><tr><th>Job</th><th>Command</th><th>Defers to</th><th>Last run</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+    <tbody>
+      {% for j in jobs %}
+      <tr {% if not j.enabled %}class="is-disabled"{% endif %}>
+        <td class="card-head"><a href="/jobs/{{ j.id }}">{{ j.name }}</a>{% if not j.enabled %} <span class="status status-muted"><i class="fa-solid fa-pause" aria-hidden="true"></i>Disabled</span>{% endif %}</td>
+        <td data-label="Command"><code>dbt {{ j.steps[0] }}</code>{% if j.steps|length > 1 %} <span class="muted">+ {{ j.steps|length - 1 }} more</span>{% endif %}</td>
+        <td data-label="Defers to">{{ j.defer_name or "—" }}</td>
+        <td data-label="Last run">{% if j.last_status %}{{ run_status(j.last_status) }}{% else %}<span class="muted">Never</span>{% endif %}</td>
+        <td class="row-actions">
+          {% if ctx.can("operator") %}<form method="post" action="/jobs/{{ j.id }}/run"><button class="button button-small"><i class="fa-solid fa-play" aria-hidden="true"></i>Run now</button></form>{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">No jobs yet.</p>
+  {% endif %}
+</section>
+{% endif %}
+
+{% if recent_runs %}
+<section class="panel">
+  <header class="panel-header">
+    <h2>Recent runs</h2>
+    <a href="/runs?environment={{ env.slug }}">All runs</a>
+  </header>
+  <table class="data-table">
+    <tbody>
+      {% for r in recent_runs %}
+      <tr>
+        <td class="card-head"><a href="/runs/{{ r.id }}">#{{ r.id }}</a></td>
+        <td class="card-head">{{ run_status(r.status) }}</td>
+        <td>{{ r|run_name }}</td>
+        <td data-label="Commit">{% if r.git_sha %}{{ commit(r) }}{% endif %}</td>
+        <td data-label="Queued">{{ datetime(r.queued_at) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+{% endblock %}

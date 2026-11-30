@@ -5,9 +5,9 @@ import json
 import duckdb
 import pytest
 
-from duck_wrangler import diffs, runs
-from duck_wrangler.worker import artifacts
-from duck_wrangler.worker import diff as data_diff
+from duckbuild import diffs, runs
+from duckbuild.worker import artifacts
+from duckbuild.worker import diff as data_diff
 from tests import test_ci
 from tests.test_api import agent, call, make_token
 from tests.test_ci import branch, ci_job, deliver, pull_request
@@ -435,21 +435,21 @@ def test_saving_writes_every_differing_row_in_motherduck(duck):
         "create table pr.orders as select range as id, (case when range = 3 then -1 else range * 10 end)::bigint"
         " as amount, 'a' as note from range(1, 12)"
     )
-    duck.execute("create schema pr.duck_wrangler_diff")
+    duck.execute("create schema pr.duckbuild_diff")
     lines = []
-    made = data_diff.save(duck, [stored_model()], ["pr", "duck_wrangler_diff"], lines.append)
+    made = data_diff.save(duck, [stored_model()], ["pr", "duckbuild_diff"], lines.append)
     assert made == ["orders__added", "orders__removed", "orders__changed"]
-    table = "pr.duck_wrangler_diff"
+    table = "pr.duckbuild_diff"
     assert duck.execute(f"select id from {table}.orders__added order by id").fetchall() == [(10,), (11,)]
     assert duck.execute(f"select id from {table}.orders__removed").fetchall() == [(0,)]
     # A retyped column compares as text, so only the real change shows, with both values.
     assert duck.execute(
         f"select id, amount__before, amount__after from {table}.orders__changed"
     ).fetchall() == [(3, "30", "-1")]
-    assert "Saved pr.duck_wrangler_diff.orders__added: 2 rows" in lines
+    assert "Saved pr.duckbuild_diff.orders__added: 2 rows" in lines
 
     # Without a key, whole rows: what each side has that the other doesn't.
-    made = data_diff.save(duck, [stored_model(primary_key=None)], ["pr", "duck_wrangler_diff"], lines.append)
+    made = data_diff.save(duck, [stored_model(primary_key=None)], ["pr", "duckbuild_diff"], lines.append)
     assert made == ["orders__added", "orders__removed"]
     assert duck.execute(f"select count(*) from {table}.orders__added").fetchone() == (3,)
 
@@ -457,10 +457,10 @@ def test_saving_writes_every_differing_row_in_motherduck(duck):
 def test_a_diff_saves_beside_the_pull_requests_build():
     assert data_diff.save_location("analytics_ci_pr_7", None, "analytics_ci") == [
         "analytics_ci_pr_7",
-        "duck_wrangler_diff",
+        "duckbuild_diff",
     ]
     # Schema mode: one more schema named for the pull request, which its cleanup claims.
-    from duck_wrangler import ci
+    from duckbuild import ci
 
     location = data_diff.save_location(None, "ci_pr_7", "analytics_ci")
     assert location == ["analytics_ci", "ci_pr_7_diff"] and ci.owned_schemas([location[1]], 7) == [
@@ -491,15 +491,15 @@ def test_an_operator_saves_a_diff_through_the_queue(app, admin, sql, keys, worke
 
     def save(token, models, location, work_dir, log):
         written.append((location, [m["name"] for m in models]))
-        log("Saved analytics_ci_pr_7.duck_wrangler_diff.orders__added: 1 rows")
+        log("Saved analytics_ci_pr_7.duckbuild_diff.orders__added: 1 rows")
         return ["orders__added", "orders__changed"]
 
     worker.run_save = save
     assert worker.run_once()
     assert run_row(sql, save_run)["status"] == "success", log_text(sql, save_run)
-    assert written == [(["analytics_ci_pr_7", "duck_wrangler_diff"], ["orders"])]
+    assert written == [(["analytics_ci_pr_7", "duckbuild_diff"], ["orders"])]
     page = operator.get(f"/runs/{run}").text
-    assert "Saved to <code>analytics_ci_pr_7.duck_wrangler_diff</code>" in page
+    assert "Saved to <code>analytics_ci_pr_7.duckbuild_diff</code>" in page
     assert "<code>orders__changed</code>" in page and "Save to MotherDuck" in page
     assert "Save data diff" in operator.get(f"/runs/{save_run}").text
 
@@ -516,14 +516,14 @@ def test_an_operator_saves_a_diff_through_the_queue(app, admin, sql, keys, worke
 
 
 def test_a_page_of_a_saved_table_comes_back_in_a_stable_order(duck):
-    from duck_wrangler.worker import diff_queries as diff_query_work
+    from duckbuild.worker import diff_queries as diff_query_work
 
-    duck.execute("create schema pr.duck_wrangler_diff")
+    duck.execute("create schema pr.duckbuild_diff")
     duck.execute(
-        "create table pr.duck_wrangler_diff.orders__added as select 12 - range as id, repeat('x', 900) as note"
+        "create table pr.duckbuild_diff.orders__added as select 12 - range as id, repeat('x', 900) as note"
         " from range(12)"
     )
-    columns, rows, total = diff_query_work.page(duck, ["pr", "duck_wrangler_diff", "orders__added"], 5, 3)
+    columns, rows, total = diff_query_work.page(duck, ["pr", "duckbuild_diff", "orders__added"], 5, 3)
     assert columns == ["id", "note"] and total == 12
     assert [r[0] for r in rows] == [6, 7, 8]
     assert rows[0][1].endswith("…"), "long values are cut short"
@@ -534,7 +534,7 @@ def test_query_data_diff_reads_the_saved_tables_through_the_worker(
 ):
     import threading
 
-    from duck_wrangler.worker import diff_queries as diff_query_work
+    from duckbuild.worker import diff_queries as diff_query_work
 
     deferred_ci_job(sql, keys, worker)
     worker.run_diff = local_diff
@@ -569,11 +569,11 @@ def test_query_data_diff_reads_the_saved_tables_through_the_worker(
         got = call(
             client, "query_data_diff", run_id=run, model="orders", kind="added", offset=2, limit=1
         ).json()
-        assert got["table"] == "analytics_ci_pr_7.duck_wrangler_diff.orders__added"
+        assert got["table"] == "analytics_ci_pr_7.duckbuild_diff.orders__added"
         assert got["columns"] == ["id", "amount"] and got["rows"] == [[5, 50]]
         assert got["total"] == 3 and got["next"] is None and got["key"] == ["id"]
         assert "rows" in got["untrusted"]["fields"]
-        assert asked[0][1:] == (["analytics_ci_pr_7", "duck_wrangler_diff", "orders__added"], 2, 1)
+        assert asked[0][1:] == (["analytics_ci_pr_7", "duckbuild_diff", "orders__added"], 2, 1)
         assert sql.execute("select count(*) as n from diff_queries").fetchone()["n"] == 0, (
             "read once, then gone"
         )
@@ -582,7 +582,7 @@ def test_query_data_diff_reads_the_saved_tables_through_the_worker(
         assert missing.status_code == 404 and "no orders__removed" in missing.json()["error"]["message"]
 
         def broken(*args):
-            from duck_wrangler.worker.errors import RunError
+            from duckbuild.worker.errors import RunError
 
             raise RunError("Couldn't read the table: it's gone")
 
