@@ -211,3 +211,9 @@
   .copy-row .button { width: auto; }
   .setup-thumbprint { margin: 0 0 0.75rem; font-size: 0.85em; color: var(--text-muted); code { overflow-wrap: anywhere; } }
 }
+
+/* Notifications on the Account page: the devices, then turning it on for this one. */
+.push-devices {
+  .data-table + .push-enable { margin-top: 1rem; }
+  .push-enable:not(:has(> :not([hidden]))) { display: none; }
+}

@@ -22,6 +22,24 @@
   </dl>
 </section>
 
+<section class="panel">
+  <h2>Run history</h2>
+  {% if not history.on %}
+  <p class="muted">Kept in Duck Wrangler only. Choose a connection on the <a href="/admin/projects/{{ project.slug }}/edit">Edit</a> page to copy it to MotherDuck.</p>
+  {% else %}
+  <dl class="details">
+    <dt>Copied to</dt><dd><code>{{ history.database }}</code> as {{ history.connection_name }} <span class="muted">{{ history.service_account }}</span></dd>
+    <dt>Tables</dt><dd><code>runs</code>, <code>run_steps</code>, <code>run_nodes</code></dd>
+    <dt>Last copied</dt><dd>{% if history.copied_at %}{{ datetime(history.copied_at) }}{% else %}Not yet{% endif %}{% if history.waiting %} · {{ history.waiting }} run{{ "s" if history.waiting != 1 }} to copy{% endif %}</dd>
+  </dl>
+  {% if history.error %}
+  <ul class="check-list">
+    <li class="check-warn"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i><span>Copying failed {{ datetime(history.error_at) }} and is tried again every few minutes: {{ history.error }}</span></li>
+  </ul>
+  {% endif %}
+  {% endif %}
+</section>
+
 {% set s = semantic.settings %}
 <section class="panel semantic-layer">
   <h2>Semantic layer</h2>

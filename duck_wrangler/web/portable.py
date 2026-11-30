@@ -2,7 +2,7 @@
 
 The file holds the project, its environments with their attachments, flight config, owned databases, shares and grants, their
 jobs with schedules and blackout windows, alert recipients, a local environment's developers, the semantic layer's
-settings, and the connections they use. It never holds a token:
+settings, the connection run history is copied as, and the connections they use. It never holds a token:
 a connection the importing instance doesn't have is added without one, and someone sets it there.
 
 An import is a one-off copy, checked as strictly as the forms check the same settings. Nothing reads a file again,
@@ -66,9 +66,14 @@ def export(conn: Conn, project_id: int) -> dict[str, Any]:
     ).fetchall()
     slugs = {e["id"]: e["slug"] for e in envs}
     layer = semantic.settings_for(conn, project_id)
+    history_connection = conn.execute(
+        "select c.id, c.name from projects p join connections c on c.id = p.history_connection_id where p.id = %s",
+        (project_id,),
+    ).fetchone()
     used = sorted(
         {e["connection_id"] for e in envs if e["connection_id"] is not None}
         | ({layer["semantic_connection_id"]} if layer["on"] else set())
+        | ({history_connection["id"]} if history_connection else set())
     )
     return {
         "duck_wrangler": FORMAT,
@@ -86,6 +91,7 @@ def export(conn: Conn, project_id: int) -> dict[str, Any]:
         }
         if layer["on"]
         else None,
+        "run_history": {"connection": history_connection["name"]} if history_connection else None,
     }
 
 
@@ -304,6 +310,16 @@ def plan_import(conn: Conn, doc: dict[str, Any], slug: str = "", name: str = "")
         if layer["tables"] not in semantic.TABLES:
             check.problem("Semantic layer", "its tables should be all or semantic_models.")
 
+    run_history = None
+    if doc.get("run_history") is not None:
+        raw = check.obj(doc.get("run_history"), "Run history")
+        run_history = {"connection": check.text(raw.get("connection"))}
+        if run_history["connection"] not in wanted:
+            check.problem(
+                "Run history",
+                f"its connection {run_history['connection'] or '(none)'} isn't among the file's connections.",
+            )
+
     if check.problems:
         raise NotImportable(check.problems)
     return {
@@ -313,6 +329,7 @@ def plan_import(conn: Conn, doc: dict[str, Any], slug: str = "", name: str = "")
         ],
         "environments": envs,
         "semantic_layer": layer,
+        "run_history": run_history,
     }
 
 
@@ -647,6 +664,11 @@ def apply_import(conn: Conn, settings, user_id: int, plan: dict[str, Any]) -> di
                 ),
             )
             semantic.ensure_share(conn, project["id"])
+        if run_history := plan.get("run_history"):
+            conn.execute(
+                "update projects set history_connection_id = %s where id = %s",
+                (connection_ids[run_history["connection"]], project["id"]),
+            )
 
         others = {
             p["project_id"]

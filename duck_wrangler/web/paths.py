@@ -39,6 +39,7 @@ RESERVED_SLUGS = frozenset(
         "jump",
         "login",
         "logout",
+        "manifest",
         "mcp",
         "oidc",
         "passkeys",
@@ -49,6 +50,7 @@ RESERVED_SLUGS = frozenset(
         "schedules",
         "setup",
         "static",
+        "sw",
         "webhooks",
     }
 )

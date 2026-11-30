@@ -1,7 +1,8 @@
 """Alerts: email on a new failure and on recovery, not on every failed run.
 
 When a run finishes, its job's alert state may change. A change creates an
-alert with one delivery per recipient. The worker delivers pending
+alert with one delivery per recipient, and a push to each of their devices
+that has notifications on (see push.py). The worker delivers pending
 deliveries through Resend: one email per address, each with an idempotency
 key, so a retry never sends twice and one bad address doesn't stop the rest.
 """
@@ -57,15 +58,31 @@ def create_alert(
     job_id: int | None = None,
     run_id: int | None = None,
 ) -> int:
+    from duck_wrangler import push
+
     body, html = mail.render(message)
     alert = conn.execute(
-        "insert into alerts (kind, job_id, run_id, subject, body, html) values (%s, %s, %s, %s, %s, %s)"
-        " returning id",
-        (message.kind, job_id, run_id, message.subject, body, html),
+        "insert into alerts (kind, job_id, run_id, subject, body, html, push_title, push_body, link)"
+        " values (%s, %s, %s, %s, %s, %s, %s, %s, %s) returning id",
+        (
+            message.kind,
+            job_id,
+            run_id,
+            message.subject,
+            body,
+            html,
+            message.headline,
+            message.intro,
+            message.link,
+        ),
     ).fetchone()
     assert alert is not None
-    for email in dict.fromkeys(a.strip().lower() for a in to if a.strip()):
+    emails = list(dict.fromkeys(a.strip().lower() for a in to if a.strip()))
+    for email in emails:
         conn.execute("insert into alert_deliveries (alert_id, email) values (%s, %s)", (alert["id"], email))
+    # The devices of everyone it's emailed to get it too. A test email stays an email.
+    if message.kind != "test":
+        push.queue(conn, alert["id"], emails)
     return alert["id"]
 
 

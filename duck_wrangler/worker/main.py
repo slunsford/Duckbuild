@@ -6,6 +6,7 @@ import os
 import shlex
 import shutil
 import socket
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,7 @@ from duck_wrangler import (
     ingest,
     job_webhooks,
     landings,
+    push,
     reconcile,
     runs,
     sealing,
@@ -36,9 +38,11 @@ from duck_wrangler.db import Conn
 from duck_wrangler.settings import Settings
 from duck_wrangler.worker import artifacts, flight_api, git, guide_api, process, profiles, versions
 from duck_wrangler.worker import diff as data_diff
+from duck_wrangler.worker import diff_queries as diff_query_work
 from duck_wrangler.worker import docs as docs_site
 from duck_wrangler.worker import flights as flight_work
 from duck_wrangler.worker import guides as guide_work
+from duck_wrangler.worker import history as history_work
 from duck_wrangler.worker import semantic as semantic_work
 from duck_wrangler.worker.errors import RunError
 from duck_wrangler.worker.motherduck import (
@@ -103,6 +107,9 @@ class Worker:
         self.run_statements = run_statements
         self.run_diff = data_diff.run_diff
         self.run_save = data_diff.run_save
+        self.read_diff_page = diff_query_work.read_page
+        self.copy_history = history_work.copy_batch
+        self.send_push = push.web_push_send
         self.flight_api = flight_api.open_api
         self.guide_api = guide_api.open_api
         self.mint_read_token = semantic_work.mint_read_token
@@ -158,6 +165,8 @@ class Worker:
 
     def run_forever(self) -> None:
         log.info("Worker %s waiting for runs", self.name)
+        # Pages of saved data diffs only read a table, so they're answered beside the runs, never behind one.
+        threading.Thread(target=diff_query_work.serve, args=(self,), name="diff-queries", daemon=True).start()
         with self.connect() as listener:
             listener.execute(f"listen {runs.NOTIFY_CHANNEL}")
             while True:
@@ -190,9 +199,17 @@ class Worker:
                 except Exception:
                     log.exception("Delivering alert email failed; retrying shortly")
                 try:
+                    self.deliver_pushes()
+                except Exception:
+                    log.exception("Sending push notifications failed; retrying shortly")
+                try:
                     self.deliver_webhooks()
                 except Exception:
                     log.exception("Calling job webhooks failed; retrying shortly")
+                try:
+                    history_work.copy_pending(self)
+                except Exception:
+                    log.exception("Copying run history to MotherDuck failed; retrying shortly")
                 # Wake on a notification, or poll every few seconds in case one was missed.
                 for _ in listener.notifies(timeout=5.0, stop_after=1):
                     pass
@@ -938,6 +955,10 @@ class Worker:
     def deliver_alerts(self) -> int:
         with self.connect() as conn:
             return alerts.deliver_pending(conn, self.settings)
+
+    def deliver_pushes(self) -> int:
+        with self.connect() as conn:
+            return push.deliver_pending(conn, self.settings, self.send_push)
 
     def deliver_webhooks(self) -> int:
         with self.connect() as conn:

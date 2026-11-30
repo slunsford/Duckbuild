@@ -1,7 +1,17 @@
 {% extends "base.html" %}
 {% from "_macros.html" import commit, copy_button, datetime, run_breadcrumbs with context %}
 {% from "_status.html" import run_started, run_status %}
-{% block title %}Run #{{ run.id }}{% endblock %}
+{% block title %}Run #{{ run.id }}{% if artifacts %}
+<section class="panel">
+  <h2>Artifacts</h2>
+  <ul class="artifact-list">
+    {% for a in artifacts %}
+    <li><a href="/runs/{{ run.id }}/artifacts/{{ a.path }}" download><i class="fa-solid fa-download" aria-hidden="true"></i><code>{{ a.path }}</code></a> <span class="muted">{{ a.bytes|filesizeformat }}</span></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% endblock %}
 {% block content %}
 {{ run_breadcrumbs(run) }}
 <header class="page-header">
@@ -65,4 +75,14 @@
   </div>
   {% if not finished %}{% include "runs/_log_poller.html" %}{% endif %}
 </section>
+{% if artifacts %}
+<section class="panel">
+  <h2>Artifacts</h2>
+  <ul class="artifact-list">
+    {% for a in artifacts %}
+    <li><a href="/runs/{{ run.id }}/artifacts/{{ a.path }}" download><i class="fa-solid fa-download" aria-hidden="true"></i><code>{{ a.path }}</code></a> <span class="muted">{{ a.bytes|filesizeformat }}</span></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
 {% endblock %}

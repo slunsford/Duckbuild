@@ -47,6 +47,18 @@
       {% else %}<p class="field-hint">For a share only. After each build, Duck Wrangler updates a filtered share to match the semantic models.</p>{% endif %}
     </div>
   </fieldset>
+  <fieldset>
+    <legend>Run history</legend>
+    <div class="field {% if errors.get('history_connection_id') %}has-error{% endif %}">
+      <label for="history_connection_id">Copy to MotherDuck as</label>
+      <select id="history_connection_id" name="history_connection_id">
+        <option value="">None: keep it in Duck Wrangler only</option>
+        {% for c in semantic_connections %}<option value="{{ c.id }}" {% if values.get('history_connection_id') == c.id %}selected{% endif %}>{{ c.name }}{% if c.organization %} ({{ c.organization }}){% endif %}</option>{% endfor %}
+      </select>
+      {% if errors.get('history_connection_id') %}<p class="field-error">{{ errors.history_connection_id }}</p>
+      {% else %}<p class="field-hint">After each run, its steps and results are added to the <code>duck_wrangler</code> database in this connection's account, to query and use in Dives. Choosing one copies the history so far too.</p>{% endif %}
+    </div>
+  </fieldset>
   {% endif %}
   <div class="form-actions">
     <button class="button button-primary">{% if project %}Save{% else %}Create project{% endif %}</button>

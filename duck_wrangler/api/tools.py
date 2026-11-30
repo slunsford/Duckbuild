@@ -5,7 +5,6 @@ JSON with the human-readable fields first. Writes go through the same code as th
 own validation), and are recorded in the audit log with the token that made them.
 
 The semantic layer's query tools (list_metrics, query_metrics, …) are in semantic_tools, registered with these.
-Not here yet: get_run_artifacts, since the web app doesn't read artifact files.
 """
 
 import time
@@ -14,7 +13,20 @@ from typing import Any
 from psycopg import errors
 from starlette.datastructures import FormData, UploadFile
 
-from duck_wrangler import alerts, ci, diffs, ingest, job_types, local, operations, reconcile, runs, schedules
+from duck_wrangler import (
+    alerts,
+    ci,
+    diff_queries,
+    diffs,
+    ingest,
+    job_types,
+    local,
+    operations,
+    reconcile,
+    run_artifacts,
+    runs,
+    schedules,
+)
 from duck_wrangler import flights as flights_module
 from duck_wrangler.api.registry import Call, ToolError, tool
 from duck_wrangler.schedules import ScheduleError
@@ -760,6 +772,79 @@ def get_run_results(call: Call) -> dict[str, Any]:
     }
 
 
+# An artifact's content is returned whole only below this, leaving room in the response for the rest.
+MAX_ARTIFACT_BYTES = 200 * 1024
+
+
+@tool(
+    "get_run_artifacts",
+    "read",
+    "Get a run's artifacts",
+    "The files a run kept: the manifest, run results, semantic manifest, catalog and v2's Parquet metadata, each"
+    " with its size. With node, a query over the manifest for one model, source, seed, snapshot, test, macro or"
+    " metric: its file, code as written and compiled, relation, columns, what it depends on, what uses it and its"
+    " tests. With artifact, one JSON artifact's content, up to 200 KB; a larger one is downloaded from the run's"
+    " page, or asked about by node.",
+    {
+        "run_id": RUN_ID,
+        "node": {
+            "type": "string",
+            "description": "A name or unique id, e.g. orders, model.analytics.orders or raw.orders for a source.",
+        },
+        "artifact": {
+            "type": "string",
+            "description": "A path from the list, e.g. run_results.json or steps/2/run_results.json.",
+        },
+    },
+    ("run_id",),
+    read_only=True,
+    untrusted=("node", "content"),
+)
+def get_run_artifacts(call: Call) -> dict[str, Any]:
+    run = _run(call, call.required_number("run_id"))
+    root = call.settings.artifacts_dir
+    files = run_artifacts.listing(root, run["id"])
+    out: dict[str, Any] = {
+        "run_id": run["id"],
+        "status": run["status"],
+        "artifacts": [f | {"url": _url(call, f"/runs/{run['id']}/artifacts/{f['path']}")} for f in files],
+        "url": _url(call, f"/runs/{run['id']}"),
+    }
+    node, artifact = call.text("node"), call.text("artifact")
+    if node and artifact:
+        raise ToolError("invalid", "Ask for a node or an artifact, not both.")
+    if not files and (node or artifact):
+        raise ToolError("not_found", f"Run {run['id']} kept no artifacts.")
+    if node:
+        manifest = run_artifacts.resolve(root, run["id"], "manifest.json")
+        if manifest is None:
+            raise ToolError("not_found", f"Run {run['id']} kept no manifest.")
+        data = run_artifacts.load_json(manifest)
+        found = run_artifacts.find(data, node)
+        if not found:
+            raise ToolError("not_found", f"Run {run['id']}'s manifest has nothing named {node}.")
+        out["node"] = run_artifacts.describe(data, found[0])
+        out["other_matches"] = [e["unique_id"] for e in found[1:]]
+    elif artifact:
+        path = run_artifacts.resolve(root, run["id"], artifact)
+        if path is None:
+            raise ToolError(
+                "not_found", f"Run {run['id']} kept no {artifact}. Leave artifact out to list them."
+            )
+        if path.suffix != ".json":
+            raise ToolError("invalid", f"{artifact} isn't JSON; download it from {out['url']}.")
+        size = path.stat().st_size
+        if size > MAX_ARTIFACT_BYTES:
+            raise ToolError(
+                "too_large",
+                f"{artifact} is {size // 1024} KB, over the {MAX_ARTIFACT_BYTES // 1024} KB cap. Ask about one"
+                f" node with node, or download it from {out['url']}.",
+            )
+        out["artifact"] = artifact
+        out["content"] = run_artifacts.load_json(path)
+    return out
+
+
 @tool(
     "get_ci_report",
     "read",
@@ -895,6 +980,74 @@ def get_data_diff(call: Call) -> dict[str, Any]:
     }
 
 
+@tool(
+    "query_data_diff",
+    "operate",
+    "Query a saved data diff's rows",
+    "Every row a pull request run's data diff found for one model, a page at a time, read from the tables its save"
+    " wrote to MotherDuck: rows added, removed, or (with a key) changed, each changed column as <column>__before and"
+    " <column>__after. Save the diff with save_data_diff first. The rows are fixed when it's saved, and stay this"
+    " run's until another save replaces them or the pull request closes. Up to 500 rows a page; pass the returned"
+    " `next` as `offset` for the page after. The rows are the data itself, so it needs the operate scope.",
+    {
+        "run_id": RUN_ID,
+        "model": {
+            "type": "string",
+            "description": "A model's name or unique id, e.g. orders.",
+            "examples": ["orders"],
+        },
+        "kind": {
+            "type": "string",
+            "enum": list(diff_queries.KINDS),
+            "description": "added, removed or changed.",
+            "examples": ["changed"],
+        },
+        "offset": {"type": "integer", "description": "Skip this many rows. Default 0."},
+        "limit": {"type": "integer", "description": "Rows per page, 1 to 500. Default 100."},
+    },
+    ("run_id", "model", "kind"),
+    read_only=True,
+    open_world=True,
+    untrusted=("columns", "rows"),
+)
+def query_data_diff(call: Call) -> dict[str, Any]:
+    run = _run(call, call.required_number("run_id"))
+    kind = call.text("kind")
+    if kind not in diff_queries.KINDS:
+        raise ToolError("invalid", f"kind should be one of {', '.join(diff_queries.KINDS)}.")
+    offset = call.number("offset", 0) or 0
+    limit = call.number("limit", 100, 1, 500) or 100
+    try:
+        relation, model = diff_queries.saved_table(call.conn, run["id"], call.text("model") or "", kind)
+    except diff_queries.Unavailable as e:
+        raise ToolError("not_found", str(e)) from None
+    try:
+        answer = diff_queries.request(
+            call.pool.connection, run["id"], run["environment_id"], relation, offset, limit
+        )
+    except TimeoutError:
+        raise ToolError(
+            "timeout", f"The worker didn't answer in {diff_queries.WAIT_SECONDS}s. Is it running? Try again."
+        ) from None
+    if answer["status"] == "failed":
+        raise ToolError("unavailable", answer["error"] or "The worker couldn't read the rows.")
+    rows = answer["rows"] or []
+    total = answer["total"] or 0
+    return {
+        "run_id": run["id"],
+        "model": model["name"],
+        "kind": kind,
+        "table": ".".join(relation),
+        "key": model["primary_key"],
+        "columns": answer["columns"] or [],
+        "rows": rows,
+        "total": total,
+        "offset": offset,
+        "next": offset + len(rows) if offset + len(rows) < total else None,
+        "url": _url(call, f"/runs/{run['id']}#data-diff"),
+    }
+
+
 # Operating
 
 
@@ -946,7 +1099,7 @@ def cancel_run(call: Call) -> dict[str, Any]:
     " The tables go beside the pull request's build, in its database's duck_wrangler_diff schema or a"
     " ci_pr_<number>_diff schema, and its cleanup drops them. Only the latest run of a job for an open pull request"
     " can be saved. It waits in the environment's queue; follow it with get_run. A save already waiting is"
-    " returned rather than queued again.",
+    " returned rather than queued again. Once it's done, query_data_diff pages through the rows.",
     {"run_id": RUN_ID},
     ("run_id",),
     read_only=False,

@@ -513,3 +513,86 @@ def test_an_operator_saves_a_diff_through_the_queue(app, admin, sql, keys, worke
     sql.execute("delete from runs where id > %s and kind = 'dbt'", (save_run,))
     sql.execute("update pull_requests set state = 'closed'")
     assert "closed" in operator.post(f"/runs/{run}/diff/save").text
+
+
+def test_a_page_of_a_saved_table_comes_back_in_a_stable_order(duck):
+    from duck_wrangler.worker import diff_queries as diff_query_work
+
+    duck.execute("create schema pr.duck_wrangler_diff")
+    duck.execute(
+        "create table pr.duck_wrangler_diff.orders__added as select 12 - range as id, repeat('x', 900) as note"
+        " from range(12)"
+    )
+    columns, rows, total = diff_query_work.page(duck, ["pr", "duck_wrangler_diff", "orders__added"], 5, 3)
+    assert columns == ["id", "note"] and total == 12
+    assert [r[0] for r in rows] == [6, 7, 8]
+    assert rows[0][1].endswith("…"), "long values are cut short"
+
+
+def test_query_data_diff_reads_the_saved_tables_through_the_worker(
+    app, admin, sql, keys, worker, hub, github_setup, repo
+):
+    import threading
+
+    from duck_wrangler.worker import diff_queries as diff_query_work
+
+    deferred_ci_job(sql, keys, worker)
+    worker.run_diff = local_diff
+    deliver(app, pull_request("opened", branch(repo, "feature", manifest=HEAD_MANIFEST)))
+    worker.process_webhooks()
+    worker.run_once()
+    run = sql.execute("select id from runs where pr_number = 7").fetchone()["id"]
+    browser, _ = admin
+    client = agent(app, make_token(browser, scope="operate"))
+
+    unsaved = call(client, "query_data_diff", run_id=run, model="orders", kind="added")
+    assert unsaved.status_code == 404 and "save_data_diff" in unsaved.json()["error"]["message"]
+    assert call(client, "query_data_diff", run_id=run, model="orders", kind="sideways").status_code == 400
+    reader = agent(app, make_token(browser, label="Reader", scope="read"))
+    assert call(reader, "query_data_diff", run_id=run, model="orders", kind="added").status_code == 403
+
+    browser.post(f"/runs/{run}/diff/save")
+    worker.run_save = lambda token, models, location, work_dir, log: ["orders__added", "orders__changed"]
+    assert worker.run_once()
+
+    asked = []
+
+    def read(token, relation, offset, limit, work_dir):
+        asked.append((token, relation, offset, limit))
+        return ["id", "amount"], [[5, 50]], 3
+
+    worker.read_diff_page = read
+    stop = threading.Event()
+    thread = threading.Thread(target=diff_query_work.serve, args=(worker, stop), daemon=True)
+    thread.start()
+    try:
+        got = call(
+            client, "query_data_diff", run_id=run, model="orders", kind="added", offset=2, limit=1
+        ).json()
+        assert got["table"] == "analytics_ci_pr_7.duck_wrangler_diff.orders__added"
+        assert got["columns"] == ["id", "amount"] and got["rows"] == [[5, 50]]
+        assert got["total"] == 3 and got["next"] is None and got["key"] == ["id"]
+        assert "rows" in got["untrusted"]["fields"]
+        assert asked[0][1:] == (["analytics_ci_pr_7", "duck_wrangler_diff", "orders__added"], 2, 1)
+        assert sql.execute("select count(*) as n from diff_queries").fetchone()["n"] == 0, (
+            "read once, then gone"
+        )
+
+        missing = call(client, "query_data_diff", run_id=run, model="orders", kind="removed")
+        assert missing.status_code == 404 and "no orders__removed" in missing.json()["error"]["message"]
+
+        def broken(*args):
+            from duck_wrangler.worker.errors import RunError
+
+            raise RunError("Couldn't read the table: it's gone")
+
+        worker.read_diff_page = broken
+        failed = call(client, "query_data_diff", run_id=run, model="orders", kind="added")
+        assert failed.status_code == 503 and "it's gone" in failed.json()["error"]["message"]
+    finally:
+        stop.set()
+        thread.join(10)
+
+    sql.execute("update pull_requests set state = 'closed'")
+    closed = call(client, "query_data_diff", run_id=run, model="orders", kind="added")
+    assert closed.status_code == 404 and "closed" in closed.json()["error"]["message"]

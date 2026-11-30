@@ -1,6 +1,7 @@
 """The API and MCP server: tokens, scopes, the tools, and the MCP protocol on top."""
 
 import re
+import threading
 from datetime import UTC, datetime, timedelta
 
 import httpx2
@@ -502,6 +503,18 @@ def serve_semantic(sql, run_id, env_slug="prod"):
     )
 
 
+def answer_diff_queries(dsn: str, stop: threading.Event) -> None:
+    """Stands in for the worker's thread: answers every page asked for with one row."""
+    import psycopg
+
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        while not stop.wait(0.05):
+            conn.execute(
+                "update diff_queries set status = 'done', columns = '{id}', rows = '[[3]]', total = 1,"
+                " answered_at = now() where status = 'requested'"
+            )
+
+
 def test_every_result_matches_its_output_schema(app, admin, sql, monkeypatch):
     """Every tool, for each kind of environment, returns what its schema says, so MCP clients can rely on it."""
     from jsonschema import Draft202012Validator
@@ -601,9 +614,11 @@ def test_every_result_matches_its_output_schema(app, admin, sql, monkeypatch):
         ("get_run_log", {"run_id": run}),
         ("get_run_results", {"run_id": run}),
         ("get_run_results", {"run_id": run, "name": "orders"}),
+        ("get_run_artifacts", {"run_id": run}),
         ("get_ci_report", {"pull_request": 7}),
         ("get_data_diff", {"run_id": run}),
         ("get_data_diff", {"run_id": run, "model": "orders"}),
+        ("query_data_diff", {"run_id": run, "model": "orders", "kind": "added"}),
         ("save_data_diff", {"run_id": run}),
         ("pause_job", {"job_id": job}),
         ("resume_job", {"job_id": job}),
@@ -635,6 +650,14 @@ def test_every_result_matches_its_output_schema(app, admin, sql, monkeypatch):
         ("update_environment", {"environment": "guides", "follows": "branch", "ref_name": "main"}),
     ]
     assert {name for name, _ in calls} == set(registry.REGISTRY), "every tool is checked"
+    sql.execute(
+        "update data_diffs set saved_to = 'shop_pr_7.duck_wrangler_diff', saved_tables = '{orders__added}'"
+        " where run_id = %s",
+        (run,),
+    )
+    stop = threading.Event()
+    answerer = threading.Thread(target=answer_diff_queries, args=(sql.info.dsn, stop), daemon=True)
+    answerer.start()
     for name, args in calls:
         response = call(client, name, **args)
         assert response.status_code == 200, (name, response.text)
@@ -645,6 +668,8 @@ def test_every_result_matches_its_output_schema(app, admin, sql, monkeypatch):
             for e in Draft202012Validator(schema).iter_errors(response.json())
         ]
         assert not errors, (name, args, errors)
+    stop.set()
+    answerer.join(5)
 
 
 def test_the_reference_page_lists_every_tool(app, admin):
@@ -702,3 +727,89 @@ def test_the_json_api_names_resources_by_path(app, admin, sql):
     # What the path names can't be overridden by the body.
     clash = client.post(f"/api/v1/runs/{run}/cancel", json={"run_id": 1})
     assert clash.status_code == 400 and "come from the path" in clash.json()["error"]["message"]
+
+
+MANIFEST = {
+    "nodes": {
+        "model.shop.orders": {
+            "name": "orders",
+            "resource_type": "model",
+            "original_file_path": "models/orders.sql",
+            "database": "shop",
+            "schema": "main",
+            "alias": "orders",
+            "config": {"materialized": "table"},
+            "raw_code": "select * from {{ source('raw', 'orders') }}",
+            "compiled_code": "select * from raw.main.orders",
+            "depends_on": {"nodes": ["source.shop.raw.orders"], "macros": []},
+            "columns": {"id": {"name": "id", "data_type": "bigint", "description": "The order."}},
+        },
+        "model.shop.revenue": {"name": "revenue", "resource_type": "model"},
+        "test.shop.unique_orders_id.abc": {"name": "unique_orders_id", "resource_type": "test"},
+    },
+    "sources": {
+        "source.shop.raw.orders": {
+            "name": "orders",
+            "source_name": "raw",
+            "resource_type": "source",
+            "relation_name": '"raw"."main"."orders"',
+        }
+    },
+    "child_map": {"model.shop.orders": ["model.shop.revenue", "test.shop.unique_orders_id.abc"]},
+}
+
+
+def test_run_artifacts_are_listed_queried_by_node_and_downloaded(app, admin, sql, tmp_path):
+    import json
+    from dataclasses import replace
+
+    browser, _ = admin
+    job = setup(browser, sql)
+    run = runs.enqueue_job(sql, job, "manual")
+    state = app.client.app.state
+    state.settings = replace(state.settings, artifacts_dir=tmp_path)
+    kept = tmp_path / "runs" / str(run)
+    (kept / "steps" / "1").mkdir(parents=True)
+    (kept / "metadata").mkdir()
+    (kept / "manifest.json").write_text(json.dumps(MANIFEST))
+    (kept / "run_results.json").write_text(json.dumps({"results": []}))
+    (kept / "steps" / "1" / "run_results.json").write_text(json.dumps({"results": []}))
+    (kept / "metadata" / "nodes.parquet").write_bytes(b"PAR1")
+    (tmp_path / "secret.json").write_text("{}")
+    client = agent(app, make_token(browser))
+
+    listed = call(client, "get_run_artifacts", run_id=run).json()
+    assert [a["path"] for a in listed["artifacts"]] == [
+        "manifest.json",
+        "run_results.json",
+        "metadata/nodes.parquet",
+        "steps/1/run_results.json",
+    ]
+
+    node = call(client, "get_run_artifacts", run_id=run, node="orders").json()
+    assert node["node"]["unique_id"] == "model.shop.orders"
+    assert node["node"]["compiled_code"] == "select * from raw.main.orders"
+    assert node["node"]["relation"] == "shop.main.orders"
+    assert node["node"]["referenced_by"] == ["model.shop.revenue"]
+    assert node["node"]["tests"] == [
+        {"unique_id": "test.shop.unique_orders_id.abc", "name": "unique_orders_id"}
+    ]
+    assert node["other_matches"] == ["source.shop.raw.orders"], "a source of the same name comes after"
+    assert "node" in node["untrusted"]["fields"]
+    source = call(client, "get_run_artifacts", run_id=run, node="raw.orders").json()["node"]
+    assert source["type"] == "source" and source["relation"] == "raw.main.orders"
+
+    content = call(client, "get_run_artifacts", run_id=run, artifact="steps/1/run_results.json").json()
+    assert content["content"] == {"results": []}
+    assert call(client, "get_run_artifacts", run_id=run, artifact="metadata/nodes.parquet").status_code == 400
+    assert call(client, "get_run_artifacts", run_id=run, artifact="../../secret.json").status_code == 404
+    assert call(client, "get_run_artifacts", run_id=run, node="nothing").status_code == 404
+
+    download = browser.get(f"/runs/{run}/artifacts/manifest.json")
+    assert download.status_code == 200 and download.json() == MANIFEST
+    assert "attachment" in download.headers["content-disposition"]
+    assert browser.get(f"/runs/{run}/artifacts/..%2F..%2Fsecret.json").status_code == 404
+    page = browser.get(f"/runs/{run}").text
+    assert f'href="/runs/{run}/artifacts/metadata/nodes.parquet"' in page
+    viewer = make_viewer(app, browser, "viewer")
+    assert viewer.get(f"/runs/{run}/artifacts/manifest.json").status_code in (403, 404)

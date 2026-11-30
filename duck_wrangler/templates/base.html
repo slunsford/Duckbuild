@@ -48,6 +48,7 @@
   <link rel="stylesheet" href="{{ asset('vendor/fontawesome/css/' ~ sheet ~ '.min.css') }}">
   {%- endfor %}
   <link rel="stylesheet" href="{{ asset('css/main.css') }}">
+  <link rel="manifest" href="/manifest.webmanifest">
   {% if instance %}<style>:root { --accent: {{ instance.accent_color }}; }</style>{% endif %}
   {%- if instance and instance.favicon_url %}
   {%- if instance.favicon_url.startswith("/brand/") %}
@@ -68,6 +69,7 @@
   <script src="{{ asset('js/job-form.js') }}" defer></script>
   <script src="{{ asset('js/charts.js') }}" defer></script>
   <script src="{{ asset('js/copy.js') }}" defer></script>
+  <script src="{{ asset('js/push.js') }}" defer></script>
   <script src="{{ asset('js/color-reset.js') }}" defer></script>
   <script src="{{ asset('js/photo.js') }}" defer></script>
   <script src="{{ asset('js/shine.js') }}" defer></script>

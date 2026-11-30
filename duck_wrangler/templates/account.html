@@ -96,6 +96,38 @@
 </section>
 {% endif %}
 
+{#- Web Push: the same alerts as this person's email, on each device they turn it on for. #}
+<section class="panel push-devices" id="notifications">
+  <h2>Notifications</h2>
+  {% if request.query_params.get("push") == "test" %}<p class="flash" role="status">Test notification sent. It arrives within a few seconds.</p>{% endif %}
+  <p>Devices you turn this on for get the same failure and recovery alerts as your email. On iPhone and iPad, add this app to your Home Screen first, then turn it on from there.</p>
+  {% if push_devices %}
+  <table class="data-table">
+    <thead><tr><th>Device</th><th>Added</th><th>Last sent</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+    <tbody>
+      {% for d in push_devices %}
+      <tr data-push-endpoint="{{ d.endpoint }}">
+        <td class="card-head">{{ d.label }} <span class="status status-ok" data-push-this hidden>This device</span></td>
+        <td data-label="Added">{{ datetime(d.created_at) }}</td>
+        <td data-label="Last sent">{% if d.last_sent_at %}{{ datetime(d.last_sent_at) }}{% else %}Never{% endif %}{% if d.last_error %} <span class="status status-warn" title="{{ d.last_error }}">Failing</span>{% endif %}</td>
+        <td class="row-actions">
+          <form method="post" action="/account/push/{{ d.id }}/test"><button class="button button-small"><i class="fa-regular fa-bell" aria-hidden="true"></i>Send test</button></form>
+          <form method="post" action="/account/push/{{ d.id }}/delete" data-confirm><button class="button button-small button-danger"><i class="fa-solid fa-trash" aria-hidden="true"></i>Remove</button></form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  {% if push_key %}
+  <div class="push-enable" data-push data-push-key="{{ push_key }}">
+    <p class="form-error" role="alert" hidden></p>
+    <p class="muted" data-push-unsupported hidden>This browser can't receive notifications. On iPhone and iPad, open the app from your Home Screen.</p>
+    <button class="button" data-push-enable hidden><i class="fa-solid fa-bell" aria-hidden="true"></i>Turn on for this device</button>
+  </div>
+  {% endif %}
+</section>
+
 {#- Tokens for agents and apps, such as Claude Code, to use the API and MCP server as you. #}
 {% set scope_hints = {
   "read": "Sees settings, jobs, runs, logs and results",

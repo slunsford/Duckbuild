@@ -6,10 +6,10 @@ from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter
-from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from psycopg import errors
 
-from duck_wrangler import audit, diffs, ingest, job_types, operations, runs, schedules, steps
+from duck_wrangler import audit, diffs, ingest, job_types, operations, run_artifacts, runs, schedules, steps
 from duck_wrangler.db import Conn
 from duck_wrangler.web import ansi, health, results
 from duck_wrangler.web.context import Admin, Ctx, NotFound, Operator, Viewer
@@ -460,7 +460,25 @@ def show_run(run_id: int, ctx: Viewer) -> Response:
         # A diff holds rows of the data itself, so it's for operators and admins, not viewers.
         diff=diffs.load(ctx.conn, run_id),
         diff_save=_diff_save(ctx.conn, run_id),
+        artifacts=run_artifacts.listing(ctx.settings.artifacts_dir, run_id),
         finished=run["status"] in runs.FINISHED,
+    )
+
+
+@router.get("/runs/{run_id}/artifacts/{path:path}")
+def download_artifact(run_id: int, path: str, ctx: Operator) -> Response:
+    """One of a run's kept artifacts, as a download. Paths that lead out of the run's directory aren't found."""
+    _run(ctx.conn, run_id)
+    found = run_artifacts.resolve(ctx.settings.artifacts_dir, run_id, path)
+    if found is None:
+        raise NotFound()
+    media = "application/json" if found.suffix == ".json" else "application/octet-stream"
+    name = f"run-{run_id}-{path.replace('/', '-')}"
+    return FileResponse(
+        found,
+        media_type=media,
+        filename=name,
+        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"},
     )
 
 

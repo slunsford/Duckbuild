@@ -81,6 +81,19 @@
   .node-status-running { color: var(--accent); }
 }
 
+/* A run's kept artifacts, each a download with its size. */
+.artifact-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 0.4rem;
+
+  li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.6rem; }
+  a { display: inline-flex; align-items: baseline; gap: 0.5rem; text-decoration: none; }
+  code { overflow-wrap: anywhere; }
+}
+
 /* Results: sections by outcome, each collapsible, with its count and what it holds in the header. */
 .results {
   .result-total { margin-left: 0.4rem; color: var(--text-muted); font-size: 0.85em; font-weight: 500; }

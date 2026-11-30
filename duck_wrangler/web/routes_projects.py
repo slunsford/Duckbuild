@@ -7,7 +7,7 @@ from fastapi import APIRouter, Form
 from fastapi.responses import RedirectResponse, Response
 from psycopg import errors
 
-from duck_wrangler import audit, connections, reconcile, semantic
+from duck_wrangler import audit, connections, history, reconcile, semantic
 from duck_wrangler.web.context import PROJECT_COOKIE, Admin, Ctx, NotFound, Viewer
 from duck_wrangler.web.paths import RESERVED_SLUGS
 
@@ -142,6 +142,7 @@ def show_project(slug: str, ctx: Admin) -> Response:
         semantic=semantic.status(ctx.conn, project["id"]),
         semantic_queries=semantic.recent_queries(ctx.conn, project["id"]),
         semantic_tables=semantic.TABLES,
+        history=history.status(ctx.conn, project["id"]),
     )
 
 
@@ -177,8 +178,9 @@ async def update_project(slug: str, ctx: Admin) -> Response:
     form = {k: str(v) for k, v in (await ctx.request.form()).items()}
     values, errs = validate_project(form)
     semantic_values, semantic_errs = semantic.validate(ctx.conn, project["id"], form)
-    values |= semantic_values
-    errs |= semantic_errs
+    history_values, history_errs = history.validate(ctx.conn, form)
+    values |= semantic_values | history_values
+    errs |= semantic_errs | history_errs
     if not errs:
         try:
             with ctx.conn.transaction():
@@ -196,6 +198,7 @@ async def update_project(slug: str, ctx: Admin) -> Response:
     if changed:
         audit.record(ctx.conn, ctx.user["id"], "project.update", "project", values["slug"], changed)
     semantic.save(ctx.conn, {"id": project["id"], "slug": values["slug"]}, semantic_values, ctx.user["id"])
+    history.save(ctx.conn, {"id": project["id"], "slug": values["slug"]}, history_values, ctx.user["id"])
     reconcile.supersede(ctx.conn, project["id"])
     return RedirectResponse(f"/admin/projects/{values['slug']}?saved=1", status_code=303)
 
@@ -325,6 +328,21 @@ def delete_connection(connection_id: int, ctx: Admin, confirm: Annotated[str, Fo
                 "delete": "The semantic layer of "
                 + ", ".join(p["name"] for p in semantic_users)
                 + " runs as this connection. Choose another in the project's settings first."
+            },
+            status_code=422,
+        )
+    history_users = ctx.conn.execute(
+        "select name from projects where history_connection_id = %s order by lower(name)", (connection_id,)
+    ).fetchall()
+    if history_users:
+        return ctx.render(
+            "admin/connection_form.html",
+            connection=connection,
+            values=connection,
+            errors={
+                "delete": "The run history of "
+                + ", ".join(p["name"] for p in history_users)
+                + " is copied to this connection's account. Choose another in the project's settings first."
             },
             status_code=422,
         )

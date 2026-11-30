@@ -185,6 +185,7 @@ dependencies = [
     { name = "cryptography" },
     { name = "duckdb" },
     { name = "fastapi" },
+    { name = "http-ece" },
     { name = "jinja2" },
     { name = "markdown-it-py" },
     { name = "mcp" },
@@ -218,6 +219,7 @@ requires-dist = [
     { name = "cryptography", specifier = ">=50.0.2" },
     { name = "duckdb", specifier = "==1.5.6" },
     { name = "fastapi", specifier = ">=0.163" },
+    { name = "http-ece", specifier = ">=1.2.1" },
     { name = "jinja2", specifier = ">=3.1" },
     { name = "markdown-it-py", specifier = ">=4.0.0" },
     { name = "mcp", specifier = ">=2.3.0" },
@@ -277,6 +279,15 @@ sdist = { url = "https://files.pythonhosted.org/packages/01/ee/02a2c011bdab74c6f
 wheels = [
     { url = "https://files.pythonhosted.org/packages/04/4b/29cac41a4d98d144bf5f6d33995617b185d14b22401f75ca86f384e87ff1/h11-0.16.0-py3-none-any.whl", hash = "sha256:63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86", size = 37515, upload-time = "2025-04-24T03:35:24.344Z" },
 ]
+
+[[package]]
+name = "http-ece"
+version = "1.2.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "cryptography" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/7c/af/249d1576653b69c20b9ac30e284b63bd94af6a175d72d87813235caf2482/http_ece-1.2.1.tar.gz", hash = "sha256:8c6ab23116bbf6affda894acfd5f2ca0fb8facbcbb72121c11c75c33e7ce8cff", size = 8830, upload-time = "2024-08-08T00:10:47.301Z" }
 
 [[package]]
 name = "httpcore2"

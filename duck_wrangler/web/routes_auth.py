@@ -8,7 +8,7 @@ from typing import Annotated
 from fastapi import APIRouter, Form, Request, UploadFile
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
-from duck_wrangler import audit, auth, branding, local, passkeys, tokens
+from duck_wrangler import audit, auth, branding, local, passkeys, push, tokens
 from duck_wrangler.passkeys import CEREMONY_COOKIE, PasskeyError
 from duck_wrangler.web.context import Ctx, NotFound, Public, Viewer
 
@@ -332,6 +332,8 @@ def _account_page(
         photo_errors=list(photo_errors),
         local_profiles=profiles,
         api_tokens=tokens.for_user(ctx.conn, ctx.user["id"]),
+        push_devices=push.devices(ctx.conn, ctx.user["id"]),
+        push_key=push.public_key(ctx.conn, ctx.settings),
         token_scopes=tokens.scopes_for(ctx.user["role"]),
         token_expiry=tokens.EXPIRY_DAYS,
         token_form=token_form
