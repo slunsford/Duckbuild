@@ -1,7 +1,8 @@
 """Environments: what each one builds or runs, from which ref, as which service account.
 
 A dbt environment builds with dbt. A flights environment deploys and runs flights, and owns the database they
-write to, which dbt environments read; see `ingest`.
+write to, which dbt environments read; see `ingest`. A guides environment publishes the repository's guides to
+MotherDuck, and owns no database.
 """
 
 import re
@@ -13,7 +14,7 @@ from psycopg import errors
 
 from duck_wrangler import audit, connections, ingest, local, operations, reconcile
 from duck_wrangler.db import Conn
-from duck_wrangler.web import routes_flights
+from duck_wrangler.web import routes_flights, routes_guides
 from duck_wrangler.web.context import Admin, Ctx, NotFound, Operator
 from duck_wrangler.web.paths import RESERVED_SLUGS
 from duck_wrangler.web.routes_alerts import recipients_for
@@ -48,6 +49,7 @@ FIELDS = (
     "file_target",
     "default_target",
     "flights_dir",
+    "guides_dir",
 )
 # Everything the form saves, beyond the kind, project and connection.
 SAVED = (*FIELDS, "reads_from_id", "reads_nothing", "for_viewers", "github_deployments")
@@ -77,6 +79,7 @@ def validate(form: dict[str, str], kind: str) -> tuple[dict[str, Any], dict[str,
         errs["slug"] = "This word is used by one of the app's own pages, so it can't be a slug."
     if not values["name"]:
         errs["name"] = "Required."
+    values["guides_dir"] = values["guides_dir"].strip("/") or "guides"
     if kind == "local":
         # Developers build from whatever they have checked out, so it follows no ref.
         values.update(ref_kind="release", ref_name=None)
@@ -87,6 +90,26 @@ def validate(form: dict[str, str], kind: str) -> tuple[dict[str, Any], dict[str,
             errs["ref_name"] = "Enter a branch or tag name."
     else:
         values["ref_name"] = None
+    if kind == "guides":
+        # It publishes guides and builds nothing, so it has no database or dbt settings.
+        values.update(
+            target_database=None,
+            dbt_target=None,
+            dbt_schema=None,
+            dbt_version=None,
+            source_name=None,
+            reads_from_id=None,
+            reads_nothing=False,
+            flights_dir="flights",
+            threads=4,
+            md_target=None,
+            file_target=None,
+            default_target=None,
+        )
+        if not FLIGHTS_DIR.match(values["guides_dir"]):
+            errs["guides_dir"] = "A directory in the repository, such as guides."
+        return values, errs
+    values["guides_dir"] = "guides"
     if not IDENTIFIER.match(values["target_database"]):
         errs["target_database"] = "A database name: letters, digits and _."
     if kind == "local":
@@ -162,8 +185,8 @@ def read_attachments(
     data, conn: Conn, values: dict[str, Any], kind: str, project_id: int, errs: dict[str, str]
 ):
     """The databases and shares the form attaches, as {alias, source} rows. Blank rows are skipped; problems go
-    into errs["attachments"], all at once. A flights environment attaches nothing."""
-    if kind == "flights":
+    into errs["attachments"], all at once. A flights or guides environment attaches nothing."""
+    if kind in ("flights", "guides"):
         values["attachments"] = []
         return
     aliases = [str(a).strip() for a in data.getlist("attach_alias")]
@@ -417,7 +440,7 @@ def project_environments(ctx: Ctx, project_id: int) -> dict[str, Any]:
         " c.token_secret_id is not null as has_token, p.slug as project_slug"
         " from environments e left join connections c on c.id = e.connection_id"
         " join projects p on p.id = e.project_id"
-        " where e.project_id = %s order by e.kind = 'flights' desc, e.kind = 'local', e.name",
+        " where e.project_id = %s order by e.kind = 'flights' desc, e.kind = 'guides', e.kind = 'local', e.name",
         (project_id,),
     ).fetchall()
     for env in envs:
@@ -440,6 +463,7 @@ def new_environment(project: str, ctx: Admin) -> Response:
         "ref_kind": "branch",
         "ref_name": "main",
         "flights_dir": "flights",
+        "guides_dir": "guides",
         **LOCAL_DEFAULTS,
         "md_target_on": True,
         "file_target_on": True,
@@ -548,6 +572,7 @@ def show_environment(project: str, slug: str, ctx: Operator) -> Response:
         env_flights=routes_flights.environment_flights(ctx.conn, env["id"])
         if env["kind"] == "flights"
         else [],
+        env_guides=routes_guides.environment_guides(ctx.conn, env["id"]) if env["kind"] == "guides" else [],
         recipients=recipients_for(ctx.conn, environment_id=env["id"]),
     )
 
@@ -574,6 +599,8 @@ def edit_environment(project: str, slug: str, ctx: Admin) -> Response:
 @scoped.get("/{slug}/edit/databases")
 def edit_databases(project: str, slug: str, ctx: Admin) -> Response:
     env = _load(ctx.conn, project, slug)
+    if env["kind"] == "guides":
+        raise NotFound()
     return ctx.render(
         "environments/databases.html",
         env=env,

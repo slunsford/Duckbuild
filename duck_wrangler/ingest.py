@@ -15,7 +15,7 @@ from typing import Any
 
 from duck_wrangler.db import Conn
 
-KINDS = {"dbt": "dbt", "flights": "Flights", "local": "Local"}
+KINDS = {"dbt": "dbt", "flights": "Flights", "local": "Local", "guides": "Guides"}
 # The kinds that read raw data from a flights environment.
 READING = ("dbt", "local")
 

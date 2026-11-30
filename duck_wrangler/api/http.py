@@ -80,6 +80,8 @@ ROUTES = (
     Route("POST", "/projects/{project}/environments/{environment}/deploys", "deploy_flights"),
     Route("POST", "/projects/{project}/environments/{environment}/flights/{flight}/runs", "run_flight"),
     Route("POST", "/flight-runs/{flight_run_id}/cancel", "cancel_flight_run"),
+    Route("GET", "/projects/{project}/environments/{environment}/guides", "list_guides"),
+    Route("POST", "/projects/{project}/environments/{environment}/publishes", "publish_guides"),
 )
 BY_TOOL = {r.tool: r for r in ROUTES}
 assert set(BY_TOOL) == set(registry.REGISTRY), "every tool has a route, and every route a tool"

@@ -4,13 +4,16 @@ A pull request run builds the PR's head commit into a database of its own, `<tar
 (or, if the job asks, into schemas `ci_pr_<number>` and `ci_pr_<number>_<custom schema>` of the target
 database). Closing the PR queues a cleanup run in the same environment's queue, so it can never drop
 anything under a build.
+
+Each guides environment also checks the pull request's guides, as a publish would, and lists what publishing them
+would change. That needs no token and publishes nothing, so it runs for pull requests from forks too.
 """
 
 import logging
 from collections.abc import Iterable
 from typing import Any
 
-from duck_wrangler import diffs, runs, steps
+from duck_wrangler import diffs, guides, runs, steps
 from duck_wrangler.db import Conn
 from duck_wrangler.github import GitHubApp, GitHubError
 
@@ -22,6 +25,11 @@ BUILD_ACTIONS = {"opened", "reopened", "synchronize", "ready_for_review"}
 FAILING = ("error", "fail", "runtime error")
 # Models listed per job in the pull request comment; the run page has the rest.
 COMMENT_MODELS = 15
+# Guides listed per guides environment in the comment, and in a check run's summary.
+COMMENT_GUIDES = 15
+CHECK_GUIDES = 50
+# The kinds of run a pull request starts.
+PR_KINDS = ["dbt", "guides_check"]
 
 CONCLUSIONS = {"success": "success", "failed": "failure", "error": "failure", "cancelled": "cancelled"}
 LABELS = {
@@ -110,9 +118,14 @@ class Dispatcher:
             " where j.on_pull_request and j.enabled and e.project_id = %s order by j.id",
             (self.project_id,),
         ).fetchall()
-        if not jobs:
-            return "ignored", "No enabled job runs on pull requests."
+        checks = self.conn.execute(
+            "select id, name from environments where kind = 'guides' and project_id = %s order by id",
+            (self.project_id,),
+        ).fetchall()
+        if not jobs and not checks:
+            return "ignored", "No enabled job runs on pull requests, and there are no guides to check."
         sha = pr["head"]["sha"]
+        checked = self._check_guides(number, sha, installation, checks)
         head_repo = ((pr["head"].get("repo") or {}).get("full_name") or "").lower()
         # Code from a fork would run with the environment's token. Only branches in this repository
         # build; whoever can push one already has write access.
@@ -139,9 +152,40 @@ class Dispatcher:
             )
             self._report(run_id, lambda reporter, run_id=run_id: reporter.queued(run_id))
             started += 1
-        if from_fork:
-            return "done", "Pull requests from forks don't run: they would use the environment's token."
-        return "done", f"Queued {started} run{'s' if started != 1 else ''} for #{number}."
+        guides_note = (
+            f" Checking its guides in {checked} environment{'s' if checked != 1 else ''}." if checked else ""
+        )
+        if from_fork and jobs:
+            return (
+                "done",
+                "Pull requests from forks don't run: they would use the environment's token." + guides_note,
+            )
+        return "done", f"Queued {started} run{'s' if started != 1 else ''} for #{number}.{guides_note}"
+
+    def _check_guides(
+        self, number: int, sha: str, installation: int | None, environments: list[dict[str, Any]]
+    ) -> int:
+        """Queue a check of the pull request's guides in each guides environment, replacing an older one."""
+        for env in environments:
+            for old in self.conn.execute(
+                "select id from runs where project_id = %s and pr_number = %s and environment_id = %s"
+                " and kind = 'guides_check' and status in ('queued', 'running')",
+                (self.project_id, number, env["id"]),
+            ).fetchall():
+                if runs.request_cancel(self.conn, old["id"]) == "cancelled":
+                    self._report(old["id"], lambda reporter, run_id=old["id"]: reporter.finished(run_id))
+            run_id = runs.enqueue(
+                self.conn,
+                environment_id=env["id"],
+                steps=[],
+                trigger="ci",
+                kind="guides_check",
+                pr_number=number,
+                pr_sha=sha,
+                installation_id=installation,
+            )
+            self._report(run_id, lambda reporter, run_id=run_id: reporter.queued(run_id))
+        return len(environments)
 
     def _supersede(self, number: int, job_id: int) -> None:
         """A newer commit replaces older runs of the same job: queued ones are dropped, running ones stopped."""
@@ -156,9 +200,9 @@ class Dispatcher:
 
     def _closed(self, number: int, installation: int | None) -> tuple[str, str]:
         for active in self.conn.execute(
-            "select id from runs where project_id = %s and pr_number = %s and kind = 'dbt'"
+            "select id from runs where project_id = %s and pr_number = %s and kind = any(%s)"
             " and status in ('queued', 'running')",
-            (self.project_id, number),
+            (self.project_id, number, PR_KINDS),
         ).fetchall():
             if runs.request_cancel(self.conn, active["id"]) == "cancelled":
                 self._report(active["id"], lambda reporter, run_id=active["id"]: reporter.finished(run_id))
@@ -279,9 +323,11 @@ class Reporter:
 
     def _run(self, run_id: int) -> dict[str, Any] | None:
         run = self.conn.execute(
-            "select r.id, r.status::text as status, r.pr_number, r.pr_sha, r.installation_id, r.check_run_id,"
-            " r.error, r.started_at, r.finished_at, r.schema_override, r.database_override, j.name as job_name"
-            " from runs r join jobs j on j.id = r.job_id where r.id = %s and r.kind = 'dbt'",
+            "select r.id, r.kind, r.status::text as status, r.pr_number, r.pr_sha, r.installation_id,"
+            " r.check_run_id, r.error, r.started_at, r.finished_at, r.schema_override, r.database_override,"
+            " r.guides_report, coalesce(j.name, e.name) as job_name, e.name as environment_name"
+            " from runs r left join jobs j on j.id = r.job_id join environments e on e.id = r.environment_id"
+            " where r.id = %s and (r.kind = 'guides_check' or r.kind = 'dbt' and r.job_id is not null)",
             (run_id,),
         ).fetchone()
         if run is None or run["pr_number"] is None or run["installation_id"] is None:
@@ -354,6 +400,8 @@ class Reporter:
             self.comment(run["pr_number"], run["installation_id"])
 
     def summarize(self, run: dict[str, Any]) -> tuple[str, str, str]:
+        if run["kind"] == "guides_check":
+            return summarize_guides(self.base_url, run)
         return summarize(self.conn, self.base_url, run)
 
     def comment(self, number: int, installation: int) -> None:
@@ -389,10 +437,18 @@ class Reporter:
             " where r.project_id = %s and r.pr_number = %s and r.kind = 'dbt' order by r.job_id, r.id desc",
             (self.project_id, number),
         ).fetchall()
+        # Each guides environment's latest check, beside the jobs.
+        checks = self.conn.execute(
+            "select distinct on (r.environment_id) r.id, r.status::text as status, r.pr_sha, r.guides_report,"
+            " e.name as job_name from runs r join environments e on e.id = r.environment_id"
+            " where r.project_id = %s and r.pr_number = %s and r.kind = 'guides_check'"
+            " order by r.environment_id, r.id desc",
+            (self.project_id, number),
+        ).fetchall()
         rows = [
             f"| {r['job_name']} | {LABELS.get(r['status'], r['status'])} | `{(r['pr_sha'] or '')[:7]}` |"
             f" [Run #{r['id']}]({self.base_url}/runs/{r['id']}) |"
-            for r in sorted(latest, key=lambda r: r["job_name"])
+            for r in sorted(latest, key=lambda r: r["job_name"]) + sorted(checks, key=lambda r: r["job_name"])
         ]
         lines = [
             COMMENT_MARKER,
@@ -417,6 +473,8 @@ class Reporter:
             lines += ["", f"Docs preview: {links}"]
         for r in sorted(latest, key=lambda r: r["job_name"]):
             lines += diff_section(self.conn, self.base_url, r)
+        for r in sorted(checks, key=lambda r: r["job_name"]):
+            lines += guides_section(self.base_url, r)
         return "\n".join(lines)
 
 
@@ -471,4 +529,80 @@ def diff_section(conn: Conn, base_url: str, run: dict[str, Any]) -> list[str]:
         out.append(f"| `{_cell(m['name'])}` | " + " | ".join(_cell(c) for c in cells) + " |")
     if len(shown) > COMMENT_MODELS:
         out.append(f"\n…and {len(shown) - COMMENT_MODELS} more in [the full diff]({link}).")
+    return out
+
+
+# Guides checks
+
+
+def _guides_title(run: dict[str, Any]) -> str:
+    report = run["guides_report"]
+    if report is None:
+        return {"queued": "Queued", "running": "Running", "cancelled": "Cancelled"}.get(
+            run["status"], "Couldn't finish"
+        )
+    problems, changes = len(report["problems"]), len(report["changes"])
+    if problems:
+        return f"{problems} problem{'s' if problems != 1 else ''} in guides"
+    if changes:
+        return f"{changes} guide{'s' if changes != 1 else ''} would change"
+    return "No changes to guides"
+
+
+def _change_rows(changes: list[dict[str, Any]], limit: int, link: str) -> list[str]:
+    rows = ["| Guide | Change |", "| --- | --- |"]
+    rows += [
+        f"| {_cell(c['title'])} `{_cell(c['path'])}` | {_cell(guides.change_words(c))} |"
+        for c in changes[:limit]
+    ]
+    if len(changes) > limit:
+        rows.append(f"\n…and {len(changes) - limit} more on [the run]({link}).")
+    return rows
+
+
+def summarize_guides(base_url: str, run: dict[str, Any]) -> tuple[str, str, str]:
+    """A guides check's title, summary (what publishing would change) and text (its problems)."""
+    report = run["guides_report"]
+    link = f"{base_url}/runs/{run['id']}"
+    lines = [f"**{LABELS.get(run['status'], run['status'])}**"]
+    if run["error"]:
+        lines.append(run["error"])
+    if run["pr_sha"]:
+        lines.append(f"[View the run]({link}) · commit `{run['pr_sha'][:7]}`")
+    text = ""
+    if report is not None:
+        if report["problems"]:
+            lines.append(
+                "A publish of this commit would publish nothing until every guide is right. See the problems below."
+            )
+            text = "\n".join(f"- {_cell(p)}" for p in report["problems"])
+        if report["changes"]:
+            lines.append(
+                f"Compared with what {run['environment_name']} last published, publishing would change these."
+                " Edits made in MotherDuck by hand aren't seen here."
+            )
+            lines.append("\n".join(_change_rows(report["changes"], CHECK_GUIDES, link)))
+        elif not report["problems"]:
+            lines.append(f"Publishing would change nothing {run['environment_name']} has published.")
+    return _guides_title(run), "\n\n".join(lines), text
+
+
+def guides_section(base_url: str, run: dict[str, Any]) -> list[str]:
+    """The comment's section for one guides environment's check: its problems, then what would change."""
+    report = run["guides_report"]
+    if report is None:
+        return []
+    link = f"{base_url}/runs/{run['id']}"
+    out = [
+        "",
+        f"#### Guides: {_cell(run['job_name'])}",
+        "",
+        f"{_guides_title(run)} · [Run #{run['id']}]({link})",
+    ]
+    if report["problems"]:
+        out += [""] + [f"- {_cell(p)}" for p in report["problems"][:COMMENT_GUIDES]]
+        if len(report["problems"]) > COMMENT_GUIDES:
+            out.append(f"- …and {len(report['problems']) - COMMENT_GUIDES} more on [the run]({link}).")
+    if report["changes"]:
+        out += ["", *_change_rows(report["changes"], COMMENT_GUIDES, link)]
     return out

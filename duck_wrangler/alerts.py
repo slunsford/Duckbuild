@@ -88,7 +88,7 @@ def test_message(conn: Conn, base_url: str) -> mail.Message:
 def on_run_finished(conn: Conn, run_id: int, base_url: str) -> int | None:
     """Apply the state-change rule to a finished run. Returns the alert created, if any."""
     kind = conn.execute("select kind from runs where id = %s", (run_id,)).fetchone()
-    if kind and kind["kind"] == "deploy":
+    if kind and kind["kind"] in ("deploy", "publish"):
         return on_deploy_finished(conn, run_id, base_url)
     run = conn.execute(
         "select r.id, r.status::text as status, r.error, r.git_ref, r.git_sha, r.started_at, r.finished_at,"
@@ -130,9 +130,10 @@ def on_run_finished(conn: Conn, run_id: int, base_url: str) -> int | None:
 
 
 def on_deploy_finished(conn: Conn, run_id: int, base_url: str) -> int | None:
-    """The state-change rule for a flights environment's deploys, mailed to the environment's recipients."""
+    """The state-change rule for a flights environment's deploys and a guides environment's publishes, mailed to
+    the environment's recipients."""
     run = conn.execute(
-        "select r.id, r.status::text as status, r.error, r.git_ref, r.git_sha, r.started_at, r.finished_at,"
+        "select r.id, r.kind, r.status::text as status, r.error, r.git_ref, r.git_sha, r.started_at, r.finished_at,"
         " r.environment_id, e.name as environment_name from runs r join environments e on e.id = r.environment_id"
         " where r.id = %s",
         (run_id,),
@@ -156,10 +157,14 @@ def on_deploy_finished(conn: Conn, run_id: int, base_url: str) -> int | None:
     if changed is None:
         return None
     instance = _instance(conn)
-    where = f"Deploying {run['environment_name']}'s flights"
+    guides = run["kind"] == "publish"
+    doing, things, attempt = (
+        ("Publishing", "guides", "publish") if guides else ("Deploying", "flights", "deploy")
+    )
+    where = f"{doing} {run['environment_name']}'s {things}"
     link = f"{base_url}/runs/{run['id']}"
     if run["status"] == "success":
-        since = f"run #{changed['since_id']}" if changed["since_id"] else "an earlier deploy"
+        since = f"run #{changed['since_id']}" if changed["since_id"] else f"an earlier {attempt}"
         when = f" at {_fmt(changed['since_at'])}" if changed["since_at"] else ""
         message = mail.Message(
             kind="recovery",
@@ -167,7 +172,8 @@ def on_deploy_finished(conn: Conn, run_id: int, base_url: str) -> int | None:
             accent=instance["accent_color"],
             subject=f"[{instance['name']}] Recovered: {where}",
             headline=f"{where} works again",
-            intro=f"Run #{run['id']} deployed them. It's the first deploy to succeed since {since} failed{when}.",
+            intro=f"Run #{run['id']} {'published' if guides else 'deployed'} them. It's the first {attempt} to"
+            f" succeed since {since} failed{when}.",
             facts=_run_facts(run, link),
             link=link,
             link_label="View run",
@@ -184,13 +190,18 @@ def on_deploy_finished(conn: Conn, run_id: int, base_url: str) -> int | None:
             accent=instance["accent_color"],
             subject=f"[{instance['name']}] Failed: {where}",
             headline=f"{where} failed",
-            intro=f"Run #{run['id']} failed. It's the first deploy to fail since one last succeeded. Flights it"
-            " couldn't push keep the version they had.",
+            intro=f"Run #{run['id']} failed. It's the first {attempt} to fail since one last succeeded. "
+            + (
+                "Guides it couldn't publish keep the version they had."
+                if guides
+                else "Flights it couldn't push keep the version they had."
+            ),
             facts=_run_facts(run, link),
             error="\n".join(r["line"] for r in lines) or run["error"],
             link=link,
             link_label="View run",
-            note="You won't get another email about deploying these flights until a deploy succeeds again.",
+            note=f"You won't get another email about {doing.lower()} these {things} until a {attempt} succeeds"
+            " again.",
         )
     to = recipients(conn, None, run["environment_id"])
     if not to:

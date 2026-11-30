@@ -7,7 +7,7 @@
 <header class="page-header">
   <div>
     <h1>{{ env.name }}</h1>
-    <p class="page-subtitle"><code>{{ env.slug }}</code>{% if env.kind == "flights" %} · Flights environment{% endif %}</p>
+    <p class="page-subtitle"><code>{{ env.slug }}</code>{% if env.kind == "flights" %} · Flights environment{% elif env.kind == "guides" %} · Guides environment{% endif %}</p>
   </div>
   {% if ctx.can("admin") %}<a class="button" href="{{ env_url(env.project_slug, env.slug) }}/edit"><i class="fa-solid fa-pen" aria-hidden="true"></i>Edit</a>{% endif %}
 </header>
@@ -25,6 +25,8 @@
     <dt>Share</dt><dd>{% if flights and flights.share_name %}<code>{{ flights.share_name }}</code>, kept by Duck Wrangler{% else %}None yet{% endif %}</dd>
     <dt>Read by</dt>
     <dd>{% if readers %}<ul class="plain-list">{% for r in readers %}<li><a href="{{ env_url(r.project_slug, r.slug) }}">{{ r.name }}</a>{% if r.project_slug != env.project_slug %} <span class="muted">in {{ r.project_name }}</span>{% endif %} {% if r.kind == "local" %}<span class="muted">by developers{% if r.developers %}: {% for d in r.developers %}{{ d.grantee_type }} <code>{{ d.grantee }}</code>{{ ", " if not loop.last }}{% endfor %}{% else %}, none listed yet{% endif %}</span>{% else %}<span class="muted">as <code>{{ r.service_account }}</code></span>{% endif %}</li>{% endfor %}</ul>{% else %}No dbt or local environment yet{% endif %}</dd>
+    {% elif env.kind == "guides" %}
+    <dt>Guides directory</dt><dd><code>{{ env.guides_dir }}/</code></dd>
     {% else %}
     <dt>Builds into</dt><dd><code>{{ env.target_database }}.{{ env.dbt_schema or "main" }}</code>{% if not env.dbt_schema %} <span class="muted">(dbt's default schema)</span>{% endif %}</dd>
     <dt>dbt target</dt><dd><code>{{ env.dbt_target }}</code></dd>
@@ -35,9 +37,11 @@
     <dt>Token</dt>
     <dd>{% if env.token_hint is not none %}{{ secret_status(env.token_set_at, env.token_hint) }}
       {% else %}<span class="status status-warn">Not set. Runs can't start until one is.</span>{% endif %}</dd>
+    {% if env.kind != "guides" %}
     <dt>Attached</dt>
     <dd>{% if attachments %}<ul class="plain-list">{% for a in attachments %}<li><code>{{ a.alias }}</code> <span class="muted">from</span> <code>{{ a.source }}</code></li>{% endfor %}</ul>{% else %}Nothing{% endif %}</dd>
-    <dt>{{ "Alerts for every flight" if env.kind == "flights" else "Alerts for every job" }}</dt>
+    {% endif %}
+    <dt>{{ {"flights": "Alerts for every flight", "guides": "Alerts about publishing"}.get(env.kind, "Alerts for every job") }}</dt>
     <dd>{{ recipients|map(attribute="email")|join(", ") or "No one" }}</dd>
   </dl>
 </section>
@@ -64,6 +68,38 @@
   </table>
   {% else %}
   <p class="muted">Nothing deployed yet. Deploying reads each directory in <code>{{ env.flights_dir }}/</code> with a <code>flight.metadata.json</code>. A deploy also starts on its own whenever what this environment follows moves.</p>
+  {% endif %}
+</section>
+{% elif env.kind == "guides" %}
+<section class="panel" id="guides">
+  <header class="panel-header">
+    <h2>Guides</h2>
+    {% if ctx.can("operator") %}<form method="post" action="{{ env_url(env.project_slug, env.slug) }}/publish"><button class="button"><i class="fa-solid fa-cloud-arrow-up" aria-hidden="true"></i>Publish</button></form>{% endif %}
+  </header>
+  {% if env_guides %}
+  <table class="data-table">
+    <thead><tr><th>Guide</th><th>Shared with</th><th>Published</th><th>Version</th>{% if ctx.can("admin") %}<th><span class="visually-hidden">Actions</span></th>{% endif %}</tr></thead>
+    <tbody>
+      {% for g in env_guides %}
+      <tr {% if g.missing_since %}class="is-disabled"{% endif %}>
+        <td class="card-head"><span>{{ g.title }} <code class="guide-path">{{ g.path }}</code></span>{% if g.missing_since %} <span class="status status-muted">Not in the repository</span>{% endif %}</td>
+        <td data-label="Shared with">{{ "Organization" if g.access == "organization" else "Owner only" }}</td>
+        <td data-label="Published">{% if g.published_at %}{{ datetime(g.published_at) }}{% if g.published_sha %} from <code>{{ g.published_sha[:12] }}</code>{% endif %}{% else %}—{% endif %}</td>
+        <td data-label="Version">{{ g.version or "—" }}</td>
+        {% if ctx.can("admin") %}
+        <td class="row-actions">
+          {% if g.delete_requested_by %}<span class="muted">Deleting</span>
+          {% elif g.missing_since %}<form method="post" action="{{ env_url(env.project_slug, env.slug) }}/guides/{{ g.id }}/delete" data-confirm>
+            <button class="button button-small button-danger" title="Deletes it from MotherDuck"><i class="fa-regular fa-trash-can" aria-hidden="true"></i><span class="swap"><span>Delete</span><span>Confirm</span></span></button>
+          </form>{% endif %}
+        </td>
+        {% endif %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">Nothing published yet. Publishing reads each <code>.md</code> file in <code>{{ env.guides_dir }}/</code>. A publish also starts on its own whenever what this environment follows moves.</p>
   {% endif %}
 </section>
 {% else %}

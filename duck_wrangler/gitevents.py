@@ -83,6 +83,20 @@ def _start(
         if deploys
         else ""
     )
+    # So do guides environments, publishing their guides.
+    publishes = conn.execute(
+        "select e.id from environments e where e.kind = 'guides' and e.project_id = %s"
+        f" and {where} order by e.id",
+        (project_id, *params),
+    ).fetchall()
+    queued = sum(operations.publish_guides(conn, g["id"], "git", None)[1] for g in publishes)
+    deployed += (
+        f" Publishing the guides of {len(publishes)} environment{'s' if len(publishes) != 1 else ''}"
+        + (f" ({len(publishes) - queued} already waiting)" if queued < len(publishes) else "")
+        + "."
+        if publishes
+        else ""
+    )
     started = 0
     for job in jobs:
         # A run that's still waiting will build the newest commit, so it covers this one. A run that's
@@ -106,7 +120,7 @@ def _start(
     reparsed = _reparse(conn, project_id, where, params, {j["environment_id"] for j in jobs})
     docs = f" Updating the docs of {reparsed} environment{'s' if reparsed != 1 else ''}." if reparsed else ""
     if not jobs:
-        if deploys or reparsed:
+        if deploys or publishes or reparsed:
             return "done", f"{why}:{deployed}{docs}"
         return "ignored", f"No enabled job runs on {what}."
     return (

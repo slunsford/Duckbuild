@@ -290,7 +290,7 @@ def _check_environment(
     kind = e.get("kind", "dbt")
     where = f"Environment {e.get('slug') or index + 1}"
     if kind not in ingest.KINDS:
-        check.problem(where, "kind should be dbt, flights or local.")
+        check.problem(where, "kind should be dbt, flights, local or guides.")
         kind = "dbt"
     values, errs = environments.validate(
         {
@@ -325,6 +325,8 @@ def _check_environment(
         check.problem(
             where, "a local environment owns no databases or shares: developers' are in their own accounts."
         )
+    if kind == "guides" and (e.get("databases") or e.get("shares") or e.get("attachments")):
+        check.problem(where, "a guides environment owns and attaches no databases or shares.")
 
     attachments = []
     for a in check.items(e, "attachments", where):

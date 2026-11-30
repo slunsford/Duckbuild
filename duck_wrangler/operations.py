@@ -343,6 +343,44 @@ def deploy_flights(
     return run_id, True
 
 
+# Guides
+
+
+def publish_guides(
+    conn: Conn, environment_id: int, trigger: str, actor_id: int | None, via: dict[str, Any] | None = None
+) -> tuple[int, bool]:
+    """Queue a publish of a guides environment's guides. A publish still waiting already covers the newest commit,
+    so it's returned instead of queueing another. Returns the run and whether it's new."""
+    waiting = conn.execute(
+        "select id from runs where environment_id = %s and kind = 'publish' and status = 'queued' order by id limit 1",
+        (environment_id,),
+    ).fetchone()
+    if waiting:
+        return waiting["id"], False
+    run_id = runs.enqueue(
+        conn, environment_id=environment_id, steps=[], trigger=trigger, triggered_by=actor_id, kind="publish"
+    )
+    if actor_id is not None:
+        record(conn, actor_id, "guides.publish", "run", run_id, {"environment": environment_id}, via)
+    return run_id, True
+
+
+def delete_guide(conn: Conn, guide: dict[str, Any], actor_id: int, via: dict[str, Any] | None = None) -> int:
+    """Ask for a guide that's no longer in the repository to be deleted from MotherDuck. Only the worker holds the
+    token, so the deleting happens in a publish, which this queues. Returns that run."""
+    conn.execute("update guides set delete_requested_by = %s where id = %s", (actor_id, guide["id"]))
+    record(
+        conn,
+        actor_id,
+        "guides.delete",
+        "guide",
+        guide["path"],
+        {"environment": guide["environment_id"], "title": guide["title"], "guide_id": str(guide["guide_id"])},
+        via,
+    )
+    return publish_guides(conn, guide["environment_id"], "manual", actor_id, via)[0]
+
+
 def start_flight(conn: Conn, flight: dict[str, Any], actor_id: int, via: dict[str, Any] | None = None) -> int:
     """Ask the worker to start a run of a flight in MotherDuck. Returns the run Duck Wrangler records for it."""
     row = conn.execute(

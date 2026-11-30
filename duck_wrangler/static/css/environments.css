@@ -11,11 +11,17 @@
 .new-connection { display: none; }
 /* Each part of the form shows only for the kinds of environment it names: data-for="dbt local". */
 .environment-form {
-  /* The flights note reads as part of the branch field's hint above it. */
-  .field + .field-hint[data-for="flights"] { margin-top: -0.5rem; }
+  /* The flights and guides notes read as part of the branch field's hint above them. */
+  .field + .field-hint[data-for="flights"],
+  .field + .field-hint[data-for="flights"] + .field-hint[data-for="guides"] { margin-top: -0.5rem; }
   &:has(#kind option[value="dbt"]:checked) [data-for]:not([data-for~="dbt"]),
   &:has(#kind option[value="flights"]:checked) [data-for]:not([data-for~="flights"]),
-  &:has(#kind option[value="local"]:checked) [data-for]:not([data-for~="local"]) { display: none; }
+  &:has(#kind option[value="local"]:checked) [data-for]:not([data-for~="local"]),
+  &:has(#kind option[value="guides"]:checked) [data-for]:not([data-for~="guides"]) { display: none; }
+  /* A guides environment has no database, so the connection ends its fieldset unless a new one is being added. */
+  &:has(#kind option[value="guides"]:checked) .field:has(#connection_id):not(:has(option[value="new"]:checked)) {
+    margin-bottom: 0;
+  }
 
   /* A target's on switch, with its name indented under it. */
   .field-hint + .target-option { margin-top: 0.75rem; }
@@ -251,4 +257,15 @@
     .pair-row { grid-template-columns: minmax(0, 1fr) auto; gap: 0.35rem 0.5rem; }
     .pair-row input:first-child { grid-column: 1 / -1; }
   }
+}
+
+/* A guide's file, under its title in the environment's list of guides. Its folder is its topic. */
+.data-table .guide-path {
+  display: block;
+  width: fit-content;
+  margin-top: 0.15rem;
+  padding: 0;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  background: none;
 }

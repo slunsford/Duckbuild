@@ -164,7 +164,7 @@ def list_environments(call: Call) -> dict[str, Any]:
         "select e.*, e.ref_kind::text as ref_kind, c.name as connection_name, c.service_account,"
         " c.token_secret_id is not null as token_set"
         " from environments e left join connections c on c.id = e.connection_id where e.project_id = %s"
-        " order by e.kind = 'flights' desc, e.kind = 'local', lower(e.name)",
+        " order by e.kind = 'flights' desc, e.kind = 'guides', e.kind = 'local', lower(e.name)",
         (project["id"],),
     ).fetchall()
     out = []
@@ -230,6 +230,9 @@ def get_environment(call: Call) -> dict[str, Any]:
         }
     if env["kind"] == "flights":
         out["dbt_sources_call_it"] = env["source_name"]
+        out["github_deployments"] = env["github_deployments"]
+    if env["kind"] == "guides":
+        out["guides_dir"] = env["guides_dir"]
         out["github_deployments"] = env["github_deployments"]
     if env["kind"] == "local":
         out |= {
@@ -1443,6 +1446,8 @@ def update_environment(call: Call) -> dict[str, Any]:
         "dbt_schema": (a["schema"] or "") if "schema" in a else env["dbt_schema"] or "",
         "dbt_version": (a["dbt_version"] or "") if "dbt_version" in a else env["dbt_version"] or "",
         "source_name": env["source_name"] or "",
+        "flights_dir": env["flights_dir"],
+        "guides_dir": env["guides_dir"],
         "threads": str(a.get("threads", env["threads"])),
         "md_target": env["md_target"] or "",
         "file_target": env["file_target"] or "",
@@ -1726,6 +1731,69 @@ def deploy_flights(call: Call) -> dict[str, Any]:
         "result": "Queued a deploy."
         if new
         else "A deploy was already waiting; it will deploy the newest commit.",
+        "url": _url(call, f"/runs/{run_id}"),
+    }
+
+
+@tool(
+    "list_guides",
+    "read",
+    "List guides",
+    "The guides a guides environment publishes to MotherDuck, each with the file it comes from, its topic (the"
+    " file's folder), who it's shared with and the version published. A guide that's no longer in the repository"
+    " stays in MotherDuck and shows missing_since.",
+    {"project": PROJECT, "environment": ENVIRONMENT},
+    ("environment",),
+    read_only=True,
+)
+def list_guides(call: Call) -> dict[str, Any]:
+    env = _environment(call, ("guides",))
+    rows = call.conn.execute(
+        "select * from guides where environment_id = %s order by topic nulls first, lower(title)",
+        (env["id"],),
+    ).fetchall()
+    return {
+        "environment": env["slug"],
+        "guides_dir": env["guides_dir"],
+        "guides": [
+            {
+                "title": g["title"],
+                "path": g["path"],
+                "topic": g["topic"],
+                "motherduck_id": str(g["guide_id"]),
+                "access": g["access"],
+                "version": g["version"],
+                "published_sha": g["published_sha"],
+                "published_at": g["published_at"],
+                "missing_since": g["missing_since"],
+            }
+            for g in rows
+        ],
+        "total": len(rows),
+    }
+
+
+@tool(
+    "publish_guides",
+    "operate",
+    "Publish guides",
+    "Queue a publish of a guides environment: it checks out what the environment follows, checks every guide, and"
+    " publishes each one that differs from MotherDuck, as the environment's service account. A mistake in any"
+    " guide publishes none. A publish already waiting is returned instead of queueing another. Follow it with"
+    " get_run.",
+    {"project": PROJECT, "environment": ENVIRONMENT},
+    ("environment",),
+    read_only=False,
+    open_world=True,
+)
+def publish_guides(call: Call) -> dict[str, Any]:
+    env = _environment(call, ("guides",))
+    run_id, new = operations.publish_guides(call.conn, env["id"], "manual", call.actor_id, call.via)
+    return {
+        "run_id": run_id,
+        "result": "Queued a publish."
+        if new
+        else "A publish was already waiting; it will publish the newest commit.",
         "url": _url(call, f"/runs/{run_id}"),
     }
 

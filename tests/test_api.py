@@ -448,6 +448,23 @@ def test_every_result_matches_its_output_schema(app, admin, sql):
         " values (%s, 1, 'failed', 1, now(), now(), 'boom') returning id",
         (flight,),
     ).fetchone()["id"]
+    created = browser.post(
+        "/projects/main/environments",
+        data={
+            "kind": "guides",
+            "name": "Guides",
+            "slug": "guides",
+            "ref_kind": "release",
+            "connection_id": "1",
+        },
+        follow_redirects=False,
+    )
+    assert created.status_code == 303, created.text
+    sql.execute(
+        "insert into guides (environment_id, path, guide_id, title, topic, access, version, published_at)"
+        " select id, 'revenue/nrr.md', gen_random_uuid(), 'Net revenue retention', 'revenue', 'organization', 1,"
+        " now() from environments where slug = 'guides'"
+    )
     diffs.store(
         sql,
         run,
@@ -479,7 +496,7 @@ def test_every_result_matches_its_output_schema(app, admin, sql):
     calls = [
         ("list_projects", {}),
         ("list_environments", {}),
-        *[("get_environment", {"environment": slug}) for slug in ("prod", "ingest", "local")],
+        *[("get_environment", {"environment": slug}) for slug in ("prod", "ingest", "local", "guides")],
         ("get_local_profile", {"environment": "local"}),
         ("list_connections", {}),
         ("list_jobs", {}),
@@ -518,6 +535,9 @@ def test_every_result_matches_its_output_schema(app, admin, sql):
         ("deploy_flights", {"environment": "ingest"}),
         ("run_flight", {"environment": "ingest", "flight": "orders"}),
         ("cancel_flight_run", {"flight_run_id": flight_run}),
+        ("list_guides", {"environment": "guides"}),
+        ("publish_guides", {"environment": "guides"}),
+        ("update_environment", {"environment": "guides", "follows": "branch", "ref_name": "main"}),
     ]
     assert {name for name, _ in calls} == set(registry.REGISTRY), "every tool is checked"
     for name, args in calls:

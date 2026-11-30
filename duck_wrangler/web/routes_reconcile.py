@@ -198,9 +198,9 @@ def keep(project: str, plan_id: int, ctx: Admin, operation: Annotated[int, Form(
 
 def _owning(ctx: Ctx, project: str, slug: str) -> dict[str, Any]:
     """An environment that owns databases and shares in MotherDuck. A local one owns nothing there: each
-    developer's database is in their own account."""
+    developer's database is in their own account. Nor does a guides one, which only publishes guides."""
     env = load_environment(ctx.conn, project, slug)
-    if env["kind"] == "local":
+    if env["kind"] in ("local", "guides"):
         raise NotFound()
     return env
 

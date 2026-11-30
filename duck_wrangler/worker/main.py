@@ -34,10 +34,11 @@ from duck_wrangler import (
 )
 from duck_wrangler.db import Conn
 from duck_wrangler.settings import Settings
-from duck_wrangler.worker import artifacts, flight_api, git, process, profiles, versions
+from duck_wrangler.worker import artifacts, flight_api, git, guide_api, process, profiles, versions
 from duck_wrangler.worker import diff as data_diff
 from duck_wrangler.worker import docs as docs_site
 from duck_wrangler.worker import flights as flight_work
+from duck_wrangler.worker import guides as guide_work
 from duck_wrangler.worker.errors import RunError
 from duck_wrangler.worker.motherduck import (
     CREATED,
@@ -100,6 +101,7 @@ class Worker:
         self.run_diff = data_diff.run_diff
         self.run_save = data_diff.run_save
         self.flight_api = flight_api.open_api
+        self.guide_api = guide_api.open_api
         # When each flights environment's runs were last read, so idle ones are read once a minute.
         self.flights_checked: dict[int, float] = {}
         self.github_transport = github.urllib_transport
@@ -266,6 +268,12 @@ class Worker:
             return
         if run["kind"] == "deploy":
             flight_work.deploy(self, conn, run)
+            return
+        if run["kind"] == "publish":
+            guide_work.publish(self, conn, run)
+            return
+        if run["kind"] == "guides_check":
+            guide_work.check(self, conn, run)
             return
         if run["kind"] == "diff_save":
             self.execute_diff_save(conn, run)

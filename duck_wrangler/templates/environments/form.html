@@ -30,9 +30,11 @@
         <option value="dbt" {% if values.get('kind', 'dbt') == 'dbt' %}selected{% endif %}>dbt: builds models with dbt jobs</option>
         <option value="flights" {% if values.get('kind') == 'flights' %}selected{% endif %}>Flights: deploys and runs the project's flights</option>
         <option value="local" {% if values.get('kind') == 'local' %}selected{% endif %}>Local: developers' own machines, and the profiles.yml they download</option>
+        <option value="guides" {% if values.get('kind') == 'guides' %}selected{% endif %}>Guides: publishes the project's guides to MotherDuck</option>
       </select>
       {% if env %}<p class="field-hint">Fixed once the environment is created.</p>{% else %}
       <p class="field-hint" data-for="flights">A flights environment deploys and runs the flights in <code>flights/</code>, and owns the database they write to, which it shares with the dbt environments that read from it. Duck Wrangler doesn't deploy flights yet; for now it owns and shares the database.</p>
+      <p class="field-hint" data-for="guides">A guides environment publishes the Markdown files in <code>guides/</code> as MotherDuck guides, which agents read to answer questions about the data. It owns no database and has no jobs.</p>
       <p class="field-hint" data-for="local">A local environment describes how developers build with the dbt CLI on their own machines, and generates the <code>profiles.yml</code> they download. It has no connection or jobs: each developer connects with their own MotherDuck token.</p>
       {% endif %}
       {% if errors.get('kind') %}<p class="field-error">{{ errors.kind }}</p>{% endif %}
@@ -45,7 +47,7 @@
     </div>
   </fieldset>
 
-  <fieldset data-for="dbt flights">
+  <fieldset data-for="dbt flights guides">
     <legend>Git</legend>
     <div class="field {% if errors.get('ref_kind') %}has-error{% endif %}">
       <label for="ref_kind">Follows</label>
@@ -58,6 +60,7 @@
     </div>
     {{ field("ref_name", "Branch or tag", values, errors, hint="The branch or tag to follow, e.g. main.", attrs='data-enabled-when="ref_kind:branch tag"') }}
     <p class="field-hint" data-for="flights">For a flights environment, the commit whose <code>flights/</code> folder gets deployed.</p>
+    <p class="field-hint" data-for="guides">For a guides environment, the commit whose <code>guides/</code> folder gets published.</p>
     <div class="field">
       <label class="check"><input type="checkbox" name="github_deployments" {% if values.get('github_deployments', true) %}checked{% endif %}> Report deployments to GitHub</label>
       <p class="field-hint">Shows what it runs on the repository&#39;s deployments, through the GitHub App. Runs from merges, releases and by hand count, and scheduled runs only when they build a new commit.</p>
@@ -66,7 +69,7 @@
 
   <fieldset>
     <legend>MotherDuck</legend>
-    <div class="field {% if errors.get('connection_id') %}has-error{% endif %}" data-for="dbt flights">
+    <div class="field {% if errors.get('connection_id') %}has-error{% endif %}" data-for="dbt flights guides">
       <label for="connection_id">Connection</label>
       <select id="connection_id" name="connection_id">
         {% for c in connections %}
@@ -77,16 +80,19 @@
       <p class="field-hint">The service account runs act as. Connections are shared, so this one can serve other environments too. Manage them in Settings.</p>
       {% if errors.get('connection_id') %}<p class="field-error">{{ errors.connection_id }}</p>{% endif %}
     </div>
-    <div class="new-connection" data-for="dbt flights">
+    <div class="new-connection" data-for="dbt flights guides">
       {{ field("new_name", "Connection name", values, errors, hint="e.g. Acme prod writer. Added to the shared list.") }}
       {{ field("new_organization", "Organization", values, errors, hint="Optional label, e.g. the MotherDuck organization.") }}
       {{ field("new_service_account", "Service account", values, errors, hint="The account runs act as. It owns the databases dbt builds into.") }}
       {{ field("new_token", "Token", {}, errors, type="password", hint="Optional now; runs can't start until it's set. Sealed so only the worker can read it.", attrs='autocomplete="off"') }}
     </div>
-    {{ hinted_field("target_database", "Database", required=True, hints={
+    {#- Not marked required: it's hidden for a guides environment, which has none, and the server checks it. #}
+    <div data-for="dbt flights local">
+    {{ hinted_field("target_database", "Database", hints={
       "dbt flights": "Where dbt builds, e.g. analytics_prod, or where flights write, e.g. ingest. Created for the service account if it doesn't exist. Flights environments in several projects can share one.",
       "local": "Where each developer builds, e.g. dbt_dev. Every developer has one of this name in their own MotherDuck account, so the profile is the same for everyone.",
     }) }}
+    </div>
   </fieldset>
 
   <fieldset data-for="local">
@@ -115,6 +121,11 @@
   <fieldset data-for="flights">
     <legend>Flights</legend>
     {{ field("flights_dir", "Flights directory", values, errors, hint="Where the flights are in the repository. Each directory in it with a flight.metadata.json is deployed as a flight.") }}
+  </fieldset>
+
+  <fieldset data-for="guides">
+    <legend>Guides</legend>
+    {{ field("guides_dir", "Guides directory", values, errors, hint="Where the guides are in the repository. Each .md file in it is published as a guide, and its folder is its topic: revenue/nrr.md is in revenue.") }}
   </fieldset>
 
   <fieldset data-for="flights">

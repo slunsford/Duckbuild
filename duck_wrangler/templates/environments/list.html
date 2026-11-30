@@ -31,9 +31,9 @@
   <tbody>
     {% for env in environments %}
     <tr>
-      <td class="card-head"><a href="{{ env_url(env.project_slug, env.slug) }}">{{ env.name }}</a>{% if env.kind == "flights" %} <span class="status status-type"><i class="fa-solid fa-paper-plane" aria-hidden="true"></i>Flights</span>{% elif env.kind == "local" %} <span class="status status-type"><i class="fa-solid fa-laptop-code" aria-hidden="true"></i>Local</span>{% endif %}</td>
+      <td class="card-head"><a href="{{ env_url(env.project_slug, env.slug) }}">{{ env.name }}</a>{% if env.kind == "flights" %} <span class="status status-type"><i class="fa-solid fa-paper-plane" aria-hidden="true"></i>Flights</span>{% elif env.kind == "local" %} <span class="status status-type"><i class="fa-solid fa-laptop-code" aria-hidden="true"></i>Local</span>{% elif env.kind == "guides" %} <span class="status status-type"><i class="fa-solid fa-book-open" aria-hidden="true"></i>Guides</span>{% endif %}</td>
       <td data-label="Follows">{% if env.kind == "local" %}<span class="muted">Whatever a developer has checked out</span>{% else %}{{ ref_kinds[env.ref_kind] }}{% if env.ref_name %} <code>{{ env.ref_name }}</code>{% endif %}{% endif %}</td>
-      <td data-label="Database"><code>{{ env.target_database }}</code>{% if env.reads %}<br><span class="muted">reads <code>{{ env.reads.source_name }}</code> from {{ env.reads.name }}</span>{% endif %}</td>
+      <td data-label="Database">{% if env.kind == "guides" %}<span class="muted">Publishes <code>{{ env.guides_dir }}/</code></span>{% else %}<code>{{ env.target_database }}</code>{% endif %}{% if env.reads %}<br><span class="muted">reads <code>{{ env.reads.source_name }}</code> from {{ env.reads.name }}</span>{% endif %}</td>
       {% if env.kind == "local" %}
       <td data-label="Connection"><span class="muted">Each developer's own</span></td>
       <td data-label="Token"><span class="muted">Each developer's own</span></td>

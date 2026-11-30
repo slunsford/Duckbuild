@@ -83,13 +83,13 @@ def load_environments(conn: Conn, project_id: int) -> list[dict[str, Any]]:
 
     A flights environment's kept share also carries a grant for every dbt environment that reads from it, and for
     the developers of every local environment that does. Local environments themselves have no account to read,
-    so they aren't listed.
+    and guides environments own nothing, so neither is listed.
     """
     envs = conn.execute(
         "select e.id, e.slug, e.name, e.kind, e.project_id, e.target_database, e.imported_at, e.connection_id,"
         " c.name as connection_name, c.service_account, c.token_secret_id is not null as has_token"
         " from environments e join connections c on c.id = e.connection_id"
-        " where e.project_id = %s order by lower(e.name), e.id",
+        " where e.project_id = %s and e.kind <> 'guides' order by lower(e.name), e.id",
         (project_id,),
     ).fetchall()
     for env in envs:
@@ -145,7 +145,8 @@ def claims(conn: Conn, connection_ids: list[int]) -> dict[int, dict[str, set[str
         for c in connection_ids
     }
     for row in conn.execute(
-        "select e.connection_id, e.id, e.target_database from environments e where e.connection_id = any(%s)",
+        "select e.connection_id, e.id, e.target_database from environments e"
+        " where e.connection_id = any(%s) and e.kind <> 'guides'",
         (connection_ids,),
     ).fetchall():
         c = out[row["connection_id"]]

@@ -5,6 +5,9 @@
 {% if env.kind == "flights" %}
 {% set alerts_heading = "Alert recipients for every flight" %}
 {% set alerts_intro = "Emailed about every flight in this environment, in addition to each flight's own recipients, and about its deploys: once when one starts failing and once when it recovers." %}
+{% elif env.kind == "guides" %}
+{% set alerts_heading = "Alert recipients" %}
+{% set alerts_intro = "Emailed about publishing this environment's guides: once when a publish starts failing and once when it recovers." %}
 {% else %}
 {% set alerts_heading = "Alert recipients for every job" %}
 {% set alerts_intro = "Emailed about every job in this environment, in addition to each job's own recipients: once when a job starts failing and once when it recovers." %}
