@@ -205,9 +205,12 @@
   }
 }
 
-/* How a run started, as an icon beside its time in a list; its tooltip says it in words. */
+/* How a run started, as an icon before its time in a list; its tooltip says it in words. Every icon gets the same
+   width, so the times after them line up down a column. */
 .run-trigger {
-  margin-left: 0.35rem;
+  display: inline-block;
+  width: 1.25em;
+  text-align: center;
   color: var(--text-muted);
   cursor: help;
 }

@@ -16,12 +16,6 @@ from duck_wrangler.web.routes_runs import _job
 router = APIRouter()
 
 
-def _local(moment: datetime | None, timezone: str) -> str:
-    if moment is None:
-        return "—"
-    return moment.astimezone(schedules.zone(timezone)).strftime("%a %Y-%m-%d %H:%M %Z")
-
-
 def _schedules(ctx: Ctx, job: dict[str, Any]) -> list[dict[str, Any]]:
     rows = ctx.conn.execute(
         "select * from job_schedules where job_id = %s order by id", (job["id"],)
@@ -30,9 +24,7 @@ def _schedules(ctx: Ctx, job: dict[str, Any]) -> list[dict[str, Any]]:
         {
             **s,
             "description": schedules.describe(s["cron"]),
-            "next_local": _local(s["next_run_at"], s["timezone"])
-            if s["enabled"] and not job["schedules_paused"]
-            else "Paused",
+            "next_at": s["next_run_at"] if s["enabled"] and not job["schedules_paused"] else None,
         }
         for s in rows
     ]

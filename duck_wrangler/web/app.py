@@ -146,6 +146,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     mcp, mcp_app = mcp_server.build(app.state)
     app.state.templates = Jinja2Templates(directory=PACKAGE / "templates")
     app.state.templates.env.filters["duration"] = trends.duration
+    app.state.templates.env.filters["utc"] = trends.utc
     app.state.templates.env.filters["log_line"] = ansi.log_line
     app.state.templates.env.filters["run_name"] = trends.run_name
     app.state.templates.env.filters["prose"] = api_reference.prose

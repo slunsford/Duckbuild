@@ -57,7 +57,7 @@
       {% for s in schedules %}
       <tr {% if not s.enabled %}class="is-disabled"{% endif %}>
         <td>{{ s.description }} <span class="muted">({{ s.timezone }})</span><br><code class="muted">{{ s.cron }}</code></td>
-        <td data-label="Next run">{{ s.next_local }}</td>
+        <td data-label="Next run">{% if s.next_at %}{{ datetime(s.next_at) }}{% else %}Paused{% endif %}</td>
         <td class="row-actions">
           {% if ctx.can("operator") %}
           <form method="post" action="{{ url }}/schedules/{{ s.id }}/toggle"><button class="link-button">{{ "Pause" if s.enabled else "Resume" }}</button></form>

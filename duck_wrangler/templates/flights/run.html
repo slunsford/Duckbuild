@@ -28,8 +28,8 @@
   {% if run.status == "interrupted" %}<p class="panel-intro">The run ended without an exit code, so something outside the flight stopped it, such as its time limit or running out of memory.</p>{% endif %}
   <dl class="details">
     <dt>Version</dt><dd>{{ run.flight_version or "—" }}</dd>
-    <dt>Started</dt><dd>{{ datetime(run.started_at) }}</dd>
-    <dt>Finished</dt><dd>{{ datetime(run.ended_at) }}{% if run.exit_code is not none %} · exit code {{ run.exit_code }}{% endif %}</dd>
+    <dt>Started</dt><dd>{{ datetime(run.started_at, exact=True) }}</dd>
+    <dt>Finished</dt><dd>{{ datetime(run.ended_at, exact=True) }}{% if run.exit_code is not none %} · exit code {{ run.exit_code }}{% endif %}</dd>
   </dl>
 </section>
 

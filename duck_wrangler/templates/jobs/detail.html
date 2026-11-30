@@ -47,7 +47,7 @@
       <ul class="plain-list">
         {% for s in schedules %}
         <li {% if not s.enabled %}class="muted"{% endif %}>{{ s.description }} <span class="muted">({{ s.timezone }})</span>
-          · {% if s.enabled and not job.schedules_paused %}next {{ s.next_local }}{% else %}paused{% endif %}
+          · {% if s.enabled and not job.schedules_paused %}next {{ datetime(s.next_run_at) }}{% else %}paused{% endif %}
           {%- if loop.first %}{{ fact_edit("/jobs/%d/edit/schedule"|format(job.id), "Edit schedule") }}{% endif %}</li>
         {% endfor %}
       </ul>
@@ -77,7 +77,7 @@
         <td class="card-head"><a href="/runs/{{ r.id }}">#{{ r.id }}</a></td>
         <td class="card-head">{{ run_status(r.status) }}</td>
         <td data-label="Commit">{% if r.git_sha %}{{ commit(r) }}{% endif %}</td>
-        <td data-label="Queued">{{ datetime(r.queued_at) }} {{ run_trigger(r) }}</td>
+        <td data-label="Queued">{{ run_trigger(r) }} {{ datetime(r.queued_at) }}</td>
       </tr>
       {% endfor %}
     </tbody>

@@ -53,7 +53,7 @@
     <ul class="plain-list run-feed">
       {% for s in upcoming %}
       <li><a href="/jobs/{{ s.job_id }}">{{ s.job_name }}</a> <span class="muted">in {{ s.environment_name }}</span>
-        <span class="feed-meta">{{ s.next_local }}</span></li>
+        <span class="feed-meta">{{ datetime(s.next_run_at) }}</span></li>
       {% endfor %}
     </ul>
     {% else %}
@@ -93,7 +93,7 @@
         <td class="card-head"><a href="/runs/{{ r.id }}">#{{ r.id }}</a></td>
         <td class="card-head">{{ run_status(r.status) }}</td>
         <td>{{ r|run_name }} <span class="muted">· {{ r.environment_name }}</span></td>
-        <td class="muted">{{ datetime(r.finished_at or r.queued_at) }} {{ run_trigger(r) }}</td>
+        <td class="muted">{{ run_trigger(r) }} {{ datetime(r.finished_at or r.queued_at) }}</td>
       </tr>
       {% endfor %}
     </tbody>

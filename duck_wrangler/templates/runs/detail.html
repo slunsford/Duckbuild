@@ -24,9 +24,9 @@
     {% if run.pr_number %}<dt>Pull request</dt><dd>{% if run.pr_url %}<a href="{{ run.pr_url }}">#{{ run.pr_number }}</a>{% else %}#{{ run.pr_number }}{% endif %}{% if run.database_override %} · database <code>{{ run.database_override }}</code>{% elif run.schema_override %} · schema <code>{{ run.schema_override }}</code>{% endif %}</dd>{% endif %}
     {% if run.defer_run_id %}<dt>Deferred to</dt><dd><a href="/runs/{{ run.defer_run_id }}">Run #{{ run.defer_run_id }}</a></dd>{% endif %}
     {% if run.kind == "dbt" %}<dt>Versions</dt><dd>{% if run.dbt_version %}dbt {{ run.dbt_version }}, DuckDB {{ run.duckdb_version }}{% else %}—{% endif %}</dd>{% endif %}
-    <dt>Queued</dt><dd>{{ datetime(run.queued_at) }}</dd>
-    <dt>Started</dt><dd>{{ datetime(run.started_at) }}</dd>
-    <dt>Finished</dt><dd>{{ datetime(run.finished_at) }}{% if run.exit_code is not none %} · exit code {{ run.exit_code }}{% endif %}</dd>
+    <dt>Queued</dt><dd>{{ datetime(run.queued_at, exact=True) }}</dd>
+    <dt>Started</dt><dd>{{ datetime(run.started_at, exact=True) }}</dd>
+    <dt>Finished</dt><dd>{{ datetime(run.finished_at, exact=True) }}{% if run.exit_code is not none %} · exit code {{ run.exit_code }}{% endif %}</dd>
   </dl>
 </section>
 

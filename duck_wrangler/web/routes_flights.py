@@ -85,11 +85,7 @@ def _flight_schedules(conn: Conn, flight_id: int) -> list[dict[str, Any]]:
         {
             **s,
             "description": schedules.describe(s["cron"]),
-            "next_local": s["next_run_at"]
-            .astimezone(schedules.zone(s["timezone"]))
-            .strftime("%a %Y-%m-%d %H:%M %Z")
-            if s["enabled"] and s["next_run_at"]
-            else "Paused",
+            "next_at": s["next_run_at"] if s["enabled"] else None,
         }
         for s in conn.execute("select * from flight_schedules where flight_id = %s order by id", (flight_id,))
     ]

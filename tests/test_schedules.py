@@ -1,3 +1,4 @@
+import re
 from datetime import UTC, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
@@ -262,7 +263,9 @@ def test_schedule_management(app, admin, sql):
     assert sql.execute("select cron from job_schedules").fetchone()["cron"] == "0 6 * * 1-5"
     page = browser.get(f"/jobs/{job}").text
     # The job page only shows the schedule; editing it is on the Schedule tab.
-    assert "At 06:00" in page and "EST" in page and 'action="/schedules/' not in page
+    assert "At 06:00" in page and "(America/New_York)" in page and 'action="/schedules/' not in page
+    # The next run is a moment the browser shows as a relative date; without script it reads in UTC.
+    assert re.search(r'next <time datetime="[^"]+">[^<]+ UTC</time>', page)
     assert 'action="/schedules/' in browser.get(f"/jobs/{job}/edit/schedule").text
 
     schedule = sql.execute("select id, next_run_at from job_schedules").fetchone()

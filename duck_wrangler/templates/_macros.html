@@ -29,8 +29,10 @@
 <span class="secret-status"><code>••••••{{ hint or "" }}</code> <span class="muted">{{ datetime(set_at) }}</span></span>
 {%- endmacro %}
 
-{% macro datetime(value) -%}
-{% if value %}<time datetime="{{ value.isoformat() }}">{{ value.strftime("%Y-%m-%d %H:%M") }} UTC</time>{% else %}—{% endif %}
+{# A moment, rendered in UTC; relative-time.js shows it as a relative date ("5 minutes ago"), or with `exact` as the
+   date and time in the viewer's own zone and format, for a page about one thing such as a run. #}
+{% macro datetime(value, exact=False) -%}
+{% if value %}<time datetime="{{ value.isoformat() }}"{% if exact %} data-exact{% endif %}>{{ (value|utc).strftime("%Y-%m-%d %H:%M") }} UTC</time>{% else %}—{% endif %}
 {%- endmacro %}
 
 {# A time zone picker, west to east, of each place's zone (no aliases). Typing in it filters the zones (select-filter.js); without script it's a plain dropdown. #}

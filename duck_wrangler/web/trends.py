@@ -154,6 +154,11 @@ def _median(values: list[float]) -> float | None:
     return ordered[mid] if len(ordered) % 2 else (ordered[mid - 1] + ordered[mid]) / 2
 
 
+def utc(moment: datetime) -> datetime:
+    """A moment in UTC. Postgres hands back timestamps in its session's zone, which needn't be UTC."""
+    return moment.astimezone(UTC) if moment.tzinfo else moment
+
+
 def duration(seconds: float | None) -> str:
     """38s, 4m, 1h 5m: seconds only under a minute, then to the nearest minute, never more than two units."""
     if seconds is None:

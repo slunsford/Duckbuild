@@ -5,7 +5,6 @@ from typing import Any
 from fastapi import APIRouter
 from fastapi.responses import Response
 
-from duck_wrangler import schedules
 from duck_wrangler.db import Conn
 from duck_wrangler.web import health, trends
 from duck_wrangler.web.context import Viewer
@@ -65,17 +64,14 @@ def dashboard(ctx: Viewer, range: int = 30, environment: str | None = None) -> R
         " where j.alert_state = 'failing' and e.project_id = %(p)s order by since nulls last",
         pid,
     ).fetchall()
-    upcoming = [
-        {**s, "next_local": _local(s["next_run_at"], s["timezone"])}
-        for s in conn.execute(
-            "select s.next_run_at, s.timezone, s.cron, j.id as job_id, j.name as job_name,"
-            " e.name as environment_name from job_schedules s join jobs j on j.id = s.job_id"
-            " join environments e on e.id = j.environment_id"
-            " where s.enabled and j.enabled and not j.schedules_paused and s.next_run_at is not null and e.project_id = %(p)s"
-            " order by s.next_run_at limit 8",
-            pid,
-        )
-    ]
+    upcoming = conn.execute(
+        "select s.next_run_at, s.timezone, s.cron, j.id as job_id, j.name as job_name,"
+        " e.name as environment_name from job_schedules s join jobs j on j.id = s.job_id"
+        " join environments e on e.id = j.environment_id"
+        " where s.enabled and j.enabled and not j.schedules_paused and s.next_run_at is not null and e.project_id = %(p)s"
+        " order by s.next_run_at limit 8",
+        pid,
+    ).fetchall()
     environments = conn.execute(
         "select e.slug, p.slug as project_slug, e.name, e.ref_kind::text as ref_kind, e.ref_name,"
         " last.id as last_id, last.status as last_status, last.finished_at as last_finished,"
@@ -119,7 +115,3 @@ def dashboard(ctx: Viewer, range: int = 30, environment: str | None = None) -> R
         ).fetchall(),
         setup=setup if any(not s["done"] for s in setup) else [],
     )
-
-
-def _local(moment, timezone: str) -> str:
-    return moment.astimezone(schedules.zone(timezone)).strftime("%a %H:%M %Z")

@@ -13,8 +13,8 @@
 
 <section class="panel">
   <dl class="details">
-    <dt>Started</dt><dd>{{ datetime(run.started_at) }}</dd>
-    <dt>Finished</dt><dd>{{ datetime(run.finished_at) }}{% if run.started_at and run.finished_at %} · {{ (run.finished_at - run.started_at).total_seconds()|duration }}{% endif %}</dd>
+    <dt>Started</dt><dd>{{ datetime(run.started_at, exact=True) }}</dd>
+    <dt>Finished</dt><dd>{{ datetime(run.finished_at, exact=True) }}{% if run.started_at and run.finished_at %} · {{ (run.finished_at - run.started_at).total_seconds()|duration }}{% endif %}</dd>
     {% if summary.tests_passed or summary.tests_warned or summary.tests_failed %}
     <dt>Tests</dt><dd>{{ summary.tests_passed }} passed{% if summary.tests_warned %}, {{ summary.tests_warned }} warned{% endif %}{% if summary.tests_failed %}, <span class="node-status node-status-fail">{{ summary.tests_failed }} failed</span>{% endif %}</dd>
     {% endif %}
