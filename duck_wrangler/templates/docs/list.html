@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "docs/_docs.html" import site_header, site_title, result_chip with context %}
 {% block title %}{{ title }} · {{ site_title() }}{% endblock %}
+{% block page_class %}docs-page{% endblock %}
 {% block content %}
 {{ site_header() }}
 {% for section in sections %}

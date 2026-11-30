@@ -390,7 +390,21 @@ td.docs-prose p:last-child { margin-bottom: 0; }
   padding: 0;
   list-style: none;
 }
-.docs-columns td[data-label="Tests"] .status { margin: 0 0.25rem 0.25rem 0; }
+/* On a phone, the docs' tables label their rows with short words (Description, Aggregation), so the label column
+   is narrower than the app's. */
+@media (width < 48rem) {
+  .docs-page .data-table { --label-column: 5.5rem; }
+}
+
+/* A test's name can be long (accepted_values lists every value), so its chip wraps inside the cell instead of
+   running past the card; a rounded box reads better than a pill once it's two lines. */
+.docs-columns td[data-label="Tests"] .status {
+  max-width: 100%;
+  margin: 0 0.25rem 0.25rem 0;
+  border-radius: 0.6rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 
 /* A panel ends at its content: a list's own bottom margin would leave a gap. */
 .panel > .plain-list:last-child, .panel > .docs-prose:last-child,

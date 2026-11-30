@@ -3,6 +3,7 @@
 {% from "_macros.html" import datetime %}
 {% from "docs/_docs.html" import filter_box, lineage_graph with context %}
 {% block title %}{{ r.title }} · {{ site_title() }}{% endblock %}
+{% block page_class %}docs-page{% endblock %}
 {% block content %}
 {{ item_header(r.title, r.layer or r.kind, v.relation) }}
 

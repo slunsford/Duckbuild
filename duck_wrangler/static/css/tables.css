@@ -90,15 +90,17 @@
     }
     td:empty { display: none; }
 
-    /* A label beside the value, in a column of its own; the value keeps flowing as text. */
+    /* A label beside the value, in a column of its own; the value keeps flowing as text. The column fits the
+       longest label in the app ("Service account") and its gap; a page with only short labels sets its own. */
+    --label-column: 7rem;
     td[data-label] {
-      padding-left: min(38%, 8.5rem);
+      padding-left: min(38%, var(--label-column));
       &::before {
         content: attr(data-label);
         position: absolute;
         left: 0;
         top: 0.2rem;
-        width: calc(min(38%, 8.5rem) - 0.75rem);
+        width: calc(min(38%, var(--label-column)) - 0.75rem);
         font-size: 0.8rem;
         color: var(--text-muted);
         overflow: hidden;
@@ -172,7 +174,7 @@
     tr:first-child { padding-top: 0.25rem; }
     tr:last-child { border-bottom: 0; padding-bottom: 0.25rem; }
     td:first-child, td:last-child { padding-left: 0; padding-right: 0; }
-    td[data-label] { padding-left: min(38%, 8.5rem); }
+    td[data-label] { padding-left: min(38%, var(--label-column)); }
     td.card-head[data-label], tr:not(:has(.card-head)) > td[data-label]:first-child { padding-left: 0; }
   }
 }

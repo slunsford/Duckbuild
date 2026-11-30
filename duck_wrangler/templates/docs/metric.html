@@ -2,6 +2,7 @@
 {% from "docs/_docs.html" import item_header, site_title with context %}
 {% from "docs/_docs.html" import filter_box, lineage_graph with context %}
 {% block title %}{{ r.title }} · {{ site_title() }}{% endblock %}
+{% block page_class %}docs-page{% endblock %}
 {% block content %}
 {{ item_header(r.title, "metric", v.domain) }}
 {% if v.description_html %}<div class="docs-prose docs-description">{{ v.description_html }}</div>{% endif %}

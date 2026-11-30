@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "docs/_docs.html" import item_header, site_title with context %}
 {% block title %}{{ r.name }} · {{ site_title() }}{% endblock %}
+{% block page_class %}docs-page{% endblock %}
 {% block content %}
 {{ item_header(r.name, "macro", v.file) }}
 {% if v.description_html %}<div class="docs-prose docs-description">{{ v.description_html }}</div>{% endif %}
