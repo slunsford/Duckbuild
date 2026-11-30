@@ -82,11 +82,20 @@ ROUTES = (
     Route("POST", "/flight-runs/{flight_run_id}/cancel", "cancel_flight_run"),
     Route("GET", "/projects/{project}/environments/{environment}/guides", "list_guides"),
     Route("POST", "/projects/{project}/environments/{environment}/publishes", "publish_guides"),
+    Route("GET", "/projects/{project}/metrics", "list_metrics"),
+    Route("POST", "/projects/{project}/metrics/dimensions", "get_dimensions"),
+    Route("POST", "/projects/{project}/metrics/entities", "get_entities"),
+    Route("POST", "/projects/{project}/metrics/query", "query_metrics"),
+    Route("POST", "/projects/{project}/metrics/sql", "get_metrics_compiled_sql"),
 )
 BY_TOOL = {r.tool: r for r in ROUTES}
 assert set(BY_TOOL) == set(registry.REGISTRY), "every tool has a route, and every route a tool"
-# Reads are safe to repeat and to send as GET; everything else changes something.
-assert all((r.method == "GET") == registry.REGISTRY[r.tool].read_only for r in ROUTES)
+# Reads are safe to repeat and to send as GET; everything else changes something. The exception is a read that
+# takes lists or objects, such as a metric query, which goes in a POST body since a query string can't hold one.
+POSTED_READS = frozenset({"get_dimensions", "get_entities", "query_metrics", "get_metrics_compiled_sql"})
+assert all(
+    (r.method == "GET") == registry.REGISTRY[r.tool].read_only or r.tool in POSTED_READS for r in ROUTES
+)
 
 
 def error(status: int, kind: str, message: str, headers: dict[str, str] | None = None) -> JSONResponse:

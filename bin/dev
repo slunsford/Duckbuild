@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Run Duck Wrangler locally: starts Postgres if needed, creates the database and
-# .env on first use, then runs the web app, worker and scheduler together.
+# .env on first use, then runs the web app, worker, scheduler and semantic layer together.
 #
-#   bin/dev                  all three
-#   bin/dev web              only the named processes (web, worker, scheduler)
+#   bin/dev                  all of them, the semantic layer included
+#   bin/dev web              only the named processes (web, worker, scheduler, semantic)
 #   bin/dev --tailscale      also serve it over HTTPS to your tailnet, at
 #                            https://<this machine>.<tailnet>.ts.net:8000 (the same port)
 #
@@ -21,12 +21,12 @@ tailscale=false
 processes=()
 for arg in "$@"; do
   case "$arg" in
-    web | worker | scheduler) processes+=("$arg") ;;
+    web | worker | scheduler | semantic) processes+=("$arg") ;;
     --tailscale) tailscale=true ;;
-    *) printf 'Unknown argument %s: use web, worker, scheduler or --tailscale\n' "$arg" >&2; exit 2 ;;
+    *) printf 'Unknown argument %s: use web, worker, scheduler, semantic or --tailscale\n' "$arg" >&2; exit 2 ;;
   esac
 done
-[ ${#processes[@]} -eq 0 ] && processes=(web worker scheduler)
+[ ${#processes[@]} -eq 0 ] && processes=(web worker scheduler semantic)
 
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
@@ -81,9 +81,17 @@ if [ ! -f .env ]; then
     uv run --quiet duck-wrangler keygen | grep '='
   } > .env
 fi
+# A .env from before the semantic layer: add its key pair and where the web app reaches it.
+if ! grep -q '^DUCK_WRANGLER_SEMANTIC_PUBLIC_KEY=' .env; then
+  say "Adding the semantic layer's key pair to .env"
+  uv run --quiet duck-wrangler keygen semantic | grep '=' >> .env
+fi
+grep -q '^DUCK_WRANGLER_SEMANTIC_URL=' .env || echo "DUCK_WRANGLER_SEMANTIC_URL=http://localhost:8001" >> .env
 mkdir -p .dev/artifacts .dev/work .dev/dbt
 
 uv sync --quiet
+# The semantic layer runs MetricFlow on Python 3.14, in a virtualenv of its own.
+uv sync --quiet --project semantic
 # Migrate once up front, so the worker and scheduler don't start before the schema exists.
 uv run --quiet --env-file .env duck-wrangler migrate >/dev/null
 
@@ -115,11 +123,11 @@ stop_all() {
   trap '' TERM
   kill -TERM -- "-$pgid" 2>/dev/null || true
   for _ in $(seq 1 75); do
-    pgrep -g "$pgid" -f 'duck-wrangler (web|worker|scheduler)' >/dev/null || return 0
+    pgrep -g "$pgid" -f 'duck-wrangler(-semantic| (web|worker|scheduler))' >/dev/null || return 0
     sleep 0.2
   done
   printf 'Some processes were still running after 15 seconds; forcing them to stop.\n' >&2
-  pkill -KILL -g "$pgid" -f 'duck-wrangler (web|worker|scheduler)' 2>/dev/null || true
+  pkill -KILL -g "$pgid" -f 'duck-wrangler(-semantic| (web|worker|scheduler))' 2>/dev/null || true
 }
 stop() {
   stop_all
@@ -137,6 +145,7 @@ for name in "${processes[@]}"; do
     # database's schema, which the web app migrates when it reloads.
     worker) cmd=(duck-wrangler worker --reload) ;;
     scheduler) cmd=(duck-wrangler scheduler --reload) ;;
+    semantic) cmd=(--project semantic duck-wrangler-semantic --host 127.0.0.1 --port 8001) ;;
   esac
   label="$(printf '%-9s' "$name")"
   (PYTHONUNBUFFERED=1 uv run --quiet --env-file .env "${cmd[@]}" 2>&1 | sed -l "s/^/$dim$label|$reset /") &

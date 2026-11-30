@@ -3,7 +3,7 @@
 A token is shown once when it's made and kept only as a hash. It acts as its owner: its control scope is capped by
 the owner's current role (an operator up to operate, an admin up to admin), so demoting a person narrows their tokens
 at once, and disabling them ends their tokens. A viewer holds no control scope at all: viewers are for the data going
-into BI, so their tokens will be for the semantic layer's query scope.
+into BI, so their tokens hold only the semantic layer's query scope.
 
 A token can also be limited to some projects: it then sees and acts on nothing outside them. Otherwise it reaches
 every project, as people do.
@@ -82,7 +82,9 @@ def validate(
     chosen = sorted({int(p) for p in project_ids or [] if p.isdigit()})
     values: dict[str, Any] = {
         "label": (form.get("label") or "").strip(),
-        "control_scope": form.get("control_scope") or "read",
+        # Empty for none: a token for querying metrics only.
+        "control_scope": form.get("control_scope", "read") or "",
+        "query": form.get("query") == "on",
         "expires": form.get("expires") or "",
         "reach": "some" if limited else "all",
         "projects": chosen if limited else [],
@@ -92,8 +94,10 @@ def validate(
         errs["projects"] = "Choose the projects it may reach, or let it reach every project."
     if not 1 <= len(values["label"]) <= LABEL_MAX:
         errs["label"] = f"Name it, in up to {LABEL_MAX} characters, e.g. Claude Code on my laptop."
-    if values["control_scope"] not in scopes_for(role):
+    if values["control_scope"] and values["control_scope"] not in scopes_for(role):
         errs["control_scope"] = "Choose what it may do. Your role caps it."
+    elif not values["control_scope"] and not values["query"]:
+        errs["control_scope"] = "Choose what it may do: see Duck Wrangler, query metrics, or both."
     if values["expires"] not in ("", *(str(d) for d in EXPIRY_DAYS)):
         errs["expires"] = "Choose when it expires."
     return values, errs
@@ -103,18 +107,28 @@ def create(
     conn: Conn,
     user_id: int,
     label: str,
-    control_scope: str,
+    control_scope: str | None,
     expires_days: int | None,
     project_ids: list[int] | None = None,
+    query: bool = False,
 ) -> tuple[dict, str]:
     """Make a token, limited to `project_ids` when given. Returns its row and the token itself, which is never
     stored and can't be shown again."""
     secret = PREFIX + auth.new_token()
     expires_at = datetime.now(UTC) + timedelta(days=expires_days) if expires_days else None
     row = conn.execute(
-        "insert into api_tokens (user_id, label, token_hash, hint, control_scope, expires_at, limited)"
-        " values (%s, %s, %s, %s, %s, %s, %s) returning *",
-        (user_id, label, auth.token_hash(secret), secret[-4:], control_scope, expires_at, bool(project_ids)),
+        "insert into api_tokens (user_id, label, token_hash, hint, control_scope, query, expires_at, limited)"
+        " values (%s, %s, %s, %s, %s, %s, %s, %s) returning *",
+        (
+            user_id,
+            label,
+            auth.token_hash(secret),
+            secret[-4:],
+            control_scope or None,
+            query,
+            expires_at,
+            bool(project_ids),
+        ),
     ).fetchone()
     assert row is not None
     for project_id in project_ids or []:
@@ -129,7 +143,8 @@ def create(
         row["id"],
         {
             "label": label,
-            "scope": control_scope,
+            "scope": control_scope or None,
+            "query": query,
             "expires_at": expires_at.isoformat() if expires_at else None,
             "projects": project_ids or "all",
         },

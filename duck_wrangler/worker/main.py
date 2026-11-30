@@ -39,15 +39,18 @@ from duck_wrangler.worker import diff as data_diff
 from duck_wrangler.worker import docs as docs_site
 from duck_wrangler.worker import flights as flight_work
 from duck_wrangler.worker import guides as guide_work
+from duck_wrangler.worker import semantic as semantic_work
 from duck_wrangler.worker.errors import RunError
 from duck_wrangler.worker.motherduck import (
     CREATED,
+    attach_share,
     drop_pr_database,
     drop_pr_schemas,
     prepare_account,
     read_account,
     read_relations,
     run_statements,
+    sync_semantic_share,
 )
 
 log = logging.getLogger(__name__)
@@ -102,6 +105,9 @@ class Worker:
         self.run_save = data_diff.run_save
         self.flight_api = flight_api.open_api
         self.guide_api = guide_api.open_api
+        self.mint_read_token = semantic_work.mint_read_token
+        self.sync_semantic_share = sync_semantic_share
+        self.attach_semantic_share = attach_share
         # When each flights environment's runs were last read, so idle ones are read once a minute.
         self.flights_checked: dict[int, float] = {}
         self.github_transport = github.urllib_transport
@@ -175,6 +181,10 @@ class Worker:
                     flight_work.follow(self)
                 except Exception:
                     log.exception("Following flight runs failed; retrying shortly")
+                try:
+                    semantic_work.maintain(self)
+                except Exception:
+                    log.exception("Keeping the semantic layer ready failed; retrying shortly")
                 try:
                     self.deliver_alerts()
                 except Exception:

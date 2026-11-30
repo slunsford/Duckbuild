@@ -23,7 +23,13 @@ def main() -> None:
         sub = commands.add_parser(name, help=help_text)
         sub.add_argument("--reload", action="store_true", help="Restart on code changes (development)")
     commands.add_parser("migrate", help="Apply database migrations")
-    commands.add_parser("keygen", help="Print a new key pair for sealing secrets")
+    keygen = commands.add_parser("keygen", help="Print new key pairs for a fresh install's .env")
+    keygen.add_argument(
+        "pair",
+        nargs="?",
+        choices=["semantic"],
+        help="Print only the semantic layer's pair, to add to an existing .env without replacing its secrets keys",
+    )
     commands.add_parser(
         "use-passkeys", help="Switch sign-in back to passkeys, if single sign-on stops working"
     )
@@ -69,10 +75,16 @@ def main() -> None:
                 for email, url in links:
                     print(f"  {email}\n  {url}\n")
         case "keygen":
-            keys = sealing.generate_keypair()
-            print("# Give the public key to every service and the private key only to the worker.")
-            print(f"DUCK_WRANGLER_SECRETS_PUBLIC_KEY={keys.public}")
-            print(f"DUCK_WRANGLER_SECRETS_PRIVATE_KEY={keys.private}")
+            if args.pair is None:
+                keys = sealing.generate_keypair()
+                print("# Give the public key to every service and the private key only to the worker.")
+                print(f"DUCK_WRANGLER_SECRETS_PUBLIC_KEY={keys.public}")
+                print(f"DUCK_WRANGLER_SECRETS_PRIVATE_KEY={keys.private}")
+            semantic = sealing.generate_keypair()
+            print("# Read-only query tokens: the worker seals them to the public key, and only the semantic")
+            print("# service gets the private key.")
+            print(f"DUCK_WRANGLER_SEMANTIC_PUBLIC_KEY={semantic.public}")
+            print(f"DUCK_WRANGLER_SEMANTIC_PRIVATE_KEY={semantic.private}")
 
 
 if __name__ == "__main__":

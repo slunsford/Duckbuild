@@ -1,0 +1,69 @@
+models:
+  - name: dates
+    time_spine:
+      standard_granularity_column: date_day
+    columns:
+      - name: date_day
+        granularity: day
+
+  - name: customers
+    description: One row per customer.
+    semantic_model:
+      enabled: true
+    columns:
+      - name: customer_id
+        entity:
+          type: primary
+          name: customer
+      - name: region
+        description: Where the customer is.
+        dimension:
+          type: categorical
+          label: Region
+
+  - name: orders
+    description: One row per order.
+    semantic_model:
+      enabled: true
+    agg_time_dimension: ordered_at
+    columns:
+      - name: order_id
+        entity:
+          type: primary
+          name: order
+      - name: customer_id
+        entity:
+          type: foreign
+          name: customer
+      - name: ordered_at
+        granularity: day
+        dimension:
+          type: time
+          label: Ordered at
+    metrics:
+      - name: revenue
+        type: simple
+        label: Revenue
+        description: Total order amount.
+        agg: sum
+        expr: amount
+        config:
+          meta:
+            domain: sales
+      - name: order_count
+        type: simple
+        label: Orders
+        description: How many orders.
+        agg: count
+        expr: order_id
+        config:
+          meta:
+            domain_operations: true
+      - name: average_order_value
+        type: derived
+        label: Average order value
+        description: Revenue per order.
+        expr: revenue / order_count
+        input_metrics:
+          - name: revenue
+          - name: order_count

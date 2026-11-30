@@ -1,0 +1,446 @@
+"""The semantic layer: MetricFlow over an environment's semantic manifest, run read-only in MotherDuck.
+
+The web app checks the API token and its scope, then asks this service for one operation on one run's semantic
+manifest, the run that last built the environment. Listing metrics, dimensions and entities and compiling a query
+need only the manifest. Running a query also needs the sealed read-scaling token the worker minted from the
+environment's connection, which only this service can open: it is short-lived and can only read.
+
+A query's SQL is checked before it runs (see guard), and runs in a session with external access turned off and its
+settings locked, under a timeout and a row cap.
+"""
+
+import base64
+import datetime as dt
+import hashlib
+import json
+import logging
+import threading
+import time
+import uuid
+from collections import OrderedDict
+from collections.abc import Callable
+from dataclasses import dataclass
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+import duckdb
+from metricflow.engine.metricflow_engine import (
+    MetricFlowEngine,
+    MetricFlowQueryRequest,
+    OutputColumnOrderMode,
+)
+from metricflow.protocols.sql_client import SqlEngine
+from metricflow.sql.render.duckdb_renderer import DuckDbSqlPlanRenderer
+from metricflow_semantics.model.dbt_manifest_parser import parse_manifest_from_dbt_generated_manifest
+from metricflow_semantics.model.semantic_manifest_lookup import SemanticManifestLookup
+from nacl.public import PrivateKey, SealedBox
+
+from duck_wrangler_semantic import guard
+
+log = logging.getLogger(__name__)
+
+MAX_ROWS = 5000
+DEFAULT_ROWS = 100
+QUERY_TIMEOUT = 60.0
+# How many environments' engines and accounts' connections to keep open.
+ENGINES_KEPT = 8
+CONNECTIONS_KEPT = 16
+GRAINS = ("nanosecond", "microsecond", "millisecond", "second", "minute", "hour", "day", "week", "month",
+          "quarter", "year")  # fmt: skip
+MESSAGE_MAX = 4000
+
+
+class ServiceError(Exception):
+    """A request that can't be done, with a sentence saying why. `kind` matches the API's error kinds."""
+
+    def __init__(self, kind: str, message: str):
+        super().__init__(message)
+        self.kind = kind
+        self.message = message[:MESSAGE_MAX]
+
+
+class _CompileOnly:
+    """MetricFlow wants a SQL client to know the dialect. Queries are run here, not through it."""
+
+    sql_engine_type = SqlEngine.DUCKDB
+    sql_plan_renderer = DuckDbSqlPlanRenderer()
+
+    def render_bind_parameter_key(self, key: str) -> str:
+        return f"${key}"
+
+    def query(self, *_: Any, **__: Any) -> Any:
+        raise NotImplementedError
+
+    execute = dry_run = query
+
+    def close(self) -> None:
+        pass
+
+
+@dataclass
+class Loaded:
+    engine: MetricFlowEngine
+    manifest: dict[str, Any]
+    allowed: set[tuple[str, str, str]]
+    mtime: float
+
+
+def _domains(meta: dict[str, Any]) -> list[str]:
+    """A metric's domains: `domain: sales` in its meta, or flags such as `domain_sales: true`."""
+    out: list[str] = []
+    if isinstance(meta.get("domain"), str) and meta["domain"].strip():
+        out.append(meta["domain"].strip())
+    out += [k.removeprefix("domain_") for k, v in meta.items() if k.startswith("domain_") and v is True]
+    return out
+
+
+def _matches(search: str | None, *texts: str | None) -> bool:
+    if not search:
+        return True
+    needle = search.lower()
+    return any(needle in (t or "").lower() for t in texts)
+
+
+def _jsonable(value: Any) -> Any:
+    if isinstance(value, dt.datetime | dt.date | dt.time):
+        return value.isoformat()
+    if isinstance(value, dt.timedelta):
+        return value.total_seconds()
+    if isinstance(value, Decimal):
+        return float(value)
+    if isinstance(value, uuid.UUID):
+        return str(value)
+    if isinstance(value, bytes | bytearray | memoryview):
+        return None
+    if isinstance(value, list | tuple):
+        return [_jsonable(v) for v in value]
+    if isinstance(value, dict):
+        return {str(k): _jsonable(v) for k, v in value.items()}
+    return value
+
+
+def _strings(value: Any, name: str) -> list[str]:
+    if value is None:
+        return []
+    if not isinstance(value, list) or not all(isinstance(v, str) and v.strip() for v in value):
+        raise ServiceError("invalid", f"{name} should be a list of names.")
+    return [v.strip() for v in value]
+
+
+def lock_down(conn: duckdb.DuckDBPyConnection) -> None:
+    """No files, URLs or extension installs from here on, and no way to turn them back on."""
+    for statement in (
+        "set enable_external_access = false",
+        "set autoinstall_known_extensions = false",
+        "set autoload_known_extensions = false",
+        "set lock_configuration = true",
+    ):
+        conn.execute(statement)
+
+
+def connect_motherduck(token: str) -> duckdb.DuckDBPyConnection:
+    """A locked-down connection as the read-scaling token's account. The token goes in config, never a string."""
+    session = hashlib.sha256(token.encode()).hexdigest()[:16]
+    conn = duckdb.connect(f"md:?session_name=semantic_{session}", config={"motherduck_token": token})
+    lock_down(conn)
+    return conn
+
+
+class Service:
+    def __init__(
+        self,
+        artifacts_dir: Path,
+        private_key: str | None,
+        connect: Callable[[str], duckdb.DuckDBPyConnection] = connect_motherduck,
+        timeout: float = QUERY_TIMEOUT,
+    ):
+        self.artifacts_dir = artifacts_dir
+        self.box = SealedBox(PrivateKey(base64.b64decode(private_key))) if private_key else None
+        self.connect = connect
+        self.timeout = timeout
+        self._engines: OrderedDict[int, Loaded] = OrderedDict()
+        self._connections: OrderedDict[str, duckdb.DuckDBPyConnection] = OrderedDict()
+        self._lock = threading.Lock()
+        # MetricFlow numbers the parts of a plan with a process-wide counter, so plans are made one at a time.
+        self._plan_lock = threading.Lock()
+
+    # Manifests
+
+    def load(self, run_id: int) -> Loaded:
+        path = self.artifacts_dir / "runs" / str(int(run_id)) / "semantic_manifest.json"
+        try:
+            mtime = path.stat().st_mtime
+        except FileNotFoundError:
+            raise ServiceError(
+                "not_found", "The environment's last build kept no semantic manifest. Run a build first."
+            ) from None
+        with self._lock:
+            found = self._engines.get(run_id)
+            if found and found.mtime == mtime:
+                self._engines.move_to_end(run_id)
+                return found
+        raw = path.read_text()
+        manifest = json.loads(raw)
+        started = time.monotonic()
+        with self._plan_lock:
+            try:
+                parsed = parse_manifest_from_dbt_generated_manifest(raw)
+                engine = MetricFlowEngine(SemanticManifestLookup(parsed), _CompileOnly())
+            except Exception as e:
+                raise ServiceError("invalid", f"MetricFlow couldn't read the semantic manifest: {e}") from e
+        log.info("Loaded run %s's semantic manifest in %.1fs", run_id, time.monotonic() - started)
+        loaded = Loaded(engine, manifest, guard.allowed_relations(manifest), mtime)
+        with self._lock:
+            self._engines[run_id] = loaded
+            while len(self._engines) > ENGINES_KEPT:
+                self._engines.popitem(last=False)
+        return loaded
+
+    # Listing
+
+    def list_metrics(self, run_id: int, args: dict[str, Any]) -> dict[str, Any]:
+        loaded = self.load(run_id)
+        search, domain = args.get("search"), args.get("domain")
+        out = []
+        for m in loaded.engine.list_metrics(include_dimensions=False):
+            meta = (m.config.meta if m.config else None) or {}
+            domains = _domains(meta)
+            if not _matches(search, m.name, m.label, m.description):
+                continue
+            if domain and domain.lower() not in (d.lower() for d in domains):
+                continue
+            out.append(
+                {
+                    "name": m.name,
+                    "label": m.label,
+                    "description": m.description,
+                    "type": m.type.value,
+                    "domains": domains,
+                }
+            )
+        out.sort(key=lambda m: m["name"])
+        return {"metrics": out}
+
+    def _check_metrics(self, loaded: Loaded, metrics: list[str]) -> None:
+        if not metrics:
+            raise ServiceError("invalid", "Name at least one metric. list_metrics shows them.")
+        known = {m.name for m in loaded.engine.list_metrics(include_dimensions=False)}
+        unknown = [m for m in metrics if m not in known]
+        if unknown:
+            raise ServiceError(
+                "not_found", f"There's no metric {', '.join(unknown)}. list_metrics shows them."
+            )
+
+    def get_dimensions(self, run_id: int, args: dict[str, Any]) -> dict[str, Any]:
+        loaded = self.load(run_id)
+        metrics = _strings(args.get("metrics"), "metrics")
+        self._check_metrics(loaded, metrics)
+        with self._plan_lock:
+            found = loaded.engine.simple_dimensions_for_metrics(metrics)
+        by_name: dict[str, dict[str, Any]] = {}
+        for d in found:
+            is_time = d.type.value == "time"
+            name = d.granularity_free_dunder_name if is_time else d.dunder_name
+            if not _matches(args.get("search"), name, d.label, d.description):
+                continue
+            entry = by_name.setdefault(
+                name,
+                {
+                    "name": name,
+                    "label": d.label,
+                    "description": d.description,
+                    "type": "time_dimension" if is_time else "dimension",
+                    "grains": [],
+                },
+            )
+            grain = d.type_params.time_granularity.value if is_time and d.type_params else None
+            if grain and grain in GRAINS:
+                # A time dimension can be grouped by its own grain or any coarser one.
+                for g in GRAINS[GRAINS.index(grain) :]:
+                    if g not in entry["grains"]:
+                        entry["grains"].append(g)
+        for entry in by_name.values():
+            entry["grains"].sort(key=GRAINS.index)
+        return {"metrics": metrics, "dimensions": sorted(by_name.values(), key=lambda d: d["name"])}
+
+    def get_entities(self, run_id: int, args: dict[str, Any]) -> dict[str, Any]:
+        loaded = self.load(run_id)
+        metrics = _strings(args.get("metrics"), "metrics")
+        self._check_metrics(loaded, metrics)
+        with self._plan_lock:
+            found = loaded.engine.entities_for_metrics(metrics)
+        out: dict[str, dict[str, Any]] = {}
+        for e in found:
+            if e.name in out or not _matches(args.get("search"), e.name, e.description):
+                continue
+            out[e.name] = {"name": e.name, "description": e.description, "type": e.type.value}
+        return {"metrics": metrics, "entities": sorted(out.values(), key=lambda e: e["name"])}
+
+    # Queries
+
+    def _request(self, args: dict[str, Any], spare: int = 0) -> tuple[MetricFlowQueryRequest, int]:
+        """MetricFlow's request for the tool's arguments, asking for `spare` more rows than the limit."""
+        metrics = _strings(args.get("metrics"), "metrics")
+        if not metrics:
+            raise ServiceError("invalid", "Name at least one metric. list_metrics shows them.")
+        group_by: list[str] = []
+        for item in args.get("group_by") or []:
+            if isinstance(item, str) and item.strip():
+                group_by.append(item.strip())
+            elif isinstance(item, dict) and isinstance(item.get("name"), str) and item["name"].strip():
+                name, grain = item["name"].strip(), item.get("grain")
+                if grain:
+                    if not isinstance(grain, str) or grain.lower() not in GRAINS:
+                        raise ServiceError("invalid", f"grain should be one of {', '.join(GRAINS[6:])}.")
+                    name = f"{name}__{grain.lower()}"
+                group_by.append(name)
+            else:
+                raise ServiceError(
+                    "invalid", "group_by should be a list of names, or of {name, grain} objects."
+                )
+        order_by: list[str] = []
+        for item in args.get("order_by") or []:
+            if isinstance(item, str) and item.strip():
+                order_by.append(item.strip())
+            elif isinstance(item, dict) and isinstance(item.get("name"), str):
+                order_by.append(("-" if item.get("descending") else "") + item["name"].strip())
+            else:
+                raise ServiceError(
+                    "invalid", "order_by should be a list of names, or of {name, descending} objects."
+                )
+        where = args.get("where")
+        if where is not None and not isinstance(where, str):
+            raise ServiceError("invalid", "where should be a filter, as a string.")
+        limit = args.get("limit", DEFAULT_ROWS)
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_ROWS:
+            raise ServiceError("invalid", f"limit should be a whole number from 1 to {MAX_ROWS}.")
+        times: dict[str, dt.datetime | None] = {}
+        for key in ("start_time", "end_time"):
+            value = args.get(key)
+            if value is None:
+                times[key] = None
+                continue
+            try:
+                times[key] = dt.datetime.fromisoformat(value)
+            except TypeError, ValueError:
+                raise ServiceError("invalid", f"{key} should be a date or time, e.g. 2026-01-01.") from None
+        request = MetricFlowQueryRequest.create(
+            metric_names=metrics,
+            group_by_names=group_by or None,
+            order_by_names=order_by or None,
+            where_constraints=[where] if where and where.strip() else None,
+            time_constraint_start=times["start_time"],
+            time_constraint_end=times["end_time"],
+            limit=limit + spare,
+            # Group-bys in the order asked for, then the metrics.
+            output_column_order_mode=OutputColumnOrderMode.INPUT_ORDER,
+        )
+        return request, limit
+
+    def _compile(self, loaded: Loaded, request: MetricFlowQueryRequest) -> str:
+        with self._plan_lock:
+            try:
+                return loaded.engine.explain(request).sql_statement.without_descriptions.sql
+            except Exception as e:
+                raise ServiceError("invalid", str(e).strip() or type(e).__name__) from e
+
+    def get_metrics_compiled_sql(self, run_id: int, args: dict[str, Any]) -> dict[str, Any]:
+        loaded = self.load(run_id)
+        request, _ = self._request(args)
+        sql = self._compile(loaded, request)
+        guard.check(sql, loaded.allowed)
+        return {"sql": sql}
+
+    def query_metrics(self, run_id: int, args: dict[str, Any], sealed_token: str | None) -> dict[str, Any]:
+        loaded = self.load(run_id)
+        # One row more than the limit, to tell whether there were more.
+        request, limit = self._request(args, spare=1)
+        sql = self._compile(loaded, request)
+        try:
+            guard.check(sql, loaded.allowed)
+        except guard.Refused as e:
+            raise ServiceError("forbidden", str(e)) from e
+        token = self._open(sealed_token)
+        started = time.monotonic()
+        columns, rows = self._run(token, sql, limit + 1)
+        truncated = len(rows) > limit
+        return {
+            "columns": columns,
+            "rows": [_jsonable(list(r)) for r in rows[:limit]],
+            "row_count": min(len(rows), limit),
+            "truncated": truncated,
+            "duration_ms": int((time.monotonic() - started) * 1000),
+        }
+
+    def _open(self, sealed_token: str | None) -> str:
+        if self.box is None:
+            raise ServiceError(
+                "unavailable", "The semantic layer has no key to open query tokens with. Set its private key."
+            )
+        if not sealed_token:
+            raise ServiceError(
+                "unavailable",
+                "The worker hasn't made a read-only token for this environment's connection yet. Try again in a"
+                " minute, or see the project's settings page for why.",
+            )
+        try:
+            return self.box.decrypt(base64.b64decode(sealed_token)).decode()
+        except Exception:
+            raise ServiceError(
+                "unavailable", "The query token couldn't be opened: it was sealed to another key."
+            ) from None
+
+    def _connection(self, token: str) -> duckdb.DuckDBPyConnection:
+        key = hashlib.sha256(token.encode()).hexdigest()
+        with self._lock:
+            found = self._connections.get(key)
+            if found is not None:
+                self._connections.move_to_end(key)
+                return found
+        try:
+            conn = self.connect(token)
+        except duckdb.Error as e:
+            raise ServiceError("unavailable", f"Couldn't connect to MotherDuck: {e}") from e
+        with self._lock:
+            self._connections[key] = conn
+            while len(self._connections) > CONNECTIONS_KEPT:
+                _, old = self._connections.popitem(last=False)
+                old.close()
+        return conn
+
+    def _run(self, token: str, sql: str, cap: int) -> tuple[list[dict[str, str]], list[tuple]]:
+        cursor = self._connection(token).cursor()
+        timer = threading.Timer(self.timeout, cursor.interrupt)
+        timer.start()
+        try:
+            cursor.execute(sql)
+            columns = [{"name": d[0], "type": str(d[1])} for d in cursor.description or []]
+            rows = cursor.fetchmany(cap)
+        except duckdb.InterruptException:
+            raise ServiceError(
+                "timeout", f"The query took longer than {int(self.timeout)}s and was stopped."
+            ) from None
+        except duckdb.Error as e:
+            raise ServiceError("invalid", f"MotherDuck couldn't run the query: {e}") from e
+        finally:
+            timer.cancel()
+            cursor.close()
+        return columns, rows
+
+    def call(self, op: str, run_id: int, args: dict[str, Any], token: str | None) -> dict[str, Any]:
+        match op:
+            case "list_metrics":
+                return self.list_metrics(run_id, args)
+            case "get_dimensions":
+                return self.get_dimensions(run_id, args)
+            case "get_entities":
+                return self.get_entities(run_id, args)
+            case "get_metrics_compiled_sql":
+                try:
+                    return self.get_metrics_compiled_sql(run_id, args)
+                except guard.Refused as e:
+                    raise ServiceError("forbidden", str(e)) from e
+            case "query_metrics":
+                return self.query_metrics(run_id, args, token)
+        raise ServiceError("not_found", f"There's no operation {op}.")

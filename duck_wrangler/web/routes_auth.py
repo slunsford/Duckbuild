@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 
 from duck_wrangler import audit, auth, branding, local, passkeys, tokens
 from duck_wrangler.passkeys import CEREMONY_COOKIE, PasskeyError
-from duck_wrangler.web.context import Ctx, NotFound, Operator, Public, Viewer
+from duck_wrangler.web.context import Ctx, NotFound, Public, Viewer
 
 router = APIRouter()
 
@@ -334,7 +334,15 @@ def _account_page(
         api_tokens=tokens.for_user(ctx.conn, ctx.user["id"]),
         token_scopes=tokens.scopes_for(ctx.user["role"]),
         token_expiry=tokens.EXPIRY_DAYS,
-        token_form=token_form or {"control_scope": "read", "expires": "90", "reach": "all", "projects": []},
+        token_form=token_form
+        or {
+            # A viewer's token can only query metrics; anyone else's starts as read.
+            "control_scope": "read" if tokens.scopes_for(ctx.user["role"]) else "",
+            "query": not tokens.scopes_for(ctx.user["role"]),
+            "expires": "90",
+            "reach": "all",
+            "projects": [],
+        },
         token_errors=token_errors or {},
         new_token=new_token,
         status_code=status,
@@ -345,7 +353,7 @@ def _account_page(
 
 
 @router.post("/account/tokens")
-async def create_token(ctx: Operator) -> Response:
+async def create_token(ctx: Viewer) -> Response:
     assert ctx.user is not None
     data = await ctx.request.form()
     form = {k: str(v) for k, v in data.items()}
@@ -364,6 +372,7 @@ async def create_token(ctx: Operator) -> Response:
         values["control_scope"],
         int(values["expires"]) if values["expires"] else None,
         values["projects"] or None,
+        query=values["query"],
     )
     # Rendered rather than redirected, so the token is never in a URL or a later page.
     return _account_page(ctx, new_token={"secret": secret, **row})

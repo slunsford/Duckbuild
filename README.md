@@ -26,7 +26,7 @@ Python, Postgres, server-rendered Jinja and htmx with plain CSS, and the dbt v2 
 On a host with Docker, a DNS name pointing at it, and ports 80 and 443 open. Copy `.env.example` to `.env` and fill it in, then:
 
 ```sh
-docker compose run --rm web duck-wrangler keygen   # paste both keys into .env
+docker compose run --rm web duck-wrangler keygen   # paste all four keys into .env
 bin/install-dbt 2.0.11                          # a dbt v2 binary, into ./dbt
 docker compose up -d
 docker compose logs web                         # shows the one-time setup code
@@ -49,7 +49,7 @@ On a fresh Ubuntu 24.04 Droplet (2 GB of RAM or more, created with an SSH key):
    ```
 
 4. As `deploy`, in `~/duck-wrangler`: `cp .env.example .env` and set `DUCK_WRANGLER_BASE_URL`, `DOMAIN`, `POSTGRES_PASSWORD` and `DUCK_WRANGLER_IMAGE`, then `./install-dbt 2.0.11 ./dbt`.
-5. Set up the deploy workflow below and push to `main`, so the image exists. Then on the host, run `docker login ghcr.io` if the package is private, `docker compose pull`, and `docker compose run --rm web duck-wrangler keygen`. Paste both keys into `.env` and keep a copy off the host. Run `docker compose up -d`.
+5. Set up the deploy workflow below and push to `main`, so the image exists. Then on the host, run `docker login ghcr.io` if the package is private, `docker compose pull`, and `docker compose run --rm web duck-wrangler keygen`. Paste all four keys into `.env` and keep a copy off the host. Run `docker compose up -d`.
 
 ### Deploying on every push
 
@@ -64,6 +64,14 @@ The first deploy fails at the restart step if the host has no `.env` yet, but th
 ## Connecting GitHub
 
 CI runs as a GitHub App. In **Settings → GitHub**, make a webhook secret, then [create the app](https://github.com/settings/apps/new) with the page's webhook URL, that secret, these repository permissions (Checks: read and write, Contents: read-only, Deployments: read and write, Metadata: read-only, which is already set, Pull requests: read and write), and the Pull request, Push and Release events. Install it on each project's repository, then enter the app ID and its private key on the same page. Mark a job *Run on pull requests* in the environment whose build it should check. It builds each pull request into a database of its own and defers to that environment, so only what changed is built. Mark a job *Run on merges and releases* to run it after a merge to the environment's branch, a pushed tag, or a published release. Runs that ship code, and flight deploys, show on the repository as deployments to each environment; an environment's form can turn that off.
+
+## Serving metrics
+
+On a project's **Edit** page, choose the dbt environment its semantic layer serves (usually production) and the connection queries run as. The environment's own connection reads its database directly. Another reads through a share Duck Wrangler keeps, which the project's reconcile plan creates and grants. On a MotherDuck Business or Enterprise plan, that share can hold only the tables and columns the semantic models read. Queries always run with a short-lived, read-only token the worker mints. Agents and apps then list metrics and run metric queries with a token that can query metrics, which viewers can make too.
+
+An install from before the semantic layer needs its key pair. On the host, run `docker compose run --rm web duck-wrangler keygen semantic >> .env`, which adds only that pair and leaves the secrets keys alone, then `docker compose up -d`.
+
+The semantic service runs MetricFlow on Python 3.14 in its own virtualenv (`semantic/`). Its tests run there: `cd semantic && uv run pytest`.
 
 ## Connecting an agent
 
@@ -88,7 +96,7 @@ uv run ruff check . && uv run ruff format --check . && uv run ty check
 To run the app locally:
 
 ```sh
-bin/dev               # web, worker and scheduler; or name some, e.g. bin/dev web
+bin/dev               # web, worker, scheduler and semantic layer; or name some, e.g. bin/dev web
 ```
 
 On first use it starts Postgres 18 with Homebrew, creates the `duck_wrangler` database and writes a `.env` with a new key pair. Open http://localhost:8000/setup and enter the code printed in the output; use `localhost`, not `127.0.0.1`, because passkeys are tied to the host name. Runs need a dbt binary at `.dev/dbt/<version>/dbt`. All three restart when the code changes, so they never run older code than the database's schema. Ctrl-C stops everything.

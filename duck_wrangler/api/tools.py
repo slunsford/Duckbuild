@@ -4,8 +4,8 @@ Each takes a project and an environment by slug, or just the environment while t
 JSON with the human-readable fields first. Writes go through the same code as the UI (`operations`, and the forms'
 own validation), and are recorded in the audit log with the token that made them.
 
-Not here yet: the semantic layer's query tools (list_metrics, query_metrics, …), which arrive with the MetricFlow
-service; and get_run_artifacts, since the web app doesn't read artifact files.
+The semantic layer's query tools (list_metrics, query_metrics, …) are in semantic_tools, registered with these.
+Not here yet: get_run_artifacts, since the web app doesn't read artifact files.
 """
 
 import time
@@ -1843,3 +1843,7 @@ def cancel_flight_run(call: Call) -> dict[str, Any]:
             else f"Nothing to do: it had already finished ({run['status']}).",
         ),
     }
+
+
+# The query scope's tools register themselves alongside these.
+from duck_wrangler.api import semantic_tools as _semantic_tools  # noqa: E402, F401

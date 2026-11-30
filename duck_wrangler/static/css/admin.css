@@ -91,6 +91,11 @@
   .check-warn i { color: var(--warn); }
 }
 
+.semantic-layer {
+  h3 { margin: 1.5rem 0 0.75rem; }
+  .check-list { margin-top: 1rem; }
+}
+
 /* One field with its Save button on the input's row and the hint beneath. */
 .save-form {
   max-width: 32rem;

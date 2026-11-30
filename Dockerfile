@@ -43,6 +43,23 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --inexact --no-dev --no-install-package duckdb
 
 
+# The semantic layer: MetricFlow doesn't support Python 3.15 yet, so it gets a Python 3.14 that uv installs, and a
+# virtualenv of its own. Both sit at fixed paths, which the final image keeps.
+FROM python:3.15-slim-trixie AS semantic
+
+COPY --from=ghcr.io/astral-sh/uv:0.13 /uv /usr/local/bin/uv
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_INSTALL_DIR=/opt/python UV_PYTHON_PREFERENCE=only-managed
+
+RUN uv python install 3.14
+WORKDIR /app/semantic
+COPY semantic/pyproject.toml semantic/uv.lock semantic/.python-version ./
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --locked --no-dev --no-install-project
+COPY semantic/duck_wrangler_semantic ./duck_wrangler_semantic
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --locked --no-dev --no-editable
+
+
 FROM python:3.15-slim-trixie
 
 ENV PYTHONUNBUFFERED=1
@@ -56,6 +73,8 @@ RUN useradd --system --uid 10001 duck-wrangler \
 
 # The virtualenv has absolute paths, so it goes to the same place it was built.
 COPY --from=build /app /app
+COPY --from=semantic /opt/python /opt/python
+COPY --from=semantic /app/semantic/.venv /app/semantic/.venv
 WORKDIR /app
 USER duck-wrangler
 ENV PATH="/app/.venv/bin:$PATH"

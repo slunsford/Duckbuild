@@ -22,8 +22,9 @@ def fresh_limits():
     registry.LIMITER.reset()
 
 
-def make_token(browser, label="Claude Code", scope="read", expires="90") -> str:
-    page = browser.post("/account/tokens", data={"label": label, "control_scope": scope, "expires": expires})
+def make_token(browser, label="Claude Code", scope="read", expires="90", query=False) -> str:
+    data = {"label": label, "control_scope": scope, "expires": expires} | ({"query": "on"} if query else {})
+    page = browser.post("/account/tokens", data=data)
     assert page.status_code == 200, page.text
     match = re.search(r'value="(dw_[^"]+)"', page.text)
     assert match, "the new token is shown once"
@@ -77,10 +78,21 @@ def test_a_role_caps_the_scopes_its_tokens_can_have(app, admin, sql):
     assert refused.status_code == 422 and "Your role caps it" in refused.text
     assert 'value="admin"' not in operator.get("/account").text
     assert 'value="admin"' in browser.get("/account").text
-    # Viewers are for the data going into BI: they get no tokens into Duck Wrangler itself.
+    # Viewers are for the data going into BI: their tokens only query metrics, never see Duck Wrangler itself.
     viewer = make_viewer(app, browser)
-    assert viewer.post("/account/tokens", data={"label": "x", "control_scope": "read"}).status_code == 403
-    assert 'id="api-tokens"' not in viewer.get("/account").text
+    refused = viewer.post("/account/tokens", data={"label": "x", "control_scope": "read", "query": "on"})
+    assert refused.status_code == 422 and "Your role caps it" in refused.text
+    page = viewer.get("/account").text
+    assert (
+        'id="api-tokens"' in page and 'name="control_scope" value=""' in page and 'value="read"' not in page
+    )
+    made = viewer.post("/account/tokens", data={"label": "BI agent", "control_scope": "", "query": "on"})
+    assert made.status_code == 200 and "BI agent</strong> is ready" in made.text
+    row = sql.execute("select control_scope, query from api_tokens where label = 'BI agent'").fetchone()
+    assert row == {"control_scope": None, "query": True}
+    # A token has to be able to do something.
+    nothing = viewer.post("/account/tokens", data={"label": "y", "control_scope": ""})
+    assert nothing.status_code == 422 and "query metrics, or both" in nothing.text
 
 
 def test_the_api_needs_a_valid_token(app, admin, sql):
@@ -127,7 +139,7 @@ def test_a_token_sees_and_calls_only_what_its_scope_allows(app, admin, sql):
     assert call(operate, "run_job", job_id=job).status_code == 403
     assert call(read, "list_projects").status_code == 403
     assert (
-        browser.post("/account/tokens", data={"label": "Later", "control_scope": "read"}).status_code == 403
+        browser.post("/account/tokens", data={"label": "Later", "control_scope": "read"}).status_code == 422
     )
 
 
@@ -414,7 +426,83 @@ def test_a_token_limited_to_some_projects_sees_nothing_of_the_others(app, admin,
     assert call(client, "list_projects").json()["projects"] == []
 
 
-def test_every_result_matches_its_output_schema(app, admin, sql):
+# What the semantic service answers, in the shapes it returns (see semantic/tests).
+SEMANTIC_ANSWERS = {
+    "list_metrics": {
+        "metrics": [
+            {
+                "name": "revenue",
+                "label": "Revenue",
+                "description": "Total.",
+                "type": "simple",
+                "domains": ["sales"],
+            }
+        ]
+    },
+    "get_dimensions": {
+        "metrics": ["revenue"],
+        "dimensions": [
+            {
+                "name": "metric_time",
+                "label": None,
+                "description": None,
+                "type": "time_dimension",
+                "grains": ["day", "month"],
+            }
+        ],
+    },
+    "get_entities": {
+        "metrics": ["revenue"],
+        "entities": [{"name": "customer", "description": "", "type": "foreign"}],
+    },
+    "query_metrics": {
+        "columns": [{"name": "revenue", "type": "DOUBLE"}],
+        "rows": [[120.0]],
+        "row_count": 1,
+        "truncated": False,
+        "duration_ms": 4,
+        "sql": "SELECT 1",
+    },
+    "get_metrics_compiled_sql": {"sql": "SELECT 1"},
+}
+
+
+def fake_semantic(monkeypatch, sent=None):
+    """Stand in for the semantic service, which runs MetricFlow on another Python."""
+    import json
+
+    from duck_wrangler import semantic
+
+    def transport(url, body, timeout):
+        request = json.loads(body)
+        if sent is not None:
+            sent.append(request)
+        return 200, json.dumps({"result": SEMANTIC_ANSWERS[request["op"]]}).encode()
+
+    monkeypatch.setattr(semantic, "transport", transport)
+
+
+def serve_semantic(sql, run_id, env_slug="prod"):
+    """Turn on main's semantic layer for an environment, as built by `run_id`, with a minted token."""
+    env = sql.execute("select id, connection_id from environments where slug = %s", (env_slug,)).fetchone()
+    sql.execute(
+        "update projects set semantic_environment_id = %s, semantic_connection_id = %s where slug = 'main'",
+        (env["id"], env["connection_id"]),
+    )
+    sql.execute(
+        "insert into environment_state (environment_id, run_id, git_sha) values (%s, %s, 'abc')"
+        " on conflict (environment_id) do update set run_id = excluded.run_id",
+        (env["id"], run_id),
+    )
+    sql.execute(
+        "insert into semantic_tokens (connection_id, sealed, minted_from, expires_at, minted_at)"
+        " select c.id, 'sealed'::bytea, c.token_secret_id, now() + interval '1 day', now() from connections c"
+        " where c.id = %s",
+        (env["connection_id"],),
+    )
+
+
+def test_every_result_matches_its_output_schema(app, admin, sql, monkeypatch):
     """Every tool, for each kind of environment, returns what its schema says, so MCP clients can rely on it."""
     from jsonschema import Draft202012Validator
 
@@ -492,8 +580,15 @@ def test_every_result_matches_its_output_schema(app, admin, sql):
             }
         ],
     )
-    client = agent(app, make_token(browser, scope="admin"))
+    client = agent(app, make_token(browser, scope="admin", query=True))
+    fake_semantic(monkeypatch)
+    serve_semantic(sql, run)
     calls = [
+        ("list_metrics", {}),
+        ("get_dimensions", {"metrics": ["revenue"]}),
+        ("get_entities", {"metrics": ["revenue"]}),
+        ("query_metrics", {"metrics": ["revenue"]}),
+        ("get_metrics_compiled_sql", {"metrics": ["revenue"]}),
         ("list_projects", {}),
         ("list_environments", {}),
         *[("get_environment", {"environment": slug}) for slug in ("prod", "ingest", "local", "guides")],

@@ -15,6 +15,39 @@
   {{ field("repo_url", "Repository URL", values, errors, required=True, hint="e.g. https://github.com/acme/analytics.git") }}
   {{ field("dbt_project_dir", "dbt project directory", values, errors, required=True, hint="Where dbt_project.yml lives, relative to the repository root.") }}
   {{ field("pages_dir", "Docs pages directory", values, errors, required=True, hint="Markdown and HTML pages published with the docs, relative to the repository root.") }}
+  {% if project %}
+  <fieldset>
+    <legend>Semantic layer</legend>
+    <p class="field-hint">Agents and apps with a token that can query metrics use it to list this project's metrics and run metric queries, against what an environment last built.</p>
+    <div class="field {% if errors.get('semantic_environment_id') %}has-error{% endif %}">
+      <label for="semantic_environment_id">Environment</label>
+      <select id="semantic_environment_id" name="semantic_environment_id">
+        <option value="">None: no semantic layer</option>
+        {% for e in semantic_environments %}<option value="{{ e.id }}" {% if values.get('semantic_environment_id') == e.id %}selected{% endif %}>{{ e.name }}</option>{% endfor %}
+      </select>
+      {% if errors.get('semantic_environment_id') %}<p class="field-error">{{ errors.semantic_environment_id }}</p>
+      {% elif not semantic_environments %}<p class="field-hint">This project has no dbt environment yet.</p>
+      {% else %}<p class="field-hint">Usually production. Its metrics come from its latest successful build.</p>{% endif %}
+    </div>
+    <div class="field {% if errors.get('semantic_connection_id') %}has-error{% endif %}">
+      <label for="semantic_connection_id">Connection</label>
+      <select id="semantic_connection_id" name="semantic_connection_id">
+        <option value="">Choose one</option>
+        {% for c in semantic_connections %}<option value="{{ c.id }}" {% if values.get('semantic_connection_id') == c.id %}selected{% endif %}>{{ c.name }}{% if c.organization %} ({{ c.organization }}){% endif %}</option>{% endfor %}
+      </select>
+      {% if errors.get('semantic_connection_id') %}<p class="field-error">{{ errors.semantic_connection_id }}</p>
+      {% else %}<p class="field-hint">Queries run as this connection, with a read-only token. The environment's own reads its database directly. Another one reads through a share of it that Duck Wrangler keeps and grants to that connection.</p>{% endif %}
+    </div>
+    <div class="choice-group {% if errors.get('semantic_tables') %}has-error{% endif %}" role="radiogroup" aria-labelledby="semantic-tables-label">
+      <p class="choice-label" id="semantic-tables-label">Tables</p>
+      {% for key, label in semantic_tables.items() %}
+      <label class="check"><input type="radio" name="semantic_tables" value="{{ key }}" {% if values.get('semantic_tables', 'all') == key %}checked{% endif %}> {{ label }}</label>
+      {% endfor %}
+      {% if errors.get('semantic_tables') %}<p class="field-error">{{ errors.semantic_tables }}</p>
+      {% else %}<p class="field-hint">For a share only. Sharing only the semantic models' tables and columns needs a MotherDuck Business or Enterprise plan; after each build, Duck Wrangler updates the share to match.</p>{% endif %}
+    </div>
+  </fieldset>
+  {% endif %}
   <div class="form-actions">
     <button class="button button-primary">{% if project %}Save{% else %}Create project{% endif %}</button>
     <a class="button" href="/admin/projects{% if project %}/{{ project.slug }}{% endif %}">Cancel</a>

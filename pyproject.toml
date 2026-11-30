@@ -23,6 +23,7 @@ dependencies = [
     "pyjwt[crypto]>=2.15.1",
     "markdown-it-py>=4.0.0",
     "nh3>=0.3.8",
+    "sqlglot>=30.35",
 ]
 
 [project.scripts]

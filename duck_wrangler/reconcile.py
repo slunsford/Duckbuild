@@ -22,7 +22,7 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
-from duck_wrangler import audit, ingest
+from duck_wrangler import audit, ingest, semantic
 from duck_wrangler.db import Conn
 from duck_wrangler.runs import NOTIFY_CHANNEL
 
@@ -99,8 +99,9 @@ def load_environments(conn: Conn, project_id: int) -> list[dict[str, Any]]:
             (env["id"],),
         ).fetchall()
         env["shares"] = conn.execute(
-            "select id, name, database_name as database, access, visibility, update_mode, managed,"
-            " removed_at is not null as removed from environment_shares where environment_id = %s order by name",
+            "select id, name, database_name as database, access, visibility, update_mode, managed, for_semantic,"
+            " include_pattern, secure_views, removed_at is not null as removed"
+            " from environment_shares where environment_id = %s order by name",
             (env["id"],),
         ).fetchall()
         for share in env["shares"]:
@@ -113,7 +114,7 @@ def load_environments(conn: Conn, project_id: int) -> list[dict[str, Any]]:
                 ).fetchall()
             ]
             share["derived"] = (
-                ingest.derived_grants(conn, env)
+                derived_grants(conn, env, share)
                 if share["managed"] and not share["removed"] and share["access"] == "restricted"
                 else []
             )
@@ -173,6 +174,26 @@ def claims(conn: Conn, connection_ids: list[int]) -> dict[int, dict[str, set[str
         if row["kept"]:
             out[row["connection_id"]]["kept_shares"].add(row["name"])
     return out
+
+
+def derived_grants(conn: Conn, env: dict[str, Any], share: dict[str, Any]) -> list[dict[str, Any]]:
+    """The grants a kept share needs: its readers' for a flights environment's, the semantic layer's for its own."""
+    if share.get("for_semantic"):
+        return semantic.derived_grants(conn, share)
+    return ingest.derived_grants(conn, env)
+
+
+def share_sql(share: dict[str, Any], replace: bool = False) -> str:
+    """CREATE SHARE for a recorded share, with its include pattern and secure views when it's filtered."""
+    options = share_options(share["access"], share["visibility"], share["update_mode"])
+    if share.get("include_pattern") is not None:
+        options = options[:-1] + f", INCLUDE_PATTERN {semantic.pattern_sql(share['include_pattern'])})"
+    verb = "create or replace share" if replace else "create share if not exists"
+    sql = f"{verb} {quote(share['name'])} from {quote(share['database'])} {options}"
+    views = share.get("secure_views") or {}
+    if views:
+        sql += " with " + ", ".join(semantic.secure_view_sql(t, cols) for t, cols in sorted(views.items()))
+    return sql
 
 
 def owned_databases(env: dict[str, Any]) -> set[str]:
@@ -401,14 +422,13 @@ def plan(
                 else:
                     forget.append({"table": "environment_shares", "id": share["id"]})
                 continue
-            options = share_options(share["access"], share["visibility"], share["update_mode"])
             described = f"{share['access']}, {share['visibility']}, {share['update_mode']} updates"
             if have is None:
                 op(
                     env,
                     "create_share",
                     f"Create share {name} from {share['database']} ({described})",
-                    [f"create share if not exists {quote(name)} from {quote(share['database'])} {options}"],
+                    [share_sql(share)],
                 )
                 have_grants: set[tuple[str, str]] = set()
             else:
@@ -427,7 +447,8 @@ def plan(
                         env,
                         "replace_share",
                         f"Replace share {name}: {', '.join(changes)}",
-                        [f"create or replace share {quote(name)} from {quote(share['database'])} {options}"],
+                        # Restating its filter, which CREATE OR REPLACE would otherwise drop.
+                        [share_sql(share, replace=True)],
                     )
                 have_grants = {(t, g) for t, g in have["grants"]}
             if share["access"] != "restricted":
@@ -543,7 +564,7 @@ def owned(conn: Conn, env: dict[str, Any]) -> dict[str, Any]:
             (share["id"],),
         ).fetchall()
         share["derived"] = (
-            ingest.derived_grants(conn, env) if share["managed"] and share["access"] == "restricted" else []
+            derived_grants(conn, env, share) if share["managed"] and share["access"] == "restricted" else []
         )
         if share["derived"]:
             # Which readers the last check found already reading through a granted role.

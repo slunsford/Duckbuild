@@ -20,7 +20,8 @@ def api_reference(ctx: Viewer) -> Response:
     data = reference.build(base)
     return ctx.render(
         "api_reference.html",
-        my_scopes=tokens.scopes_for(ctx.user["role"]),
+        # Anyone can make a token that queries metrics; the role caps the rest.
+        my_scopes=["query", *tokens.scopes_for(ctx.user["role"])],
         markdown=reference.markdown(data, mcp_url=mcp_url, api_url=api_url),
         mcp_url=mcp_url,
         api_url=api_url,

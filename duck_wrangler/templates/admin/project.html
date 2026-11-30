@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import datetime %}
 {% block title %}{{ project.name }}{% endblock %}
 {% block content %}
 {% set settings_tab = "/admin/projects" %}{% include "admin/_settings_header.html" %}
@@ -19,5 +20,52 @@
     <dt>Docs pages directory</dt><dd><code>{{ project.pages_dir }}</code></dd>
     <dt>Environments</dt><dd>{% if counts.environments %}<a href="{{ ctx.environments_path(project.slug) }}">{{ counts.environments }} environment{{ "s" if counts.environments != 1 }}</a>{% else %}None yet. <a href="{{ ctx.environments_path(project.slug) }}/new">Create one</a>{% endif %}</dd>
   </dl>
+</section>
+
+{% set s = semantic.settings %}
+<section class="panel semantic-layer">
+  <h2>Semantic layer</h2>
+  {% if not s.on %}
+  <p class="muted">Off. Choose the environment it serves and the connection it queries as on the <a href="/admin/projects/{{ project.slug }}/edit">Edit</a> page.</p>
+  {% else %}
+  <dl class="details">
+    <dt>Environment</dt><dd>{{ s.environment_name }}{% if not semantic.built %} <span class="status status-warn">No successful build yet</span>{% endif %}</dd>
+    <dt>Connection</dt><dd>{{ s.connection_name }} <span class="muted">{{ s.service_account }}</span></dd>
+    <dt>Reads</dt><dd>{% if s.through_share %}Through the share <code>{{ semantic.share.name if semantic.share else "" }}</code>, attached as <code>{{ s.target_database }}</code>{% else %}<code>{{ s.target_database }}</code> directly{% endif %}</dd>
+    {% if s.through_share %}
+    <dt>Tables</dt><dd>{{ semantic_tables[s.semantic_tables] }}{% if s.semantic_tables == "semantic_models" and semantic.share and semantic.share.include_pattern is not none %}: <code>{{ semantic.share.include_pattern|join(", ") or "none yet" }}</code>{% if semantic.share.secure_views %}, with only the columns the semantic models read from {{ semantic.share.secure_views|length }} of them{% endif %}{% endif %}</dd>
+    {% endif %}
+    <dt>Query token</dt>
+    <dd>
+      {% set t = semantic.token %}
+      {% if t and t.sealed and t.current %}Read-only, until {{ datetime(t.expires_at) }}{% if t.error %} <span class="status status-warn">Renewing failed: {{ t.error }}</span>{% endif %}
+      {% elif t and t.error %}<span class="status status-danger">Not made: {{ t.error }}</span>
+      {% else %}<span class="muted">The worker makes one within a minute.</span>{% endif %}
+    </dd>
+  </dl>
+  {% if semantic.problems %}
+  <ul class="check-list">
+    {% for p in semantic.problems %}<li class="check-warn"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>{{ p }}</li>{% endfor %}
+  </ul>
+  {% endif %}
+  {% endif %}
+
+  {% if semantic_queries %}
+  <h3>Recent queries</h3>
+  <table class="data-table">
+    <thead><tr><th>Metrics</th><th>Token</th><th>Rows</th><th>Took</th><th>When</th></tr></thead>
+    <tbody>
+      {% for q in semantic_queries %}
+      <tr>
+        <td class="card-head">{{ q.metrics|join(", ") or "—" }}{% if q.error %} <span class="status status-danger" title="{{ q.error }}">Failed</span>{% endif %}</td>
+        <td data-label="Token">{{ q.token_label or "Revoked token" }}{% if q.owner %} <span class="muted">{{ q.owner }}</span>{% endif %}</td>
+        <td data-label="Rows">{{ q.row_count if q.row_count is not none else "—" }}</td>
+        <td data-label="Took">{{ q.duration_ms }} ms</td>
+        <td data-label="When">{{ datetime(q.created_at) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
 </section>
 {% endblock %}

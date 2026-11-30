@@ -156,7 +156,7 @@ input[type="radio"] { width: 1rem; height: 1rem; margin: 0; accent-color: var(--
 
   /* A field after a hint paragraph needs air; the last field's own margin would double the padding. */
   .field-hint + .field { margin-top: 1rem; }
-  fieldset > .field:last-child { margin-bottom: 0; }
+  fieldset > .field:last-child, fieldset > .choice-group:last-child { margin-bottom: 0; }
 }
 
 .field {
@@ -507,3 +507,12 @@ details.rotate {
   > :last-child { visibility: visible; }
 }
 .button .swap { text-align: center; }
+
+/* Radios or checkboxes under one label, where a nested fieldset would be a box of its own. */
+.choice-group {
+  margin-bottom: 1rem;
+
+  .choice-label { margin: 0 0 0.5rem; font-weight: 550; font-size: 0.925rem; }
+  .check { margin-bottom: 0.4rem; }
+  .field-error { margin-top: 0.25rem; }
+}

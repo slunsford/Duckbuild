@@ -102,14 +102,13 @@
   "operate": "Also sees data diffs, and starts, cancels and pauses runs, jobs and schedules",
   "admin": "Also changes jobs and environments",
 } %}
-{#- Viewers hold no control scope, so they get the section only to revoke tokens they made before. #}
-{% if token_scopes or api_tokens %}
+{#- Viewers hold no control scope: their tokens only query metrics through the semantic layer. #}
 <section class="panel api-tokens" id="api-tokens">
   <header class="panel-header">
     <h2>API tokens</h2>
     <a class="button" href="/api"><i class="fa-solid fa-book" aria-hidden="true"></i>API reference</a>
   </header>
-  <p class="panel-intro">An agent such as Claude Code, or an app, uses a token to reach Duck Wrangler's MCP server and API as you. Your role caps what any token can do.</p>
+  <p class="panel-intro">{% if token_scopes %}An agent such as Claude Code, or an app, uses a token to reach Duck Wrangler's MCP server and API as you. Your role caps what any token can do.{% else %}An agent such as Claude, or an app, uses a token to query metrics through Duck Wrangler's MCP server and API as you.{% endif %}</p>
 
   {% if new_token %}
   <div class="new-token" role="status">
@@ -135,7 +134,7 @@
       {% for t in api_tokens %}
       <tr {% if t.expired %}class="is-disabled"{% endif %}>
         <td class="card-head">{{ t.label }} <code class="muted">••••{{ t.hint }}</code></td>
-        <td data-label="Can">{{ t.control_scope|capitalize }}{% if t.control_scope not in token_scopes %} <span class="muted">(acts as {{ token_scopes[-1] }}: your role caps it)</span>{% endif %}</td>
+        <td data-label="Can">{% set can = ([t.control_scope|capitalize] if t.control_scope else []) + (["Query metrics"] if t.query else []) %}{{ can|join(", ") }}{% if t.control_scope and t.control_scope not in token_scopes %} <span class="muted">({% if token_scopes %}acts as {{ token_scopes[-1] }}{% else %}sees nothing of Duck Wrangler{% endif %}: your role caps it)</span>{% endif %}</td>
         <td data-label="Reaches">{% if not t.limited %}Every project{% elif t.project_names %}{{ t.project_names|join(", ") }}{% else %}<span class="muted">No project: its projects were deleted</span>{% endif %}</td>
         <td data-label="Last used">{{ datetime(t.last_used_at) if t.last_used_at else "Never" }}</td>
         <td data-label="Expires">{% if t.expired %}<span class="status status-warn">Expired</span>{% elif t.expires_at %}{{ datetime(t.expires_at) }}{% else %}Never{% endif %}</td>
@@ -150,7 +149,6 @@
   </table>
   {% endif %}
 
-  {% if token_scopes %}
   <form class="token-form" method="post" action="/account/tokens#api-tokens">
     <div class="field {% if token_errors.get('label') %}has-error{% endif %}">
       <label for="token-label">Name</label>
@@ -158,14 +156,22 @@
       {% if token_errors.get('label') %}<p class="field-error">{{ token_errors.label }}</p>{% endif %}
     </div>
     <div class="field {% if token_errors.get('control_scope') %}has-error{% endif %}">
+      {% if token_scopes %}
       <label for="token-scope">It can</label>
       <select id="token-scope" name="control_scope">
         {% for scope in token_scopes %}<option value="{{ scope }}" {% if token_form.get('control_scope') == scope %}selected{% endif %}>{{ scope|capitalize }}</option>{% endfor %}
+        <option value="" {% if token_form.get('control_scope') == '' %}selected{% endif %}>None</option>
       </select>
+      {% else %}
+      <input type="hidden" name="control_scope" value="">
+      {% endif %}
+      <label class="check"><input type="checkbox" name="query" {% if token_form.get('query') %}checked{% endif %}> Query metrics</label>
       {% if token_errors.get('control_scope') %}<p class="field-error">{{ token_errors.control_scope }}</p>
       {% else %}
       <dl class="scope-hints">
         {% for scope in token_scopes %}<dt>{{ scope|capitalize }}</dt><dd>{{ scope_hints[scope] }}</dd>{% endfor %}
+        {% if token_scopes %}<dt>None</dt><dd>Sees nothing of Duck Wrangler itself</dd>{% endif %}
+        <dt>Query metrics</dt><dd>Lists metrics and runs metric queries through the semantic layer. Separate from the rest: no other scope includes it</dd>
       </dl>
       {% endif %}
     </div>
@@ -190,9 +196,7 @@
     {% endif %}
     <button class="button"><i class="fa-solid fa-plus" aria-hidden="true"></i>Make a token</button>
   </form>
-  {% endif %}
 </section>
-{% endif %}
 
 {#- Developing the current project on your own machine: the profiles.yml its local environments generate. #}
 {% for item in local_profiles %}

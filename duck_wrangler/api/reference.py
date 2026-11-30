@@ -11,6 +11,12 @@ from duck_wrangler.api.http import BY_TOOL, PREFIX, Route
 from duck_wrangler.api.registry import MAX_RESULT_BYTES, RATE_LIMIT, REGISTRY, Tool, ToolError
 
 SCOPES = (
+    (
+        "query",
+        "Query metrics",
+        "List metrics, dimensions and entities through the semantic layer, run metric queries and see their SQL."
+        " Nothing about Duck Wrangler itself.",
+    ),
     ("read", "Read", "See settings, jobs, runs, logs and results."),
     ("operate", "Operate", "Read, see data diffs, and start, cancel and pause runs, jobs and schedules."),
     ("admin", "Admin", "Operate, and change jobs and environments. Only an admin can make an admin token."),
@@ -33,6 +39,8 @@ ERRORS = [
         "rate",
         f"More than {RATE_LIMIT} calls a minute from one token. Retry-After says when to try again.",
     ),
+    (503, "unavailable", "The semantic layer can't answer yet, e.g. its read-only token hasn't been made."),
+    (504, "timeout", "A metric query ran past its timeout and was stopped."),
 ]
 assert {kind for _, kind, _ in ERRORS} >= set(ToolError.STATUS)
 
@@ -199,7 +207,8 @@ def markdown(data: dict[str, Any], mcp_url: str, api_url: str) -> str:
         "## The JSON API",
         "",
         "- Resources live at paths, e.g. `GET /api/v1/projects/analytics/runs`.",
-        "- Reads are `GET`, with filters in the query string. Changes are `POST` or `PATCH`, with a JSON body.",
+        "- Reads are `GET`, with filters in the query string. Changes are `POST` or `PATCH`, with a JSON body."
+        " Metric queries are reads that take lists, so they're `POST` with a JSON body too.",
         "- What a path names, such as a project, job or run, comes from the path, never the body.",
         "- `GET /api/v1` lists the routes your token may call, with their input and output schemas.",
         "",
@@ -228,7 +237,8 @@ def markdown(data: dict[str, Any], mcp_url: str, api_url: str) -> str:
         "",
         "## Scopes",
         "",
-        "Each scope includes the ones above it. A token sees and may call only its scope's tools.",
+        "Query metrics is a scope of its own, which no other includes. Read, operate and admin each include the ones"
+        " above them. A token sees and may call only its scopes' tools.",
         "",
         "| Scope | Can | Tools |",
         "| --- | --- | --- |",

@@ -101,7 +101,9 @@
         {% if s.removed %}
         <span class="status status-danger"><i class="fa-regular fa-trash-can" aria-hidden="true"></i>Removed; drop waits for confirmation</span>
         {% else %}
-        {% if s.managed %}<span class="status status-ok"><i class="fa-solid fa-paper-plane" aria-hidden="true"></i>Kept for dbt readers</span>{% endif %}
+        {% if s.for_semantic %}<span class="status status-ok"><i class="fa-solid fa-chart-line" aria-hidden="true"></i>Kept for the semantic layer</span>
+        {% elif s.managed %}<span class="status status-ok"><i class="fa-solid fa-paper-plane" aria-hidden="true"></i>Kept for dbt readers</span>{% endif %}
+        {% if s.include_pattern is not none %}<span class="status status-muted" title="{{ s.include_pattern|join(', ') }}">{{ s.include_pattern|length }} table{{ "s" if s.include_pattern|length != 1 }}{% if s.secure_views %}, {{ s.secure_views|length }} with some columns{% endif %}</span>{% endif %}
         <span class="status status-type">{{ {"restricted": "Restricted", "organization": "Organization", "unrestricted": "Unrestricted"}[s.access] }}</span>
         <span class="status status-muted">{{ s.visibility|capitalize }}</span>
         <span class="status status-muted">{{ s.update_mode|capitalize }} updates</span>
@@ -138,6 +140,8 @@
         </li>
         {% endfor %}
       </ul>
+      {% elif s.for_semantic %}
+      <p class="muted">Granted to the semantic layer's connection once reconcile applies it.</p>
       {% elif s.managed %}
       <p class="muted">No dbt environment reads from it yet. Each one that does gets it granted to its service account.</p>
       {% else %}

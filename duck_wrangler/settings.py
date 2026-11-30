@@ -21,6 +21,10 @@ class Settings:
     secrets_public_key: str | None
     # Base64 X25519 private key. Only the worker gets it.
     secrets_private_key: str | None
+    # The key the worker seals read-only query tokens to. The semantic service alone holds its private half.
+    semantic_public_key: str | None = None
+    # The semantic service, on the internal network.
+    semantic_url: str = "http://semantic:8001"
     # Where run artifacts are kept. Object storage can replace this later.
     artifacts_dir: Path = Path("/var/lib/duck-wrangler/artifacts")
     # Scratch space for the git mirror and run checkouts.
@@ -51,6 +55,8 @@ def get_settings() -> Settings:
         base_url=os.environ.get("DUCK_WRANGLER_BASE_URL", "http://localhost:8000").rstrip("/"),
         secrets_public_key=os.environ.get("DUCK_WRANGLER_SECRETS_PUBLIC_KEY") or None,
         secrets_private_key=os.environ.get("DUCK_WRANGLER_SECRETS_PRIVATE_KEY") or None,
+        semantic_public_key=os.environ.get("DUCK_WRANGLER_SEMANTIC_PUBLIC_KEY") or None,
+        semantic_url=os.environ.get("DUCK_WRANGLER_SEMANTIC_URL", "http://semantic:8001").rstrip("/"),
         artifacts_dir=Path(os.environ.get("DUCK_WRANGLER_ARTIFACTS_DIR", "/var/lib/duck-wrangler/artifacts")),
         work_dir=Path(os.environ.get("DUCK_WRANGLER_WORK_DIR", "/var/lib/duck-wrangler/work")),
         dbt_dir=Path(os.environ.get("DUCK_WRANGLER_DBT_DIR", "/opt/dbt")),

@@ -7,7 +7,7 @@ from fastapi import APIRouter, Form
 from fastapi.responses import RedirectResponse, Response
 from psycopg import errors
 
-from duck_wrangler import audit, connections
+from duck_wrangler import audit, connections, reconcile, semantic
 from duck_wrangler.web.context import PROJECT_COOKIE, Admin, Ctx, NotFound, Viewer
 from duck_wrangler.web.paths import RESERVED_SLUGS
 
@@ -135,13 +135,40 @@ def show_project(slug: str, ctx: Admin) -> Response:
         " where project_id = %s",
         (project["id"],),
     ).fetchone()
-    return ctx.render("admin/project.html", project=project, counts=counts)
+    return ctx.render(
+        "admin/project.html",
+        project=project,
+        counts=counts,
+        semantic=semantic.status(ctx.conn, project["id"]),
+        semantic_queries=semantic.recent_queries(ctx.conn, project["id"]),
+        semantic_tables=semantic.TABLES,
+    )
+
+
+def _form(
+    ctx: Ctx,
+    project: dict[str, Any] | None,
+    values: dict[str, Any],
+    errors: dict[str, str],
+    status: int = 200,
+) -> Response:
+    """The project form. Its semantic layer settings are on the edit form only, once it has environments."""
+    return ctx.render(
+        "admin/project_form.html",
+        project=project,
+        values=values,
+        errors=errors,
+        semantic_environments=semantic.environment_choices(ctx.conn, project["id"]) if project else [],
+        semantic_connections=semantic.connection_choices(ctx.conn) if project else [],
+        semantic_tables=semantic.TABLES,
+        status_code=status,
+    )
 
 
 @router.get("/admin/projects/{slug}/edit")
 def edit_project(slug: str, ctx: Admin) -> Response:
     project = _project(ctx, slug)
-    return ctx.render("admin/project_form.html", project=project, values=project, errors={})
+    return _form(ctx, project, project, {})
 
 
 @router.post("/admin/projects/{slug}")
@@ -149,6 +176,9 @@ async def update_project(slug: str, ctx: Admin) -> Response:
     project = _project(ctx, slug)
     form = {k: str(v) for k, v in (await ctx.request.form()).items()}
     values, errs = validate_project(form)
+    semantic_values, semantic_errs = semantic.validate(ctx.conn, project["id"], form)
+    values |= semantic_values
+    errs |= semantic_errs
     if not errs:
         try:
             with ctx.conn.transaction():
@@ -160,13 +190,13 @@ async def update_project(slug: str, ctx: Admin) -> Response:
         except errors.UniqueViolation:
             errs["slug"] = "Another project uses this slug."
     if errs:
-        return ctx.render(
-            "admin/project_form.html", project=project, values=values, errors=errs, status_code=422
-        )
+        return _form(ctx, project, values, errs, 422)
+    assert ctx.user is not None
     changed = {k: {"from": project[k], "to": values[k]} for k in PROJECT_FIELDS if project[k] != values[k]}
     if changed:
-        assert ctx.user is not None
         audit.record(ctx.conn, ctx.user["id"], "project.update", "project", values["slug"], changed)
+    semantic.save(ctx.conn, {"id": project["id"], "slug": values["slug"]}, semantic_values, ctx.user["id"])
+    reconcile.supersede(ctx.conn, project["id"])
     return RedirectResponse(f"/admin/projects/{values['slug']}?saved=1", status_code=303)
 
 
@@ -176,12 +206,8 @@ def delete_project(slug: str, ctx: Admin, confirm: Annotated[str, Form()] = "") 
     if confirm != slug:
         return RedirectResponse(f"/admin/projects/{slug}/edit", status_code=303)
     if project["environment_count"]:
-        return ctx.render(
-            "admin/project_form.html",
-            project=project,
-            values=project,
-            errors={"delete": "Delete or move this project's environments first."},
-            status_code=422,
+        return _form(
+            ctx, project, project, {"delete": "Delete or move this project's environments first."}, 422
         )
     assert ctx.user is not None
     # Duck Wrangler's record only; the repository and MotherDuck are left alone.
@@ -285,6 +311,21 @@ def delete_connection(connection_id: int, ctx: Admin, confirm: Annotated[str, Fo
             connection=connection,
             values=connection,
             errors={"delete": "Environments still use this connection. Point them at another first."},
+            status_code=422,
+        )
+    semantic_users = ctx.conn.execute(
+        "select name from projects where semantic_connection_id = %s order by lower(name)", (connection_id,)
+    ).fetchall()
+    if semantic_users:
+        return ctx.render(
+            "admin/connection_form.html",
+            connection=connection,
+            values=connection,
+            errors={
+                "delete": "The semantic layer of "
+                + ", ".join(p["name"] for p in semantic_users)
+                + " runs as this connection. Choose another in the project's settings first."
+            },
             status_code=422,
         )
     assert ctx.user is not None

@@ -12,7 +12,7 @@ from fastapi import APIRouter, Form
 from fastapi.responses import PlainTextResponse, RedirectResponse, Response
 from psycopg import errors
 
-from duck_wrangler import audit, connections, ingest, local, operations, reconcile
+from duck_wrangler import audit, connections, ingest, local, operations, reconcile, semantic
 from duck_wrangler.db import Conn
 from duck_wrangler.web import routes_flights, routes_guides
 from duck_wrangler.web.context import Admin, Ctx, NotFound, Operator
@@ -345,8 +345,10 @@ def check_reads_from(conn: Conn, values: dict[str, Any], errs: dict[str, str]) -
 
 
 def saved(conn: Conn, env: dict[str, Any], project_id: int) -> None:
-    """After an environment is saved: keep a flights environment's share, and make ready plans out of date."""
+    """After an environment is saved: keep a flights environment's share and the semantic layer's, and make ready
+    plans out of date."""
     ingest.ensure_managed_share(conn, env)
+    semantic.ensure_share(conn, project_id)
     reconcile.supersede(conn, project_id)
     # A dbt environment reading from another project's flights environment changes that project's grants.
     if flights := ingest.reads_from(conn, env):

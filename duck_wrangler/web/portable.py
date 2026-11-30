@@ -1,8 +1,8 @@
 """A project's settings as a file: export one, and import it as a new project, here or on another instance.
 
 The file holds the project, its environments with their attachments, flight config, owned databases, shares and grants, their
-jobs with schedules and blackout windows, alert recipients, a local environment's developers, and the connections
-they use. It never holds a token:
+jobs with schedules and blackout windows, alert recipients, a local environment's developers, the semantic layer's
+settings, and the connections they use. It never holds a token:
 a connection the importing instance doesn't have is added without one, and someone sets it there.
 
 An import is a one-off copy, checked as strictly as the forms check the same settings. Nothing reads a file again,
@@ -15,7 +15,7 @@ from typing import Any
 
 from psycopg import sql
 
-from duck_wrangler import audit, connections, ingest, reconcile, schedules, steps
+from duck_wrangler import audit, connections, ingest, reconcile, schedules, semantic, steps
 from duck_wrangler.db import Conn
 from duck_wrangler.schedules import DAY_SETS, ScheduleError
 from duck_wrangler.web import routes_environments as environments
@@ -65,7 +65,11 @@ def export(conn: Conn, project_id: int) -> dict[str, Any]:
         (project_id,),
     ).fetchall()
     slugs = {e["id"]: e["slug"] for e in envs}
-    used = sorted({e["connection_id"] for e in envs if e["connection_id"] is not None})
+    layer = semantic.settings_for(conn, project_id)
+    used = sorted(
+        {e["connection_id"] for e in envs if e["connection_id"] is not None}
+        | ({layer["semantic_connection_id"]} if layer["on"] else set())
+    )
     return {
         "duck_wrangler": FORMAT,
         "exported_at": datetime.now(UTC).isoformat(timespec="seconds"),
@@ -75,6 +79,13 @@ def export(conn: Conn, project_id: int) -> dict[str, Any]:
             (used,),
         ).fetchall(),
         "environments": [_export_environment(conn, e, slugs) for e in envs],
+        "semantic_layer": {
+            "environment": layer["environment_slug"],
+            "connection": layer["connection_name"],
+            "tables": layer["semantic_tables"],
+        }
+        if layer["on"]
+        else None,
     }
 
 
@@ -124,7 +135,9 @@ def _export_environment(conn: Conn, env: dict[str, Any], slugs: dict[int, str]) 
             ],
         }
         for s in conn.execute(
-            "select * from environment_shares where environment_id = %s and removed_at is null order by name",
+            # The semantic layer's share follows from the project's settings, so it isn't exported on its own.
+            "select * from environment_shares where environment_id = %s and removed_at is null"
+            " and not for_semantic order by name",
             (env["id"],),
         )
     ]
@@ -273,6 +286,24 @@ def plan_import(conn: Conn, doc: dict[str, Any], slug: str = "", name: str = "")
     for env in envs:
         _resolve_references(conn, check, env, by_slug, source.get("slug"))
 
+    layer = None
+    if doc.get("semantic_layer") is not None:
+        raw = check.obj(doc.get("semantic_layer"), "Semantic layer")
+        layer = {k: check.text(raw.get(k)) for k in ("environment", "connection", "tables")}
+        env = by_slug.get(layer["environment"])
+        if env is None or env["values"]["kind"] != "dbt":
+            check.problem(
+                "Semantic layer",
+                f"its environment {layer['environment'] or '(none)'} isn't a dbt environment in the file.",
+            )
+        if layer["connection"] not in wanted:
+            check.problem(
+                "Semantic layer",
+                f"its connection {layer['connection'] or '(none)'} isn't among the file's connections.",
+            )
+        if layer["tables"] not in semantic.TABLES:
+            check.problem("Semantic layer", "its tables should be all or semantic_models.")
+
     if check.problems:
         raise NotImportable(check.problems)
     return {
@@ -281,6 +312,7 @@ def plan_import(conn: Conn, doc: dict[str, Any], slug: str = "", name: str = "")
             {**values, "existing": existing.get(cname)} for cname, values in sorted(wanted.items())
         ],
         "environments": envs,
+        "semantic_layer": layer,
     }
 
 
@@ -603,6 +635,18 @@ def apply_import(conn: Conn, settings, user_id: int, plan: dict[str, Any]) -> di
             env_ids[v["slug"]] = row["id"]
         for env in plan["environments"]:
             _fill_environment(conn, env, env_ids)
+        if layer := plan.get("semantic_layer"):
+            conn.execute(
+                "update projects set semantic_environment_id = %s, semantic_connection_id = %s, semantic_tables = %s"
+                " where id = %s",
+                (
+                    env_ids[layer["environment"]],
+                    connection_ids[layer["connection"]],
+                    layer["tables"],
+                    project["id"],
+                ),
+            )
+            semantic.ensure_share(conn, project["id"])
 
         others = {
             p["project_id"]

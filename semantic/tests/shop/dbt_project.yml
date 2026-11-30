@@ -1,0 +1,5 @@
+# A small project whose semantic manifest the tests use. Regenerate tests/shop/semantic_manifest.json with
+# tests/shop/regenerate after changing it.
+name: shop
+version: "1.0.0"
+profile: shop

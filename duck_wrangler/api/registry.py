@@ -47,6 +47,8 @@ class ToolError(Exception):
         "conflict": 409,
         "too_large": 413,
         "rate": 429,
+        "unavailable": 503,
+        "timeout": 504,
     }
 
     def __init__(self, kind: str, message: str, retry_after: int | None = None):

@@ -11,7 +11,7 @@ from typing import Any
 
 import duckdb
 
-from duck_wrangler import ci
+from duck_wrangler import ci, semantic
 from duck_wrangler.worker.errors import RunError
 
 # What prepare_account says when it makes the target database; the worker records those made for pull requests.
@@ -215,3 +215,148 @@ def drop_pr_database(token: str, name: str, work_dir: Path) -> bool:
             return exists is not None
         except duckdb.Error as e:
             raise RunError(f"Couldn't drop the database {name}: {e}") from e
+
+
+# The semantic layer's share
+
+PLAN_REFUSED = (
+    "Filtering a share needs a MotherDuck plan with table-level security and secure views (Business or"
+    " Enterprise). Set the semantic layer to share all tables, or change plan."
+)
+
+
+def _show_secure_views(conn: duckdb.DuckDBPyConnection, share: str) -> dict[str, list[str]]:
+    """The secure views on a share that replace tables, as {schema.table: [column, …]}."""
+    cursor = conn.execute(f"show secure views on share {_quote(share)}")
+    names = [d[0].lower() for d in cursor.description or []]
+    out: dict[str, list[str]] = {}
+    for row in cursor.fetchall():
+        view = dict(zip(names, row, strict=True))
+        if view.get("replaces_table") in (False, "false"):
+            continue
+        out[f"{view['schema_name']}.{view['view_name']}".lower()] = [
+            str(c) for c in view.get("columns") or []
+        ]
+    return out
+
+
+def sync_semantic_share(
+    token: str,
+    share: str,
+    database: str,
+    pattern: list[str] | None,
+    columns: dict[str, set[str] | None],
+    work_dir: Path,
+) -> dict[str, Any]:
+    """Make the semantic layer's share hold what it should, as its owner. Returns what it found and did.
+
+    `pattern` None shares the whole database, with no secure views. Otherwise the share holds the tables in
+    `pattern`, and each table in `columns` is replaced by a secure view of only the columns named there (None for
+    a table shared whole). A share that doesn't exist yet is left to reconcile, which creates it.
+    Returns {"exists", "views": {table: [column]}, "changed": [sentence], "problems": [sentence]}.
+    """
+    result: dict[str, Any] = {"exists": False, "views": {}, "changed": [], "problems": []}
+    with connect(token, work_dir) as conn:
+        try:
+            row = conn.execute(
+                "select include_pattern from md_information_schema.owned_shares where name = ?", [share]
+            ).fetchone()
+            if pattern is not None:
+                # Each table's columns in order, so a secure view lists them the way the table does.
+                for table, wanted in sorted(columns.items()):
+                    if wanted is None:
+                        continue
+                    schema, name = table.split(".", 1)
+                    have = [
+                        r[0]
+                        for r in conn.execute(
+                            "select column_name from information_schema.columns where lower(table_catalog) = ?"
+                            " and lower(table_schema) = ? and lower(table_name) = ? order by ordinal_position",
+                            [database.lower(), schema, name],
+                        ).fetchall()
+                    ]
+                    if not have:
+                        result["problems"].append(
+                            f"{database}.{table} isn't built yet, so it isn't in the share."
+                        )
+                        continue
+                    keep = [c for c in have if c.lower() in wanted]
+                    if len(keep) < len(have):
+                        result["views"][table] = keep
+            if row is None:
+                return result
+            result["exists"] = True
+            current_pattern = sorted(p.lower() for p in row[0]) if row[0] else None
+            current_views = _show_secure_views(conn, share)
+            if pattern is None:
+                if current_views:
+                    conn.execute(
+                        f"alter share {_quote(share)} "
+                        + ", ".join(f"drop secure view {_dotted(t)}" for t in sorted(current_views))
+                    )
+                    result["changed"].append("Removed the secure views, so every column is shared")
+                if current_pattern is not None:
+                    conn.execute(f"alter share {_quote(share)} reset include_pattern")
+                    result["changed"].append("Shared every table again")
+                return result
+            if current_pattern != sorted(pattern):
+                conn.execute(
+                    f"alter share {_quote(share)} set include_pattern {semantic.pattern_sql(pattern)}"
+                )
+                result["changed"].append(f"Shared only {', '.join(pattern)}")
+            actions = [
+                "add or replace " + semantic.secure_view_sql(t, cols)
+                for t, cols in sorted(result["views"].items())
+                if [c.lower() for c in current_views.get(t, [])] != [c.lower() for c in cols]
+            ]
+            actions += [
+                f"drop secure view {_dotted(t)}" for t in sorted(set(current_views) - set(result["views"]))
+            ]
+            if actions:
+                # One statement, so they apply together.
+                conn.execute(f"alter share {_quote(share)} " + ", ".join(actions))
+                result["changed"].append(
+                    "Shared only the columns the semantic models read from "
+                    + (", ".join(sorted(result["views"])) or "no table")
+                )
+        except duckdb.Error as e:
+            if "not enabled for this account" in str(e).lower():
+                result["problems"].append(PLAN_REFUSED)
+            else:
+                raise RunError(f"Couldn't update the semantic layer's share: {e}") from e
+    return result
+
+
+def _dotted(table: str) -> str:
+    return ".".join(_quote(p) for p in table.split(".", 1))
+
+
+def attach_share(token: str, alias: str, share: str, url: str | None, work_dir: Path) -> str | None:
+    """Attach a share to the token's account under `alias`, if it isn't already. Returns a problem, or None."""
+    with connect(token, work_dir) as conn:
+        try:
+            if alias in {
+                r[0] for r in conn.execute("select name from md_information_schema.databases").fetchall()
+            }:
+                return (
+                    f"The connection's account has a database of its own named {alias}, so the share can't be"
+                    " attached under that name. Choose another connection."
+                )
+            if alias in {
+                r[0] for r in conn.execute("select database_name from duckdb_databases()").fetchall()
+            }:
+                return None
+            if not url:
+                shared = conn.execute(
+                    "select url from md_information_schema.shared_with_me where name = ?", [share]
+                ).fetchone()
+                url = shared[0] if shared else None
+            if not url:
+                return (
+                    f"The share {share} hasn't been granted to the connection's account yet. Apply the project's"
+                    " reconcile plan to create and grant it."
+                )
+            conn.execute(f"attach '{url}' as {_quote(alias)}")
+        except duckdb.Error as e:
+            return f"Couldn't attach the share {share} as {alias}: {e}"
+    return None

@@ -1,0 +1,7 @@
+shop:
+  target: local
+  outputs:
+    local:
+      type: duckdb
+      path: shop.duckdb
+      schema: marts
