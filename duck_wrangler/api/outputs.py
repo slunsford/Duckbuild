@@ -139,6 +139,17 @@ ENVIRONMENT = obj(
         obj(alias=field("string"), source=field("string")), "Databases and shares attached by hand."
     ),
     alert_recipients=items(field("string"), "Who hears about every job's failures and recoveries."),
+    webhooks=items(
+        obj(
+            name=field("string"),
+            when=field("string", "Which finished runs call it: success, failure or finished (both)."),
+            host=field("string", "The URL's host. The URL itself is sealed and never shown."),
+            jobs=items(field("string"), "The jobs that call it."),
+            last_call=field("string?", "pending, sent or failed; null if it hasn't been called."),
+            last_call_run_id=field("integer?"),
+        ),
+        "Webhooks its jobs can call when a run finishes.",
+    ),
     jobs=items(obj(id=field("integer"), name=field("string"), enabled=field("boolean"))),
     url=URL,
 )
@@ -188,6 +199,14 @@ JOB = obj(
         state=field("string", "ok or failing."),
         recipients=items(field("string")),
         environment_recipients=items(field("string"), "Who hears about every job in its environment."),
+    ),
+    webhooks=items(
+        obj(
+            name=field("string"),
+            when=field("string", "Which finished runs call it: success, failure or finished (both)."),
+            host=field("string", "The URL's host. The URL itself is sealed and never shown."),
+        ),
+        "The environment's webhooks this job calls when a run finishes.",
     ),
     trigger_log=items(
         obj(

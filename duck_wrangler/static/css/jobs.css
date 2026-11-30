@@ -195,3 +195,12 @@
   &:not(:has(input[name="landed_mode"][value="all"]:checked)) .landed-deadline { display: none; }
 }
 .landed-trigger .field-hint + .field-hint { margin-top: 0.6rem; }
+
+/* What the webhook form does with a URL, a step below its row. */
+.webhook-hint { margin-top: 0.75rem; }
+/* A webhook's When and URL stay on one line; the name and job list wrap instead. */
+.webhooks-table :is(.webhook-when, .webhook-url) { white-space: nowrap; }
+.webhook-errors {
+  margin-top: 0.6rem;
+  p { margin: 0 0 0.25rem; }
+}

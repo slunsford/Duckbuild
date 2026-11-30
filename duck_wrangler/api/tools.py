@@ -21,6 +21,7 @@ from duck_wrangler.schedules import ScheduleError
 from duck_wrangler.web import ansi, results
 from duck_wrangler.web import routes_environments as environments
 from duck_wrangler.web.routes_runs import check_job, landable_flights, validate_job
+from duck_wrangler.web.routes_webhooks import job_webhook_names, webhooks_for
 
 PROJECT = {
     "type": "string",
@@ -197,7 +198,7 @@ def list_environments(call: Call) -> dict[str, Any]:
     "Get an environment",
     "An environment's settings: what it follows, its connection (never the token, only its last four characters),"
     " where it builds, its dbt target and version, what it attaches, the raw data it reads, its alert recipients"
-    " and its jobs.",
+    ", the webhooks its jobs can call, and its jobs.",
     {"project": PROJECT, "environment": ENVIRONMENT},
     ("environment",),
     read_only=True,
@@ -259,6 +260,17 @@ def get_environment(call: Call) -> dict[str, Any]:
         for r in call.conn.execute(
             "select email from alert_recipients where environment_id = %s order by lower(email)", (env["id"],)
         )
+    ]
+    out["webhooks"] = [
+        {
+            "name": h["name"],
+            "when": h["fires_on"],
+            "host": h["host"],
+            "jobs": h["job_names"],
+            "last_call": h["last_status"],
+            "last_call_run_id": h["last_run_id"],
+        }
+        for h in webhooks_for(call.conn, env["id"])
     ]
     out["jobs"] = call.conn.execute(
         "select id, name, enabled from jobs where environment_id = %s order by name", (env["id"],)
@@ -391,7 +403,7 @@ def list_jobs(call: Call) -> dict[str, Any]:
     "get_job",
     "read",
     "Get a job",
-    "A job's steps, triggers, schedules, blackout windows, alert state and recipients, and its trigger log with the"
+    "A job's steps, triggers, schedules, blackout windows, alert state and recipients, webhooks, and its trigger log with the"
     " reason for every skipped trigger.",
     {"job_id": JOB_ID},
     ("job_id",),
@@ -419,6 +431,10 @@ def get_job(call: Call) -> dict[str, Any]:
             "select email from alert_recipients where environment_id = %s order by lower(email)",
             (job["environment_id"],),
         )
+    ]
+    hooks = [
+        {"name": h["name"], "when": h["fires_on"], "host": h["host"]}
+        for h in job_webhook_names(call.conn, job["id"])
     ]
     log = call.conn.execute(
         "select at, kind, outcome, reason, run_id, due_at from trigger_log where job_id = %s order by id desc limit 30",
@@ -457,6 +473,7 @@ def get_job(call: Call) -> dict[str, Any]:
             "recipients": recipients,
             "environment_recipients": inherited,
         },
+        "webhooks": hooks,
         "trigger_log": log,
         "url": _url(call, f"/jobs/{job['id']}"),
     }

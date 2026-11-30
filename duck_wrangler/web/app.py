@@ -40,6 +40,7 @@ from duck_wrangler.web import (
     routes_runs,
     routes_schedules,
     routes_sign_in,
+    routes_webhooks,
     trends,
 )
 from duck_wrangler.web.context import Forbidden, LoginRequired, NotFound, login_url
@@ -186,6 +187,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(routes_runs.router)
     app.include_router(routes_schedules.router)
     app.include_router(routes_alerts.router)
+    app.include_router(routes_webhooks.router)
     app.include_router(routes_portable.router)
     app.include_router(routes_projects.router)
     app.include_router(routes_reconcile.router)
@@ -199,6 +201,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(routes_environments.scoped)
     app.include_router(routes_runs.scoped)
     app.include_router(routes_alerts.scoped)
+    app.include_router(routes_webhooks.scoped)
 
     @app.get("/admin")
     def settings_home() -> Response:

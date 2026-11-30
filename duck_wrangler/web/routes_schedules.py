@@ -6,12 +6,13 @@ from typing import Annotated, Any, LiteralString
 from fastapi import APIRouter, Form
 from fastapi.responses import RedirectResponse, Response
 
-from duck_wrangler import audit, operations, schedules
+from duck_wrangler import audit, job_webhooks, operations, schedules
 from duck_wrangler.db import Conn
 from duck_wrangler.schedules import DAY_SETS, ScheduleError
 from duck_wrangler.web.context import Ctx, NotFound, Operator
 from duck_wrangler.web.routes_alerts import recipients_for
 from duck_wrangler.web.routes_runs import _job
+from duck_wrangler.web.routes_webhooks import job_webhook_names
 
 router = APIRouter()
 
@@ -57,6 +58,8 @@ def show_job(job_id: int, ctx: Operator) -> Response:
         recipients=recipients_for(ctx.conn, job_id=job_id),
         landed=operations.job_flight_names(ctx.conn, job_id),
         inherited_recipients=recipients_for(ctx.conn, environment_id=job["environment_id"]),
+        webhooks=job_webhook_names(ctx.conn, job_id),
+        webhook_when=job_webhooks.WHEN,
     )
 
 

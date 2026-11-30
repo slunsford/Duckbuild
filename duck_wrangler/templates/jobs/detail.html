@@ -63,6 +63,12 @@
       {{ recipients|map(attribute="email")|join(", ") or "No one for this job alone" }}{{ fact_edit("/jobs/%d/edit/alerts"|format(job.id), "Edit alerts") }}
       <span class="fact-note">{% if inherited_recipients %}Also {{ inherited_recipients|map(attribute="email")|join(", ") }}, for every job in {{ job.environment_name }}.{% else %}{{ job.environment_name }} has no recipients for all its jobs.{% endif %}</span>
     </dd>
+    <dt>Webhooks</dt>
+    <dd>
+      {% if webhooks %}<ul class="plain-list">{% for h in webhooks %}<li>{{ h.name }} <span class="muted">{{ webhook_when[h.fires_on]|lower }}</span>
+        {%- if loop.first %}{{ fact_edit("/jobs/%d/edit/webhooks"|format(job.id), "Edit webhooks") }}{% endif %}</li>{% endfor %}</ul>
+      {% else %}None{{ fact_edit("/jobs/%d/edit/webhooks"|format(job.id), "Edit webhooks") }}{% endif %}
+    </dd>
   </dl>
 </section>
 

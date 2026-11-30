@@ -23,6 +23,7 @@ from duck_wrangler import (
     diffs,
     github,
     ingest,
+    job_webhooks,
     landings,
     reconcile,
     runs,
@@ -152,7 +153,7 @@ class Worker:
             listener.execute(f"listen {runs.NOTIFY_CHANNEL}")
             while True:
                 db.check_schema(listener)
-                # Webhooks, runs and alert email are handled separately, so a failure in one never holds up the rest.
+                # GitHub webhooks, runs, alert email and job webhooks are handled separately, so a failure in one never holds up the rest.
                 try:
                     self.process_webhooks()
                 except Exception:
@@ -175,6 +176,10 @@ class Worker:
                     self.deliver_alerts()
                 except Exception:
                     log.exception("Delivering alert email failed; retrying shortly")
+                try:
+                    self.deliver_webhooks()
+                except Exception:
+                    log.exception("Calling job webhooks failed; retrying shortly")
                 # Wake on a notification, or poll every few seconds in case one was missed.
                 for _ in listener.notifies(timeout=5.0, stop_after=1):
                     pass
@@ -874,7 +879,8 @@ class Worker:
         pr = conn.execute("select pr_number from runs where id = %s", (run_id,)).fetchone()
         if pr and pr["pr_number"] is not None:
             # A pull request run answers on the pull request. Job alerts follow the job's own history,
-            # which a branch that's still being worked on would flip back and forth.
+            # which a branch that's still being worked on would flip back and forth, and its webhooks
+            # (a deploy hook, say) are for what the environment builds, not a branch.
             self._report_ci(conn, run_id, "finished")
             return
         try:
@@ -882,10 +888,19 @@ class Worker:
                 alerts.on_run_finished(conn, run_id, self.settings.base_url)
         except Exception:
             log.exception("Couldn't evaluate alerts for run %s", run_id)
+        try:
+            with conn.transaction():
+                job_webhooks.on_run_finished(conn, run_id, self.settings.base_url)
+        except Exception:
+            log.exception("Couldn't queue webhooks for run %s", run_id)
 
     def deliver_alerts(self) -> int:
         with self.connect() as conn:
             return alerts.deliver_pending(conn, self.settings)
+
+    def deliver_webhooks(self) -> int:
+        with self.connect() as conn:
+            return job_webhooks.deliver_pending(conn, self.settings)
 
     def _open_token(self, env: dict[str, Any]) -> str:
         if env["sealed"] is None:

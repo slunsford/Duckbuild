@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block title %}Webhooks · {{ env.name }}{% endblock %}
+{% block content %}
+{% include "environments/_edit_header.html" %}
+{% set job = none %}
+{% include "_webhooks.html" %}
+{% endblock %}
