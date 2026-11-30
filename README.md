@@ -38,7 +38,7 @@ Back up two things: the Postgres volume (`docker compose exec postgres pg_dump -
 
 ### Setting up a host
 
-On a fresh Ubuntu 24.04 Droplet (2 GB of RAM or more, created with an SSH key):
+On a fresh Ubuntu 26.04 Droplet (2 GB of RAM or more, created with an SSH key):
 
 1. Point a DNS A record for your domain at it, and attach a firewall that allows inbound TCP 22, 80 and 443 only. DigitalOcean's Cloud Firewall (**Networking → Firewalls**) works; `ufw` doesn't, because Docker bypasses it.
 2. Paste `deploy/cloud-init.yaml` into the **Startup scripts** box when you create the Droplet, and select both your own SSH key and the deploy key from [Deploying on every push](#deploying-on-every-push). DigitalOcean installs the keys for `root`; on first boot the script copies them to a new `deploy` user, installs Docker and creates `~/duckbuild`. It takes a minute or two; `/var/log/cloud-init-output.log` shows progress. Without the box, run the same steps by hand as root: `adduser --disabled-password --gecos "" deploy`, copy `~/.ssh/authorized_keys` to `/home/deploy/.ssh/` and `chown` it, then `curl -fsSL https://get.docker.com | sh` and `usermod -aG docker deploy`.

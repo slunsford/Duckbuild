@@ -1,5 +1,5 @@
 #cloud-config
-# Paste into a DigitalOcean Droplet's "Startup scripts" box (Ubuntu 24.04). Nothing to edit.
+# Paste into a DigitalOcean Droplet's "Startup scripts" box (Ubuntu 26.04). Nothing to edit.
 #
 # In the "SSH Key" section, select your own key and the deploy key (the public half of the
 # DEPLOY_SSH_KEY secret). DigitalOcean installs them for root; this copies them to `deploy`,
