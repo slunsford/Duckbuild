@@ -63,6 +63,7 @@ PERMISSIONS = [
         "Read-only",
         "read the repository, including a private one, and receive push and release events",
     ),
+    ("Deployments", "Read and write", "show what each environment runs as a deployment"),
     ("Metadata", "Read-only", "required, and already set"),
     ("Pull requests", "Read and write", "keep one summary comment up to date"),
 ]

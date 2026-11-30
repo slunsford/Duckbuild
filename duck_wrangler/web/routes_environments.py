@@ -50,7 +50,7 @@ FIELDS = (
     "flights_dir",
 )
 # Everything the form saves, beyond the kind, project and connection.
-SAVED = (*FIELDS, "reads_from_id", "reads_nothing", "for_viewers")
+SAVED = (*FIELDS, "reads_from_id", "reads_nothing", "for_viewers", "github_deployments")
 # What a new local environment's targets start as.
 LOCAL_DEFAULTS = {"threads": 4, "md_target": "md", "file_target": "local", "default_target": "md"}
 
@@ -68,6 +68,8 @@ def validate(form: dict[str, str], kind: str) -> tuple[dict[str, Any], dict[str,
     values: dict[str, Any] = {k: (form.get(k) or "").strip() for k in FIELDS}
     # Only a dbt environment's jobs build what BI reads, so only it can be shown to viewers.
     values["for_viewers"] = kind == "dbt" and form.get("for_viewers") in ("on", "true")
+    # A local environment ships nothing, so there's nothing to report.
+    values["github_deployments"] = kind != "local" and form.get("github_deployments") in ("on", "true")
     errs: dict[str, str] = {}
     if not SLUG.match(values["slug"]):
         errs["slug"] = "Lowercase letters, digits, - and _, starting with a letter."

@@ -43,6 +43,7 @@ def deploy(worker: Worker, conn: Conn, run: dict[str, Any]) -> None:
         token = worker._open_token(env)
         log_writer.secrets.append(token)
         _, sha, checkout = worker._checkout(conn, run, env, project, log_writer, run_dir)
+        worker._deployment_started(conn, run["id"], log_writer)
         found, problems = flights.scan(checkout, env["flights_dir"])
         overrides = {
             r["name"]: r["value"]

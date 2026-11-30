@@ -226,9 +226,11 @@ def get_environment(call: Call) -> dict[str, Any]:
             "dbt_target": env["dbt_target"],
             "dbt_version": env["dbt_version"] or "newest MotherDuck supports",
             "for_viewers": env["for_viewers"],
+            "github_deployments": env["github_deployments"],
         }
     if env["kind"] == "flights":
         out["dbt_sources_call_it"] = env["source_name"]
+        out["github_deployments"] = env["github_deployments"]
     if env["kind"] == "local":
         out |= {
             "targets": {"md": env["md_target"], "file": env["file_target"], "default": env["default_target"]},
@@ -1386,6 +1388,11 @@ ENVIRONMENT_CHANGES = {
         "type": "boolean",
         "description": "dbt environments: whether viewers see its jobs' health and when its data was last built.",
     },
+    "github_deployments": {
+        "type": "boolean",
+        "description": "dbt and flights environments: whether its runs that ship code are reported to GitHub as"
+        " deployments.",
+    },
     "alert_recipients": {
         "type": "array",
         "items": {"type": "string"},
@@ -1444,6 +1451,7 @@ def update_environment(call: Call) -> dict[str, Any]:
         if "reads_from" in a
         else ("none" if env["reads_nothing"] else str(env["reads_from_id"] or "")),
         "for_viewers": "on" if a.get("for_viewers", env["for_viewers"]) else "",
+        "github_deployments": "on" if a.get("github_deployments", env["github_deployments"]) else "",
     }
     values, errs = environments.validate(form, env["kind"])
     environments.check_reads_from(call.conn, values, errs)

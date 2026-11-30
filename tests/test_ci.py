@@ -506,7 +506,11 @@ def test_a_cleanup_waits_for_a_running_build_in_its_environment(sql, keys, worke
 
 def test_connecting_the_app_stores_its_key_sealed(admin, sql, keys, pem):
     browser, _ = admin
-    assert browser.get("/admin/github").status_code == 200
+    page = browser.get("/admin/github")
+    assert page.status_code == 200
+    # The setup instructions list every permission the app uses.
+    for permission in ("Checks", "Contents", "Deployments", "Metadata", "Pull requests"):
+        assert f"<strong>{permission}</strong>" in page.text
     bad = browser.post("/admin/github/app", data={"app_id": "abc", "private_key_pem": pem})
     assert bad.status_code == 422
     bad_key = browser.post("/admin/github/app", data={"app_id": "12345", "private_key_pem": "nonsense"})

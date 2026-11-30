@@ -20,6 +20,7 @@ from duck_wrangler import (
     audit,
     ci,
     db,
+    deployments,
     diffs,
     github,
     ingest,
@@ -330,6 +331,7 @@ class Worker:
                 (choice.dbt_version, choice.duckdb_version, run["id"]),
             )
             ref, sha, checkout = self._checkout(conn, run, env, project, log_writer, run_dir)
+            self._deployment_started(conn, run["id"], log_writer)
             project_dir = (checkout / project["dbt_project_dir"]).resolve()
             if not project_dir.is_relative_to(checkout.resolve()):
                 raise RunError("The dbt project directory must be inside the repository.")
@@ -875,7 +877,28 @@ class Worker:
             ("failed" if failed else "applied", Jsonb(ops), plan["id"]),
         )
 
+    def _deployment_started(self, conn: Conn, run_id: int, log_writer: process.RunLog) -> None:
+        """Report a run that ships code to GitHub as a deployment. Never allowed to fail the run."""
+        try:
+            app = self.github_config(conn).app
+            if app is not None:
+                line = deployments.started(conn, app, run_id, self.settings.base_url)
+                if line:
+                    log_writer.write(line)
+        except Exception:
+            log.exception("Couldn't report run %s to GitHub as a deployment", run_id)
+
+    def _deployment_finished(self, conn: Conn, run_id: int) -> None:
+        try:
+            row = conn.execute("select github_deployment_id from runs where id = %s", (run_id,)).fetchone()
+            app = self.github_config(conn).app if row and row["github_deployment_id"] else None
+            if app is not None:
+                deployments.finished(conn, app, run_id, self.settings.base_url)
+        except Exception:
+            log.exception("Couldn't update run %s's GitHub deployment", run_id)
+
     def _alert(self, conn: Conn, run_id: int) -> None:
+        self._deployment_finished(conn, run_id)
         pr = conn.execute("select pr_number from runs where id = %s", (run_id,)).fetchone()
         if pr and pr["pr_number"] is not None:
             # A pull request run answers on the pull request. Job alerts follow the job's own history,

@@ -103,6 +103,10 @@ ENVIRONMENT = obj(
     for_viewers=field(
         "boolean", "dbt environments only: whether viewers see its jobs' health and freshness."
     ),
+    github_deployments=field(
+        "boolean",
+        "dbt and flights environments: whether runs that ship code are reported to GitHub as deployments.",
+    ),
     connection=obj(
         "The MotherDuck account it runs as. Not on a local environment, whose developers use their own.",
         name=field("string"),

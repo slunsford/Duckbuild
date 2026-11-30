@@ -81,6 +81,7 @@ def export(conn: Conn, project_id: int) -> dict[str, Any]:
 def _export_environment(conn: Conn, env: dict[str, Any], slugs: dict[int, str]) -> dict[str, Any]:
     out: dict[str, Any] = {"kind": env["kind"], **{k: env[k] for k in ENVIRONMENT_FIELDS}}
     out["for_viewers"] = env["for_viewers"]
+    out["github_deployments"] = env["github_deployments"]
     out["connection"] = env["connection_name"]
     if env["kind"] == "local":
         out["developers"] = [
@@ -295,6 +296,8 @@ def _check_environment(
         {
             **{k: check.text(e.get(k)) for k in ENVIRONMENT_FIELDS},
             "for_viewers": "on" if e.get("for_viewers") is True else "",
+            # On unless the file says otherwise, as for a new environment; older exports don't have it.
+            "github_deployments": "" if e.get("github_deployments") is False else "on",
         },
         kind,
     )
@@ -575,6 +578,7 @@ def apply_import(conn: Conn, settings, user_id: int, plan: dict[str, Any]) -> di
                 *environments.FIELDS,
                 "reads_nothing",
                 "for_viewers",
+                "github_deployments",
                 "kind",
                 "project_id",
                 "connection_id",
@@ -586,6 +590,7 @@ def apply_import(conn: Conn, settings, user_id: int, plan: dict[str, Any]) -> di
                     *(v[k] for k in environments.FIELDS),
                     v["reads_nothing"],
                     v["for_viewers"],
+                    v["github_deployments"],
                     v["kind"],
                     project["id"],
                     connection_ids.get(env["connection"]),

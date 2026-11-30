@@ -58,6 +58,10 @@
     </div>
     {{ field("ref_name", "Branch or tag", values, errors, hint="The branch or tag to follow, e.g. main.", attrs='data-enabled-when="ref_kind:branch tag"') }}
     <p class="field-hint" data-for="flights">For a flights environment, the commit whose <code>flights/</code> folder gets deployed.</p>
+    <div class="field">
+      <label class="check"><input type="checkbox" name="github_deployments" {% if values.get('github_deployments', true) %}checked{% endif %}> Report deployments to GitHub</label>
+      <p class="field-hint">Shows what it runs on the repository&#39;s deployments, through the GitHub App. Runs from merges, releases and by hand count, and scheduled runs only when they build a new commit.</p>
+    </div>
   </fieldset>
 
   <fieldset>
