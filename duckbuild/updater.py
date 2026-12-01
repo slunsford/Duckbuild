@@ -1,10 +1,13 @@
-"""The updater: keeps an instance on the newest image of the tag it runs.
+"""The updater: keeps an instance on the newest image of the repository and track it follows.
 
-It runs as its own Compose service, the only one with the Docker socket. Every few minutes it pulls the tag the
-services run (DUCKBUILD_IMAGE, e.g. ghcr.io/<owner>/duckbuild:main) and reports what it finds on
-Settings → Updates. When an update is due, it holds new runs, waits for running ones to finish, then starts a
+It runs as its own Compose service, the only one with the Docker socket. Every few minutes it pulls
+<repository>:<track> and reports what it finds on Settings → Updates. The repository is the one the running image
+says it was published to, so a fork's images follow the fork; the track is set on that page, at first taken from
+the image the services were started on. When an update is due, it holds new runs, waits for running ones to finish, then starts a
 helper container from its own image, outside the Compose project. The helper backs up Postgres, copies the new
-image's compose.yaml and Caddyfile next to .env, and runs `docker compose up -d`.
+image's compose.yaml and Caddyfile next to .env, points DUCKBUILD_IMAGE in .env at it, and runs
+`docker compose up -d`. An image that doesn't know all of the database's migrations is never installed: older code
+can't run on a database a newer version migrated.
 
 That replaces every service, this one included, so each step is kept in the updates table and the new updater
 finishes the job. It waits for the web app to be healthy. If it isn't, the updater puts the old image back, unless a
@@ -14,6 +17,7 @@ migration ran: the old code can't run on a migrated database, so then it stops a
 import json
 import logging
 import os
+import re
 import subprocess
 import time
 from dataclasses import dataclass
@@ -38,6 +42,10 @@ REPLACED_WITHIN = timedelta(minutes=15)
 KEEP_BACKUPS = 5
 SOCKET = "/var/run/docker.sock"
 DEPLOY_FILES = ("compose.yaml", "Caddyfile")
+MIGRATIONS = "/app/duckbuild/migrations"
+# The repository an image was published to, which the publish workflow writes into it.
+REPOSITORY_LABEL = "dev.duckbuild.repository"
+IMAGE_SETTING = re.compile(r"^\s*(?:export\s+)?DUCKBUILD_IMAGE\s*=.*$", re.MULTILINE)
 
 
 class DockerError(RuntimeError):
@@ -152,6 +160,16 @@ class Docker:
         )
         return result.stdout if result.returncode == 0 else None
 
+    def list_dir(self, ref: str, path: str) -> list[str] | None:
+        result = subprocess.run(
+            [self.binary, "run", "--rm", "--entrypoint", "ls", ref, path],
+            capture_output=True,
+            text=True,
+            timeout=300,
+            check=False,
+        )
+        return result.stdout.split() if result.returncode == 0 else None
+
     def compose_up(self, project: str, files: list[str]) -> None:
         args = ["compose", "--project-name", project]
         for f in files:
@@ -203,6 +221,8 @@ class Updater:
         self.docker = docker or Docker()
         self.hostname = hostname or os.environ.get("HOSTNAME", "")
         self.base_url = settings.base_url
+        # The migrations each image ships, by image ID, so an image is read once.
+        self.migrations: dict[str, list[str] | None] = {}
 
     def connect(self) -> Conn:
         return Conn.connect(self.settings.database_url, autocommit=True, row_factory=dict_row)
@@ -246,6 +266,13 @@ class Updater:
                 self.advance(conn, me, update, now)
                 return
             instance = self.instance(conn)
+            if instance["update_track"] is None and self.published(me):
+                # First run: follow the track the services were started on, as .env named it.
+                tag = updates.split_image(me.image)[1]
+                conn.execute(
+                    "update instance set update_track = %s", (tag if tag in updates.TRACKS else "stable",)
+                )
+                instance = self.instance(conn)
             due = instance["update_check_requested_at"] is not None or (
                 instance["update_mode"] != "off"
                 and (
@@ -267,9 +294,18 @@ class Updater:
 
     # Checking
 
-    def check(self, conn: Conn, me: Me, now: datetime) -> None:
+    def published(self, me: Me) -> bool:
+        """Whether the services run an image pulled from a registry, rather than one built on the host."""
         running = self.docker.image(me.image_id)
-        if running is not None and not running.get("RepoDigests"):
+        return running is None or bool(running.get("RepoDigests"))
+
+    def repository(self, me: Me) -> str:
+        """Where the running image was published, as it says itself, so a fork's images follow the fork."""
+        labels = ((self.docker.image(me.image_id) or {}).get("Config") or {}).get("Labels") or {}
+        return labels.get(REPOSITORY_LABEL) or updates.split_image(me.image)[0]
+
+    def check(self, conn: Conn, me: Me, now: datetime) -> None:
+        if not self.published(me):
             # Built on the host, never pulled: there's nowhere to update from.
             conn.execute(
                 "update instance set update_checked_at = %s, update_check_requested_at = null,"
@@ -277,34 +313,61 @@ class Updater:
                 (now, f"{me.image} was built on this host, so there's no registry to check."),
             )
             return
+        target = f"{self.repository(me)}:{updates.track(self.instance(conn))}"
         try:
-            self.docker.pull(me.image)
-            image = self.docker.image(me.image)
+            self.docker.pull(target)
+            image = self.docker.image(target)
             if image is None:
-                raise DockerError(f"{me.image} wasn't there after pulling it.")
+                raise DockerError(f"{target} wasn't there after pulling it.")
         except DockerError as e:
             conn.execute(
                 "update instance set update_checked_at = %s, update_check_requested_at = null,"
-                " update_check_error = %s",
-                (now, f"Couldn't pull {me.image}: {e}"),
+                " update_target = %s, update_check_error = %s",
+                (now, target, f"Couldn't pull {target}: {e}"),
             )
             return
+        labels = (image.get("Config") or {}).get("Labels") or {}
         conn.execute(
             "update instance set update_checked_at = %s, update_check_requested_at = null,"
-            " update_check_error = null, update_available_id = %s, update_available_version = %s",
-            (now, image["Id"], version_of(image)),
+            " update_check_error = null, update_target = %s, update_available_id = %s,"
+            " update_available_version = %s, update_stable_is_main = %s, update_blocked = %s",
+            (
+                now,
+                target,
+                image["Id"],
+                version_of(image),
+                target.endswith(":stable") and labels.get("org.opencontainers.image.version") == "main",
+                None if image["Id"] == me.image_id else self.behind(conn, target, image["Id"]),
+            ),
         )
         instance = self.instance(conn)
         if (
             instance["update_mode"] == "notify"
             and updates.available(instance)
+            and not instance["update_blocked"]
             and instance["update_notified_id"] != image["Id"]
         ):
             updates.alert_available(conn, self.base_url, instance)
             conn.execute("update instance set update_notified_id = %s", (image["Id"],))
 
+    def behind(self, conn: Conn, ref: str, image_id: str) -> str | None:
+        """Why an image can't run on this database: it has migrations the image doesn't know. None if it can."""
+        if image_id not in self.migrations:
+            self.migrations[image_id] = self.docker.list_dir(ref, MIGRATIONS)
+        known = self.migrations[image_id]
+        if known is None:
+            return None  # Couldn't tell; the health check after installing still guards it.
+        applied = {r["name"] for r in conn.execute("select name from schema_migrations").fetchall()}
+        unknown = applied - set(known)
+        if not unknown:
+            return None
+        return (
+            f"This version is behind the database, which a newer version has migrated ({len(unknown)} migration"
+            f"{'' if len(unknown) == 1 else 's'} it doesn't know). It installs once a newer one is published."
+        )
+
     def should_install(self, conn: Conn, instance: dict[str, Any], now: datetime) -> bool:
-        if not updates.available(instance):
+        if not updates.available(instance) or instance["update_blocked"]:
             if instance["update_install_requested_at"] is not None:
                 conn.execute("update instance set update_install_requested_at = null")
             return False
@@ -323,9 +386,10 @@ class Updater:
 
     def begin(self, conn: Conn, me: Me, instance: dict[str, Any], now: datetime) -> None:
         update = conn.execute(
-            "insert into updates (image, from_id, from_version, to_id, to_version, requested_by)"
-            " values (%s, %s, %s, %s, %s, %s) returning *",
+            "insert into updates (image, from_image, from_id, from_version, to_id, to_version, requested_by)"
+            " values (%s, %s, %s, %s, %s, %s, %s) returning *",
             (
+                instance["update_target"],
                 me.image,
                 me.image_id,
                 instance["update_running_version"],
@@ -367,10 +431,11 @@ class Updater:
             backup,
         )
         log.info("Installing %s; backing up to %s", update["to_version"], backup)
-        self.start_helper(me, update, ["--backup", backup])
+        self.start_helper(me, update, update["image"], ["--backup", backup])
 
-    def start_helper(self, me: Me, update: dict[str, Any], extra: list[str]) -> None:
-        command = ["duckbuild", "install-update", "--image", me.image, "--project", me.project]
+    def start_helper(self, me: Me, update: dict[str, Any], image: str, extra: list[str]) -> None:
+        """Have the helper start the services on an image: the update's, or on a rollback the one before."""
+        command = ["duckbuild", "install-update", "--image", image, "--project", me.project]
         for f in me.files:
             command += ["--file", f]
         try:
@@ -430,9 +495,11 @@ class Updater:
             )
             return
         log.warning("%s Putting %s back.", error, update["from_version"])
-        self.docker.tag(update["from_id"], me.image)
+        # Pulling may have moved the old reference's tag on, so point it back at the old image first.
+        previous = update["from_image"] or me.image
+        self.docker.tag(update["from_id"], previous)
         update = self._set(conn, update, "status = 'rolling_back', installed_at = %s, error = %s", now, error)
-        self.start_helper(me, update, [])
+        self.start_helper(me, update, previous, [])
 
     def failed(self, conn: Conn, me: Me, update: dict[str, Any], error: str) -> None:
         self.docker.remove(helper_name(me.project, update))
@@ -499,5 +566,23 @@ def install(
             print(f"Updating {name}", flush=True)
             path.write_text(content)
             os.chown(path, owner.st_uid, owner.st_gid)
+    set_image(workdir / ".env", image, owner)
     print(f"Starting the services on {image}", flush=True)
     docker.compose_up(project, files)
+
+
+def set_image(env: Path, image: str, owner: os.stat_result) -> None:
+    """Point DUCKBUILD_IMAGE in .env at the image, so a `docker compose up` by hand starts the same one."""
+    text = env.read_text() if env.exists() else ""
+    line = f"DUCKBUILD_IMAGE={image}"
+    if IMAGE_SETTING.search(text):
+        new = IMAGE_SETTING.sub(line, text, count=1)
+    else:
+        new = text + ("" if not text or text.endswith("\n") else "\n") + line + "\n"
+    if new == text:
+        return
+    print(f"Setting {line} in .env", flush=True)
+    mode = env.stat().st_mode & 0o777 if env.exists() else 0o600
+    env.write_text(new)
+    env.chmod(mode)
+    os.chown(env, owner.st_uid, owner.st_gid)

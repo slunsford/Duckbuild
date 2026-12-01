@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from duckbuild import runs, updater, updates
+from duckbuild import db, runs, updater, updates
 from tests.test_worker import make_env, make_job
 
 IMAGE = "ghcr.io/acme/duckbuild:main"
@@ -15,6 +15,8 @@ NEW = "sha256:" + "b" * 64
 PROJECT = "duckbuild"
 WORKDIR = "/home/deploy/duckbuild"
 NOON = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+# The page's source fields, left as they are.
+KEEP = {"track": "stable"}
 
 
 class FakeDocker(updater.Docker):
@@ -33,6 +35,7 @@ class FakeDocker(updater.Docker):
         self.helpers: dict[str, dict] = {}
         self.started: list[tuple[str, str, list[str]]] = []
         self.pruned = False
+        self.migrations = {"default": [f.name for f in db._migration_files()]}
 
     @staticmethod
     def _image(image_id, version, revision, digests=True):
@@ -93,6 +96,10 @@ class FakeDocker(updater.Docker):
 
     def remove(self, name):
         self.helpers.pop(name, None)
+
+    def list_dir(self, ref, path):
+        assert path == updater.MIGRATIONS
+        return self.migrations.get(self.tags.get(ref, ref), self.migrations["default"])
 
     def prune_images(self):
         self.pruned = True
@@ -398,14 +405,22 @@ def test_the_updates_page_saves_the_mode_and_window(admin, sql):
     assert "Not running" in page.text
     response = browser.post(
         "/admin/updates",
-        data={"mode": "auto", "window_start": "02:00", "window_end": "04:00", "timezone": "Europe/Berlin"},
+        data={
+            **KEEP,
+            "mode": "auto",
+            "window_start": "02:00",
+            "window_end": "04:00",
+            "timezone": "Europe/Berlin",
+        },
     )
     assert response.status_code == 200
     i = instance(sql)
     assert (i["update_mode"], i["update_window_start"], i["update_window_end"], i["update_timezone"]) == (
         "auto", time(2), time(4), "Europe/Berlin",
     )  # fmt: skip
-    bad = browser.post("/admin/updates", data={"mode": "auto", "window_start": "02:00", "timezone": "UTC"})
+    bad = browser.post(
+        "/admin/updates", data={**KEEP, "mode": "auto", "window_start": "02:00", "timezone": "UTC"}
+    )
     assert bad.status_code == 422
     assert "Set both times, or neither." in bad.text
 
@@ -433,14 +448,120 @@ def test_the_window_is_only_for_automatic_updates(admin, sql):
     )
     browser.post(
         "/admin/updates",
-        data={"mode": "auto", "window_start": "00:00", "window_end": "02:00", "timezone": "UTC"},
+        data={**KEEP, "mode": "auto", "window_start": "00:00", "window_end": "02:00", "timezone": "UTC"},
     )
     assert 'value="00:00" data-enabled-when="mode:auto">' in browser.get("/admin/updates").text
     # Another mode sends no window, and the one set is kept for when automatic updates are back on.
-    browser.post("/admin/updates", data={"mode": "notify"})
+    browser.post("/admin/updates", data={**KEEP, "mode": "notify"})
     i = instance(sql)
     assert (i["update_mode"], i["update_window_start"], i["update_window_end"]) == (
         "notify",
         time(0),
         time(2),
     )
+
+
+# Repository and track
+
+
+def test_the_first_run_follows_what_the_services_were_started_on(up, sql):
+    up.tick(NOON)
+    i = instance(sql)
+    assert (i["update_track"], i["update_target"]) == ("main", IMAGE)
+
+
+def test_it_follows_the_repository_its_image_was_published_to(up, sql, docker):
+    """A fork's image names the fork, whatever .env called it."""
+    docker.images[OLD]["Config"]["Labels"][updater.REPOSITORY_LABEL] = "ghcr.io/fork/duckbuild"
+    up.tick(NOON)
+    assert instance(sql)["update_target"] == "ghcr.io/fork/duckbuild:main"
+
+
+def test_changing_the_track_on_the_page_checks_the_new_one(admin, sql):
+    browser, _ = admin
+    browser.post("/admin/updates", data={"track": "main", "mode": "notify"})
+    i = instance(sql)
+    assert i["update_track"] == "main"
+    assert i["update_check_requested_at"] is not None
+
+
+def test_a_version_tag_follows_releases(settings, docker, sql):
+    docker.tags = {"ghcr.io/acme/duckbuild:1.2.0": OLD}
+    up = updater.Updater(settings, docker=docker, hostname="me")
+    up.me = lambda: updater.Me("ghcr.io/acme/duckbuild:1.2.0", OLD, PROJECT, WORKDIR, [])
+    up.tick(NOON)
+    assert instance(sql)["update_track"] == "stable"
+
+
+def test_changing_the_track_checks_it_and_installs_it_with_env_kept_in_step(up, sql, docker):
+    up.tick(NOON)
+    docker.registry = OLD  # :main is what runs.
+    sql.execute("update instance set update_track = 'stable', update_check_requested_at = now()")
+    docker.tags["ghcr.io/acme/duckbuild:stable"] = None
+    docker.registry = NEW
+    up.tick(NOON + timedelta(minutes=1))
+    i = instance(sql)
+    assert i["update_target"] == "ghcr.io/acme/duckbuild:stable"
+    assert i["update_available_id"] == NEW
+    set_mode(sql, "auto")
+    up.tick(NOON + timedelta(minutes=2))
+    u = latest(sql)
+    assert (u["image"], u["from_image"]) == ("ghcr.io/acme/duckbuild:stable", IMAGE)
+    assert docker.started[-1][2][:4] == [
+        "duckbuild",
+        "install-update",
+        "--image",
+        "ghcr.io/acme/duckbuild:stable",
+    ]
+
+
+def test_stable_built_from_main_is_noted(up, sql, docker):
+    up.tick(NOON)
+    sql.execute("update instance set update_track = 'stable', update_check_requested_at = now()")
+    up.tick(NOON + timedelta(minutes=1))
+    assert instance(sql)["update_stable_is_main"]
+
+
+def test_an_image_behind_the_database_is_never_installed(up, sql, docker, admin):
+    docker.migrations[NEW] = [f.name for f in db._migration_files()][:-1]
+    set_mode(sql, "auto")
+    up.tick(NOON)
+    i = instance(sql)
+    assert "behind the database" in i["update_blocked"]
+    assert "(1 migration it doesn't know)" in i["update_blocked"]
+    assert latest(sql) is None
+    updates.request_install(sql, None)
+    up.tick(NOON + timedelta(minutes=1))
+    assert latest(sql) is None
+    assert instance(sql)["update_install_requested_at"] is None
+    browser, _ = admin
+    page = browser.get("/admin/updates").text
+    assert "behind the database" in page and "Install main" not in page
+
+
+def test_the_helper_points_env_at_the_image(tmp_path: Path):
+    (tmp_path / ".env").write_text(
+        "DOMAIN=x\nDUCKBUILD_IMAGE=ghcr.io/acme/duckbuild:main\nPOSTGRES_PASSWORD=p\n"
+    )
+    (tmp_path / ".env").chmod(0o640)
+    updater.install(
+        HelperDocker({}),
+        image="ghcr.io/acme/duckbuild:stable",
+        project=PROJECT,
+        workdir=tmp_path,
+        files=[],
+        backup=None,
+    )
+    assert (tmp_path / ".env").read_text() == (
+        "DOMAIN=x\nDUCKBUILD_IMAGE=ghcr.io/acme/duckbuild:stable\nPOSTGRES_PASSWORD=p\n"
+    )
+    assert oct((tmp_path / ".env").stat().st_mode & 0o777) == "0o640"
+    (tmp_path / ".env").write_text("DOMAIN=x")
+    updater.install(HelperDocker({}), image=IMAGE, project=PROJECT, workdir=tmp_path, files=[], backup=None)
+    assert (tmp_path / ".env").read_text() == f"DOMAIN=x\nDUCKBUILD_IMAGE={IMAGE}\n"
+
+
+def test_image_names_split_into_repository_and_tag():
+    assert updates.split_image("ghcr.io/acme/duckbuild:main") == ("ghcr.io/acme/duckbuild", "main")
+    assert updates.split_image("localhost:5000/duckbuild") == ("localhost:5000/duckbuild", "latest")
+    assert updates.split_image("localhost:5000/duckbuild:1.2") == ("localhost:5000/duckbuild", "1.2")

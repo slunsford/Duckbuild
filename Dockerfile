@@ -83,11 +83,14 @@ COPY --from=semantic /app/semantic/.venv /app/semantic/.venv
 # host can take all four from the image it will run.
 COPY compose.yaml Caddyfile .env.example bin/install-dbt /app/deploy/
 
-# The publish workflow names the version (a release's, or the branch) and the commit.
+# The publish workflow names the version (a release's, or the branch), the commit, and the repository it publishes
+# to, which the updater follows: a fork's images follow the fork.
 ARG DUCKBUILD_VERSION=
 ARG DUCKBUILD_REVISION=
+ARG DUCKBUILD_REPOSITORY=
 ENV DUCKBUILD_VERSION=${DUCKBUILD_VERSION} DUCKBUILD_REVISION=${DUCKBUILD_REVISION}
-LABEL org.opencontainers.image.version=${DUCKBUILD_VERSION} org.opencontainers.image.revision=${DUCKBUILD_REVISION}
+LABEL org.opencontainers.image.version=${DUCKBUILD_VERSION} org.opencontainers.image.revision=${DUCKBUILD_REVISION} \
+      dev.duckbuild.repository=${DUCKBUILD_REPOSITORY}
 
 WORKDIR /app
 USER duckbuild

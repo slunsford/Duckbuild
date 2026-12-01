@@ -1,7 +1,7 @@
 """Updates: what Settings → Updates shows and sets, and the alerts the updater sends.
 
-The updater service (updater.py) follows the image tag the instance runs, :main or :stable, and reports what it
-finds into the instance row. This module is the database side both it and the web app use.
+The updater service (updater.py) follows a track (:stable or :main), set on that page, in the repository its own
+image was published from, and reports what it finds into the instance row. This module is the database side both it and the web app use.
 """
 
 from dataclasses import dataclass
@@ -15,6 +15,10 @@ MODES = {
     "off": "Off",
     "notify": "Tell admins",
     "auto": "Install automatically",
+}
+TRACKS = {
+    "stable": "Releases",
+    "main": "Every push to main",
 }
 # An updater that hasn't reported in this long isn't running.
 UPDATER_STALE_AFTER = timedelta(minutes=2)
@@ -54,40 +58,65 @@ def format_time(value: time | None) -> str:
     return value.strftime("%H:%M") if value else ""
 
 
-def save_settings(conn: Conn, mode: str, start: str, end: str, timezone: str) -> dict[str, str]:
-    """Save the mode and window from the form. Returns errors by field; saves nothing if there are any.
+def split_image(ref: str) -> tuple[str, str]:
+    """ghcr.io/acme/duckbuild:main → (ghcr.io/acme/duckbuild, main). A port's colon isn't a tag's."""
+    ref = ref.split("@", 1)[0]
+    name, _, tag = ref.rpartition(":")
+    if not name or "/" in tag:
+        return ref, "latest"
+    return name, tag
+
+
+def track(instance: dict[str, Any]) -> str:
+    return instance["update_track"] or "stable"
+
+
+def save_settings(conn: Conn, instance: dict[str, Any], form: dict[str, str]) -> dict[str, str]:
+    """Save the page's settings. Returns errors by field, and saves nothing if there are any.
 
     The window applies only to automatic updates, and the page sends it only then; otherwise it's kept as it was.
     """
-    if mode not in MODES:
-        return {"mode": "Choose how updates are installed."}
-    if mode != "auto":
-        conn.execute("update instance set update_mode = %s", (mode,))
-        return {}
     errors: dict[str, str] = {}
-    times: list[time | None] = []
-    for field, value in (("window_start", start), ("window_end", end)):
-        value = value.strip()
+    if form.get("track") not in TRACKS:
+        errors["track"] = "Choose which builds to follow."
+    mode = form.get("mode", "")
+    if mode not in MODES:
+        errors["mode"] = "Choose how updates are installed."
+    times: list[time | None] = [instance["update_window_start"], instance["update_window_end"]]
+    timezone = instance["update_timezone"]
+    if mode == "auto":
+        times = []
+        for field in ("window_start", "window_end"):
+            value = form.get(field, "").strip()
+            try:
+                times.append(time.fromisoformat(value) if value else None)
+            except ValueError:
+                errors[field] = "Enter a time like 02:00."
+                times.append(None)
+        if "window_start" not in errors and "window_end" not in errors:
+            if (times[0] is None) != (times[1] is None):
+                errors["window_end" if times[1] is None else "window_start"] = "Set both times, or neither."
+            elif times[0] is not None and times[0] == times[1]:
+                errors["window_end"] = "The window can't start and end at the same time."
+        timezone = form.get("timezone", "UTC")
         try:
-            times.append(time.fromisoformat(value) if value else None)
-        except ValueError:
-            errors[field] = "Enter a time like 02:00."
-            times.append(None)
-    if not errors and (times[0] is None) != (times[1] is None):
-        errors["window_end" if times[1] is None else "window_start"] = "Set both times, or neither."
-    if not errors and times[0] is not None and times[0] == times[1]:
-        errors["window_end"] = "The window can't start and end at the same time."
-    try:
-        schedules.zone(timezone)
-    except schedules.ScheduleError:
-        errors["timezone"] = "Choose a time zone."
+            schedules.zone(timezone)
+        except schedules.ScheduleError:
+            errors["timezone"] = "Choose a time zone."
     if errors:
         return errors
     conn.execute(
-        "update instance set update_mode = %s, update_window_start = %s, update_window_end = %s,"
-        " update_timezone = %s",
-        (mode, times[0], times[1], timezone),
+        "update instance set update_track = %s, update_mode = %s, update_window_start = %s,"
+        " update_window_end = %s, update_timezone = %s",
+        (form["track"], mode, times[0], times[1], timezone),
     )
+    if form["track"] != track(instance):
+        # What was available came from the old track: check the new one now.
+        conn.execute(
+            "update instance set update_available_id = null, update_available_version = null,"
+            " update_blocked = null, update_stable_is_main = false, update_check_error = null,"
+            " update_check_requested_at = now()"
+        )
     return {}
 
 

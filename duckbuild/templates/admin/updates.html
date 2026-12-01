@@ -24,6 +24,10 @@
     <dt>Checked</dt>
     <dd>{{ datetime(i.update_checked_at) }}</dd>
     {% endif %}
+    {% if i.update_target %}
+    <dt>Following</dt>
+    <dd><code>{{ i.update_target }}</code>{% if i.update_stable_is_main %} <span class="muted">No release yet: following main</span>{% endif %}</dd>
+    {% endif %}
     {% if available %}
     <dt>Available</dt>
     <dd><span class="status status-type">{{ i.update_available_version }}</span></dd>
@@ -36,6 +40,7 @@
   <p class="muted">The updater service in <code>compose.yaml</code> checks for and installs updates. Without it, update by running <code>docker compose pull</code> and <code>docker compose up -d</code> on the host.</p>
   {% endif %}
   {% if i.update_check_error %}<p class="form-error" role="alert">{{ i.update_check_error }}</p>{% endif %}
+  {% if available and i.update_blocked %}<p class="form-error" role="alert">{{ i.update_blocked }}</p>{% endif %}
 
   {% if active %}
   <p class="flash" role="status">
@@ -48,7 +53,7 @@
   {% endif %}
   {% elif updater_running %}
   <div class="form-actions">
-    {% if available %}
+    {% if available and not i.update_blocked %}
     <form method="post" action="/admin/updates/install"><button class="button button-primary" {% if i.update_install_requested_at %}disabled{% endif %}>{% if i.update_install_requested_at %}Starting…{% else %}Install {{ i.update_available_version }}{% endif %}</button></form>
     {% endif %}
     <form method="post" action="/admin/updates/check"><button class="button" {% if i.update_check_requested_at %}disabled{% endif %}><i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i>{% if i.update_check_requested_at %}Checking…{% else %}Check now{% endif %}</button></form>
@@ -58,8 +63,16 @@
 
 <section class="panel update-settings">
   <h2>Settings</h2>
-  <p class="panel-intro">The updater checks every five minutes for a newer image of the tag this instance runs. Before installing one, it waits for running runs to finish and backs up Postgres to <code>backups/</code> beside <code>.env</code>, keeping the last five. If the new version doesn't start, it goes back to the old one.</p>
+  <p class="panel-intro">The updater checks every five minutes for a newer image. Before installing one, it waits for running runs to finish and backs up Postgres to <code>backups/</code> beside <code>.env</code>, keeping the last five. If the new version doesn't start, it goes back to the old one.</p>
   <form method="post" action="/admin/updates">
+    <div class="choice-group {% if errors.track %}has-error{% endif %}" role="radiogroup" aria-labelledby="track-label">
+      <p class="choice-label" id="track-label">Track</p>
+      {% for value, label in tracks.items() %}
+      <label class="check"><input type="radio" name="track" value="{{ value }}" {% if form.track == value %}checked{% endif %}> {{ label }}</label>
+      {% endfor %}
+      {% if errors.track %}<p class="field-error">{{ errors.track }}</p>
+      {% else %}<p class="field-hint">From the repository this version was published to. Releases follow main until it has one, and a version behind this database's migrations is never installed.</p>{% endif %}
+    </div>
     <div class="choice-group {% if errors.mode %}has-error{% endif %}" role="radiogroup" aria-labelledby="mode-label">
       <p class="choice-label" id="mode-label">New versions</p>
       {% for value, label in modes.items() %}

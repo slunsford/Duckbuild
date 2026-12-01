@@ -2,8 +2,10 @@
 # new version's, so put changes of your own in compose.override.yaml, which Compose reads too.
 
 x-image: &image
-  # Production sets this to an image the Publish workflow publishes, :main or :stable; the default builds locally.
-  image: ${DUCKBUILD_IMAGE:-duckbuild:local}
+  # The project's latest release by default; a fork changes this to its own images, or sets DUCKBUILD_IMAGE. The
+  # updater keeps DUCKBUILD_IMAGE on the track Settings › Updates follows. A checkout that builds its own sets
+  # duckbuild:local and runs `docker compose build`.
+  image: ${DUCKBUILD_IMAGE:-ghcr.io/slunsford/duckbuild:stable}
   build: .
 
 x-database: &database
@@ -81,7 +83,8 @@ services:
       <<: *database
       DUCKBUILD_BASE_URL: ${DUCKBUILD_BASE_URL:?set in .env}
 
-  # Checks for a newer image of DUCKBUILD_IMAGE's tag, and installs it as Settings › Updates says. It's the only
+  # Checks for a newer image on the track Settings › Updates follows, in the repository its image was published
+  # to, and installs it as that page says. It's the only
   # service with the Docker socket, which is as good as root on the host, and it listens on no port.
   updater:
     <<: *image

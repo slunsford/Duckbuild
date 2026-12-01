@@ -40,20 +40,20 @@ On a fresh Ubuntu 26.04 Droplet (2 GB of RAM or more, created with your SSH key)
 
 1. Point a DNS A record for your domain at it, and attach a firewall that allows inbound TCP 22, 80 and 443 only. DigitalOcean's Cloud Firewall (**Networking → Firewalls**) works; `ufw` doesn't, because Docker bypasses it.
 2. Paste `deploy/cloud-init.yaml` into the **Startup scripts** box when you create the Droplet. DigitalOcean installs your key for `root`; on first boot the script copies it to a new `deploy` user, installs Docker and creates `~/duckbuild`. It takes a minute or two; `/var/log/cloud-init-output.log` shows progress. Without the box, run the same steps by hand as root: `adduser --disabled-password --gecos "" deploy`, copy `~/.ssh/authorized_keys` to `/home/deploy/.ssh/` and `chown` it, then `curl -fsSL https://get.docker.com | sh` and `usermod -aG docker deploy`.
-3. As `deploy`, in `~/duckbuild`, take the files the host needs from the image you'll run: `:stable` for releases, or `:main` for every push to `main` (see [Updates](#updates)). If the image is private, run `docker login ghcr.io` first, with a token that can read packages.
+3. As `deploy`, in `~/duckbuild`, take the files the host needs from the latest release's image:
 
    ```sh
-   docker run --rm ghcr.io/<owner>/<repo>:stable tar -C /app/deploy -c . | tar -x
+   docker run --rm ghcr.io/slunsford/duckbuild:stable tar -C /app/deploy -c . | tar -x
    ```
 
-4. `cp .env.example .env` and set `DUCKBUILD_BASE_URL`, `DOMAIN`, `POSTGRES_PASSWORD` and `DUCKBUILD_IMAGE` (the same image, all lowercase), then `./install-dbt 2.0.11 ./dbt`.
+4. `cp .env.example .env` and set `DUCKBUILD_BASE_URL`, `DOMAIN` and `POSTGRES_PASSWORD`, then `./install-dbt 2.0.11 ./dbt`. To start on other images, such as your fork's, set `DUCKBUILD_IMAGE` too (all lowercase), and take the files from that image instead. If it's private, run `docker login ghcr.io` first, with a token that can read packages.
 5. Run `docker compose run --rm web duckbuild keygen`, paste all four keys into `.env` and keep a copy off the host. Run `docker compose up -d`.
 
 ### Updates
 
-`.github/workflows/publish.yml` builds the image and publishes it to `ghcr.io/<owner>/<repo>` (lowercased): as `:main` on every push to `main`, and as `:stable` and its version when a release is published. An instance follows the tag in `DUCKBUILD_IMAGE`.
+`.github/workflows/publish.yml` builds the image and publishes it to `ghcr.io/<owner>/<repo>` (lowercased): as `:main` on every push to `main`, and as `:stable` and its version when a release is published. Until the repository has a release, every push to `main` is `:stable` too.
 
-The `updater` service checks for a newer image every five minutes. Under **Settings › Updates**, choose whether it tells admins or installs updates on its own, and when it may. Before installing, it waits for running runs to finish (new ones wait in the queue) and backs up Postgres to `backups/` beside `.env`, keeping the last five. It replaces `compose.yaml` and `Caddyfile` with the new version's, so put changes of your own in `compose.override.yaml`. If the new version's web app isn't healthy within five minutes, it goes back to the old one, unless a migration already ran; then it stops and alerts admins, and going back means restoring that backup.
+The `updater` service checks for a newer image every five minutes, in the repository the running image was published to: each image records it, so a fork's images follow the fork. Under **Settings › Updates**, choose the track (releases, or every push to `main`; at first, the one the services were started on), whether it tells admins or installs updates on its own, and when it may. To follow another repository, set `DUCKBUILD_IMAGE` in `.env` and run `docker compose up -d`, so only someone with the host can change what it runs. The updater keeps `DUCKBUILD_IMAGE` in `.env` in step, so a `docker compose up -d` by hand starts the same image. It never installs an image that doesn't know all the database's migrations, such as a release behind the `main` build that migrated it; that waits for a newer one. Before installing, it waits for running runs to finish (new ones wait in the queue) and backs up Postgres to `backups/` beside `.env`, keeping the last five. It replaces `compose.yaml` and `Caddyfile` with the new version's, so put changes of your own in `compose.override.yaml`. If the new version's web app isn't healthy within five minutes, it goes back to the old one, unless a migration already ran; then it stops and alerts admins, and going back means restoring that backup.
 
 The updater is the only service with the Docker socket, which amounts to root on the host. If the image is private, set `DUCKBUILD_REGISTRY_USER` and `DUCKBUILD_REGISTRY_TOKEN` in `.env` so it can pull. To update by hand instead, run `docker compose pull` and `docker compose up -d`.
 

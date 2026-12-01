@@ -30,16 +30,14 @@ def _page(
         waiting_on=updates.running_runs(ctx.conn) if update and update["status"] == "waiting" else 0,
         history=updates.history(ctx.conn),
         modes=updates.MODES,
+        tracks=updates.TRACKS,
         timezones=schedules.timezones(),
         form=form
         or {
+            "track": updates.track(instance),
             "mode": instance["update_mode"],
-            "window_start": instance["update_window_start"].strftime("%H:%M")
-            if instance["update_window_start"]
-            else "",
-            "window_end": instance["update_window_end"].strftime("%H:%M")
-            if instance["update_window_end"]
-            else "",
+            "window_start": updates.format_time(instance["update_window_start"]),
+            "window_end": updates.format_time(instance["update_window_end"]),
             "timezone": instance["update_timezone"],
         },
         errors=errors or {},
@@ -54,16 +52,24 @@ def updates_page(ctx: Admin) -> Response:
 @router.post("")
 def save_settings(
     ctx: Admin,
+    track: Annotated[str, Form()] = "",
     mode: Annotated[str, Form()] = "",
     window_start: Annotated[str, Form()] = "",
     window_end: Annotated[str, Form()] = "",
     timezone: Annotated[str, Form()] = "UTC",
 ) -> Response:
-    form = {"mode": mode, "window_start": window_start, "window_end": window_end, "timezone": timezone}
-    errors = updates.save_settings(ctx.conn, mode, window_start, window_end, timezone)
+    form = {
+        "track": track,
+        "mode": mode,
+        "window_start": window_start,
+        "window_end": window_end,
+        "timezone": timezone,
+    }
+    instance = ctx.conn.execute("select * from instance").fetchone()
+    assert instance is not None and ctx.user is not None
+    errors = updates.save_settings(ctx.conn, instance, form)
     if errors:
         return _page(ctx, form=form, errors=errors, status=422)
-    assert ctx.user is not None
     audit.record(ctx.conn, ctx.user["id"], "instance.updates", "instance", None, form)
     return RedirectResponse("/admin/updates", status_code=303)
 

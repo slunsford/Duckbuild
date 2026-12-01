@@ -1,7 +1,8 @@
 # Builds the image and publishes it to GitHub's container registry. Instances follow a tag and update themselves
 # (see the updater service in compose.yaml):
 #   :main      every push to main, plus :<commit>
-#   :stable    the latest published release, plus :<version> (the release's tag without a leading "v")
+#   :stable    the latest published release, plus :<version> (the release's tag without a leading "v"); until the
+#              repository has a release, every push to main too, so :stable always exists
 
 name: Publish
 
@@ -36,6 +37,7 @@ jobs:
       # Image names must be lowercase, and the repository's name may not be.
       - name: Name the image and its tags
         env:
+          GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           TAG: ${{ github.event.release.tag_name }}
           PRERELEASE: ${{ github.event.release.prerelease }}
@@ -51,7 +53,11 @@ jobs:
           else
             version=main
             tags="$image:main,$image:$GITHUB_SHA"
+            # No full release yet: :stable follows main until there is one.
+            released="$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq length)"
+            [ "$released" != 0 ] || tags="$tags,$image:stable"
           fi
+          echo "IMAGE=$image" >> "$GITHUB_ENV"
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "TAGS=$tags" >> "$GITHUB_ENV"
       - uses: docker/build-push-action@v7.4.0
@@ -62,5 +68,6 @@ jobs:
           build-args: |
             DUCKBUILD_VERSION=${{ env.VERSION }}
             DUCKBUILD_REVISION=${{ github.sha }}
+            DUCKBUILD_REPOSITORY=${{ env.IMAGE }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
