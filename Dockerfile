@@ -68,7 +68,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends git ca-certific
     && rm -rf /var/lib/apt/lists/*
 
 RUN useradd --system --uid 10001 duckbuild \
-    && mkdir -p /var/lib/duckbuild/artifacts /var/lib/duckbuild/work \
+    && mkdir -p /var/lib/duckbuild/artifacts /var/lib/duckbuild/work /var/lib/duckbuild/dbt \
     && chown -R duckbuild /var/lib/duckbuild
 
 # The updater drives Docker through the host's socket: the CLI and its Compose plugin, both static binaries.
@@ -80,8 +80,8 @@ COPY --from=build /app /app
 COPY --from=semantic /opt/python /opt/python
 COPY --from=semantic /app/semantic/.venv /app/semantic/.venv
 # What a host needs beside .env. The updater copies compose.yaml and Caddyfile from each new image, and a new
-# host can take all four from the image it will run.
-COPY compose.yaml Caddyfile .env.example bin/install-dbt /app/deploy/
+# host can take all three from the image it will run.
+COPY compose.yaml Caddyfile .env.example /app/deploy/
 
 # The publish workflow names the version (a release's, or the branch), the commit, and the repository it publishes
 # to, which the updater follows: a fork's images follow the fork.

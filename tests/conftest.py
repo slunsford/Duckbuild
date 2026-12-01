@@ -165,12 +165,16 @@ def worker(settings, keys, tmp_path, repo, sql) -> Worker:
         work_dir=tmp_path / "work",
         dbt_dir=tmp_path / "dbt",
         duckdb_version_url=supported.as_uri(),
+        # Nothing is published here, so tests never download dbt from dbt Labs.
+        dbt_cdn_url=(tmp_path / "no-cdn").as_uri(),
     )
     sql.execute(
         "insert into projects (slug, name, repo_url, dbt_project_dir) values ('main', 'Main', %s, 'transform')"
         " on conflict (slug) do update set repo_url = excluded.repo_url, dbt_project_dir = excluded.dbt_project_dir",
         (repo.as_uri(),),
     )
+    # The instance's dbt, as the worker would have installed it.
+    sql.execute("update instance set dbt_version = '2.0.0'")
     w = Worker(worker_settings, name="test-worker", release_lookup=lambda url, pre, token=None: "v1.0.0")
     w.heartbeat_seconds = 0.2
     w.prepare_account = (

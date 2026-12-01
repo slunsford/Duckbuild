@@ -16,7 +16,7 @@ PROJECT = "duckbuild"
 WORKDIR = "/home/deploy/duckbuild"
 NOON = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 # The page's source fields, left as they are.
-KEEP = {"track": "stable"}
+KEEP = {"track": "stable", "dbt_channel": "stable", "dbt_mode": "notify"}
 
 
 class FakeDocker(updater.Docker):
@@ -441,16 +441,15 @@ def test_the_updates_page_shows_an_available_update_and_starts_it(admin, sql, up
 
 def test_the_window_is_only_for_automatic_updates(admin, sql):
     browser, _ = admin
+    sql.execute("update instance set dbt_mode = 'notify'")
     page = browser.get("/admin/updates").text
-    assert (
-        'id="window_start" name="window_start" type="time" value="" data-enabled-when="mode:auto" disabled'
-        in page
-    )
+    when = 'data-enabled-when="mode:auto|dbt_mode:auto"'
+    assert f'id="window_start" name="window_start" type="time" value="" {when} disabled' in page
     browser.post(
         "/admin/updates",
         data={**KEEP, "mode": "auto", "window_start": "00:00", "window_end": "02:00", "timezone": "UTC"},
     )
-    assert 'value="00:00" data-enabled-when="mode:auto">' in browser.get("/admin/updates").text
+    assert f'value="00:00" {when}>' in browser.get("/admin/updates").text
     # Another mode sends no window, and the one set is kept for when automatic updates are back on.
     browser.post("/admin/updates", data={**KEEP, "mode": "notify"})
     i = instance(sql)
@@ -479,7 +478,7 @@ def test_it_follows_the_repository_its_image_was_published_to(up, sql, docker):
 
 def test_changing_the_track_on_the_page_checks_the_new_one(admin, sql):
     browser, _ = admin
-    browser.post("/admin/updates", data={"track": "main", "mode": "notify"})
+    browser.post("/admin/updates", data={**KEEP, "track": "main", "mode": "notify"})
     i = instance(sql)
     assert i["update_track"] == "main"
     assert i["update_check_requested_at"] is not None
@@ -565,3 +564,18 @@ def test_image_names_split_into_repository_and_tag():
     assert updates.split_image("ghcr.io/acme/duckbuild:main") == ("ghcr.io/acme/duckbuild", "main")
     assert updates.split_image("localhost:5000/duckbuild") == ("localhost:5000/duckbuild", "latest")
     assert updates.split_image("localhost:5000/duckbuild:1.2") == ("localhost:5000/duckbuild", "1.2")
+
+
+def test_dbt_settings_save_with_the_rest(admin, sql):
+    browser, _ = admin
+    browser.post(
+        "/admin/updates", data={**KEEP, "mode": "notify", "dbt_channel": "latest", "dbt_mode": "auto"}
+    )
+    i = instance(sql)
+    assert (i["dbt_channel"], i["dbt_mode"]) == ("latest", "auto")
+    assert i["dbt_check_requested_at"] is not None
+    sql.execute(
+        "update instance set dbt_version = '2.0.13', dbt_available = '2.0.14', dbt_checked_at = now()"
+    )
+    page = browser.get("/admin/updates").text
+    assert "dbt 2.0.13" in page and "Install dbt 2.0.14" in page

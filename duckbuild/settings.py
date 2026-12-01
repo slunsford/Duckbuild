@@ -29,8 +29,10 @@ class Settings:
     artifacts_dir: Path = Path("/var/lib/duckbuild/artifacts")
     # Scratch space for the git mirror and run checkouts.
     work_dir: Path = Path("/var/lib/duckbuild/work")
-    # Pinned dbt binaries, one per version: <dbt_dir>/<version>/dbt.
-    dbt_dir: Path = Path("/opt/dbt")
+    # dbt binaries the worker installs, one per version: <dbt_dir>/<version>/dbt.
+    dbt_dir: Path = Path("/var/lib/duckbuild/dbt")
+    # Where dbt Labs publishes them, and the version each release channel points to.
+    dbt_cdn_url: str = "https://public.cdn.getdbt.com/fs"
     duckdb_version_url: str = "https://api.motherduck.com/latest_supported_duckdb_version.txt"
     github_api_url: str = "https://api.github.com"
     # Baked into published images: a release's version or the branch ("main"), and the commit.
@@ -62,7 +64,7 @@ def get_settings() -> Settings:
         semantic_url=os.environ.get("DUCKBUILD_SEMANTIC_URL", "http://semantic:8001").rstrip("/"),
         artifacts_dir=Path(os.environ.get("DUCKBUILD_ARTIFACTS_DIR", "/var/lib/duckbuild/artifacts")),
         work_dir=Path(os.environ.get("DUCKBUILD_WORK_DIR", "/var/lib/duckbuild/work")),
-        dbt_dir=Path(os.environ.get("DUCKBUILD_DBT_DIR", "/opt/dbt")),
+        dbt_dir=Path(os.environ.get("DUCKBUILD_DBT_DIR", "/var/lib/duckbuild/dbt")),
         # Only for GitHub Enterprise Server.
         github_api_url=os.environ.get("DUCKBUILD_GITHUB_API_URL", "https://api.github.com").rstrip("/"),
         version=os.environ.get("DUCKBUILD_VERSION") or None,

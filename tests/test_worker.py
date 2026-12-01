@@ -159,26 +159,14 @@ def test_pinned_dbt_with_older_duckdb_runs(worker, sql, keys):
     )
 
 
-def test_unpinned_dbt_uses_newest_that_motherduck_supports(worker, sql, keys):
-    dbt_dir = worker.settings.dbt_dir
-    install_dbt(dbt_dir, "2.0.10", "1.5.4")
-    install_dbt(dbt_dir, "2.0.9", "1.5.6")
-    install_dbt(dbt_dir, "2.1.0", "1.6.0")  # Newest, but MotherDuck doesn't support its DuckDB yet.
+def test_unpinned_dbt_uses_the_instances(worker, sql, keys):
+    install_dbt(worker.settings.dbt_dir, "2.0.10", "1.5.4")
+    sql.execute("update instance set dbt_version = '2.0.10'")
     run_id = runs.enqueue_job(sql, make_job(sql, make_env(sql, keys, dbt_version=None)), "manual")
     worker.run_once()
     run = run_row(sql, run_id)
     assert run["status"] == "success" and (run["dbt_version"], run["duckdb_version"]) == ("2.0.10", "1.5.4")
-    assert "Using dbt 2.0.10 (newest that works), which bundles DuckDB 1.5.4" in log_text(sql, run_id)
-
-
-def test_unpinned_dbt_when_every_install_is_too_new(worker, sql, keys):
-    import shutil
-
-    shutil.rmtree(worker.settings.dbt_dir / "2.0.0")
-    install_dbt(worker.settings.dbt_dir, "2.1.0", "1.6.0")
-    run_id = runs.enqueue_job(sql, make_job(sql, make_env(sql, keys, dbt_version=None)), "manual")
-    worker.run_once()
-    assert "Every installed dbt bundles a DuckDB newer" in run_row(sql, run_id)["error"]
+    assert "Using dbt 2.0.10 (the instance’s), which bundles DuckDB 1.5.4" in log_text(sql, run_id)
 
 
 def test_parse_needs_no_token(worker, sql, keys):

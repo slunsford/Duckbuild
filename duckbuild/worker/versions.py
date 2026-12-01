@@ -7,7 +7,6 @@ older DuckDB is fine and only a newer one is refused.
 """
 
 import json
-import os
 import re
 import subprocess
 import tempfile
@@ -49,14 +48,6 @@ def version_key(version: str) -> tuple[tuple[int, ...], bool]:
     if not match:
         return ((), False)
     return (tuple(int(p) for p in match[1].split(".")), match[2] == "")
-
-
-def installed_dbt(dbt_dir: Path) -> list[str]:
-    """Installed dbt versions, newest first."""
-    if not dbt_dir.is_dir():
-        return []
-    found = [d.name for d in dbt_dir.iterdir() if (d / "dbt").is_file() and os.access(d / "dbt", os.X_OK)]
-    return sorted(found, key=version_key, reverse=True)
 
 
 def bundled_duckdb(binary: Path) -> str:
@@ -120,35 +111,9 @@ class Choice:
     pinned: bool
 
 
-def choose_dbt(dbt_dir: Path, pinned: str | None, supported: str | None) -> Choice:
-    """The dbt binary to run. With no pin, the newest installed one MotherDuck can take.
-
-    `supported` is MotherDuck's latest DuckDB version, or None when the run won't connect.
-    """
-    if pinned:
-        binary = dbt_dir / pinned / "dbt"
-        if not binary.is_file():
-            raise RunError(f"dbt {pinned} isn't installed: expected {binary}.")
-        duckdb = bundled_duckdb(binary)
-        if supported and version_key(duckdb) > version_key(supported):
-            raise RunError(
-                f"dbt {pinned} bundles DuckDB {duckdb}, newer than MotherDuck supports ({supported}). "
-                "Pin an older dbt, or clear the pin to use the newest one that works."
-            )
-        return Choice(pinned, binary, duckdb, pinned=True)
-
-    installed = installed_dbt(dbt_dir)
-    if not installed:
-        raise RunError(f"No dbt is installed: put each version at {dbt_dir}/<version>/dbt.")
-    too_new = []
-    for version in installed:
-        binary = dbt_dir / version / "dbt"
-        duckdb = bundled_duckdb(binary)
-        if supported is None or version_key(duckdb) <= version_key(supported):
-            return Choice(version, binary, duckdb, pinned=False)
-        too_new.append(f"dbt {version} (DuckDB {duckdb})")
-    raise RunError(
-        f"Every installed dbt bundles a DuckDB newer than MotherDuck supports ({supported}): "
-        + ", ".join(too_new)
-        + ". Install an older dbt."
-    )
+def check_supported(version: str, duckdb: str, supported: str | None, pinned: bool) -> None:
+    if supported and version_key(duckdb) > version_key(supported):
+        fix = "Pin an older dbt, or clear the pin to use the instance's." if pinned else "Pin an older dbt."
+        raise RunError(
+            f"dbt {version} bundles DuckDB {duckdb}, newer than MotherDuck supports ({supported}). {fix}"
+        )

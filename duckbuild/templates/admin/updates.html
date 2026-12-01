@@ -61,10 +61,35 @@
   {% endif %}
 </section>
 
+<section class="panel update-version" id="dbt">
+  <h2>dbt</h2>
+  <dl class="details">
+    <dt>In use</dt>
+    <dd>{% if i.dbt_version %}dbt {{ i.dbt_version }}{% set d = dbt_installs.get(i.dbt_version) %}{% if d and d.duckdb_version %} <span class="muted">· DuckDB {{ d.duckdb_version }}</span>{% endif %}{% else %}<span class="status status-warn">Not installed yet</span> <span class="muted">The worker installs it when it starts.</span>{% endif %}</dd>
+    {% if i.dbt_checked_at %}
+    <dt>{{ dbt_channels[i.dbt_channel] }} channel</dt>
+    <dd>{% if dbt_available %}<span class="status status-type">dbt {{ i.dbt_available }}</span>{% elif i.dbt_available %}Up to date{% else %}—{% endif %} <span class="muted">Checked {{ datetime(i.dbt_checked_at) }}</span></dd>
+    {% endif %}
+    {% if dbt_pinned %}
+    <dt>Pinned</dt>
+    <dd><ul class="plain-list">{% for version, envs in dbt_pinned.items() %}{% set d = dbt_installs.get(version) %}<li>dbt {{ version }} <span class="muted">· {{ envs|join(", ") }}</span>{% if d and d.status == "failed" %} <span class="status status-danger">Couldn't install</span>{% elif not d or d.status != "installed" %} <span class="status status-warn">Installing</span>{% endif %}</li>{% endfor %}</ul></dd>
+    {% endif %}
+  </dl>
+  {% if i.dbt_check_error %}<p class="form-error" role="alert">{{ i.dbt_check_error }}</p>{% endif %}
+  {% if dbt_available and i.dbt_blocked %}<p class="form-error" role="alert">{{ i.dbt_blocked }}</p>{% endif %}
+  <div class="form-actions">
+    {% if dbt_available and not i.dbt_blocked and i.dbt_version %}
+    <form method="post" action="/admin/updates/dbt/install"><button class="button button-primary" {% if i.dbt_install_requested_at %}disabled{% endif %}>{% if i.dbt_install_requested_at %}Installing…{% else %}Install dbt {{ i.dbt_available }}{% endif %}</button></form>
+    {% endif %}
+    <form method="post" action="/admin/updates/dbt/check"><button class="button" {% if i.dbt_check_requested_at %}disabled{% endif %}><i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i>{% if i.dbt_check_requested_at %}Checking…{% else %}Check now{% endif %}</button></form>
+  </div>
+</section>
+
 <section class="panel update-settings">
   <h2>Settings</h2>
-  <p class="panel-intro">The updater checks every five minutes for a newer image. Before installing one, it waits for running runs to finish and backs up Postgres to <code>backups/</code> beside <code>.env</code>, keeping the last five. If the new version doesn't start, it goes back to the old one.</p>
   <form method="post" action="/admin/updates">
+    <h3>Duckbuild</h3>
+    <p class="field-hint">The updater checks every five minutes for a newer image. Before installing one, it waits for running runs to finish and backs up Postgres to <code>backups/</code> beside <code>.env</code>, keeping the last five. If the new version doesn't start, it goes back to the old one.</p>
     <div class="choice-group {% if errors.track %}has-error{% endif %}" role="radiogroup" aria-labelledby="track-label">
       <p class="choice-label" id="track-label">Track</p>
       {% for value, label in tracks.items() %}
@@ -81,11 +106,29 @@
       {% if errors.mode %}<p class="field-error">{{ errors.mode }}</p>
       {% else %}<p class="field-hint">Admins get an alert for each new version, unless updates install automatically.</p>{% endif %}
     </div>
-    {% set auto_off = form.mode != "auto" %}
-    {% set when_auto = 'data-enabled-when="mode:auto"' ~ (" disabled" if auto_off else "") %}
+    <h3>dbt</h3>
+    <p class="field-hint">The worker checks the channel every hour, and installs a new version only when MotherDuck supports the DuckDB it comes with. Every environment runs this dbt unless it pins a version, and a version nothing uses any more is removed.</p>
+    <div class="choice-group {% if errors.dbt_channel %}has-error{% endif %}" role="radiogroup" aria-labelledby="dbt-channel-label">
+      <p class="choice-label" id="dbt-channel-label">Release channel</p>
+      {% for value, label in dbt_channels.items() %}
+      <label class="check"><input type="radio" name="dbt_channel" value="{{ value }}" {% if form.dbt_channel == value %}checked{% endif %}> {{ label }} <span class="muted">{{ dbt_channel_hints[value] }}</span></label>
+      {% endfor %}
+      {% if errors.dbt_channel %}<p class="field-error">{{ errors.dbt_channel }}</p>{% endif %}
+    </div>
+    <div class="choice-group {% if errors.dbt_mode %}has-error{% endif %}" role="radiogroup" aria-labelledby="dbt-mode-label">
+      <p class="choice-label" id="dbt-mode-label">New dbt versions</p>
+      {% for value, label in dbt_modes.items() %}
+      <label class="check"><input type="radio" name="dbt_mode" value="{{ value }}" {% if form.dbt_mode == value %}checked{% endif %}> {{ label }}</label>
+      {% endfor %}
+      {% if errors.dbt_mode %}<p class="field-error">{{ errors.dbt_mode }}</p>
+      {% else %}<p class="field-hint">Off keeps every environment on the dbt they run now.</p>{% endif %}
+    </div>
+
+    {% set auto_off = form.mode != "auto" and form.dbt_mode != "auto" %}
+    {% set when_auto = 'data-enabled-when="mode:auto|dbt_mode:auto"' ~ (" disabled" if auto_off else "") %}
     <div class="choice-group update-window" role="group" aria-labelledby="window-label">
       <p class="choice-label" id="window-label">Update window</p>
-      <p class="field-hint">For automatic updates: they start only between these times. Leave them empty to allow any time.</p>
+      <p class="field-hint">Automatic updates, of Duckbuild and of dbt, start only between these times. Leave them empty to allow any time.</p>
       <div class="inline-form">
         <div class="field {% if errors.window_start %}has-error{% endif %} {% if auto_off %}is-disabled{% endif %}">
           <label for="window_start">From</label>

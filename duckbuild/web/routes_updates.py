@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Form
 from fastapi.responses import RedirectResponse, Response
 
-from duckbuild import audit, schedules, updates
+from duckbuild import audit, dbt_versions, schedules, updates
 from duckbuild.web.context import Admin, Ctx
 
 router = APIRouter(prefix="/admin/updates")
@@ -31,10 +31,18 @@ def _page(
         history=updates.history(ctx.conn),
         modes=updates.MODES,
         tracks=updates.TRACKS,
+        dbt_channels=dbt_versions.CHANNELS,
+        dbt_channel_hints=dbt_versions.CHANNEL_HINTS,
+        dbt_modes=dbt_versions.MODES,
+        dbt_available=dbt_versions.available(instance),
+        dbt_installs={r["version"]: r for r in dbt_versions.installs(ctx.conn)},
+        dbt_pinned=dbt_versions.pinned(ctx.conn),
         timezones=schedules.timezones(),
         form=form
         or {
             "track": updates.track(instance),
+            "dbt_channel": instance["dbt_channel"],
+            "dbt_mode": instance["dbt_mode"],
             "mode": instance["update_mode"],
             "window_start": updates.format_time(instance["update_window_start"]),
             "window_end": updates.format_time(instance["update_window_end"]),
@@ -54,6 +62,8 @@ def save_settings(
     ctx: Admin,
     track: Annotated[str, Form()] = "",
     mode: Annotated[str, Form()] = "",
+    dbt_channel: Annotated[str, Form()] = "",
+    dbt_mode: Annotated[str, Form()] = "",
     window_start: Annotated[str, Form()] = "",
     window_end: Annotated[str, Form()] = "",
     timezone: Annotated[str, Form()] = "UTC",
@@ -61,6 +71,8 @@ def save_settings(
     form = {
         "track": track,
         "mode": mode,
+        "dbt_channel": dbt_channel,
+        "dbt_mode": dbt_mode,
         "window_start": window_start,
         "window_end": window_end,
         "timezone": timezone,
@@ -94,3 +106,17 @@ def cancel(ctx: Admin) -> Response:
     if updates.cancel(ctx.conn):
         audit.record(ctx.conn, ctx.user["id"], "instance.update.cancel", "instance")
     return RedirectResponse("/admin/updates", status_code=303)
+
+
+@router.post("/dbt/check")
+def check_dbt(ctx: Admin) -> Response:
+    ctx.conn.execute("update instance set dbt_check_requested_at = now()")
+    return RedirectResponse("/admin/updates#dbt", status_code=303)
+
+
+@router.post("/dbt/install")
+def install_dbt(ctx: Admin) -> Response:
+    assert ctx.user is not None
+    ctx.conn.execute("update instance set dbt_install_requested_at = now()")
+    audit.record(ctx.conn, ctx.user["id"], "instance.dbt.install", "instance")
+    return RedirectResponse("/admin/updates#dbt", status_code=303)

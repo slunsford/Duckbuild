@@ -94,7 +94,7 @@ def test_invalid_environment_is_rejected(admin, sql):
     response = browser.post("/projects/main/environments", data=bad)
     assert response.status_code == 422
     assert "Enter a branch or tag name." in response.text
-    assert "A version such as 2.0.11, or leave it empty." in response.text
+    assert "A version such as 2.0.11." in response.text
     assert sql.execute("select count(*) as n from environments").fetchone()["n"] == 0
 
 
@@ -254,3 +254,15 @@ def test_saving_database_settings_prompts_for_reconcile(admin, sql):
 
     owned = browser.post("/main/prod/owned/databases", data={"name": "analytics_extra"})
     assert "the reconcile plan is applied" in owned.text
+
+
+def test_an_attachment_without_an_alias_takes_its_sources_name(admin, sql):
+    browser, _ = admin
+    browser.post("/projects/main/environments", data=ENV)
+    share = "md:_share/lookups/0b8a3c9e-6f0f-4d4e-9a52-3f1d0c2b7a11"
+    browser.post("/prod", data={**ENV, "attach_source": ["md:Raw_Data", share], "attach_alias": ["", ""]})
+    rows = sql.execute("select alias, source from environment_attachments order by alias").fetchall()
+    assert [(r["alias"], r["source"]) for r in rows] == [("lookups", share), ("raw_data", "md:Raw_Data")]
+    # An empty list shows only the button until a row is added.
+    form = browser.get("/projects/main/environments/new").text
+    assert "<template data-row-template>" in form and 'value="" placeholder="md:lookups' in form

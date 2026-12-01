@@ -36,7 +36,7 @@ from duckbuild import (
 )
 from duckbuild.db import Conn
 from duckbuild.settings import Settings
-from duckbuild.worker import artifacts, flight_api, git, guide_api, process, profiles, versions
+from duckbuild.worker import artifacts, dbt_install, flight_api, git, guide_api, process, profiles, versions
 from duckbuild.worker import diff as data_diff
 from duckbuild.worker import diff_queries as diff_query_work
 from duckbuild.worker import docs as docs_site
@@ -169,6 +169,8 @@ class Worker:
         log.info("Worker %s waiting for runs", self.name)
         # Pages of saved data diffs only read a table, so they're answered beside the runs, never behind one.
         threading.Thread(target=diff_query_work.serve, args=(self,), name="diff-queries", daemon=True).start()
+        # dbt downloads are large, so they happen beside the runs too.
+        threading.Thread(target=dbt_install.serve, args=(self,), name="dbt-installs", daemon=True).start()
         with self.connect() as listener:
             listener.execute(f"listen {runs.NOTIFY_CHANNEL}")
             while True:
@@ -336,9 +338,9 @@ class Worker:
                 if online:
                     raise
                 supported = None  # Offline steps don't connect, so they can run without knowing.
-            choice = versions.choose_dbt(self.settings.dbt_dir, env["dbt_version"], supported)
+            choice = self.choose_dbt(conn, env, supported, log_writer)
             log_writer.write(
-                f"Using dbt {choice.dbt_version} ({'pinned' if choice.pinned else 'newest that works'}),"
+                f"Using dbt {choice.dbt_version} ({'pinned' if choice.pinned else 'the instance’s'}),"
                 f" which bundles DuckDB {choice.duckdb_version}"
                 + (f"; MotherDuck supports up to {supported}" if supported else "")
             )
@@ -963,6 +965,23 @@ class Worker:
     def deliver_webhooks(self) -> int:
         with self.connect() as conn:
             return job_webhooks.deliver_pending(conn, self.settings)
+
+    def choose_dbt(
+        self, conn: Conn, env: dict[str, Any], supported: str | None, log_writer: process.RunLog
+    ) -> versions.Choice:
+        """The environment's pinned dbt, or the instance's, installed first if it isn't yet."""
+        pinned = env["dbt_version"]
+        version, first = (
+            (pinned, False) if pinned else dbt_install.default_version(conn, self.settings.dbt_cdn_url)
+        )
+        if not (self.settings.dbt_dir / version / "dbt").is_file():
+            log_writer.write(f"Installing dbt {version}")
+        binary, duckdb = dbt_install.ensure(conn, self.settings.dbt_dir, self.settings.dbt_cdn_url, version)
+        if first:
+            # The instance had no dbt yet: this one is it, as the worker's own check would have made it.
+            conn.execute("update instance set dbt_version = coalesce(dbt_version, %s)", (version,))
+        versions.check_supported(version, duckdb, supported, pinned=bool(pinned))
+        return versions.Choice(version, binary, duckdb, pinned=bool(pinned))
 
     def _open_token(self, env: dict[str, Any]) -> str:
         if env["sealed"] is None:

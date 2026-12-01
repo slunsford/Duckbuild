@@ -25,12 +25,11 @@ On a host with Docker, a DNS name pointing at it, and ports 80 and 443 open. Cop
 
 ```sh
 docker run --rm ghcr.io/slunsford/duckbuild:stable duckbuild keygen   # paste all four keys into .env
-bin/install-dbt 2.0.11                          # a dbt v2 binary, into ./dbt
 docker compose up -d
 docker compose exec web duckbuild setup-code    # prints a one-time setup code
 ```
 
-Caddy serves the app over HTTPS at `DOMAIN` and gets its certificate on its own. Open `DUCKBUILD_BASE_URL/setup`, enter the code and register the first admin's passkey. `DUCKBUILD_BASE_URL` can't change afterward without losing every passkey, so choose the final host name first. Add more dbt versions with `bin/install-dbt <version>`. To have people sign in through an OIDC provider such as Entra ID instead, set it up and test it under Settings › Sign-in; if it ever stops working, `docker compose exec web duckbuild use-passkeys` switches back. If no admin has a passkey, it prints a one-time link for each admin to add one, good for an hour.
+Caddy serves the app over HTTPS at `DOMAIN` and gets its certificate on its own. Open `DUCKBUILD_BASE_URL/setup`, enter the code and register the first admin's passkey. `DUCKBUILD_BASE_URL` can't change afterward without losing every passkey, so choose the final host name first. The worker installs dbt itself, from the release channel chosen under Settings › Updates, and keeps it current; an environment can pin a version instead. To have people sign in through an OIDC provider such as Entra ID instead, set it up and test it under Settings › Sign-in; if it ever stops working, `docker compose exec web duckbuild use-passkeys` switches back. If no admin has a passkey, it prints a one-time link for each admin to add one, good for an hour.
 
 Back up two things: the Postgres volume (`docker compose exec postgres pg_dump -U duckbuild duckbuild`), which holds all config and every sealed token, and the secrets key pair, which is the only way to open them.
 
@@ -46,7 +45,7 @@ On a fresh Ubuntu 26.04 Droplet (2 GB of RAM or more, created with your SSH key)
    docker run --rm ghcr.io/slunsford/duckbuild:stable tar -C /app/deploy -c . | tar -x
    ```
 
-4. `cp .env.example .env` and set `DUCKBUILD_BASE_URL`, `DOMAIN` and `POSTGRES_PASSWORD`, then `./install-dbt 2.0.11 ./dbt`. To start on other images, such as your fork's, set `DUCKBUILD_IMAGE` too (all lowercase), and take the files from that image instead. If it's private, run `docker login ghcr.io` first, with a token that can read packages.
+4. `cp .env.example .env` and set `DUCKBUILD_BASE_URL`, `DOMAIN` and `POSTGRES_PASSWORD`. To start on other images, such as your fork's, set `DUCKBUILD_IMAGE` too (all lowercase), and take the files from that image instead. If it's private, run `docker login ghcr.io` first, with a token that can read packages.
 5. Run `docker run --rm ghcr.io/slunsford/duckbuild:stable duckbuild keygen`, paste all four keys into `.env` and keep a copy off the host. It's `docker run`, not `docker compose run`, because Compose won't start anything until the keys are set. Run `docker compose up -d`.
 
 ### Updates
@@ -95,7 +94,7 @@ To run the app locally:
 bin/dev               # web, worker, scheduler and semantic layer; or name some, e.g. bin/dev web
 ```
 
-On first use it starts Postgres 18 with Homebrew, creates the `duckbuild` database and writes a `.env` with a new key pair. Open http://localhost:8000/setup and enter the code printed in the output; use `localhost`, not `127.0.0.1`, because passkeys are tied to the host name. Runs need a dbt binary at `.dev/dbt/<version>/dbt`. All three restart when the code changes, so they never run older code than the database's schema. Ctrl-C stops everything.
+On first use it starts Postgres 18 with Homebrew, creates the `duckbuild` database and writes a `.env` with a new key pair. Open http://localhost:8000/setup and enter the code printed in the output; use `localhost`, not `127.0.0.1`, because passkeys are tied to the host name. The worker downloads dbt for your machine into `.dev/dbt` the first time a run needs it. All three restart when the code changes, so they never run older code than the database's schema. Ctrl-C stops everything.
 
 To reach it from your other devices over Tailscale, run `bin/dev --tailscale`. It uses `tailscale serve` to publish the app to your tailnet only, over HTTPS (which passkeys need anywhere but `localhost`), at `https://<machine>.<tailnet>.ts.net:8000`: the same port, on the tailnet address. The app itself still listens on `localhost` only. While it runs, use only that address, from every device; a passkey made there won't work at `localhost`, nor one made at `localhost` there. Set `DUCKBUILD_DEV_TAILSCALE_PORT` to use another port. Ctrl-C removes the mapping again. Your tailnet needs MagicDNS and HTTPS certificates turned on.
 

@@ -51,8 +51,8 @@ services:
     volumes:
       - artifacts:/var/lib/duckbuild/artifacts
       - work:/var/lib/duckbuild/work
-      # Pinned dbt v2 binaries, laid out as <version>/dbt.
-      - ${DUCKBUILD_DBT_DIR:-./dbt}:/opt/dbt:ro
+      # The dbt binaries the worker installs from dbt's release channels, as <version>/dbt.
+      - dbt:/var/lib/duckbuild/dbt
 
   # MetricFlow, on the internal network only: the web app checks API tokens and passes metric queries on. It holds
   # no connection's token, only the key that opens the short-lived read-only ones the worker mints.
@@ -138,6 +138,7 @@ services:
 
 volumes:
   postgres:
+  dbt:
   artifacts:
   work:
   caddy-data:

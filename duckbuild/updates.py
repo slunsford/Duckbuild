@@ -74,17 +74,25 @@ def track(instance: dict[str, Any]) -> str:
 def save_settings(conn: Conn, instance: dict[str, Any], form: dict[str, str]) -> dict[str, str]:
     """Save the page's settings. Returns errors by field, and saves nothing if there are any.
 
-    The window applies only to automatic updates, and the page sends it only then; otherwise it's kept as it was.
+    The window applies only to automatic updates, of Duckbuild or of dbt, and the page sends it only then; otherwise
+    it's kept as it was.
     """
+    from duckbuild import dbt_versions
+
     errors: dict[str, str] = {}
     if form.get("track") not in TRACKS:
         errors["track"] = "Choose which builds to follow."
     mode = form.get("mode", "")
     if mode not in MODES:
         errors["mode"] = "Choose how updates are installed."
+    dbt_channel, dbt_mode = form.get("dbt_channel", ""), form.get("dbt_mode", "")
+    if dbt_channel not in dbt_versions.CHANNELS:
+        errors["dbt_channel"] = "Choose a release channel."
+    if dbt_mode not in dbt_versions.MODES:
+        errors["dbt_mode"] = "Choose how new dbt versions are installed."
     times: list[time | None] = [instance["update_window_start"], instance["update_window_end"]]
     timezone = instance["update_timezone"]
-    if mode == "auto":
+    if "auto" in (mode, dbt_mode):
         times = []
         for field in ("window_start", "window_end"):
             value = form.get(field, "").strip()
@@ -110,6 +118,7 @@ def save_settings(conn: Conn, instance: dict[str, Any], form: dict[str, str]) ->
         " update_window_end = %s, update_timezone = %s",
         (form["track"], mode, times[0], times[1], timezone),
     )
+    dbt_versions.save_settings(conn, dbt_channel, dbt_mode)
     if form["track"] != track(instance):
         # What was available came from the old track: check the new one now.
         conn.execute(

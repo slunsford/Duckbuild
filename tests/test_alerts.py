@@ -79,7 +79,7 @@ def test_errors_alert_but_cancellations_do_not(worker, sql, keys, job):
     sql.execute("update environments set dbt_version = '9.9.9'")
     run_job(worker, sql, job)
     [first, _] = deliveries(sql)
-    assert first["kind"] == "failure" and "dbt 9.9.9 isn't installed" in first["body"]
+    assert first["kind"] == "failure" and "Couldn't install dbt 9.9.9" in first["body"]
 
     other = make_job(sql, make_env(sql, keys, slug="staging"), name="Other")
     run_id = runs.enqueue_job(sql, other, "manual")

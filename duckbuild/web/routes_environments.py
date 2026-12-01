@@ -12,7 +12,7 @@ from fastapi import APIRouter, Form
 from fastapi.responses import PlainTextResponse, RedirectResponse, Response
 from psycopg import errors
 
-from duckbuild import audit, connections, ingest, local, operations, reconcile, semantic
+from duckbuild import audit, connections, dbt_versions, ingest, local, operations, reconcile, semantic
 from duckbuild.db import Conn
 from duckbuild.web import routes_flights, routes_guides
 from duckbuild.web.context import Admin, Ctx, NotFound, Operator
@@ -148,10 +148,15 @@ def validate(form: dict[str, str], kind: str) -> tuple[dict[str, Any], dict[str,
         values["dbt_schema"] = None
     elif not IDENTIFIER.match(values["dbt_schema"]):
         errs["dbt_schema"] = "A schema name: letters, digits and _, or leave it empty."
+    # The picker: the instance's dbt (empty), an installed version, or another typed in.
+    if values["dbt_version"] == "other":
+        values["dbt_version"] = (form.get("dbt_version_other") or "").strip().removeprefix("v")
+        if not values["dbt_version"]:
+            errs["dbt_version"] = "Type the version to pin, such as 2.0.11."
     if not values["dbt_version"]:
         values["dbt_version"] = None
     elif not VERSION.match(values["dbt_version"]):
-        errs["dbt_version"] = "A version such as 2.0.11, or leave it empty."
+        errs["dbt_version"] = "A version such as 2.0.11."
     return values, errs
 
 
@@ -185,6 +190,12 @@ def _validate_local(form: dict[str, str], values: dict[str, Any], errs: dict[str
         values["default_target"] = "md"
 
 
+def default_alias(source: str) -> str:
+    name = source.strip().removeprefix("md:").removeprefix("_share/").split("/")[0]
+    alias = re.sub(r"[^a-z0-9_]", "_", name.lower())
+    return f"_{alias}" if alias[:1].isdigit() else alias
+
+
 def read_attachments(
     data, conn: Conn, values: dict[str, Any], kind: str, project_id: int, errs: dict[str, str]
 ):
@@ -195,7 +206,12 @@ def read_attachments(
         return
     aliases = [str(a).strip() for a in data.getlist("attach_alias")]
     sources = [str(v).strip() for v in data.getlist("attach_source")]
-    rows = [{"alias": a, "source": v} for a, v in zip(aliases, sources, strict=False) if a or v]
+    # An alias left empty is the source's name: md:lookups and md:_share/lookups/<id> are both lookups.
+    rows = [
+        {"alias": a or default_alias(v), "source": v}
+        for a, v in zip(aliases, sources, strict=False)
+        if a or v
+    ]
     values["attachments"] = rows
     problems: list[str] = []
     seen: set[str] = set()
@@ -333,8 +349,23 @@ def _form_page(
         connections=_connections(ctx.conn),
         kinds=ingest.KINDS,
         flights=ingest.flights_environments(ctx.conn),
+        dbt=_dbt_choices(ctx.conn),
         status_code=status,
     )
+
+
+def _dbt_choices(conn: Conn) -> dict[str, Any]:
+    """The instance's dbt and the versions a dbt version picker offers: those installed and those pinned."""
+    instance = conn.execute("select dbt_version from instance").fetchone()
+    assert instance is not None
+    found = {r["version"] for r in dbt_versions.installs(conn) if r["status"] == "installed"}
+    found |= set(dbt_versions.pinned(conn))
+    if instance["dbt_version"]:
+        found.add(instance["dbt_version"])
+    return {
+        "instance": instance["dbt_version"],
+        "versions": sorted(found, key=dbt_versions.version_key, reverse=True),
+    }
 
 
 def check_reads_from(conn: Conn, values: dict[str, Any], errs: dict[str, str]) -> None:
@@ -352,6 +383,9 @@ def saved(conn: Conn, env: dict[str, Any], project_id: int) -> None:
     """After an environment is saved: keep a flights environment's share and the semantic layer's, and make ready
     plans out of date."""
     ingest.ensure_managed_share(conn, env)
+    # A pinned dbt is installed ahead of the environment's first run.
+    if env.get("kind") == "dbt" and env.get("dbt_version"):
+        dbt_versions.want(conn, env["dbt_version"])
     semantic.ensure_share(conn, project_id)
     reconcile.supersede(conn, project_id)
     # A dbt environment reading from another project's flights environment changes that project's grants.
@@ -575,6 +609,7 @@ def show_environment(project: str, slug: str, ctx: Operator) -> Response:
     return ctx.render(
         "environments/detail.html",
         reconcile_project=reconcile_project,
+        dbt_instance=_dbt_choices(ctx.conn)["instance"],
         env=env,
         reads=ingest.attachment(ctx.conn, env),
         reads_from=flights,

@@ -1,15 +1,16 @@
 // Fields that only apply to some choices of another field.
 //
 // <input data-enabled-when="ref_kind:branch tag"> is enabled only while the
-// field named ref_kind is set to branch or tag. A disabled field isn't
-// submitted, and the server ignores it for the other choices too.
+// field named ref_kind is set to branch or tag. Several conditions, separated
+// by |, enable it when any holds: "mode:auto|dbt_mode:auto". A disabled field
+// isn't submitted, and the server ignores it for the other choices too.
 
 function syncDependents(form) {
   for (const input of form.querySelectorAll("[data-enabled-when]")) {
-    const [name, choices] = input.dataset.enabledWhen.split(":");
-    const control = form.elements.namedItem(name);
-    if (!control) continue;
-    const enabled = choices.split(" ").includes(control.value);
+    const conditions = input.dataset.enabledWhen.split("|").map((c) => c.split(":"));
+    const controls = conditions.map(([name]) => form.elements.namedItem(name));
+    if (controls.some((c) => !c)) continue;
+    const enabled = conditions.some(([, choices], i) => choices.split(" ").includes(controls[i].value));
     input.disabled = !enabled;
     input.closest(".field")?.classList.toggle("is-disabled", !enabled);
   }
@@ -131,21 +132,44 @@ document.addEventListener("keydown", (event) => {
 })();
 
 // Repeating rows of fields, e.g. an environment's databases and shares: <div data-rows> holds <ol data-row-list>
-// of rows, a [data-add-row] button, and a [data-remove-row] button in each row. Adding copies the last row,
-// emptied; removing the last row only empties it, so there's always one to type into.
+// of rows, a [data-add-row] button, and a [data-remove-row] button in each row. With a <template data-row-template>
+// the list can be empty, and adding copies the template; without one, adding copies the last row, emptied, and
+// removing the last row only empties it, so there's always one to type into.
+//
+// In a row, an [data-alias] field follows its [data-alias-source] field (md:lookups → lookups) until it's typed in.
 (() => {
+  const aliasFor = (source) => {
+    const name = source.trim().replace(/^md:/, "").replace(/^_share\//, "").split("/")[0];
+    return name.toLowerCase().replace(/[^a-z0-9_]/g, "_").replace(/^(?=[0-9])/, "_");
+  };
+
+  document.addEventListener("input", (event) => {
+    const field = event.target;
+    if (field.matches?.("[data-alias]")) {
+      field.toggleAttribute("data-typed", field.value !== "");
+    } else if (field.matches?.("[data-alias-source]")) {
+      const alias = field.closest("li")?.querySelector("[data-alias]");
+      if (alias && !alias.hasAttribute("data-typed")) alias.placeholder = aliasFor(field.value) || "alias";
+    }
+  });
+
   document.addEventListener("click", (event) => {
     const rows = event.target.closest("[data-rows]");
     if (!rows) return;
     const list = rows.querySelector("[data-row-list]");
+    const template = rows.querySelector("template[data-row-template]");
     if (event.target.closest("[data-add-row]")) {
-      const row = list.lastElementChild.cloneNode(true);
+      const row = template
+        ? template.content.firstElementChild.cloneNode(true)
+        : list.lastElementChild.cloneNode(true);
       for (const input of row.querySelectorAll("input")) input.value = "";
       list.append(row);
       row.querySelector("input")?.focus();
     } else if (event.target.closest("[data-remove-row]")) {
       const row = event.target.closest("li");
-      if (list.children.length === 1) {
+      if (template) {
+        row.remove();
+      } else if (list.children.length === 1) {
         for (const input of row.querySelectorAll("input")) input.value = "";
         row.querySelector("input")?.focus();
       } else {

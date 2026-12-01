@@ -156,6 +156,12 @@
 
 /* Settings › Updates */
 .update-version .details { margin-bottom: 1.25rem; }
+.update-settings {
+  h3 { margin: 2rem 0 0.35rem; font-size: 1rem; }
+  form > h3:first-child { margin-top: 1rem; }
+  h3 + .field-hint { margin-bottom: 1rem; max-width: 44rem; }
+  .check .muted { margin-left: 0.25rem; }
+}
 .update-settings .update-window {
   margin: 1.25rem 0;
   .choice-label { margin-bottom: 0.25rem; }
