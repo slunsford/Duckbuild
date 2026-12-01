@@ -542,8 +542,11 @@ def _guides_title(run: dict[str, Any]) -> str:
             run["status"], "Couldn't finish"
         )
     problems, changes = len(report["problems"]), len(report["changes"])
+    errors = sum(1 for c in report["changes"] if c["change"] == "error")
     if problems:
         return f"{problems} problem{'s' if problems != 1 else ''} in guides"
+    if errors:
+        return f"{errors} guide{'s' if errors != 1 else ''} can't be published"
     if changes:
         return f"{changes} guide{'s' if changes != 1 else ''} would change"
     return "No changes to guides"
@@ -579,7 +582,8 @@ def summarize_guides(base_url: str, run: dict[str, Any]) -> tuple[str, str, str]
         if report["changes"]:
             lines.append(
                 f"Compared with what {run['environment_name']} last published, publishing would change these."
-                " Edits made in MotherDuck by hand aren't seen here."
+                " A guide it hasn't published yet is compared with MotherDuck; for the others, edits made in"
+                " MotherDuck by hand aren't seen here."
             )
             lines.append("\n".join(_change_rows(report["changes"], CHECK_GUIDES, link)))
         elif not report["problems"]:

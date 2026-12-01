@@ -1,4 +1,5 @@
 import contextlib
+import json
 import uuid
 from pathlib import Path
 
@@ -554,7 +555,12 @@ def test_compare_lists_what_publishing_would_change():
         guide("back.md"),
         guide("revenue/new.md"),
     ]
-    report = guides.compare(found, published)
+    # A guide with no record is compared with MotherDuck, or said to be unknown when it couldn't be.
+    assert next((c["path"], c["change"]) for c in guides.compare(found, published)["changes"]) == (
+        "revenue/new.md",
+        "unknown",
+    )
+    report = guides.compare(found, published, {"revenue/new.md": {"change": "new"}})
     assert report["unchanged"] == 1
     assert [(c["path"], c["change"], c["fields"]) for c in report["changes"]] == [
         ("revenue/new.md", "new", []),
@@ -600,8 +606,8 @@ def test_a_pull_request_checks_its_guides_and_says_what_would_change(
     assert worker.run_once()
     log = log_text(sql, run["id"])
     assert run_row(sql, run["id"])["status"] == "success", log
-    # It reads no token and publishes nothing.
-    assert account.tokens == [TOKEN] and len(account.guides) == 2
+    # It publishes nothing. It opens the token only to ask MotherDuck about churn.md, which has no record.
+    assert account.tokens == [TOKEN, TOKEN] and len(account.guides) == 2
     assert "churn.md: New" in log and "revenue/nrr.md: Changes title" in log
     assert "joins.md: Leaves the repository; stays in MotherDuck until someone deletes it" in log
     [done] = [p for p in hub.to("/check-runs", "PATCH") if p.get("status") == "completed"]
@@ -624,6 +630,7 @@ def test_a_pull_request_checks_its_guides_and_says_what_would_change(
 
 
 def test_a_forks_guides_are_checked_too(app, sql, keys, worker, hub, github_setup, repo):  # noqa: F811
+    worker.guide_api = FakeAccount().open
     guides_env(sql, keys)
     sha = guides_branch(repo, "forked", {"nrr.md": "# NRR\n"})
     deliver(app, pull_request("opened", sha, head_repo="stranger/analytics"))
@@ -648,3 +655,231 @@ def test_a_forks_guides_are_checked_too(app, sql, keys, worker, hub, github_setu
         "select status::text as status from runs where kind = 'guides_check' order by id desc"
     ).fetchone()
     assert waiting["status"] == "cancelled"
+
+
+# The `motherduck guide` CLI's layout
+
+
+def cli_guide(root: Path, folder: str, content: str, **meta) -> None:
+    directory = root / folder
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "guide.md").write_text(content)
+    (directory / "guide.metadata.json").write_text(json.dumps(meta))
+
+
+START = """# Warehouse
+
+<!-- guide-lint: ignore fct_x -->
+Start with [[Sales metrics index]].
+
+
+<!-- generated:tables domain=sales -->
+| table |
+<!-- /generated -->
+
+```sql
+select 1 -- [[not a mention]] <!-- kept -->
+```
+"""
+
+
+def test_scan_reads_the_cli_layout(tmp_path):
+    root = tmp_path / "guides"
+    sales_id = str(uuid.uuid4())
+    cli_guide(root, "warehouse", START, title="Warehouse: start here", topic="", access="organization")
+    cli_guide(
+        root,
+        "sales/sales-metrics",
+        "Every metric.\n",
+        id=sales_id.upper(),
+        title="Sales metrics index",
+        topic="sales",
+        description="Every governed metric.",
+        references=[{"type": "catalog", "url": "md:_share/x/1", "schema": "marts", "table": "fact_sales"}],
+    )
+    (root / "sales" / "notes.md").write_text("# Notes\n\nA plain guide beside them.\n")
+    (root / "README.md").write_text("# About\n")
+
+    found, problems = guides.scan(tmp_path, "guides")
+    assert problems == []
+    by_path = {g.path: g for g in found}
+    assert sorted(by_path) == ["sales/notes.md", "sales/sales-metrics", "warehouse"]
+    metrics = by_path["sales/sales-metrics"]
+    # The metadata's topic wins over the folder, and an empty one is the top level.
+    assert (metrics.topic, metrics.guide_id, metrics.description) == (
+        "sales",
+        sales_id,
+        "Every governed metric.",
+    )
+    assert metrics.references == [
+        {"type": "catalog", "url": "md:_share/x/1", "schema": "marts", "table": "fact_sales"}
+    ]
+    start = by_path["warehouse"]
+    assert (start.title, start.topic, start.access, start.guide_id) == (
+        "Warehouse: start here",
+        None,
+        "organization",
+        None,
+    )
+    # Comments go and mentions are bold, except in code blocks.
+    assert start.content == (
+        "# Warehouse\n\nStart with **Sales metrics index**.\n\n| table |\n\n"
+        "```sql\nselect 1 -- [[not a mention]] <!-- kept -->\n```\n"
+    )
+    assert start.mentions == ["sales/sales-metrics"]
+    assert by_path["sales/notes.md"].topic == "sales"
+
+
+@pytest.mark.parametrize(
+    ("meta", "content", "problem"),
+    [
+        (
+            {"title": "A"},
+            "See [[Nowhere]].\n",
+            "a: It mentions [[Nowhere]], but no guide here has that title.",
+        ),
+        ({"title": "A", "id": "nope"}, "Text.\n", "a: id must be the uuid of a MotherDuck guide."),
+        ({"title": "A", "topic": "Sales"}, "Text.\n", "a: topic is a MotherDuck topic, so Sales must be"),
+        ({"title": "A", "colour": "blue"}, "<!-- only a comment -->\n", "a: Its guide.md has nothing in it."),
+    ],
+)
+def test_a_cli_guide_that_cant_be_read_is_a_problem(tmp_path, meta, content, problem):
+    cli_guide(tmp_path / "guides", "a", content, **meta)
+    _, problems = guides.scan(tmp_path, "guides")
+    assert len(problems) == 1 and problems[0].startswith(problem), problems
+
+
+def test_two_guides_cant_claim_one_id(tmp_path):
+    same = str(uuid.uuid4())
+    cli_guide(tmp_path / "guides", "a", "A.\n", id=same, title="A")
+    cli_guide(tmp_path / "guides", "b", "B.\n", id=same, title="B")
+    (tmp_path / "guides" / "bad.json").write_text("{")
+    assert guides.scan(tmp_path, "guides")[1] == ["b: Its id is also a's; each guide needs its own."]
+
+
+def test_references_compare_as_motherduck_returns_them():
+    target = str(uuid.uuid4())
+    returned = [
+        {"type": "guide", "url": None, "schema": None, "guide_id": uuid.UUID(target), "dive_id": None},
+        {"type": "catalog", "url": "md:a", "schema": "main", "table": "t", "guide_id": None},
+    ]
+    assert guides.normal_references(returned) == [
+        {"type": "guide", "uuid": target},
+        {"type": "catalog", "url": "md:a", "schema": "main", "table": "t"},
+    ]
+    guide = guides.Guide(
+        path="a",
+        title="A",
+        topic=None,
+        content="A.\n",
+        references=[
+            {"type": "catalog", "url": "md:a", "schema": "main", "table": "t"},
+            {"type": "guide", "uuid": target.upper()},
+        ],
+    )
+    # Order and the uuid's case aren't changes.
+    assert guides.changes(guide, {"title": "A", "content": "A.", "references": returned}) == {}
+
+
+def test_publish_adopts_by_id_and_links_mentions(worker, sql, keys, repo):
+    account = FakeAccount()
+    worker.guide_api = account.open
+    env_id = guides_env(sql, keys, ref_kind="tag", ref_name="v2.0.0")
+    # Published before by another script: one is found by its id, whoever made it and whatever its title.
+    metrics = account.create(
+        {"title": "Sales metrics", "topic": "sales", "access": "organization", "content": "Old."},
+        "",
+        "",
+        owner="data_team",
+    )
+    # A copy under the same topic and title is never taken over by title, since a file's id claims it.
+    account.create(
+        {"title": "Sales metrics index", "topic": "sales", "access": "organization", "content": "x"}, "", ""
+    )
+    for folder, content, meta in [
+        ("warehouse", START, {"title": "Warehouse: start here", "topic": ""}),
+        (
+            "sales/sales-metrics",
+            "Every metric. See [[Warehouse: start here]].\n",
+            {"id": metrics["id"], "title": "Sales metrics index", "topic": "sales"},
+        ),
+    ]:
+        directory = repo / "guides" / folder
+        directory.mkdir(parents=True)
+        (directory / "guide.md").write_text(content)
+        (directory / "guide.metadata.json").write_text(json.dumps(meta))
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "guides")
+    git(repo, "tag", "v2.0.0")
+    sha = git(repo, "rev-parse", "HEAD")
+
+    first = publish(worker, sql, env_id)
+    log = log_text(sql, first)
+    assert run_row(sql, first)["status"] == "success", log
+    assert "Adopting sales/sales-metrics: its id is Sales metrics in MotherDuck (version 1)." in log
+    assert "Created warehouse (version 1, shared with the organization)" in log
+    assert "Updated sales/sales-metrics: content, references, title (version 2)" in log
+    assert len(account.guides) == 3
+    rows = {r["path"]: r for r in sql.execute("select * from guides where environment_id = %s", (env_id,))}
+    warehouse_id = str(rows["warehouse"]["guide_id"])
+    assert str(rows["sales/sales-metrics"]["guide_id"]) == metrics["id"]
+    # The new guide was created first, so the guide mentioning it references it, and the other way round.
+    adopted = account.get(metrics["id"])
+    assert adopted["references"] == [{"type": "guide", "uuid": warehouse_id}]
+    assert adopted["content"] == "Every metric. See **Warehouse: start here**.\n"
+    assert account.get(warehouse_id)["references"] == [{"type": "guide", "uuid": metrics["id"]}]
+    assert "<!--" not in account.get(warehouse_id)["content"].split("```")[0]
+    assert adopted["comment"] == f"Published by Duckbuild from v2.0.0 ({sha[:12]})"
+    assert adopted["external_id"] == sha
+
+    second = publish(worker, sql, env_id)
+    log = log_text(sql, second)
+    assert (
+        "sales/sales-metrics is up to date (version 2)" in log
+        and "warehouse is up to date (version 1)" in log
+    )
+
+
+def test_a_check_compares_unpublished_guides_with_motherduck(worker, sql, keys, repo):
+    account = FakeAccount()
+    worker.guide_api = account.open
+    env_id = guides_env(sql, keys)
+    held = account.create(
+        {"title": "Held", "topic": "sales", "access": "organization", "content": "Same.\n"}, "", "", owner="x"
+    )
+    for name in ("Dup", "Dup"):
+        account.create({"title": name, "topic": None, "access": "organization", "content": "x"}, "", "")
+    sha = guides_branch(
+        repo,
+        "adopt",
+        {
+            "sales/held/guide.md": "Changed.\n",
+            "sales/held/guide.metadata.json": json.dumps(
+                {"id": held["id"], "title": "Held", "topic": "sales"}
+            ),
+            "dup.md": "# Dup\n",
+            "brand-new.md": "# Brand new\n",
+        },
+    )
+    run_id = operations.publish_guides(sql, env_id, "manual", None)[0]
+    sql.execute(
+        "insert into pull_requests (project_id, number, title, url, head_sha, state)"
+        " select project_id, 7, 't', 'u', %s, 'open' from environments where id = %s",
+        (sha, env_id),
+    )
+    sql.execute(
+        "update runs set kind = 'guides_check', pr_number = 7, pr_sha = %s where id = %s", (sha, run_id)
+    )
+    assert worker.run_once()
+    report = sql.execute("select guides_report from runs where id = %s", (run_id,)).fetchone()[
+        "guides_report"
+    ]
+    words = {c["path"]: guides.change_words(c) for c in report["changes"]}
+    assert words == {
+        "dup.md": "Can't be published: guides_sa has 2 guides called Dup in no topic ("
+        + words["dup.md"].split("(")[1],
+        "brand-new.md": "New",
+        "sales/held": "Adopts Held (version 1), changes content",
+    }
+    assert run_row(sql, run_id)["status"] == "failed"
+    assert len(account.guides) == 3
