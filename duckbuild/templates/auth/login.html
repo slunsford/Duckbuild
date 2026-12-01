@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import sso_button %}
 {% block title %}Sign in{% endblock %}
 {% block page_class %}page-narrow{% endblock %}
 {% block content %}
@@ -6,7 +7,12 @@
   <h1>Sign in to {{ instance.name }}</h1>
   {% if instance.sign_in_method == "oidc" %}
   {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
-  <a class="button button-primary" href="/auth/oidc/start?next={{ next|urlencode }}"><i class="fa-solid fa-right-to-bracket" aria-hidden="true"></i>Sign in with {{ instance.oidc_display_name or "single sign-on" }}</a>
+  {{ sso_button(instance.oidc_provider, sso_name(instance), "/auth/oidc/start?next=" ~ next|urlencode) }}
+  <form class="passkey-form passkey-alternative" data-passkey="login" data-options-url="/passkeys/login/options"
+        data-finish-url="/passkeys/login?next={{ next|urlencode }}">
+    <p class="form-error" role="alert" hidden></p>
+    <button class="button"><i class="fa-solid fa-key" aria-hidden="true"></i>Sign in with a passkey</button>
+  </form>
   {% if instance.oidc_new_accounts == "invite" %}<p class="auth-help">New here? Ask an admin for an invite.</p>{% endif %}
   {% else %}
   <form class="passkey-form" data-passkey="login" data-options-url="/passkeys/login/options"

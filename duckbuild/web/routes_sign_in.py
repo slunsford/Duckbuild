@@ -2,7 +2,7 @@
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Form
+from fastapi import APIRouter, Depends, Form
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
 from duckbuild import audit, auth, oidc
@@ -57,12 +57,13 @@ def callback(
             user_id = oidc.finish_setup(ctx.conn, login, identity)
             response = RedirectResponse("/", status_code=303)
             _set_session(response, ctx, auth.create_session(ctx.conn, user_id))
-            oidc.signed_in(ctx.conn, user_id)
+            oidc.signed_in(ctx.conn, user_id, identity)
             return response
         if login["purpose"] == "test":
             if ctx.user is None or ctx.user["id"] != login["user_id"]:
                 raise OIDCError("Sign in to Duckbuild as the admin who started the test.")
             oidc.finish_test(ctx.conn, login, identity)
+            oidc.signed_in(ctx.conn, ctx.user["id"], identity)
             audit.record(
                 ctx.conn, ctx.user["id"], "sign_in.test", "instance", None, {"identity": identity.email}
             )
@@ -76,7 +77,7 @@ def callback(
         if login["purpose"] == "test" and ctx.user is not None:
             return _page(ctx, error=f"The test sign-in didn't work. {e}", status=400)
         return ctx.render("auth/login.html", next=login["next"], error=str(e), status_code=400)
-    oidc.signed_in(ctx.conn, user_id)
+    oidc.signed_in(ctx.conn, user_id, identity)
     response = RedirectResponse(_safe_next(login["next"]), status_code=303)
     _set_session(response, ctx, auth.create_session(ctx.conn, user_id))
     return response
@@ -90,10 +91,55 @@ def jwks(ctx: Public) -> Response:
 # First-install setup through single sign-on, for an instance that never uses passkeys
 
 
-def _checked_provider(issuer: str, client_id: str) -> tuple[str, str]:
-    issuer, client_id = oidc.clean_issuer(issuer), client_id.strip()
+class ProviderForm:
+    """The provider fields of a posted form, as a dependency: `oidc_provider`, then `oidc_<field>` for each."""
+
+    def __init__(
+        self,
+        oidc_provider: Annotated[str | None, Form()] = None,
+        oidc_tenant: Annotated[str, Form()] = "",
+        oidc_domain: Annotated[str, Form()] = "",
+        oidc_server: Annotated[str, Form()] = "",
+        oidc_realm: Annotated[str, Form()] = "",
+        oidc_issuer: Annotated[str, Form()] = "",
+    ) -> None:
+        self.provider = oidc_provider
+        self.fields = {
+            "tenant": oidc_tenant,
+            "domain": oidc_domain,
+            "server": oidc_server,
+            "realm": oidc_realm,
+            "issuer": oidc_issuer,
+        }
+
+
+def _saved_form(instance: dict[str, Any]) -> dict[str, str]:
+    provider = instance["oidc_provider"]
+    return {
+        "oidc_provider": provider,
+        **{f"oidc_{k}": v for k, v in oidc.fields_for(provider, instance["oidc_issuer"]).items()},
+        "oidc_client_id": instance["oidc_client_id"] or "",
+        "oidc_display_name": instance["oidc_display_name"] or "",
+        "oidc_new_accounts": instance["oidc_new_accounts"],
+    }
+
+
+def _posted_form(posted: ProviderForm, client_id: str, display_name: str) -> dict[str, str]:
+    return {
+        "oidc_provider": posted.provider or "",
+        **{f"oidc_{k}": v for k, v in posted.fields.items()},
+        "oidc_client_id": client_id,
+        "oidc_display_name": display_name,
+    }
+
+
+def _checked_provider(posted: ProviderForm, client_id: str) -> tuple[str, str]:
+    """The issuer and client ID, once the provider answers at that issuer. Raises OIDCError."""
+    issuer, client_id = oidc.issuer_for(posted.provider or "", posted.fields), client_id.strip()
     if not client_id or len(client_id) > 200:
-        raise OIDCError("Enter the client ID (in Entra ID, the application ID) of the app registration.")
+        raise OIDCError(
+            "Enter the client ID of the app registration (in Entra ID, its Application (client) ID)."
+        )
     oidc.discover(issuer, fresh=True)
     return issuer, client_id
 
@@ -111,16 +157,13 @@ def _setup_page(
     key = oidc.newest_key(ctx.conn) if oidc.configured(instance) else None
     return ctx.render(
         "auth/setup_sso.html",
-        form=form
-        or {
-            "oidc_issuer": instance["oidc_issuer"] or "",
-            "oidc_client_id": instance["oidc_client_id"] or "",
-            "oidc_display_name": instance["oidc_display_name"] or "",
-        },
+        form=form or _saved_form(instance),
+        providers=oidc.PROVIDERS,
         code=code,
         key=key,
         thumbprint=oidc.thumbprint(key["certificate_pem"]) if key else None,
         provider=oidc.provider_name(instance),
+        provider_key=instance["oidc_provider"],
         redirect_uri=_redirect_uri(ctx),
         jwks_url=ctx.settings.base_url + "/oidc/jwks.json",
         error=error,
@@ -137,28 +180,24 @@ def setup_sso(ctx: Public) -> Response:
 def setup_sso_provider(
     ctx: Public,
     code: Annotated[str, Form()],
-    oidc_issuer: Annotated[str, Form()],
+    posted: Annotated[ProviderForm, Depends()],
     oidc_client_id: Annotated[str, Form()],
     oidc_display_name: Annotated[str, Form()] = "",
 ) -> Response:
     """Save the provider and make the certificate to upload there. Gated, like passkey setup, by the code from the
     container log."""
-    form = {
-        "oidc_issuer": oidc_issuer,
-        "oidc_client_id": oidc_client_id,
-        "oidc_display_name": oidc_display_name,
-    }
+    form = _posted_form(posted, oidc_client_id, oidc_display_name)
     if auth.setup_done(ctx.conn):
         return RedirectResponse("/", status_code=303)
     if not auth.check_setup_code(ctx.conn, code):
         return _setup_page(ctx, form=form, error=BAD_CODE, status=403)
     try:
-        issuer, client_id = _checked_provider(oidc_issuer, oidc_client_id)
+        issuer, client_id = _checked_provider(posted, oidc_client_id)
     except OIDCError as e:
         return _setup_page(ctx, form=form, code=code, error=str(e), status=422)
     ctx.conn.execute(
-        "update instance set oidc_issuer = %s, oidc_client_id = %s, oidc_display_name = %s",
-        (issuer, client_id, oidc_display_name.strip()[:60] or None),
+        "update instance set oidc_provider = %s, oidc_issuer = %s, oidc_client_id = %s, oidc_display_name = %s",
+        (posted.provider, issuer, client_id, oidc_display_name.strip()[:60] or None),
     )
     # Keep a certificate that's already been made: it may be uploaded to the provider by now.
     if oidc.newest_key(ctx.conn) is None:
@@ -227,13 +266,9 @@ def _page(
     return ctx.render(
         "admin/sign_in.html",
         settings_tab="/admin/sign-in",
-        form=form
-        or {
-            "oidc_issuer": ctx.instance["oidc_issuer"] or "",
-            "oidc_client_id": ctx.instance["oidc_client_id"] or "",
-            "oidc_display_name": ctx.instance["oidc_display_name"] or "",
-            "oidc_new_accounts": ctx.instance["oidc_new_accounts"],
-        },
+        form=form or _saved_form(ctx.instance),
+        providers=oidc.PROVIDERS,
+        passkey_days=oidc.PASSKEY_WINDOW.days,
         new_accounts=NEW_ACCOUNTS,
         configured=oidc.configured(ctx.instance),
         keys=keys,
@@ -263,33 +298,35 @@ def sign_in_settings(ctx: Admin) -> Response:
 @router.post("/admin/sign-in/provider")
 def save_provider(
     ctx: Admin,
+    posted: Annotated[ProviderForm, Depends()],
     oidc_display_name: Annotated[str, Form()] = "",
     oidc_new_accounts: Annotated[str, Form()] = "invite",
-    oidc_issuer: Annotated[str | None, Form()] = None,
     oidc_client_id: Annotated[str | None, Form()] = None,
 ) -> Response:
-    """Save the provider's settings. The issuer and client ID only change while people sign in with passkeys,
-    so a mistake there can't lock everyone out."""
+    """Save the provider's settings. The provider, issuer and client ID only change while people sign in with
+    passkeys, so a mistake there can't lock everyone out."""
     instance = ctx.instance
+    locked = instance["sign_in_method"] == "oidc" or posted.provider is None or oidc_client_id is None
     form = {
-        "oidc_issuer": (instance["oidc_issuer"] or "") if oidc_issuer is None else oidc_issuer,
-        "oidc_client_id": (instance["oidc_client_id"] or "") if oidc_client_id is None else oidc_client_id,
+        **(_saved_form(instance) if locked else _posted_form(posted, oidc_client_id or "", "")),
         "oidc_display_name": oidc_display_name,
         "oidc_new_accounts": oidc_new_accounts,
     }
-    locked = instance["sign_in_method"] == "oidc"
+    provider = instance["oidc_provider"]
     issuer, client_id = instance["oidc_issuer"], instance["oidc_client_id"]
     try:
         if oidc_new_accounts not in NEW_ACCOUNTS:
             raise OIDCError("Choose who can sign in.")
-        if not locked and oidc_issuer is not None and oidc_client_id is not None:
-            issuer, client_id = _checked_provider(oidc_issuer, oidc_client_id)
+        if not locked:
+            issuer, client_id = _checked_provider(posted, oidc_client_id or "")
+            provider = posted.provider
     except OIDCError as e:
         return _page(ctx, form=form, error=str(e), status=422)
     changed = (issuer, client_id) != (instance["oidc_issuer"], instance["oidc_client_id"])
     ctx.conn.execute(
-        "update instance set oidc_issuer = %s, oidc_client_id = %s, oidc_display_name = %s, oidc_new_accounts = %s",
-        (issuer, client_id, oidc_display_name.strip()[:60] or None, oidc_new_accounts),
+        "update instance set oidc_provider = %s, oidc_issuer = %s, oidc_client_id = %s, oidc_display_name = %s,"
+        " oidc_new_accounts = %s",
+        (provider, issuer, client_id, oidc_display_name.strip()[:60] or None, oidc_new_accounts),
     )
     if changed:
         # Another provider or app: every key needs a test sign-in against it again.
@@ -303,7 +340,7 @@ def save_provider(
         "sign_in.provider",
         "instance",
         None,
-        {"issuer": issuer, "client_id": client_id, "new_accounts": oidc_new_accounts},
+        {"provider": provider, "issuer": issuer, "client_id": client_id, "new_accounts": oidc_new_accounts},
     )
     return RedirectResponse("/admin/sign-in", status_code=303)
 

@@ -212,6 +212,46 @@
   .setup-thumbprint { margin: 0 0 0.75rem; font-size: 0.85em; color: var(--text-muted); code { overflow-wrap: anywhere; } }
 }
 
+/* The provider form: each provider's own fields show only while it's chosen. */
+.provider-form {
+  &:has(#oidc_provider option[value="entra"]:checked) [data-provider]:not([data-provider~="entra"]),
+  &:has(#oidc_provider option[value="okta"]:checked) [data-provider]:not([data-provider~="okta"]),
+  &:has(#oidc_provider option[value="auth0"]:checked) [data-provider]:not([data-provider~="auth0"]),
+  &:has(#oidc_provider option[value="keycloak"]:checked) [data-provider]:not([data-provider~="keycloak"]),
+  &:has(#oidc_provider option[value="other"]:checked) [data-provider]:not([data-provider~="other"]) { display: none; }
+}
+
+/* Microsoft's sign-in button, drawn to its branding guidelines: the four-square logo, Segoe UI Semibold 15px,
+   41px tall, square corners. White with a gray edge in light mode, #2f2f2f in dark. */
+.sso-microsoft {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  box-sizing: border-box;
+  width: 100%;
+  height: 41px;
+  padding: 0 12px;
+  font: 600 15px "Segoe UI", system-ui, sans-serif;
+  color: #5e5e5e;
+  text-decoration: none;
+  white-space: nowrap;
+  background: #fff;
+  border: 1px solid #8c8c8c;
+  border-radius: 0;
+  cursor: pointer;
+
+  svg { flex: none; }
+  &:hover { text-decoration: none; background: #f3f3f3; }
+  &:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+  @media (prefers-color-scheme: dark) {
+    color: #fff;
+    background: #2f2f2f;
+    border-color: #2f2f2f;
+    &:hover { background: #3b3b3b; }
+  }
+}
+
 /* Notifications on the Account page: the devices, then turning it on for this one. */
 .push-devices {
   .data-table + .push-enable { margin-top: 1rem; }

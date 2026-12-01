@@ -15,7 +15,7 @@ from jinja2 import pass_context
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.routing import Route
 
-from duckbuild import auth, checks, db, diffs, github, job_types
+from duckbuild import auth, checks, db, diffs, github, job_types, oidc
 from duckbuild.api import http as api_http
 from duckbuild.api import mcp_server
 from duckbuild.api import reference as api_reference
@@ -165,6 +165,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.templates.env.globals["merge_name"] = job_types.merge_name
     app.state.templates.env.globals["merge_word"] = job_types.merge_word
     app.state.templates.env.globals["env_url"] = _env_url
+    app.state.templates.env.globals["sso_name"] = oidc.provider_name
     app.state.templates.env.globals["asset"] = lambda path: f"/static/{path}?v={asset_version()}"
     app.add_middleware(SameOriginMiddleware, origin=settings.origin)
     app.add_middleware(EnvironmentPathMiddleware)

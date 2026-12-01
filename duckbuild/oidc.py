@@ -5,14 +5,18 @@ The authorization code flow with PKCE. The web app proves itself to the provider
 uploads the certificate to the provider, or points the provider at the instance's JWKS.
 
 The instance trusts exactly one issuer; in Entra ID that is one tenant's issuer URL, so only that tenant's people
-get in. Someone is matched by the issuer and subject the provider gives them; the first time, by email, to an
-invite or to an account they had before single sign-on.
+get in. For a provider it knows by name, the issuer is built from a tenant ID or domain rather than typed. Someone
+is matched by the issuer and subject the provider gives them; the first time, by email, to an invite or to an
+account they had before single sign-on.
 """
 
 import base64
 import hashlib
+import ipaddress
 import json
+import re
 import secrets
+import socket
 import time
 import urllib.error
 import urllib.parse
@@ -28,13 +32,20 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 from jwt.algorithms import RSAAlgorithm
 
-from duckbuild import audit
+from duckbuild import audit, branding
 from duckbuild.db import Conn
 
 LOGIN_LIFETIME = timedelta(minutes=10)
+# Under single sign-on, how long after someone last signs in at the provider their passkey still works: long
+# enough to ride out an outage, short enough that removing them at the provider soon locks them out here too.
+PASSKEY_WINDOW = timedelta(days=30)
 CERTIFICATE_LIFETIME = timedelta(days=730)
 DISCOVERY_TTL = 3600
 SCOPES = "openid email profile"
+# Entra ID's ID token has no picture, so its sign-in also asks to read the person's own profile in Microsoft Graph,
+# once, for their photo. The access token for it is used right away and never kept.
+GRAPH_PHOTO = "https://graph.microsoft.com/v1.0/me/photo/$value"
+PHOTO_TIMEOUT = 5
 # Asymmetric algorithms only: an ID token signed with a shared secret could be forged by anyone holding it.
 ID_TOKEN_ALGORITHMS = ("RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512")
 ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
@@ -90,9 +101,7 @@ def clean_issuer(value: str) -> str:
     value = value.strip()
     parts = urllib.parse.urlsplit(value)
     if parts.scheme != "https" or not parts.netloc or parts.query or parts.fragment:
-        raise OIDCError(
-            "The issuer is an https:// URL, like https://login.microsoftonline.com/<tenant id>/v2.0."
-        )
+        raise OIDCError("The issuer is an https:// URL, like https://sso.example.com/realms/acme.")
     if parts.path.rstrip("/").endswith(("/common/v2.0", "/organizations/v2.0", "/consumers/v2.0")):
         raise OIDCError(
             "Use your tenant's own issuer URL, with its tenant ID, so only your organization can sign in."
@@ -100,12 +109,84 @@ def clean_issuer(value: str) -> str:
     return value
 
 
+# The providers the settings know by name. Each turns a field or two (a tenant ID, a domain) into the issuer URL,
+# and back again for the form. Anything else is "other", given as the issuer URL itself.
+
+PROVIDERS = {
+    "entra": "Microsoft Entra ID",
+    "okta": "Okta",
+    "auth0": "Auth0",
+    "keycloak": "Keycloak",
+    "other": "Another OpenID Connect provider",
+}
+# What the sign-in button says "Sign in with" when no button name is set. Entra ID's is always Microsoft's.
+DEFAULT_NAMES = {"entra": "Microsoft", "okta": "Okta"}
+_TENANT_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE)
+_HOST = re.compile(r"(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
+
+
+def _host(value: str, example: str) -> str:
+    """A domain as typed, or pulled out of a pasted URL."""
+    value = value.strip().lower()
+    host = urllib.parse.urlsplit(value if "//" in value else "https://" + value).hostname or ""
+    if not _HOST.fullmatch(host):
+        raise OIDCError(f"Enter the domain, like {example}.")
+    return host
+
+
+def issuer_for(provider: str, fields: dict[str, str]) -> str:
+    """The issuer URL for a known provider's fields. Raises OIDCError."""
+    if provider == "entra":
+        # A pasted sign-in URL carries the tenant ID too; Entra ID's issuer for it is the v2.0 one.
+        found = _TENANT_ID.search(fields.get("tenant", ""))
+        if not found:
+            raise OIDCError(
+                "Enter the tenant ID, a GUID like 00000000-0000-0000-0000-000000000000. It's on the Overview page "
+                "of Microsoft Entra ID, as Tenant ID."
+            )
+        return f"https://login.microsoftonline.com/{found.group(0).lower()}/v2.0"
+    if provider == "okta":
+        return "https://" + _host(fields.get("domain", ""), "acme.okta.com")
+    if provider == "auth0":
+        return "https://" + _host(fields.get("domain", ""), "acme.us.auth0.com") + "/"
+    if provider == "keycloak":
+        server = fields.get("server", "").strip().rstrip("/")
+        realm = fields.get("realm", "").strip().strip("/")
+        if not server:
+            raise OIDCError("Enter the Keycloak server's URL, like https://sso.example.com.")
+        if not realm or "/" in realm:
+            raise OIDCError("Enter the realm's name.")
+        return clean_issuer(f"{server}/realms/{urllib.parse.quote(realm)}")
+    if provider == "other":
+        return clean_issuer(fields.get("issuer", ""))
+    raise OIDCError("Choose the identity provider.")
+
+
+def fields_for(provider: str, issuer: str | None) -> dict[str, str]:
+    """A saved issuer, split back into its provider's fields for the form."""
+    issuer = issuer or ""
+    parts = urllib.parse.urlsplit(issuer)
+    if provider == "entra":
+        found = _TENANT_ID.search(parts.path)
+        return {"tenant": found.group(0) if found else ""}
+    if provider in ("okta", "auth0"):
+        return {"domain": parts.hostname or ""}
+    if provider == "keycloak" and "/realms/" in issuer:
+        server, realm = issuer.rsplit("/realms/", 1)
+        return {"server": server, "realm": urllib.parse.unquote(realm)}
+    return {"issuer": issuer}
+
+
 def configured(instance: dict[str, Any]) -> bool:
     return bool(instance.get("oidc_issuer") and instance.get("oidc_client_id"))
 
 
 def provider_name(instance: dict[str, Any]) -> str:
-    return instance.get("oidc_display_name") or "single sign-on"
+    """What the sign-in button calls the provider: "Sign in with Microsoft"."""
+    provider = instance.get("oidc_provider") or "other"
+    if provider == "entra":
+        return DEFAULT_NAMES["entra"]
+    return instance.get("oidc_display_name") or DEFAULT_NAMES.get(provider) or "single sign-on"
 
 
 # The web app's key pairs and certificates.
@@ -243,7 +324,7 @@ def begin(
         "response_type": "code",
         "client_id": instance["oidc_client_id"],
         "redirect_uri": redirect_uri,
-        "scope": SCOPES,
+        "scope": SCOPES + (" User.Read" if instance.get("oidc_provider") == "entra" else ""),
         "state": state,
         "nonce": nonce,
         "code_challenge": _b64url(hashlib.sha256(verifier.encode()).digest()),
@@ -278,6 +359,8 @@ class Identity:
     subject: str
     email: str
     name: str
+    # Their photo at the provider, as it came, or None when there's none or it couldn't be fetched.
+    photo: bytes | None = None
 
 
 def finish(
@@ -323,7 +406,87 @@ def finish(
             "The provider didn't say your email address. Add the email claim to the app's ID token."
         )
     name = str(claims.get("name") or "").strip() or email
-    return Identity(issuer, str(claims["sub"]), email, name[:200])
+    photo = _photo(instance, tokens, claims)
+    return Identity(issuer, str(claims["sub"]), email, name[:200], photo)
+
+
+# The person's photo at the provider. A photo is a nicety: anything that goes wrong fetching it leaves it out
+# rather than failing the sign-in.
+
+
+def _photo(instance: dict[str, Any], tokens: dict[str, Any], claims: dict[str, Any]) -> bytes | None:
+    try:
+        if instance.get("oidc_provider") == "entra":
+            access_token = tokens.get("access_token")
+            if not isinstance(access_token, str):
+                return None
+            return fetch_image(GRAPH_PHOTO, {"Authorization": f"Bearer {access_token}"})
+        picture = claims.get("picture")
+        return fetch_image(picture) if isinstance(picture, str) else None
+    except OIDCError:
+        return None
+
+
+def _public_https(url: str) -> None:
+    """Refuse a URL that isn't https on a public address. A picture URL can come from what someone typed into
+    their profile at the provider, so it mustn't reach anything on the server's own network."""
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme != "https" or not parts.hostname:
+        raise OIDCError("A photo has to come from an https:// URL.")
+    try:
+        addresses = {info[4][0] for info in socket.getaddrinfo(parts.hostname, parts.port or 443)}
+    except OSError:
+        raise OIDCError(f"Couldn't find {parts.hostname}.") from None
+    if not addresses or not all(ipaddress.ip_address(a.split("%")[0]).is_global for a in addresses):
+        raise OIDCError("A photo can't come from a private address.")
+
+
+class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _public_https(newurl)
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None:
+            new.remove_header("Authorization")  # Graph's token is for Graph only.
+        return new
+
+
+def fetch_image(url: str, headers: dict[str, str] | None = None) -> bytes | None:
+    """An image's bytes, or None when there's none there (404). Raises OIDCError for anything else."""
+    _public_https(url)
+    opener = urllib.request.build_opener(_CheckedRedirects)
+    request = urllib.request.Request(url, headers={"Accept": "image/*", **(headers or {})})
+    try:
+        with opener.open(request, timeout=PHOTO_TIMEOUT) as response:
+            data = response.read(branding.MAX_UPLOAD_BYTES + 1)
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return None
+        raise OIDCError(f"The photo request failed: HTTP {e.code}") from None
+    except (urllib.error.URLError, TimeoutError, ValueError) as e:
+        raise OIDCError(f"Couldn't fetch the photo: {e}") from None
+    if len(data) > branding.MAX_UPLOAD_BYTES:
+        raise OIDCError("The photo is too large.")
+    return data
+
+
+def save_photo(conn: Conn, user_id: int, photo: bytes | None) -> None:
+    """Use the provider's photo, unless the person uploaded one of their own."""
+    if not photo:
+        return
+    checked = branding.check_photo(photo)
+    if not checked.ok:
+        return
+    rendition = checked.renditions[0]
+    saved = conn.execute(
+        "insert into user_photos (user_id, content_type, data, source) values (%s, %s, %s, 'provider')"
+        " on conflict (user_id) do update set content_type = excluded.content_type, data = excluded.data,"
+        " updated_at = now() where user_photos.source = 'provider' and user_photos.data <> excluded.data"
+        " returning user_id",
+        (user_id, rendition.content_type, rendition.data),
+    ).fetchone()
+    if saved is not None:
+        version = hashlib.sha256(rendition.data).hexdigest()[:10]
+        conn.execute("update users set photo_version = %s where id = %s", (version, user_id))
 
 
 def _verify(doc: dict[str, Any], id_token: str, issuer: str, client_id: str) -> dict[str, Any]:
@@ -455,5 +618,19 @@ def finish_setup(conn: Conn, login: dict[str, Any], identity: Identity) -> int:
     return row["id"]
 
 
-def signed_in(conn: Conn, user_id: int) -> None:
-    conn.execute("update users set last_sign_in_at = now() where id = %s", (user_id,))
+def signed_in(conn: Conn, user_id: int, identity: Identity) -> None:
+    """Someone signed in at the provider: note when, for their passkeys, and bring their photo up to date."""
+    conn.execute(
+        "update users set last_sign_in_at = now(), oidc_signed_in_at = now() where id = %s", (user_id,)
+    )
+    save_photo(conn, user_id, identity.photo)
+
+
+def passkey_allowed(conn: Conn, instance: dict[str, Any], user_id: int) -> bool:
+    """Whether someone may sign in with a passkey under single sign-on: they signed in at this provider within
+    PASSKEY_WINDOW."""
+    row = conn.execute(
+        "select 1 from users where id = %s and oidc_issuer = %s and oidc_signed_in_at > now() - %s",
+        (user_id, instance["oidc_issuer"], PASSKEY_WINDOW),
+    ).fetchone()
+    return row is not None

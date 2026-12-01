@@ -1,0 +1,45 @@
+{# The identity provider's fields, for the setup page and Settings › Sign-in. Each field shows only for the
+   providers in its data-provider (see .provider-form in auth.css). `locked` disables them. #}
+{% set off = "disabled" if locked else "" %}
+<div class="field">
+  <label for="oidc_provider">Provider</label>
+  <select id="oidc_provider" name="oidc_provider" {{ off }}>
+    {% for value, label in providers.items() %}
+    <option value="{{ value }}" {% if form.oidc_provider == value %}selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select>
+</div>
+<div class="field" data-provider="entra">
+  <label for="oidc_tenant">Tenant ID</label>
+  <input id="oidc_tenant" name="oidc_tenant" value="{{ form.oidc_tenant or '' }}" autocomplete="off" spellcheck="false" placeholder="00000000-0000-0000-0000-000000000000" aria-describedby="tenant-help" {{ off }}>
+  <p class="field-hint" id="tenant-help">On the Overview page of Microsoft Entra ID. Only people in this tenant can sign in.</p>
+</div>
+<div class="field" data-provider="okta auth0">
+  <label for="oidc_domain">Domain</label>
+  <input id="oidc_domain" name="oidc_domain" value="{{ form.oidc_domain or '' }}" autocomplete="off" spellcheck="false" aria-describedby="domain-help-okta domain-help-auth0" {{ off }}>
+  <p class="field-hint" id="domain-help-okta" data-provider="okta">Your Okta organization's domain, like acme.okta.com.</p>
+  <p class="field-hint" id="domain-help-auth0" data-provider="auth0">Your Auth0 tenant's domain, like acme.us.auth0.com, or its custom domain.</p>
+</div>
+<div class="field" data-provider="keycloak">
+  <label for="oidc_server">Server URL</label>
+  <input id="oidc_server" name="oidc_server" type="url" value="{{ form.oidc_server or '' }}" autocomplete="off" placeholder="https://sso.example.com" {{ off }}>
+</div>
+<div class="field" data-provider="keycloak">
+  <label for="oidc_realm">Realm</label>
+  <input id="oidc_realm" name="oidc_realm" value="{{ form.oidc_realm or '' }}" autocomplete="off" spellcheck="false" {{ off }}>
+</div>
+<div class="field" data-provider="other">
+  <label for="oidc_issuer">Issuer URL</label>
+  <input id="oidc_issuer" name="oidc_issuer" type="url" value="{{ form.oidc_issuer or '' }}" autocomplete="off" aria-describedby="issuer-help" {{ off }}>
+  <p class="field-hint" id="issuer-help">Only tokens from exactly this issuer are accepted. It's the <code>issuer</code> in the provider's <code>/.well-known/openid-configuration</code>.</p>
+</div>
+<div class="field">
+  <label for="oidc_client_id">Client ID</label>
+  <input id="oidc_client_id" name="oidc_client_id" required value="{{ form.oidc_client_id }}" autocomplete="off" spellcheck="false" aria-describedby="client-help" {{ off }}>
+  <p class="field-hint" id="client-help">The app registration's client ID. In Entra ID, its Application (client) ID.{% if locked %} Switch to passkeys to change the provider.{% endif %}</p>
+</div>
+<div class="field" data-provider="okta auth0 keycloak other">
+  <label for="oidc_display_name">Button name</label>
+  <input id="oidc_display_name" name="oidc_display_name" maxlength="60" value="{{ form.oidc_display_name }}" aria-describedby="name-help">
+  <p class="field-hint" id="name-help">The sign-in button says “Sign in with” this.</p>
+</div>

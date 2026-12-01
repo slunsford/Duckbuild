@@ -16,6 +16,7 @@ from duckbuild import auth, oidc
 from duckbuild.oidc import OIDCError
 from tests.authenticator import Authenticator
 from tests.conftest import ORIGIN
+from tests.test_photos import jpeg, upload
 
 ISSUER = "https://login.example.com/tenant-1/v2.0"
 CLIENT_ID = "app-123"
@@ -87,7 +88,10 @@ class Provider:
             **grant["person"],
             **self.claims_override,
         }
-        return {"id_token": jwt.encode(claims, self.key, algorithm="RS256", headers={"kid": "idp-1"})}
+        return {
+            "id_token": jwt.encode(claims, self.key, algorithm="RS256", headers={"kid": "idp-1"}),
+            "access_token": "graph-token",
+        }
 
     def sign_in(self, browser, location: str, **person):
         """The person signs in at the provider, which sends their browser back with a code."""
@@ -117,7 +121,13 @@ ADA = {"sub": "ada-sub", "email": "ada@example.com", "name": "Ada"}
 def set_up(browser, sql, provider, **extra) -> None:
     saved = browser.post(
         "/admin/sign-in/provider",
-        data={"oidc_issuer": ISSUER, "oidc_client_id": CLIENT_ID, "oidc_display_name": "Example", **extra},
+        data={
+            "oidc_provider": "other",
+            "oidc_issuer": ISSUER,
+            "oidc_client_id": CLIENT_ID,
+            "oidc_display_name": "Example",
+            **extra,
+        },
         follow_redirects=False,
     )
     assert saved.status_code == 303, saved.text
@@ -143,7 +153,11 @@ def test_set_up_test_switch_and_sign_in(app, admin, sql, provider):
 
     bad = browser.post(
         "/admin/sign-in/provider",
-        data={"oidc_issuer": "https://login.example.com/common/v2.0", "oidc_client_id": CLIENT_ID},
+        data={
+            "oidc_provider": "other",
+            "oidc_issuer": "https://login.example.com/common/v2.0",
+            "oidc_client_id": CLIENT_ID,
+        },
     )
     assert bad.status_code == 422 and "your tenant&#39;s own issuer URL" in bad.text
     set_up(browser, sql, provider)
@@ -160,10 +174,10 @@ def test_set_up_test_switch_and_sign_in(app, admin, sql, provider):
     browser.post("/admin/sign-in/method", data={"method": "oidc"})
     assert sql.execute("select sign_in_method from instance").fetchone()["sign_in_method"] == "oidc"
 
-    # Passkeys are off; the sign-in page offers the provider.
+    # The sign-in page offers the provider, and a passkey beside it.
     visitor = app.browser()
-    assert "Sign in with Example" in visitor.get("/login").text
-    assert visitor.post("/passkeys/login/options").status_code == 409
+    login = visitor.get("/login").text
+    assert "Sign in with Example" in login and "Sign in with a passkey" in login
 
     ada, landed = sign_in(app, provider, **ADA)
     assert landed.headers["location"] == "/account"
@@ -173,6 +187,7 @@ def test_set_up_test_switch_and_sign_in(app, admin, sql, provider):
     browser.post(
         "/admin/sign-in/provider",
         data={
+            "oidc_provider": "other",
             "oidc_issuer": "https://elsewhere.example.com",
             "oidc_client_id": "x",
             "oidc_display_name": "Example",
@@ -291,7 +306,12 @@ def test_a_new_instance_set_up_with_single_sign_on_only(app, sql, provider):
     page = browser.get("/setup/sso").text
     assert "/auth/oidc/callback" in page and "Upload the certificate" not in page
 
-    provider_form = {"oidc_issuer": ISSUER, "oidc_client_id": CLIENT_ID, "oidc_display_name": "Example"}
+    provider_form = {
+        "oidc_provider": "other",
+        "oidc_issuer": ISSUER,
+        "oidc_client_id": CLIENT_ID,
+        "oidc_display_name": "Example",
+    }
     wrong = browser.post("/setup/sso", data={"code": "AAAA-BBBB-CCCC-DDDD", **provider_form})
     assert (
         wrong.status_code == 403
@@ -337,7 +357,12 @@ def test_a_new_instance_set_up_with_single_sign_on_only(app, sql, provider):
 
 def test_setup_sign_in_cant_finish_after_setup(app, sql, provider):
     browser = app.browser()
-    form = {"code": app.setup_code, "oidc_issuer": ISSUER, "oidc_client_id": CLIENT_ID}
+    form = {
+        "code": app.setup_code,
+        "oidc_provider": "other",
+        "oidc_issuer": ISSUER,
+        "oidc_client_id": CLIENT_ID,
+    }
     browser.post("/setup/sso", data=form)
     provider.trust(sql)
     first = browser.post("/setup/sso/sign-in", data={"code": app.setup_code}, follow_redirects=False)
@@ -351,7 +376,12 @@ def test_setup_sign_in_cant_finish_after_setup(app, sql, provider):
 
 def set_up_with_sso_only(app, sql, provider) -> None:
     browser = app.browser()
-    form = {"code": app.setup_code, "oidc_issuer": ISSUER, "oidc_client_id": CLIENT_ID}
+    form = {
+        "code": app.setup_code,
+        "oidc_provider": "other",
+        "oidc_issuer": ISSUER,
+        "oidc_client_id": CLIENT_ID,
+    }
     browser.post("/setup/sso", data=form)
     provider.trust(sql)
     started = browser.post("/setup/sso/sign-in", data={"code": app.setup_code}, follow_redirects=False)
@@ -396,3 +426,137 @@ def test_recovery_links_dont_work_under_single_sign_on(app, sql, provider):
     browser = app.browser()
     assert browser.get(path).status_code == 404
     assert browser.post(path + "/options").status_code == 409
+
+
+def test_passkeys_alongside_single_sign_on(app, admin, sql, provider):
+    browser, authenticator = admin
+    set_up(browser, sql, provider)
+    run_test(browser, provider)
+    browser.post("/admin/sign-in/method", data={"method": "oidc"})
+
+    # Ada signed in at the provider just now (the test), so her passkey works.
+    assert app.sign_in(app.browser(), authenticator).status_code == 200
+    page = browser.get("/account").text
+    assert "Add a passkey" in page and "Yours work until" in page
+
+    # A month on without signing in at the provider, it doesn't: removing her there locks her out here too.
+    sql.execute("update users set oidc_signed_in_at = now() - interval '31 days'")
+    lapsed = app.sign_in(app.browser(), authenticator)
+    assert lapsed.status_code == 403 and "Sign in with Example first" in lapsed.json()["error"]
+    sign_in(app, provider, **ADA)
+    assert app.sign_in(app.browser(), authenticator).status_code == 200
+
+    # A sign-in at a provider the instance no longer trusts doesn't count.
+    sql.execute("update users set oidc_issuer = 'https://old.example.com'")
+    assert app.sign_in(app.browser(), authenticator).status_code == 403
+    sql.execute("update users set oidc_issuer = %s", (ISSUER,))
+
+    # A passkey is a spare under single sign-on, so the last one can go.
+    passkey = sql.execute("select id from passkeys").fetchone()["id"]
+    browser.post(f"/account/passkeys/{passkey}/delete")
+    assert sql.execute("select count(*) as n from passkeys").fetchone()["n"] == 0
+
+
+def test_photos_from_the_provider(app, admin, sql, provider, monkeypatch):
+    browser, _ = admin
+    pictures = {"https://pics.example.com/ada.jpg": jpeg(300, 300, (10, 20, 30))}
+    monkeypatch.setattr(oidc, "fetch_image", lambda url, headers=None: pictures.get(url))
+    set_up(browser, sql, provider)
+    person = {**ADA, "picture": "https://pics.example.com/ada.jpg"}
+    run_test(browser, provider, person)
+    browser.post("/admin/sign-in/method", data={"method": "oidc"})
+
+    def photo() -> dict:
+        return sql.execute("select source, data from user_photos").fetchone()
+
+    assert photo()["source"] == "provider"
+    assert sql.execute("select photo_version from users").fetchone()["photo_version"]
+
+    # A changed photo at the provider replaces it at the next sign-in.
+    first = photo()["data"]
+    pictures["https://pics.example.com/ada.jpg"] = jpeg(300, 300, (200, 20, 30))
+    sign_in(app, provider, **person)
+    assert photo()["data"] != first
+
+    # One Ada uploads stays put, until she removes it.
+    upload(browser, jpeg(400, 400))
+    uploaded = photo()["data"]
+    sign_in(app, provider, **person)
+    assert photo() == {"source": "upload", "data": uploaded}
+    browser.post("/account/photo/remove")
+    sign_in(app, provider, **person)
+    assert photo()["source"] == "provider"
+
+    # No photo there, or one that isn't an image: nothing changes, and sign-in still works.
+    current = photo()
+    pictures["https://pics.example.com/ada.jpg"] = b"not an image"
+    assert sign_in(app, provider, **person)[1].status_code == 303
+    assert sign_in(app, provider, **ADA)[1].status_code == 303
+    assert photo() == current
+
+
+def test_entra_photos_come_from_graph(monkeypatch):
+    calls = []
+    monkeypatch.setattr(oidc, "fetch_image", lambda url, headers=None: calls.append((url, headers)) or b"img")
+    entra = {"oidc_provider": "entra"}
+    assert oidc._photo(entra, {"access_token": "t"}, {"picture": "https://elsewhere.example.com/x"}) == b"img"
+    assert calls == [(oidc.GRAPH_PHOTO, {"Authorization": "Bearer t"})]
+    assert oidc._photo(entra, {}, {}) is None
+    assert oidc._photo({"oidc_provider": "okta"}, {}, {}) is None
+
+
+def test_photo_urls_must_be_public_https():
+    for url in (
+        "http://pics.example.com/a.jpg",
+        "https://127.0.0.1/a.jpg",
+        "https://10.0.0.5/a.jpg",
+        "https://169.254.169.254/latest/meta-data",
+        "https://[::1]/a.jpg",
+    ):
+        with pytest.raises(OIDCError):
+            oidc.fetch_image(url)
+
+
+def test_known_providers_build_the_issuer():
+    tenant = "90d316fd-9802-404b-ab5e-00d4fb886080"
+    entra = f"https://login.microsoftonline.com/{tenant}/v2.0"
+    # The tenant ID alone, or pasted inside a sign-in URL: either way, the v2.0 issuer.
+    assert oidc.issuer_for("entra", {"tenant": tenant}) == entra
+    assert (
+        oidc.issuer_for("entra", {"tenant": f"https://login.microsoftonline.com/{tenant.upper()}"}) == entra
+    )
+    assert oidc.fields_for("entra", entra) == {"tenant": tenant}
+    for not_a_tenant in ("common", "organizations", "contoso.onmicrosoft.com", ""):
+        with pytest.raises(OIDCError, match="tenant ID"):
+            oidc.issuer_for("entra", {"tenant": not_a_tenant})
+
+    assert oidc.issuer_for("okta", {"domain": "https://Acme.okta.com/"}) == "https://acme.okta.com"
+    assert oidc.issuer_for("auth0", {"domain": "acme.us.auth0.com"}) == "https://acme.us.auth0.com/"
+    assert oidc.fields_for("auth0", "https://acme.us.auth0.com/") == {"domain": "acme.us.auth0.com"}
+    with pytest.raises(OIDCError, match="domain"):
+        oidc.issuer_for("okta", {"domain": "not a domain"})
+
+    keycloak = oidc.issuer_for("keycloak", {"server": "https://sso.example.com/", "realm": "acme"})
+    assert keycloak == "https://sso.example.com/realms/acme"
+    assert oidc.fields_for("keycloak", keycloak) == {"server": "https://sso.example.com", "realm": "acme"}
+    with pytest.raises(OIDCError):
+        oidc.issuer_for("nope", {})
+
+
+def test_entra_gets_microsofts_button(app, admin, sql, provider, monkeypatch):
+    browser, _ = admin
+    tenant = "90d316fd-9802-404b-ab5e-00d4fb886080"
+    issuer = f"https://login.microsoftonline.com/{tenant}/v2.0"
+    monkeypatch.setattr(oidc, "fetch", lambda url, form=None: {**provider.doc(), "issuer": issuer})
+    saved = browser.post(
+        "/admin/sign-in/provider",
+        data={"oidc_provider": "entra", "oidc_tenant": tenant, "oidc_client_id": CLIENT_ID},
+        follow_redirects=False,
+    )
+    assert saved.status_code == 303, saved.text
+    row = sql.execute("select oidc_provider, oidc_issuer from instance").fetchone()
+    assert row == {"oidc_provider": "entra", "oidc_issuer": issuer}
+    assert f'value="{tenant}"' in browser.get("/admin/sign-in").text
+    sql.execute("update instance set sign_in_method = 'oidc'")
+    login = app.browser().get("/login").text
+    assert 'class="sso-microsoft"' in login and "Sign in with Microsoft" in login

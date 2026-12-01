@@ -30,17 +30,20 @@
 </header>
 {% for error in photo_errors %}<p class="form-error photo-error" role="alert">{{ error }}</p>{% endfor %}
 
-{% if instance.sign_in_method == "oidc" %}
+{% set sso = instance.sign_in_method == "oidc" %}
+{% if sso %}
 <section class="panel">
   <h2>Sign-in</h2>
-  <p class="panel-intro">You sign in with {{ instance.oidc_display_name or "single sign-on" }}, as {{ user.email }}. Your password and second factor are managed there.</p>
+  <p class="panel-intro">You sign in with {{ sso_name(instance) }}, as {{ user.email }}. Your password and second factor are managed there.</p>
 </section>
-{% else %}
+{% endif %}
 <section class="panel">
   <h2>Passkeys</h2>
+  {% if sso %}<p class="panel-intro">A passkey also signs you in, for {{ passkey_days }} days after you last sign in with {{ sso_name(instance) }}, so you can still get in if it's down.{% if passkeys and passkeys_until %} Yours work until {{ datetime(passkeys_until, exact=True) }}.{% endif %}</p>{% endif %}
   {% if request.query_params.get("error") == "last-passkey" %}
   <p class="form-error" role="alert">You can't remove your only passkey.</p>
   {% endif %}
+  {% if passkeys %}
   <table class="data-table">
     <thead><tr><th>Passkey</th><th>Added</th><th>Last used</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
     <tbody>
@@ -71,7 +74,7 @@
         <td class="row-actions">
           {#- Remove asks first (confirm.js): it reads Confirm, with Cancel in Rename's place. Each pair shares one
               slot as wide as the wider of the two, so nothing in the row moves when they swap. #}
-          {% if key.id != renaming and passkeys|length > 1 %}
+          {% if key.id != renaming and (sso or passkeys|length > 1) %}
           <span class="swap">
             <a class="button button-small" href="/account?rename={{ key.id }}#passkey-{{ key.id }}"><i class="fa-regular fa-pen-to-square" aria-hidden="true"></i>Rename</a>
             <button type="button" class="button button-small" data-confirm-cancel><i class="fa-solid fa-xmark" aria-hidden="true"></i>Cancel</button>
@@ -79,7 +82,7 @@
           {% elif key.id != renaming %}
           <a class="button button-small" href="/account?rename={{ key.id }}#passkey-{{ key.id }}"><i class="fa-regular fa-pen-to-square" aria-hidden="true"></i>Rename</a>
           {% endif %}
-          {% if passkeys|length > 1 %}
+          {% if sso or passkeys|length > 1 %}
           <form method="post" action="/account/passkeys/{{ key.id }}/delete" data-confirm>
             <button class="button button-small button-danger"><i class="fa-regular fa-trash-can" aria-hidden="true"></i><span class="swap"><span>Remove</span><span>Confirm</span></span></button>
           </form>
@@ -89,12 +92,12 @@
       {% endfor %}
     </tbody>
   </table>
+  {% endif %}
   <form class="passkey-form" data-passkey="register" data-options-url="/account/passkeys/options" data-finish-url="/passkeys/register">
     <p class="form-error" role="alert" hidden></p>
     <button class="button"><i class="fa-solid fa-key" aria-hidden="true"></i>Add a passkey</button>
   </form>
 </section>
-{% endif %}
 
 {#- Web Push: the same alerts as this person's email, on each device they turn it on for. #}
 <section class="panel push-devices" id="notifications">

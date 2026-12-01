@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import copy_field %}
+{% from "_macros.html" import copy_field, sso_button %}
 {% block title %}Set up{% endblock %}
 {% block page_class %}page-narrow{% endblock %}
 {% block content %}
@@ -12,7 +12,7 @@
   {{ copy_field(redirect_uri, "Redirect URI", "Copy redirect URI") }}
 
   <h2>2. Connect to it</h2>
-  <form class="form" method="post" action="/setup/sso">
+  <form class="form provider-form" method="post" action="/setup/sso">
     {% if code %}<input type="hidden" name="code" value="{{ code }}">{% else %}
     <div class="field">
       <label for="code">Setup code</label>
@@ -20,20 +20,7 @@
       <p class="field-hint" id="code-help">The one-time code printed in the container log.</p>
     </div>
     {% endif %}
-    <div class="field">
-      <label for="oidc_issuer">Issuer URL</label>
-      <input id="oidc_issuer" name="oidc_issuer" type="url" required value="{{ form.oidc_issuer }}" placeholder="https://login.microsoftonline.com/<tenant id>/v2.0" aria-describedby="issuer-help">
-      <p class="field-hint" id="issuer-help">Only tokens from exactly this issuer are accepted. In Entra ID it carries your tenant ID.</p>
-    </div>
-    <div class="field">
-      <label for="oidc_client_id">Client ID</label>
-      <input id="oidc_client_id" name="oidc_client_id" required value="{{ form.oidc_client_id }}" autocomplete="off">
-    </div>
-    <div class="field">
-      <label for="oidc_display_name">Button name</label>
-      <input id="oidc_display_name" name="oidc_display_name" maxlength="60" value="{{ form.oidc_display_name }}" placeholder="Microsoft" aria-describedby="name-help">
-      <p class="field-hint" id="name-help">The sign-in button says “Sign in with” this.</p>
-    </div>
+    {% with locked = False %}{% include "auth/_provider_fields.html" %}{% endwith %}
     <button class="button {% if not key %}button-primary{% endif %}">{% if key %}Save changes{% else %}Continue{% endif %}</button>
   </form>
 
@@ -53,7 +40,7 @@
       <input id="sign_in_code" name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX">
     </div>
     {% endif %}
-    <button class="button button-primary"><i class="fa-solid fa-right-to-bracket" aria-hidden="true"></i>Sign in with {{ provider }}</button>
+    {{ sso_button(provider_key, provider) }}
   </form>
   {% endif %}
   <p class="auth-help"><a href="/setup">Set up with a passkey instead</a></p>

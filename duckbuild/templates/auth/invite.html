@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import sso_button %}
 {% block title %}Accept invite{% endblock %}
 {% block page_class %}page-narrow{% endblock %}
 {% block content %}
@@ -6,8 +7,8 @@
   {% if invite %}
   <h1>Join {{ instance.name }}</h1>
   {% if instance.sign_in_method == "oidc" %}
-  <p>You're invited as <strong>{{ invite.email }}</strong> with the {{ invite.role }} role. Sign in with {{ instance.oidc_display_name or "single sign-on" }} as that address to finish.</p>
-  <a class="button button-primary" href="/auth/oidc/start"><i class="fa-solid fa-right-to-bracket" aria-hidden="true"></i>Sign in with {{ instance.oidc_display_name or "single sign-on" }}</a>
+  <p>You're invited as <strong>{{ invite.email }}</strong> with the {{ invite.role }} role. Sign in with {{ sso_name(instance) }} as that address to finish.</p>
+  {{ sso_button(instance.oidc_provider, sso_name(instance), "/auth/oidc/start") }}
   {% else %}
   <p>You're invited as <strong>{{ invite.email }}</strong> with the {{ invite.role }} role. Create a passkey to finish.</p>
   <form class="passkey-form" data-passkey="register" data-options-url="/invite/{{ token }}/options" data-finish-url="/passkeys/register">

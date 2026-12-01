@@ -8,7 +8,7 @@ from typing import Annotated
 from fastapi import APIRouter, Form, Request, UploadFile
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
-from duckbuild import audit, auth, branding, local, passkeys, push, tokens
+from duckbuild import audit, auth, branding, local, oidc, passkeys, push, tokens
 from duckbuild.passkeys import CEREMONY_COOKIE, PasskeyError
 from duckbuild.web.context import Ctx, NotFound, Public, Viewer
 
@@ -266,8 +266,6 @@ def login_page(ctx: Public, next: str | None = None) -> Response:
 
 @router.post("/passkeys/login/options")
 def login_options(ctx: Public) -> Response:
-    if ctx.instance["sign_in_method"] != "passkeys":
-        return _error("This instance signs in with single sign-on.", 409)
     ceremony_id, options = passkeys.begin_login(ctx.conn, ctx.settings)
     return _options_response(ctx, ceremony_id, options)
 
@@ -280,6 +278,13 @@ async def login(ctx: Public, request: Request, next: str | None = None) -> Respo
         user_id = passkeys.finish_login(ctx.conn, ctx.settings, ceremony, credential)
     except PasskeyError as e:
         return _error(str(e))
+    if ctx.instance["sign_in_method"] == "oidc" and not oidc.passkey_allowed(ctx.conn, ctx.instance, user_id):
+        name = oidc.provider_name(ctx.instance)
+        return _error(
+            f"Sign in with {name} first. A passkey works for {oidc.PASSKEY_WINDOW.days} days after you last"
+            f" sign in with {name}.",
+            403,
+        )
     ctx.conn.execute("update users set last_sign_in_at = now() where id = %s", (user_id,))
     response = JSONResponse({"redirect": _safe_next(next)})
     _set_session(response, ctx, auth.create_session(ctx.conn, user_id))
@@ -315,6 +320,15 @@ def _account_page(
     ).fetchall()
     for key in keys:
         key["provider"] = passkeys.provider(key["aaguid"])
+    # Under single sign-on, when this person's passkeys stop working unless they sign in at the provider again.
+    passkeys_until = None
+    if ctx.instance["sign_in_method"] == "oidc":
+        me = ctx.conn.execute(
+            "select oidc_signed_in_at from users where id = %s and oidc_issuer = %s",
+            (ctx.user["id"], ctx.instance["oidc_issuer"]),
+        ).fetchone()
+        if me and me["oidc_signed_in_at"]:
+            passkeys_until = me["oidc_signed_in_at"] + oidc.PASSKEY_WINDOW
     # The current project's local environments, so a developer can set up their machine from here. Viewers don't
     # build the project, so they aren't offered one.
     profiles = (
@@ -328,6 +342,8 @@ def _account_page(
     return ctx.render(
         "account.html",
         passkeys=keys,
+        passkeys_until=passkeys_until,
+        passkey_days=oidc.PASSKEY_WINDOW.days,
         renaming=rename,
         photo_errors=list(photo_errors),
         local_profiles=profiles,
@@ -404,9 +420,9 @@ async def upload_photo(file: UploadFile, ctx: Viewer) -> Response:
         return _account_page(ctx, photo_errors=result.errors, status=422)
     photo = result.renditions[0]
     ctx.conn.execute(
-        "insert into user_photos (user_id, content_type, data) values (%s, %s, %s)"
+        "insert into user_photos (user_id, content_type, data, source) values (%s, %s, %s, 'upload')"
         " on conflict (user_id) do update set content_type = excluded.content_type, data = excluded.data,"
-        " updated_at = now()",
+        " source = 'upload', updated_at = now()",
         (ctx.user["id"], photo.content_type, photo.data),
     )
     version = hashlib.sha256(photo.data).hexdigest()[:10]
@@ -466,7 +482,8 @@ def delete_passkey(passkey_id: int, ctx: Viewer) -> Response:
     count = ctx.conn.execute(
         "select count(*) as n from passkeys where user_id = %s", (ctx.user["id"],)
     ).fetchone()
-    if count is None or count["n"] <= 1:
+    # Under single sign-on a passkey is a spare, so the last one can go too.
+    if ctx.instance["sign_in_method"] == "passkeys" and (count is None or count["n"] <= 1):
         return RedirectResponse("/account?error=last-passkey", status_code=303)
     deleted = ctx.conn.execute(
         "delete from passkeys where id = %s and user_id = %s returning id", (passkey_id, ctx.user["id"])

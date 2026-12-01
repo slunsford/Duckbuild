@@ -3,9 +3,9 @@ import io
 from PIL import Image
 
 
-def jpeg(width: int, height: int) -> bytes:
+def jpeg(width: int, height: int, color: tuple[int, int, int] = (200, 80, 40)) -> bytes:
     out = io.BytesIO()
-    Image.new("RGB", (width, height), (200, 80, 40)).save(out, "JPEG")
+    Image.new("RGB", (width, height), color).save(out, "JPEG")
     return out.getvalue()
 
 
