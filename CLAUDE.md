@@ -1,6 +1,6 @@
 # Duckbuild
 
-A self-hosted, open-source replacement for dbt Cloud on MotherDuck. The spec and source of truth is the design doc, kept outside the repo as a Claude artifact: [Duckbuild Design Doc](https://claude.ai/artifact/6tqe35XPTqsC2gw3ZJCZJG). When a decision changes, update the design doc in the same piece of work (never add it to the repo), and move a settled open question out of its list.
+A self-hosted, open-source replacement for dbt Cloud on MotherDuck. The spec and source of truth is [docs/design.md](docs/design.md). When a decision changes, update it in the same piece of work, and move a settled open question out of its list.
 
 The spec records what is to be built. Keep it free of any one deployment's details (company names, database names, service accounts, contracts, timelines); examples use generic names like `analytics_prod`.
 

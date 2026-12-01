@@ -1,6 +1,6 @@
 # Duckbuild
 
-Duckbuild is a self-hosted, open-source replacement for dbt Cloud, built for teams that develop locally with dbt and DuckDB and deploy to MotherDuck.
+Duckbuild is a self-hosted, open-source replacement for dbt Cloud, built for teams that develop locally with dbt and DuckDB and deploy to MotherDuck. [docs/design.md](docs/design.md) is the full spec.
 
 ## What it does
 
