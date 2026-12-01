@@ -588,3 +588,12 @@ def test_a_pulled_image_without_registry_digests_still_counts_as_published(up, s
     up.tick(NOON)
     assert instance(sql)["update_check_error"] is None
     assert updates.available(instance(sql))
+
+
+def test_a_new_running_image_is_checked_straight_away(up, sql, docker):
+    up.tick(NOON)
+    sql.execute("update instance set update_check_error = 'stale'")
+    docker.replace(NEW)
+    up.tick(NOON + timedelta(minutes=1))
+    assert instance(sql)["update_check_error"] is None
+    assert instance(sql)["update_checked_at"] == NOON + timedelta(minutes=1)

@@ -256,6 +256,12 @@ class Updater:
             if me is None:
                 conn.execute("update instance set updater_seen_at = now(), update_image = null")
                 return
+            # A different image than last time: what was found before, and any error, belong to the old one.
+            conn.execute(
+                "update instance set update_check_requested_at = coalesce(update_check_requested_at, now())"
+                " where update_running_id is not null and update_running_id <> %s and update_mode <> 'off'",
+                (me.image_id,),
+            )
             conn.execute(
                 "update instance set updater_seen_at = now(), update_image = %s, update_running_id = %s,"
                 " update_running_version = %s",
