@@ -42,7 +42,7 @@ On a fresh Ubuntu 26.04 Droplet (2 GB of RAM or more, created with your SSH key)
 3. As `deploy`, in `~/duckbuild`, take the files the host needs from the latest release's image:
 
    ```sh
-   docker run --rm ghcr.io/slunsford/duckbuild:stable tar -C /app/deploy -c . | tar -x
+   cd ~/duckbuild && docker run --rm ghcr.io/slunsford/duckbuild:stable tar -C /app/deploy -c . | tar -x
    ```
 
 4. `cp .env.example .env` and set `DUCKBUILD_BASE_URL`, `DOMAIN` and `POSTGRES_PASSWORD`. To start on other images, such as your fork's, set `DUCKBUILD_IMAGE` too (all lowercase), and take the files from that image instead. If it's private, run `docker login ghcr.io` first, with a token that can read packages.
