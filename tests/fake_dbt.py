@@ -31,6 +31,25 @@ print("token:", os.environ.get("MOTHERDUCK_TOKEN", "<none>"), flush=True)
 print("env keys:", ",".join(sorted(os.environ)), flush=True)
 print("profile:", json.dumps((profiles_dir / "profiles.yml").read_text()), flush=True)
 
+exit_code = behaviour.get("exit", 0)
+if behaviour.get("fail_on") == args[0]:
+    exit_code = 1
+status = "error" if exit_code else "success"
+
+# The model finishes before anything else happens, as dbt logs it to its JSON log file.
+if log_path := os.environ.get("DBT_LOG_PATH"):
+    Path(log_path).mkdir(parents=True, exist_ok=True)
+    with (Path(log_path) / "dbt.log").open("a") as log_file:
+        for name in ("NodeStart", "NodeFinished"):
+            event = {
+                "data": {
+                    "node_info": {"unique_id": "model.analytics.orders", "resource_type": "model"},
+                    "run_result": {"status": status, "execution_time": 1.25},
+                },
+                "info": {"name": name},
+            }
+            log_file.write(json.dumps(event) + "\n")
+
 for _ in range(int(behaviour.get("sleep", 0) * 10)):
     time.sleep(0.1)
 
@@ -42,10 +61,6 @@ target = project_dir / "target"
 (target / "metadata").mkdir(parents=True, exist_ok=True)
 (target / "manifest.json").write_text(json.dumps(behaviour.get("manifest", {"nodes": {}})))
 (target / "metadata" / "nodes.parquet").write_bytes(b"PAR1")
-exit_code = behaviour.get("exit", 0)
-if behaviour.get("fail_on") == args[0]:
-    exit_code = 1
-status = "error" if exit_code else "success"
 (target / "run_results.json").write_text(
     json.dumps(
         {

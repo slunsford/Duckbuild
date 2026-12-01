@@ -13,7 +13,7 @@
     <span>Message</span>
   </div>
   {% for n in items %}
-  <details class="result-row">
+  <details class="result-row" data-key="row:{{ n.step }}:{{ n.unique_id }}">
     <summary class="result-line">
       {% if show_type %}<span class="result-kind">{{ n.resource_type|replace('_', ' ') }}</span>{% endif %}
       <span class="result-name"><code title="{{ n.unique_id }}">{{ n.name }}</code>{% if n.repeated %}<span class="result-repeat">{% if n.step_command %}dbt {{ n.step_command }}{% else %}step {{ n.step }}{% endif %}</span>{% endif %}</span>
@@ -27,12 +27,13 @@
   {% endfor %}
 </div>
 {% endmacro %}
-<section class="panel results">
+{# While a run goes, the live log's poll swaps this panel for a fresh one as results come in (oob). #}
+<section class="panel results" id="results"{% if oob %} hx-swap-oob="outerHTML"{% endif %}>
   <h2>Results <span class="result-total">{{ result_total }}</span></h2>
   <p class="panel-intro">Open a result to see what it checked, its SQL and why it warned or failed.</p>
   <div class="result-groups">
     {% for b in buckets %}
-    <details class="result-group result-group-{{ b.key }}"{% if b.open %} open{% endif %}>
+    <details class="result-group result-group-{{ b.key }}" data-key="group:{{ b.key }}"{% if b.open %} open{% endif %}>
       <summary>
         <i class="{{ b.icon }}" aria-hidden="true"></i>
         <span class="result-label">{{ b.label }}</span>
@@ -42,7 +43,7 @@
       <div class="result-body">
         {% if b.nested %}
         {% for t in b.types %}
-        <details class="result-type"{% if t.open %} open{% endif %}>
+        <details class="result-type" data-key="type:{{ b.key }}:{{ t.type }}"{% if t.open %} open{% endif %}>
           <summary><span class="result-label">{{ t.label|capitalize }}</span> <span class="result-count">{{ t.count }}</span></summary>
           {{ rows(t.rows, run.id, b.show_status) }}
         </details>

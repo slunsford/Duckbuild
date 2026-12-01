@@ -211,6 +211,46 @@ def test_dbt_killed_by_the_system(worker, sql, keys, repo):
     assert "killed by the system (SIGKILL)" in log_text(sql, run_id)
 
 
+def test_results_show_as_nodes_finish(worker, sql, keys, repo):
+    """Each node's result is recorded as dbt finishes it, then filled in from run_results.json."""
+    set_behaviour(repo, sleep=30)
+    run_id = runs.enqueue_job(sql, make_job(sql, make_env(sql, keys)), "manual")
+    thread = threading.Thread(target=worker.run_once)
+    thread.start()
+    deadline = time.monotonic() + 20
+    live = []
+    while not live and time.monotonic() < deadline:
+        time.sleep(0.1)
+        live = sql.execute(
+            "select unique_id, status, execution_time, message from run_nodes where run_id = %s", (run_id,)
+        ).fetchall()
+    assert live == [
+        {"unique_id": "model.analytics.orders", "status": "success", "execution_time": 1.25, "message": None}
+    ]
+    assert run_row(sql, run_id)["status"] == "running"
+    runs.request_cancel(sql, run_id)
+    thread.join(timeout=20)
+    assert not thread.is_alive()
+
+
+def test_finished_results_replace_live_ones(worker, sql, keys):
+    run_id = runs.enqueue_job(sql, make_job(sql, make_env(sql, keys)), "manual")
+    worker.run_once()
+    row = sql.execute(
+        "select execution_time, message from run_nodes where run_id = %s and unique_id = 'model.analytics.orders'",
+        (run_id,),
+    ).fetchone()
+    assert row == {"execution_time": 1.5, "message": "OK"}
+
+
+def test_killed_step_keeps_what_finished(worker, sql, keys, repo):
+    set_behaviour(repo, killed=True)
+    run_id = runs.enqueue_job(sql, make_job(sql, make_env(sql, keys)), "manual")
+    worker.run_once()
+    nodes = sql.execute("select unique_id, status from run_nodes where run_id = %s", (run_id,)).fetchall()
+    assert nodes == [{"unique_id": "model.analytics.orders", "status": "success"}]
+
+
 def test_missing_ref(worker, sql, keys):
     env_id = make_env(sql, keys, ref_name="nope")
     run_id = runs.enqueue_job(sql, make_job(sql, env_id), "manual")

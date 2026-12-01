@@ -46,6 +46,21 @@ def test_jobs_and_runs_ui(app, admin, sql):
     sql.execute("insert into run_logs (run_id, seq, line) values (%s, 1, 'hello <b>')", (run["id"],))
     update = browser.get(f"{run_path}/log?after=0", headers={"HX-Request": "true"})
     assert "hello &lt;b&gt;" in update.text and "after=1" in update.text
+    # No results yet: the page keeps a place for the panel, and the poll doesn't send one.
+    assert '<div id="results" hidden>' in page and 'id="results"' not in update.text
+
+    # A result comes in mid-run: the next poll sends the panel, then not again until another arrives.
+    sql.execute(
+        "insert into run_nodes (run_id, step, unique_id, resource_type, status, execution_time)"
+        " values (%s, 2, 'model.shop.orders', 'model', 'success', 1.2)",
+        (run["id"],),
+    )
+    update = browser.get(f"{run_path}/log?after=1&results_seen=0", headers={"HX-Request": "true"}).text
+    assert (
+        'id="results" hx-swap-oob="outerHTML"' in update and "orders" in update and "results_seen=1" in update
+    )
+    update = browser.get(f"{run_path}/log?after=1&results_seen=1", headers={"HX-Request": "true"}).text
+    assert 'id="results"' not in update and "results_seen=1" in update
 
     browser.post(f"{run_path}/cancel")
     assert sql.execute("select status::text as s from runs").fetchone()["s"] == "cancelled"

@@ -459,13 +459,19 @@ class Worker:
                     )
                 )
                 (project_dir / "target" / "run_results.json").unlink(missing_ok=True)
+                # dbt also writes its log as JSON lines, one folder per step, so results show as nodes finish.
+                # Set by environment, not flags, so a command that doesn't take them still runs.
+                step_logs = run_dir / "dbt-logs" / str(position)
+                feed = artifacts.NodeFeed(conn, run["id"], position, step_logs / "dbt.log")
                 exit_code, cancelled = process.run(
                     argv,
                     cwd=project_dir,
-                    env=child_env,
+                    env={**child_env, "DBT_LOG_PATH": str(step_logs), "DBT_LOG_FORMAT_FILE": "json"},
                     log=log_writer,
                     should_cancel=heartbeat.cancel_requested.is_set,
+                    on_tick=feed.poll,
                 )
+                feed.poll(final=True)
                 if not cancelled and (killed := process.killed_message(exit_code)):
                     log_writer.write(killed)
                     error = killed

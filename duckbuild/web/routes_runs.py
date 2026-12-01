@@ -426,6 +426,27 @@ def _diff_save(conn: Conn, run_id: int) -> dict[str, Any] | None:
     return {**row, "blocker": diffs.save_blocker(conn, run_id)}
 
 
+def _steps(conn: Conn, run_id: int) -> list[dict[str, Any]]:
+    return conn.execute(
+        "select position, args, status::text as status, exit_code, started_at, finished_at from run_steps"
+        " where run_id = %s order by position",
+        (run_id,),
+    ).fetchall()
+
+
+def _results(conn: Conn, run_id: int, run_steps: list[dict[str, Any]]) -> dict[str, Any]:
+    """The results panel's context: node results grouped for the page, and how many there are."""
+    nodes = conn.execute(
+        "select step, unique_id, resource_type, status, execution_time, message, failures from run_nodes"
+        " where run_id = %s order by step, unique_id",
+        (run_id,),
+    ).fetchall()
+    return {
+        "buckets": results.group(nodes, {s["position"]: shlex.join(s["args"]) for s in run_steps}),
+        "result_total": len(nodes),
+    }
+
+
 @router.get("/runs/{run_id}")
 def show_run(run_id: int, ctx: Viewer) -> Response:
     if not ctx.can("operator"):
@@ -439,23 +460,13 @@ def show_run(run_id: int, ctx: Viewer) -> Response:
     lines = ctx.conn.execute(
         "select seq, line from run_logs where run_id = %s order by seq", (run_id,)
     ).fetchall()
-    nodes = ctx.conn.execute(
-        "select step, unique_id, resource_type, status, execution_time, message, failures from run_nodes"
-        " where run_id = %s order by step, unique_id",
-        (run_id,),
-    ).fetchall()
-    run_steps = ctx.conn.execute(
-        "select position, args, status::text as status, exit_code, started_at, finished_at from run_steps"
-        " where run_id = %s order by position",
-        (run_id,),
-    ).fetchall()
+    run_steps = _steps(ctx.conn, run_id)
     return ctx.render(
         "runs/detail.html",
         run=run,
         lines=lines,
         last_seq=lines[-1]["seq"] if lines else 0,
-        buckets=results.group(nodes, {s["position"]: shlex.join(s["args"]) for s in run_steps}),
-        result_total=len(nodes),
+        **_results(ctx.conn, run_id, run_steps),
         steps=run_steps,
         # A diff holds rows of the data itself, so it's for operators and admins, not viewers.
         diff=diffs.load(ctx.conn, run_id),
@@ -521,8 +532,9 @@ def download_log(run_id: int, ctx: Operator) -> Response:
 
 
 @router.get("/runs/{run_id}/log")
-def run_log(run_id: int, ctx: Operator, after: int = 0) -> Response:
-    """New log lines since `after`, for the live log. Reloads the page once the run finishes."""
+def run_log(run_id: int, ctx: Operator, after: int = 0, results_seen: int = 0) -> Response:
+    """New log lines since `after`, for the live log, and the results panel again once more results are in
+    than the page has (`results_seen`). Reloads the page once the run finishes."""
     run = _run(ctx.conn, run_id)
     lines = ctx.conn.execute(
         "select seq, line from run_logs where run_id = %s and seq > %s order by seq limit 2000",
@@ -531,8 +543,15 @@ def run_log(run_id: int, ctx: Operator, after: int = 0) -> Response:
     finished = run["status"] in runs.FINISHED
     if finished and len(lines) < 2000:
         return HTMLResponse("", headers={"HX-Refresh": "true"})
+    count = ctx.conn.execute("select count(*) as n from run_nodes where run_id = %s", (run_id,)).fetchone()
+    total = count["n"] if count else 0
+    panel = _results(ctx.conn, run_id, _steps(ctx.conn, run_id)) if total != results_seen else {}
     return ctx.render(
-        "runs/_log_update.html", run=run, lines=lines, last_seq=lines[-1]["seq"] if lines else after
+        "runs/_log_update.html",
+        run=run,
+        lines=lines,
+        last_seq=lines[-1]["seq"] if lines else after,
+        **(panel or {"result_total": total}),
     )
 
 

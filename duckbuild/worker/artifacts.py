@@ -9,6 +9,7 @@ directory is what later runs pass to --state.
 import json
 import shutil
 import textwrap
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -163,6 +164,84 @@ def load_results(
             "insert into run_nodes"
             " (run_id, step, unique_id, resource_type, status, execution_time, message, failures, detail)"
             " values (%s, %s, %s, %s, %s, %s, %s, %s, %s)"
-            " on conflict (run_id, step, unique_id) do update set detail = excluded.detail",
+            # Replaces what the live feed recorded mid-step with dbt's full result.
+            " on conflict (run_id, step, unique_id) do update set resource_type = excluded.resource_type,"
+            " status = excluded.status, execution_time = excluded.execution_time, message = excluded.message,"
+            " failures = excluded.failures, detail = excluded.detail",
             rows,
         )
+
+
+class NodeFeed:
+    """Records each node's result as dbt finishes it, so the run page fills in while a step runs.
+
+    dbt writes a JSON log file beside its console output (DBT_LOG_FORMAT_FILE=json); each NodeFinished event
+    carries a node's status, time and failing count. Messages and details come from run_results.json once the
+    step ends, which `load_results` writes over these rows. A step that's killed keeps what finished.
+    """
+
+    INTERVAL = 1.0
+
+    def __init__(self, conn: Conn, run_id: int, step: int, log_file: Path):
+        self.conn = conn
+        self.run_id = run_id
+        self.step = step
+        self.log_file = log_file
+        self.offset = 0
+        self.polled_at = 0.0
+
+    def poll(self, final: bool = False) -> None:
+        now = time.monotonic()
+        if not final and now - self.polled_at < self.INTERVAL:
+            return
+        self.polled_at = now
+        try:
+            with self.log_file.open("rb") as f:
+                f.seek(self.offset)
+                chunk = f.read()
+        except OSError:
+            return
+        # Only whole lines; a partly written one waits for the next poll.
+        end = chunk.rfind(b"\n") + 1
+        if not end:
+            return
+        self.offset += end
+        rows = []
+        for raw in chunk[:end].splitlines():
+            if b'"NodeFinished"' not in raw:
+                continue
+            try:
+                event = json.loads(raw)
+            except ValueError:
+                continue
+            if (event.get("info") or {}).get("name") != "NodeFinished":
+                continue
+            data = event.get("data") or {}
+            node = data.get("node_info") or {}
+            result = data.get("run_result") or {}
+            unique_id = node.get("unique_id")
+            status = result.get("status") or node.get("node_status")
+            if not unique_id or not status:
+                continue
+            failures = result.get("num_failures")
+            rows.append(
+                (
+                    self.run_id,
+                    self.step,
+                    unique_id,
+                    node.get("resource_type") or unique_id.split(".", 1)[0] or "unknown",
+                    str(status),
+                    result.get("execution_time"),
+                    failures if isinstance(failures, int) else None,
+                )
+            )
+        if not rows:
+            return
+        with self.conn.cursor() as cur:
+            cur.executemany(
+                "insert into run_nodes (run_id, step, unique_id, resource_type, status, execution_time, failures)"
+                " values (%s, %s, %s, %s, %s, %s, %s)"
+                " on conflict (run_id, step, unique_id) do update set status = excluded.status,"
+                " execution_time = excluded.execution_time, failures = excluded.failures",
+                rows,
+            )

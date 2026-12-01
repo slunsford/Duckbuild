@@ -97,8 +97,10 @@ def test_run_page_groups_results(app, admin, sql, keys):
             ),
         )
     page = browser.get(f"/runs/{run_id}").text
-    assert '<details class="result-group result-group-failed" open>' in page
-    assert '<details class="result-group result-group-passed">' in page  # Collapsed: 45 passing results.
+    assert '<details class="result-group result-group-failed" data-key="group:failed" open>' in page
+    assert (
+        '<details class="result-group result-group-passed" data-key="group:passed">' in page
+    )  # Collapsed: 45 passing results.
     assert "Binder Error &lt;x&gt;" in page and 'title="model.shop.broken"' in page
     assert '<span class="result-total">46</span>' in page
 

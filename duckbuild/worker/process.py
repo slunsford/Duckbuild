@@ -88,9 +88,11 @@ def run(
     env: dict[str, str],
     log: RunLog,
     should_cancel: Callable[[], bool],
+    on_tick: Callable[[], None] | None = None,
 ) -> tuple[int, bool]:
     """Run to completion, stopping the process group if `should_cancel` turns true.
 
+    `on_tick` is called often while dbt runs (at least every FLUSH_SECONDS), to pick up its other output.
     Returns (exit code, whether it was cancelled).
     """
     proc = subprocess.Popen(
@@ -118,14 +120,16 @@ def run(
     reader.start()
 
     try:
-        return _follow(proc, lines, log, should_cancel)
+        return _follow(proc, lines, log, should_cancel, on_tick)
     except BaseException:
         # The worker is stopping (Ctrl-C, SIGTERM): don't leave dbt running on its own.
         _signal(proc, signal.SIGKILL)
         raise
 
 
-def _follow(proc, lines, log: RunLog, should_cancel: Callable[[], bool]) -> tuple[int, bool]:
+def _follow(
+    proc, lines, log: RunLog, should_cancel: Callable[[], bool], on_tick: Callable[[], None] | None = None
+) -> tuple[int, bool]:
     cancelled = False
     terminate_at: float | None = None
     done = False
@@ -138,6 +142,8 @@ def _follow(proc, lines, log: RunLog, should_cancel: Callable[[], bool]) -> tupl
                 log.write(line)
         except queue.Empty:
             log.flush()
+        if on_tick:
+            on_tick()
         now = time.monotonic()
         if not cancelled and should_cancel():
             cancelled = True

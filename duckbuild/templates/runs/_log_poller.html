@@ -1,1 +1,1 @@
-<div id="log-poller" hx-get="/runs/{{ run.id }}/log?after={{ last_seq }}" hx-trigger="every 2s" hx-swap="outerHTML" aria-live="polite" class="muted">Live…</div>
+<div id="log-poller" hx-get="/runs/{{ run.id }}/log?after={{ last_seq }}&amp;results_seen={{ result_total }}" hx-trigger="every 2s" hx-swap="outerHTML" aria-live="polite" class="muted">Live…</div>
