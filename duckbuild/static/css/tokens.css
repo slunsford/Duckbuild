@@ -39,6 +39,8 @@
   --shadow-sm: 0 1px 2px rgb(24 24 20 / 0.05);
   --shadow: 0 1px 2px rgb(24 24 20 / 0.04), 0 2px 8px rgb(24 24 20 / 0.04);
   --shadow-lg: 0 2px 4px rgb(24 24 20 / 0.04), 0 12px 32px rgb(24 24 20 / 0.12);
+  /* For the tab bar: reaches at most 9px past its edge, so it ends inside the 0.6rem gap above the safe area. */
+  --shadow-float: 0 1px 3px rgb(24 24 20 / 0.06), 0 0 16px -7px rgb(24 24 20 / 0.3);
   --focus-ring: 0 0 0 3px var(--accent-ring);
 
   /* Logs and SQL are shown on a dark panel in both themes, like a terminal. */
@@ -87,6 +89,7 @@
     --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.3);
     --shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 2px 8px rgb(0 0 0 / 0.2);
     --shadow-lg: 0 2px 4px rgb(0 0 0 / 0.3), 0 12px 32px rgb(0 0 0 / 0.5);
+    --shadow-float: 0 1px 3px rgb(0 0 0 / 0.3), 0 0 16px -7px rgb(0 0 0 / 0.7);
 
     /* The same hues stepped for the dark surface, validated against it. */
     --series-1: #3987e5;
