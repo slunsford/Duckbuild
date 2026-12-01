@@ -323,6 +323,7 @@ def imports(
                         out.append(
                             {
                                 "environment_id": env["id"],
+                                "share": name,
                                 "kind": "grant",
                                 "share_id": share["id"],
                                 "name": share["name"],
@@ -438,6 +439,7 @@ def plan(
                     "create_share",
                     f"Create share {name} from {share['database']} ({described})",
                     [share_sql(share)],
+                    share=name,
                 )
                 have_grants: set[tuple[str, str]] = set()
             else:
@@ -473,6 +475,7 @@ def plan(
                     "grant",
                     f"Grant read on {name} to {kind} {grantee}",
                     [f"grant read on share {quote(name)} to {kind} {quote(grantee)}"],
+                    share=name,
                 )
             for kind, grantee in sorted(have_grants - want_grants - keep):
                 op(
@@ -498,12 +501,15 @@ def plan(
                         "attach",
                         f"Attach share {name}, which {env['name']}'s runs read as {a['alias']}",
                         [f"attach {sql_string(url)} as {quote(name)}"],
+                        share=name,
                     )
                 else:
                     findings.append(
                         {
                             "kind": "not_attachable",
                             "environment": env["name"],
+                            "environment_id": env["id"],
+                            "share": name,
                             "detail": f"Its runs read {a['source']} as {a['alias']}, but {env['service_account']}"
                             f" has no database or share named {name}, and none is shared with it.",
                         }
@@ -582,6 +588,39 @@ def plan(
     for i, o in enumerate(ops, 1):
         o["id"] = i
     return ops, findings, forget
+
+
+# What a blocked run's page may apply: operations that only add, never drop or replace.
+ADDITIVE = frozenset({"create_database", "create_share", "grant", "attach"})
+
+
+def reads(env: dict[str, Any]) -> set[str]:
+    """The shares and databases an environment's runs read by name (md:<name>)."""
+    return {m[1] for a in env.get("attachments", []) if (m := ATTACH_BY_NAME.match(a["source"]))}
+
+
+def fix(plan: dict[str, Any], env: dict[str, Any]) -> dict[str, Any]:
+    """What in a plan unblocks an environment's runs: the additive operations on it or on the shares it reads,
+    the problems with no operation, and the connections that couldn't be read."""
+    names = reads(env)
+    ops = [
+        o
+        for o in plan["operations"]
+        if o["action"] in ADDITIVE and (o["environment_id"] == env["id"] or o.get("share") in names)
+    ]
+    # A share the plan creates or grants has no URL to attach by until then; the run attaches it itself.
+    granted = {o.get("share") for o in ops if o["action"] in ("create_share", "grant")}
+    findings = [
+        f
+        for f in plan["findings"]
+        if (
+            f["kind"] == "not_attachable"
+            and f.get("environment_id") == env["id"]
+            and f.get("share") not in granted
+        )
+        or f["kind"] == "read_error"
+    ]
+    return {"operations": ops, "findings": findings}
 
 
 def sql_string(value: str) -> str:

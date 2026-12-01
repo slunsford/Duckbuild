@@ -150,7 +150,7 @@ def on_run_finished(conn: Conn, run_id: int, base_url: str) -> int | None:
         " where r.id = %s",
         (run_id,),
     ).fetchone()
-    if run is None or run["status"] not in ("success", "failed", "error"):
+    if run is None or run["status"] not in ("success", "failed", "error", "blocked"):
         return None  # No job, still running, or cancelled: cancelling isn't a failure.
     run["environment_name"] = environment_label(conn, run["environment_id"], run["environment_name"])
 
@@ -390,6 +390,7 @@ def _run_facts(run: dict[str, Any], link: str) -> list[mail.Fact]:
 
 def _failure(conn: Conn, run: dict[str, Any], base_url: str) -> mail.Message:
     instance = _instance(conn)
+    blocked = run["status"] == "blocked"
     where = f"{run['job_name']} in {run['environment_name']}"
     link = f"{base_url}/runs/{run['id']}"
     facts = _run_facts(run, link)
@@ -411,9 +412,15 @@ def _failure(conn: Conn, run: dict[str, Any], base_url: str) -> mail.Message:
         kind="failure",
         instance_name=instance["name"],
         accent=instance["accent_color"],
-        subject=f"[{instance['name']}] Failed: {where}",
-        headline=f"{where} failed",
-        intro=f"Run #{run['id']} failed. It's the first failure since the job last succeeded.",
+        subject=f"[{instance['name']}] {'Blocked' if blocked else 'Failed'}: {where}",
+        headline=f"{where} {'is blocked' if blocked else 'failed'}",
+        intro=(
+            f"Run #{run['id']} didn't start dbt: the service account is missing something the run reads. Its page"
+            " shows what, and can fix it and run it again."
+            if blocked
+            else f"Run #{run['id']} failed."
+        )
+        + " It's the first failure since the job last succeeded.",
         facts=facts,
         error=run["error"],
         nodes=[mail.Node(n["unique_id"], n["status"], n["message"]) for n in failing[:10]],

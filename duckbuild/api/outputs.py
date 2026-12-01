@@ -85,7 +85,11 @@ DIFF_MODEL = obj(
 TOTAL = field("integer", "How many there are in all.")
 RESULT = field("string", "What happened, in a sentence.")
 CHANGED = items(field("string"), "What changed, one line each.")
-RUN_STATUS = field("string", "queued, running, success, failed, error or cancelled.")
+RUN_STATUS = field(
+    "string",
+    "queued, running, success, failed, error, cancelled, or blocked (the service account was missing something the"
+    " run reads, found before dbt started).",
+)
 
 ENVIRONMENT = obj(
     name=field("string"),

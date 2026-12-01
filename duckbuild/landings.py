@@ -109,7 +109,7 @@ def watched(conn: Conn, flight_id: int) -> bool:
 
 # Runs whose landings the job's next run picks up again, since they didn't build them. A cancelled run isn't a
 # failure: someone chose to stop it.
-UNBUILT = "select id from runs where job_id = %(job)s and status in ('failed', 'error')"
+UNBUILT = "select id from runs where job_id = %(job)s and status in ('failed', 'error', 'blocked')"
 
 
 def fire_due(conn: Conn, now: datetime) -> int:

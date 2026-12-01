@@ -16,7 +16,8 @@
   {% endif %}
 </header>
 
-{% if run.error %}<p class="form-error run-error" role="alert">{{ run.error }}</p>{% endif %}
+{% if blocked %}{% include "runs/_blocked.html" %}
+{% elif run.error %}<p class="form-error run-error" role="alert">{{ run.error }}</p>{% endif %}
 
 <section class="panel">
   <dl class="details">

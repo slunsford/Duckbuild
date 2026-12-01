@@ -8,8 +8,20 @@ from typing import Any
 from fastapi import APIRouter
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from psycopg import errors
+from psycopg.types.json import Jsonb
 
-from duckbuild import audit, diffs, ingest, job_types, operations, run_artifacts, runs, schedules, steps
+from duckbuild import (
+    audit,
+    diffs,
+    ingest,
+    job_types,
+    operations,
+    reconcile,
+    run_artifacts,
+    runs,
+    schedules,
+    steps,
+)
 from duckbuild.db import Conn
 from duckbuild.web import ansi, health, results
 from duckbuild.web.context import Admin, Ctx, NotFound, Operator, Viewer
@@ -377,7 +389,7 @@ RUN_COLUMNS = (
     " r.kind, r.pr_number, r.schema_override, r.database_override,"
     " (select p.url from pull_requests p where p.project_id = r.project_id and p.number = r.pr_number) as pr_url,"
     " r.dbt_version, r.duckdb_version, e.slug, pr.slug as project_slug, pr.repo_url, e.name as environment_name,"
-    " e.ref_kind::text as ref_kind, e.ref_name,"
+    " e.ref_kind::text as ref_kind, e.ref_name, e.id as environment_id, e.project_id,"
     " j.id as job_id, j.name as job_name,"
     " u.display_name as triggered_by_name"
 )
@@ -473,6 +485,7 @@ def show_run(run_id: int, ctx: Viewer) -> Response:
         diff_save=_diff_save(ctx.conn, run_id),
         artifacts=run_artifacts.listing(ctx.settings.artifacts_dir, run_id),
         finished=run["status"] in runs.FINISHED,
+        blocked=_blocked(ctx.conn, run) if run["status"] == "blocked" else None,
     )
 
 
@@ -565,6 +578,99 @@ def save_diff(run_id: int, ctx: Operator) -> Response:
     except operations.CantSave as e:
         return PlainTextResponse(str(e), status_code=409)
     return RedirectResponse(f"/runs/{save_run}", status_code=303)
+
+
+# A blocked run: what's missing, and the reconcile operations that fix it
+
+
+def _fix_plan(conn: Conn, run_id: int, lock: bool = False) -> dict[str, Any] | None:
+    """The latest reconcile plan read for a blocked run."""
+    return conn.execute(
+        "select p.*, p.read_at < now() - %s::interval as expired, a.display_name as applied_by_name"
+        " from reconcile_plans p left join users a on a.id = p.applied_by where p.run_id = %s"
+        " order by p.id desc limit 1" + (" for update of p" if lock else ""),
+        (f"{reconcile.APPLY_WITHIN_MINUTES} minutes", run_id),
+    ).fetchone()
+
+
+def _run_environment(conn: Conn, run: dict[str, Any]) -> dict[str, Any] | None:
+    """The run's environment as reconcile sees it, with what it owns and attaches."""
+    envs = reconcile.load_environments(conn, run["project_id"])
+    return next((e for e in envs if e["id"] == run["environment_id"]), None)
+
+
+def _blocked(conn: Conn, run: dict[str, Any]) -> dict[str, Any]:
+    """What the blocked run's page shows: its plan's state, and from it what fixes this environment."""
+    plan = _fix_plan(conn, run["id"])
+    env = _run_environment(conn, run)
+    fix = reconcile.fix(plan, env) if plan and env else {"operations": [], "findings": []}
+    if plan is None:
+        state = "none"
+    elif plan["status"] in ("requested", "reading"):
+        state = "reading"
+    elif plan["status"] in ("apply_requested", "applying"):
+        state = "applying"
+    elif plan["status"] == "superseded" or (plan["status"] == "ready" and plan["expired"]):
+        state = "out_of_date"
+    else:
+        state = plan["status"]  # ready, applied or failed
+    return {"plan": plan, "state": state, "active": state in ("reading", "applying"), **fix}
+
+
+@router.get("/runs/{run_id}/fix")
+def blocked_partial(run_id: int, ctx: Operator) -> Response:
+    """The blocked panel alone, polled while the plan is read or applied. Once the fix is applied and the run
+    started again, goes to the new run."""
+    run = _run(ctx.conn, run_id)
+    blocked = _blocked(ctx.conn, run)
+    if blocked["plan"] and blocked["plan"]["rerun_id"]:
+        return HTMLResponse("", headers={"HX-Redirect": f"/runs/{blocked['plan']['rerun_id']}"})
+    return ctx.render("runs/_blocked.html", run=run, blocked=blocked)
+
+
+@router.post("/runs/{run_id}/fix")
+def apply_fix(run_id: int, ctx: Operator) -> Response:
+    """Apply what fixes a blocked run, only operations that add, then run it again."""
+    run = _run(ctx.conn, run_id)
+    assert ctx.user is not None
+    plan = _fix_plan(ctx.conn, run_id, lock=True)
+    if run["status"] != "blocked" or plan is None or plan["status"] != "ready" or plan["expired"]:
+        return RedirectResponse(f"/runs/{run_id}", status_code=303)
+    env = _run_environment(ctx.conn, run)
+    chosen = {o["id"] for o in reconcile.fix(plan, env)["operations"]} if env else set()
+    if not chosen:
+        return RedirectResponse(f"/runs/{run_id}", status_code=303)
+    ops = plan["operations"]
+    for o in ops:
+        o["selected"] = o["id"] in chosen
+    ctx.conn.execute(
+        "update reconcile_plans set status = 'apply_requested', applied_by = %s, applied_at = now(),"
+        " rerun_by = %s, operations = %s where id = %s",
+        (ctx.user["id"], ctx.user["id"], Jsonb(ops), plan["id"]),
+    )
+    ctx.conn.execute(f"notify {runs.NOTIFY_CHANNEL}")
+    audit.record(
+        ctx.conn,
+        ctx.user["id"],
+        "reconcile.apply",
+        "reconcile_plan",
+        plan["id"],
+        {"operations": [o["summary"] for o in ops if o["selected"]], "run": run_id},
+    )
+    return RedirectResponse(f"/runs/{run_id}", status_code=303)
+
+
+@router.post("/runs/{run_id}/fix/check")
+def check_fix(run_id: int, ctx: Operator) -> Response:
+    """Read the project's plan again for a blocked run, when the last one is out of date or failed."""
+    run = _run(ctx.conn, run_id)
+    assert ctx.user is not None
+    if run["status"] == "blocked":
+        plan_id = reconcile.request(ctx.conn, run["project_id"], "check", ctx.user["id"])
+        if plan_id is not None:
+            ctx.conn.execute("update reconcile_plans set run_id = %s where id = %s", (run_id, plan_id))
+            audit.record(ctx.conn, ctx.user["id"], "reconcile.check", "run", run_id)
+    return RedirectResponse(f"/runs/{run_id}", status_code=303)
 
 
 @router.post("/runs/{run_id}/cancel")

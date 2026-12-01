@@ -14,7 +14,7 @@ from typing import Any
 import duckdb
 
 from duckbuild import ci, semantic
-from duckbuild.worker.errors import RunError
+from duckbuild.worker.errors import Blocked, RunError
 
 # What prepare_account says when it makes the target database; the worker records those made for pull requests.
 CREATED = "Created the database "
@@ -78,17 +78,22 @@ def prepare_account(
                         "select name, url from md_information_schema.shared_with_me"
                     ).fetchall()
                 }
+                missing = []
                 for a in wanted:
                     name = a["source"][3:]
                     if name in have:
                         continue
                     if name not in shared:
-                        raise RunError(
-                            f"The service account has no database or share named {name} (attached as {a['alias']}). "
-                            "Share it with the service account, or change the attachment."
-                        )
+                        missing.append(f"{name} (attached as {a['alias']})")
+                        continue
                     conn.execute(f"attach '{shared[name]}' as \"{name}\"")
                     done.append(f"Attached the share {name} as {a['alias']}")
+                if missing:
+                    raise Blocked(
+                        "The service account has no database or share named "
+                        + ", ".join(missing)
+                        + ", and none is shared with it."
+                    )
             # Names and types only, never values: so a failed read from cloud storage can be traced to a
             # missing secret. MotherDuck secrets belong to one account; a person's aren't the service account's.
             secrets = conn.execute(

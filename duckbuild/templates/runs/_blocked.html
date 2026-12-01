@@ -1,0 +1,85 @@
+{#- A blocked run: what its service account is missing, and the reconcile operations that fix it. Polls itself while
+    the plan is read or applied; once the fix is applied, the poll goes to the run it started. -#}
+{% from "_macros.html" import datetime %}
+{% set icons = {
+  "create_database": "fa-solid fa-database",
+  "create_share": "fa-solid fa-share-nodes",
+  "grant": "fa-solid fa-user-plus",
+  "attach": "fa-solid fa-link",
+} %}
+{% set plan = blocked.plan %}
+{% set shown_outcomes = blocked.state in ("applying", "applied", "failed") %}
+<section id="blocked" class="panel reconcile-plan blocked-run" aria-live="polite"
+  {% if blocked.active %}hx-get="/runs/{{ run.id }}/fix" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+  <h2>What's blocking it</h2>
+  <p class="run-error form-error" role="alert">{{ run.error }}</p>
+
+  <div class="plan-status">
+    <p>
+      {% if blocked.state == "none" %}
+      The plan that fixes it wasn't read.
+      {% elif blocked.state == "reading" %}
+      <i class="spinner" aria-hidden="true"></i>Reading what MotherDuck has…
+      {% elif blocked.state == "applying" %}
+      <i class="spinner" aria-hidden="true"></i>Applying, as {{ plan.applied_by_name or "someone" }} asked…
+      {% elif blocked.state == "applied" %}
+      <i class="fa-solid fa-check" aria-hidden="true"></i>Fixed by {{ plan.applied_by_name or "someone" }}, {{ datetime(plan.finished_at) }}.{% if plan.rerun_id %} It ran again as <a href="/runs/{{ plan.rerun_id }}">run #{{ plan.rerun_id }}</a>.{% endif %}
+      {% elif blocked.state == "failed" and plan.error %}
+      <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>{{ plan.error }}
+      {% elif blocked.state == "failed" %}
+      <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>Some operations failed, so it wasn't run again.
+      {% elif blocked.state == "out_of_date" %}
+      The plan is out of date: what the environments record changed, or it was read more than an hour ago.
+      {% elif blocked.operations %}
+      These fix it. They only add: nothing is dropped or replaced.
+      {% elif not blocked.findings %}
+      The plan has nothing that fixes it. MotherDuck may have changed since the run.
+      {% endif %}
+    </p>
+    {% if blocked.state in ("none", "out_of_date", "failed") or (blocked.state == "ready" and not blocked.operations) %}
+    <form method="post" action="/runs/{{ run.id }}/fix/check">
+      <button class="button"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>Check again</button>
+    </form>
+    {% endif %}
+  </div>
+
+  {% if blocked.operations and blocked.state not in ("none", "out_of_date", "reading") %}
+  <ul class="operation-list">
+    {% for o in blocked.operations %}
+    <li class="operation">
+      {% if shown_outcomes %}
+        {% if o.outcome == "done" %}<span class="status status-ok"><i class="fa-solid fa-check" aria-hidden="true"></i>Done</span>
+        {% elif o.outcome == "failed" %}<span class="status status-danger"><i class="fa-solid fa-xmark" aria-hidden="true"></i>Failed</span>
+        {% else %}<span class="status status-muted"><i class="fa-solid fa-hourglass-half" aria-hidden="true"></i>Waiting</span>{% endif %}
+      {% endif %}
+      <div class="operation-body">
+        <label><i class="{{ icons[o.action] }}" aria-hidden="true"></i>{{ o.summary }}</label>
+        <span class="muted">{{ o.environment }} · as {{ o.connection }}</span>
+        {% if o.error %}<p class="form-error">{{ o.error }}</p>{% endif %}
+        <details class="operation-sql"><summary>SQL</summary><pre><code>{{ o.statements|join(";\n") }};</code></pre></details>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+
+  {% if blocked.findings and blocked.state not in ("none", "reading") %}
+  <h3>Can't be fixed from here</h3>
+  <ul class="plain-list">
+    {% for f in blocked.findings %}
+    {% if f.kind == "read_error" %}
+    <li>Couldn't read <strong>{{ f.connection }}</strong>: <span class="form-error">{{ f.detail }}</span></li>
+    {% else %}
+    <li>{{ f.detail }} Share it with the account, or change the environment's attachments.</li>
+    {% endif %}
+    {% endfor %}
+  </ul>
+  {% endif %}
+
+  {% if blocked.state == "ready" and blocked.operations %}
+  <form class="form-actions" method="post" action="/runs/{{ run.id }}/fix">
+    <button class="button button-primary"><i class="fa-solid fa-wrench" aria-hidden="true"></i>Apply and run again</button>
+    {% if ctx.can("admin") %}<a href="{{ ctx.environments_path(run.project_slug) }}/reconcile">See the whole plan</a>{% endif %}
+  </form>
+  {% endif %}
+</section>

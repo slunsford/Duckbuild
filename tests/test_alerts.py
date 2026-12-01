@@ -174,6 +174,20 @@ def test_errors_alert_but_cancellations_do_not(worker, sql, keys, job):
     assert alerts.on_run_finished(sql, run_id, "http://x") is None
 
 
+def test_a_blocked_run_alerts_and_says_what_it_needs(worker, sql, job):
+    from duckbuild.worker.errors import Blocked
+
+    def prepare(*args):
+        raise Blocked("The service account has no database or share named ingest (attached as ingest).")
+
+    worker.prepare_account = prepare
+    worker.read_account = lambda token, work_dir, username=None: {"databases": [], "shares": []}
+    run_job(worker, sql, job)
+    sent = deliveries(sql)[0]
+    assert sent["subject"] == "[Duckbuild] Blocked: Nightly in Main › Prod"
+    assert "didn't start dbt" in sent["body"] and "named ingest" in sent["body"]
+
+
 def test_no_recipients_still_tracks_state(worker, sql, keys, repo):
     set_behaviour(repo, exit=1)
     job_id = make_job(sql, make_env(sql, keys))

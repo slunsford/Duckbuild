@@ -728,7 +728,160 @@ def test_a_share_nobody_shared_is_reported():
         {
             "kind": "not_attachable",
             "environment": "Env 2",
+            "environment_id": 2,
+            "share": "ingest",
             "detail": "Its runs read md:ingest as ingest, but dev_sa has no database or share named ingest,"
             " and none is shared with it.",
         }
     ]
+
+
+# A blocked run: the part of a plan that fixes one environment
+
+
+def test_the_fix_is_what_adds_to_the_environment_or_the_shares_it_reads():
+    owner = env(
+        id=1,
+        connection_id=1,
+        target="ingest",
+        databases=[("old_db", True)],
+        shares=[("ingest", "ingest", "restricted", [["user", "dev_sa"], ["role", "analysts"]])],
+    )
+    e = reader([("ingest", "md:ingest")])
+    other = env(id=3, connection_id=3, target="analytics_other")
+    observed = {
+        "1": {"databases": ["ingest", "old_db"], "shares": []},
+        "2": {"databases": [], "shares": [], "attached": [], "shared_with_me": {}},
+        "3": {"databases": [], "shares": []},
+    }
+    ops, findings, _ = plan_for([owner, e, other], observed)
+    fix = reconcile.fix({"operations": ops, "findings": findings}, e)
+    assert [o["summary"] for o in fix["operations"]] == [
+        "Create database analytics_dev",
+        "Create share ingest from ingest (restricted, hidden, automatic updates)",
+        "Grant read on ingest to role analysts",
+        "Grant read on ingest to user dev_sa",
+    ]
+    # Never a drop, and nothing for an environment that isn't blocked. The share has no URL until it's created, so
+    # it can't be attached in this plan; the run attaches it itself once it's granted, so that isn't a problem.
+    assert "Drop database old_db" in [o["summary"] for o in ops]
+    assert [f["kind"] for f in findings] == ["not_attachable"] and fix["findings"] == []
+
+
+def test_a_share_nobody_can_grant_here_is_shown_as_the_reason():
+    e = reader([("ingest", "md:ingest")])
+    observed = {"2": {"databases": ["analytics_dev"], "shares": [], "attached": [], "shared_with_me": {}}}
+    ops, findings, _ = plan_for([e], observed)
+    fix = reconcile.fix({"operations": ops, "findings": findings}, e)
+    assert fix["operations"] == [] and [f["share"] for f in fix["findings"]] == ["ingest"]
+
+
+def test_a_blocked_run_offers_its_fix_then_runs_again(admin, sql, worker):
+    from duckbuild.worker.errors import Blocked
+
+    browser, _ = admin
+    browser.post("/projects/main/environments", data=ENV)
+    env_id = sql.execute("select id from environments where slug = 'prod'").fetchone()["id"]
+    sql.execute(
+        "insert into environment_attachments (environment_id, alias, source) values (%s, 'ingest', 'md:ingest')",
+        (env_id,),
+    )
+    browser.post("/prod/jobs", data={"name": "Nightly", "steps": ["build"], "enabled": "on"})
+    job_id = sql.execute("select id from jobs").fetchone()["id"]
+    url = "md:_share/ingest/0b8a3c9e-6f0f-4d4e-9a52-3f1d0c2b7a11"
+    state = {"attached": []}
+
+    def prepare(token, target_database, attachments, work_dir):
+        if "ingest" not in state["attached"]:
+            raise Blocked("The service account has no database or share named ingest (attached as ingest).")
+        return []
+
+    ran = []
+    worker.prepare_account = prepare
+    worker.read_account = lambda token, work_dir, username=None: {
+        "databases": ["analytics_prod"],
+        "shares": [],
+        "attached": state["attached"],
+        "shared_with_me": {"ingest": url},
+    }
+    worker.run_statements = lambda token, statements, work_dir: (
+        ran.append(statements) or state["attached"].append("ingest")
+    )
+
+    run_path = browser.post(f"/jobs/{job_id}/run", follow_redirects=False).headers["location"]
+    run_id = int(run_path.rsplit("/", 1)[1])
+    assert worker.run_once()
+    run = sql.execute("select status::text as status, error from runs where id = %s", (run_id,)).fetchone()
+    assert run["status"] == "blocked" and "named ingest" in run["error"]
+    # dbt never started, so no step ran.
+    assert {s["status"] for s in sql.execute("select status::text as status from run_steps")} == {"skipped"}
+
+    page = browser.get(run_path).text
+    assert "Blocked" in page and "What's blocking it" in page
+    assert "Attach share ingest, which Production&#39;s runs read as ingest" in page
+    assert "Apply and run again" in page and "every 2s" not in page
+
+    # The plan shows on the reconcile page too, as read for this run.
+    assert (
+        f'for blocked <a href="/runs/{run_id}">run #{run_id}</a>'
+        in browser.get("/projects/main/environments/reconcile").text
+    )
+
+    browser.post(f"{run_path}/fix")
+    assert "Applying" in browser.get(run_path).text
+    assert worker.process_reconcile() == 1
+    assert ran == [[f"attach '{url}' as \"ingest\""]]
+    plan = sql.execute("select status, rerun_id from reconcile_plans").fetchone()
+    assert plan["status"] == "applied" and plan["rerun_id"]
+    rerun = sql.execute(
+        "select status::text as status, trigger, job_id from runs where id = %s", (plan["rerun_id"],)
+    ).fetchone()
+    assert rerun == {"status": "queued", "trigger": "manual", "job_id": job_id}
+
+    # The page that watched the fix goes to the new run.
+    poll = browser.get(f"{run_path}/fix", headers={"HX-Request": "true"})
+    assert poll.headers["HX-Redirect"] == f"/runs/{plan['rerun_id']}"
+    assert "reconcile.apply" in [r["action"] for r in sql.execute("select action from audit_log")]
+
+
+def test_operators_can_fix_a_blocked_run_but_only_what_adds(admin, app, sql, worker):
+    from duckbuild.worker.errors import Blocked
+    from tests.test_runs_web import make_viewer
+
+    browser, _ = admin
+    browser.post("/projects/main/environments", data=ENV)
+    browser.post("/prod/owned/databases", data={"name": "stale_db"})
+    stale_id = sql.execute("select id from environment_databases where name = 'stale_db'").fetchone()["id"]
+    browser.post(f"/prod/owned/databases/{stale_id}/remove")
+    env_id = sql.execute("select id from environments where slug = 'prod'").fetchone()["id"]
+    sql.execute(
+        "insert into environment_attachments (environment_id, alias, source) values (%s, 'ingest', 'md:ingest')",
+        (env_id,),
+    )
+
+    def prepare(*args):
+        raise Blocked("missing ingest")
+
+    ran = []
+    worker.prepare_account = prepare
+    worker.read_account = lambda token, work_dir, username=None: {
+        "databases": ["analytics_prod", "stale_db"],
+        "shares": [],
+        "attached": [],
+        "shared_with_me": {"ingest": "md:_share/ingest/x"},
+    }
+    worker.run_statements = lambda token, statements, work_dir: ran.append(statements)
+    browser.post("/prod/jobs", data={"name": "Nightly", "steps": ["build"], "enabled": "on"})
+    job_id = sql.execute("select id from jobs").fetchone()["id"]
+    run_path = browser.post(f"/jobs/{job_id}/run", follow_redirects=False).headers["location"]
+    worker.run_once()
+
+    operator = make_viewer(app, browser, role="operator")
+    page = operator.get(run_path).text
+    assert (
+        "Apply and run again" in page and "See the whole plan" not in page
+    )  # The plan's page is for admins.
+    assert "stale_db" not in page
+    operator.post(f"{run_path}/fix")
+    worker.process_reconcile()
+    assert ran == [["attach 'md:_share/ingest/x' as \"ingest\""]]  # The drop wasn't applied.

@@ -5,6 +5,7 @@
   &.run-status-running { --tone: var(--accent-strong); }
   &.run-status-success { --tone: var(--ok); }
   &.run-status-failed, &.run-status-error { --tone: var(--danger); }
+  &.run-status-blocked { --tone: var(--warn); }
 }
 
 .node-status {
@@ -272,3 +273,9 @@
 }
 
 .data-diff .diff-saved { margin: -0.25rem 0 0.75rem; overflow-wrap: anywhere; }
+
+/* A blocked run's fix: the reconcile plan's operations for it, then what can't be fixed from here. */
+.blocked-run {
+  h3 { margin: 1.25rem 0 0.5rem; }
+  &.reconcile-plan > .form-actions { align-items: center; margin: 1.25rem 0 0; }
+}

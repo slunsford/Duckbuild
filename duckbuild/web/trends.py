@@ -15,7 +15,7 @@ from duckbuild.db import Conn
 
 RANGES = (7, 30, 90)
 SLOTS = 8
-FINISHED = "('success', 'failed', 'error')"
+FINISHED = "('success', 'failed', 'error', 'blocked')"
 
 
 def _slots(rows: list[dict[str, Any]]) -> dict[int, int | None]:
@@ -49,7 +49,7 @@ def build(
         for r in conn.execute(
             "select (r.finished_at at time zone 'UTC')::date as day,"
             " count(*) filter (where r.status = 'success') as success,"
-            " count(*) filter (where r.status in ('failed', 'error')) as failed"
+            " count(*) filter (where r.status in ('failed', 'error', 'blocked')) as failed"
             f" from runs r where r.status in {FINISHED} and r.finished_at >= %(since)s{scope}"
             " group by 1",
             params,
@@ -99,7 +99,7 @@ def build(
 
     jobs = conn.execute(
         "select j.id, j.name, e.name as environment_name, count(r.id) as runs,"
-        " count(r.id) filter (where r.status in ('failed', 'error')) as failures,"
+        " count(r.id) filter (where r.status in ('failed', 'error', 'blocked')) as failures,"
         " percentile_cont(0.5) within group (order by extract(epoch from r.finished_at - r.started_at))"
         "   as median,"
         " percentile_cont(0.9) within group (order by extract(epoch from r.finished_at - r.started_at)) as p90"

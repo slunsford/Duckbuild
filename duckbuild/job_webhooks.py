@@ -26,7 +26,11 @@ from duckbuild.settings import Settings
 log = logging.getLogger(__name__)
 
 WHEN = {"success": "On success", "failure": "On failure", "finished": "Always"}
-FIRES = {"success": ("success",), "failure": ("failed", "error"), "finished": ("success", "failed", "error")}
+FIRES = {
+    "success": ("success",),
+    "failure": ("failed", "error", "blocked"),
+    "finished": ("success", "failed", "error", "blocked"),
+}
 BACKOFF_MINUTES = (1, 5, 15, 60, 240)
 EXPIRE_AFTER = timedelta(hours=24)
 LEASE = timedelta(minutes=5)

@@ -18,7 +18,13 @@ log = logging.getLogger(__name__)
 
 # Triggers that start a run because code changed or a person asked for it.
 SHIPS_CODE = {"git", "manual"}
-STATES = {"success": "success", "failed": "failure", "error": "error", "cancelled": "error"}
+STATES = {
+    "success": "success",
+    "failed": "failure",
+    "error": "error",
+    "cancelled": "error",
+    "blocked": "error",
+}
 
 
 def _run(conn: Conn, run_id: int) -> dict[str, Any] | None:
@@ -119,6 +125,7 @@ def finished(conn: Conn, app: github.GitHubApp, run_id: int, base_url: str) -> N
         "failed": "Failed",
         "error": (run["error"] or "Stopped with an error")[:140],
         "cancelled": "Cancelled",
+        "blocked": (run["error"] or "Blocked")[:140],
     }[run["status"]]
     _status(
         app,

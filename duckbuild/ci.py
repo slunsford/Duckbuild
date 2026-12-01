@@ -39,7 +39,13 @@ PR_KINDS = ["dbt", "guides_check", "flights_check"]
 COMMENT_FLIGHTS = 15
 CHECK_FLIGHTS = 50
 
-CONCLUSIONS = {"success": "success", "failed": "failure", "error": "failure", "cancelled": "cancelled"}
+CONCLUSIONS = {
+    "success": "success",
+    "failed": "failure",
+    "error": "failure",
+    "cancelled": "cancelled",
+    "blocked": "action_required",
+}
 LABELS = {
     "queued": "⏸ Queued",
     "running": "⏳ Running",
@@ -47,6 +53,7 @@ LABELS = {
     "failed": "❌ Failed",
     "error": "⚠️ Couldn't finish",
     "cancelled": "⚪ Cancelled",
+    "blocked": "🛑 Blocked",
 }
 
 
@@ -321,6 +328,8 @@ def summarize(conn: Conn, base_url: str, run: dict[str, Any]) -> tuple[str, str,
         title = f"{min(len(failing), 20)}{'+' if len(failing) > 20 else ''} failing" if failing else "Failed"
     elif status == "error":
         title = "Couldn't finish"
+    elif status == "blocked":
+        title = "Blocked: MotherDuck isn't set up for this run"
     else:
         title = "Cancelled" if not run["error"] else run["error"][:100]
     link = f"{base_url}/runs/{run['id']}"

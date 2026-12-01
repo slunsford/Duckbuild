@@ -552,7 +552,7 @@ def _run_summary(call: Call, r: dict[str, Any]) -> dict[str, Any]:
         "job_id": JOB_ID,
         "status": {
             "type": "string",
-            "enum": ["queued", "running", "success", "failed", "error", "cancelled"],
+            "enum": ["queued", "running", "success", "failed", "error", "cancelled", "blocked"],
         },
         "pull_request": {"type": "integer", "description": "A pull request's number."},
         "before": {"type": "integer", "description": "Only runs older than this run id."},
@@ -566,7 +566,9 @@ def list_runs(call: Call) -> dict[str, Any]:
     limit = _limit(call)
     status = call.text("status")
     if status and status not in ("queued", "running", *runs.FINISHED):
-        raise ToolError("invalid", "status should be queued, running, success, failed, error or cancelled.")
+        raise ToolError(
+            "invalid", "status should be queued, running, success, failed, error, cancelled or blocked."
+        )
     where = (
         " where e.project_id = %(p)s and (%(env)s::text is null or e.slug = %(env)s)"
         " and (%(job)s::bigint is null or r.job_id = %(job)s) and (%(status)s::text is null or r.status::text = %(status)s)"

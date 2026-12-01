@@ -56,7 +56,7 @@ from duckbuild.worker import flights as flight_work
 from duckbuild.worker import guides as guide_work
 from duckbuild.worker import history as history_work
 from duckbuild.worker import semantic as semantic_work
-from duckbuild.worker.errors import RunError
+from duckbuild.worker.errors import Blocked, RunError
 from duckbuild.worker.motherduck import (
     CREATED,
     attach_share,
@@ -542,6 +542,11 @@ class Worker:
             self._settle_steps(conn, run["id"], "error")
             self._finish(conn, run["id"], "error", error="The worker was shut down during this run.")
             raise
+        except Blocked as e:
+            log_writer.write(f"Run blocked before dbt started: {e}")
+            self._settle_steps(conn, run["id"], "blocked")
+            self._finish(conn, run["id"], "blocked", error=str(e))
+            log_writer.write(self._plan_fix(conn, run))
         except RunError as e:
             log_writer.write(f"Run stopped: {e}")
             self._settle_steps(conn, run["id"], "error")
@@ -827,6 +832,36 @@ class Worker:
                     )
         return handled
 
+    def _plan_fix(self, conn: Conn, run: dict[str, Any]) -> str:
+        """Read the project's reconcile plan for a blocked run, so its page can offer what fixes it. Returns a line
+        for the log. Never raises: the run is already over, and its page can ask for the plan again."""
+        row = conn.execute(
+            "insert into reconcile_plans (project_id, kind, status, run_id, worker, started_at)"
+            " select project_id, 'check', 'reading', id, %s, now() from runs where id = %s"
+            " on conflict (project_id) where status in ('requested', 'reading', 'apply_requested', 'applying')"
+            " do nothing returning *",
+            (self.name, run["id"]),
+        ).fetchone()
+        if row is None:
+            return "A reconcile of this project is under way, so the plan that fixes this run wasn't read."
+        try:
+            self.read_plan(conn, row)
+        except Exception as e:
+            log.exception("Reading the fix for run %s failed", run["id"])
+            conn.execute(
+                "update reconcile_plans set status = 'failed', finished_at = now(), error = %s where id = %s",
+                (f"Internal error: {type(e).__name__}", row["id"]),
+            )
+            return "The plan that fixes this run couldn't be read."
+        return "Read the reconcile plan: this run's page shows what fixes it."
+
+    def _rerun_after_fix(self, conn: Conn, plan: dict[str, Any]) -> None:
+        """Once a blocked run's fix is applied, run it again, started by whoever applied it."""
+        if not plan.get("run_id") or not plan.get("rerun_by"):
+            return
+        new_id = runs.rerun(conn, plan["run_id"], plan["rerun_by"])
+        conn.execute("update reconcile_plans set rerun_id = %s where id = %s", (new_id, plan["id"]))
+
     def _connection_token(self, conn: Conn, connection_id: int) -> str:
         row = conn.execute(
             "select s.sealed from connections c left join secrets s on s.id = c.token_secret_id where c.id = %s",
@@ -971,6 +1006,8 @@ class Worker:
             "update reconcile_plans set status = %s, operations = %s, finished_at = now() where id = %s",
             ("failed" if failed else "applied", Jsonb(ops), plan["id"]),
         )
+        if not failed:
+            self._rerun_after_fix(conn, plan)
 
     def _deployment_started(self, conn: Conn, run_id: int, log_writer: process.RunLog) -> None:
         """Report a run that ships code to GitHub as a deployment. Never allowed to fail the run."""
@@ -1043,7 +1080,7 @@ class Worker:
 
     def _open_token(self, env: dict[str, Any]) -> str:
         if env["sealed"] is None:
-            raise RunError("The environment has no service account token.")
+            raise Blocked("The environment's connection has no token.")
         if not self.settings.secrets_private_key:
             raise RunError("The worker has no DUCKBUILD_SECRETS_PRIVATE_KEY, so it can't open tokens.")
         try:
@@ -1173,7 +1210,7 @@ class Worker:
             " when %s = 'cancelled' then 'cancelled' else 'skipped' end,"
             " finished_at = case when status = 'running' then now() else finished_at end"
             " where run_id = %s and status in ('pending', 'running')",
-            (status if status != "success" else "error", status, run_id),
+            (status if status not in ("success", "blocked") else "error", status, run_id),
         )
 
     def _finish(
