@@ -11,20 +11,20 @@
   <p class="panel-intro">Alerts are sent through <a href="https://resend.com/api-keys" target="_blank" rel="noopener">Resend</a>. The key is sealed so only the worker can read it.</p>
   <dl class="details">
     <dt>API key</dt>
-    <dd>{% if key %}{{ secret_status(key.created_at, key.hint) }}{% else %}<span class="status status-warn">Not set</span>{% endif %}</dd>
+    <dd>{% if key %}
+      <details class="rotate"{% if error %} open{% endif %}>
+        <summary>{{ secret_status(key.created_at, key.hint) }}<span class="button button-small"><i class="fa-solid fa-rotate" aria-hidden="true"></i>Rotate key</span></summary>
+        <form class="inline-form" method="post" action="/admin/email/key">
+          <div class="field field-wide">
+            <label for="api_key">New API key</label>
+            <input id="api_key" name="api_key" type="password" autocomplete="off" required placeholder="re_…">
+          </div>
+          <button class="button">Save key</button>
+        </form>
+      </details>
+    {% else %}<span class="status status-warn">Not set</span>{% endif %}</dd>
   </dl>
-  {% if key %}
-  <details class="rotate"{% if error %} open{% endif %}>
-    <summary class="button"><i class="fa-solid fa-rotate" aria-hidden="true"></i>Rotate key</summary>
-    <form class="inline-form" method="post" action="/admin/email/key">
-      <div class="field field-wide">
-        <label for="api_key">New API key</label>
-        <input id="api_key" name="api_key" type="password" autocomplete="off" required placeholder="re_…">
-      </div>
-      <button class="button">Save key</button>
-    </form>
-  </details>
-  {% else %}
+  {% if not key %}
   <form class="inline-form" method="post" action="/admin/email/key">
     <div class="field field-wide">
       <label for="api_key">API key</label>
@@ -45,7 +45,7 @@
     </div>
   </form>
   <form class="inline-form" method="post" action="/admin/email/test">
-    <button class="button">Send a test email to {{ user.email }}</button>
+    <button class="button"><i class="fa-regular fa-paper-plane" aria-hidden="true"></i>Send a test email to {{ user.email }}</button>
   </form>
 </section>
 

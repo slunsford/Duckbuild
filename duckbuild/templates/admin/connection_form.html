@@ -11,9 +11,8 @@
   {% if connection and connection.token_hint is not none %}
   <div class="field {% if errors.get('token') %}has-error{% endif %}">
     <span class="field-title">Token</span>
-    <p class="token-status">{{ secret_status(connection.token_set_at, connection.token_hint) }}</p>
     <details class="rotate"{% if errors.get('token') %} open{% endif %}>
-      <summary class="button"><i class="fa-solid fa-rotate" aria-hidden="true"></i>Rotate token</summary>
+      <summary>{{ secret_status(connection.token_set_at, connection.token_hint) }}<span class="button button-small"><i class="fa-solid fa-rotate" aria-hidden="true"></i>Rotate token</span></summary>
       <div class="field">
         <label for="token">New token</label>
         <input id="token" name="token" type="password" autocomplete="off">

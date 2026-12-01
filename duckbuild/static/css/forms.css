@@ -365,13 +365,15 @@ input[type="radio"] { width: 1rem; height: 1rem; margin: 0; accent-color: var(--
 }
 
 /* A secret that's already set: just a Rotate button, and the field comes up when it's pressed. */
+/* A secret's status with its Rotate button beside it; the button opens the field for a new one below. */
 details.rotate {
-  /* A list of facts above it, as on the email and GitHub settings, doesn't run into the button. */
-  .details + & { margin-top: 0.75rem; }
-
   > summary {
-    list-style: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem 0.9rem;
     width: fit-content;
+    list-style: none;
     cursor: pointer;
 
     &::-webkit-details-marker { display: none; }
@@ -380,7 +382,6 @@ details.rotate {
 }
 
 .field-title { font-weight: 500; }
-.token-status { margin: 0; color: var(--text-muted); }
 
 /* A code block with icon-only actions (copy, download) in its upper-right corner, where these always sit. */
 .code-block {

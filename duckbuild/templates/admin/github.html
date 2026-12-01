@@ -41,12 +41,14 @@
   {% if state.github_app_id and state.key_set_at %}
   <dl class="details">
     <dt>App ID</dt><dd><code>{{ state.github_app_id }}</code></dd>
-    <dt>Private key</dt><dd>{{ secret_status(state.key_set_at) }}</dd>
+    <dt>Private key</dt>
+    <dd>
+      <details class="rotate"{% if error %} open{% endif %}>
+        <summary>{{ secret_status(state.key_set_at) }}<span class="button button-small"><i class="fa-solid fa-rotate" aria-hidden="true"></i>Rotate key</span></summary>
+        {% include "admin/_github_app_form.html" %}
+      </details>
+    </dd>
   </dl>
-  <details class="rotate"{% if error %} open{% endif %}>
-    <summary class="button"><i class="fa-solid fa-rotate" aria-hidden="true"></i>Rotate key</summary>
-    {% include "admin/_github_app_form.html" %}
-  </details>
   {% else %}
   {% include "admin/_github_app_form.html" %}
   {% endif %}
