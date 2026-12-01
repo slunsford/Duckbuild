@@ -228,6 +228,25 @@
   }
 }
 
+/* The Deploy page's tabs, indented beneath it with their labels lined up under its label. While one of them is the
+   current page it carries the highlight, and Deploy keeps only its bright text and accent icon. The rail hides them,
+   and Deploy takes the highlight back. */
+.site-nav {
+  a[aria-current="page"]:has(+ .site-subnav [aria-current]) { background: none; box-shadow: none; }
+
+  .site-subnav {
+    display: grid;
+    gap: 0.1rem;
+
+    a {
+      height: 2rem;
+      padding-left: 2.625rem;
+      font-size: 0.9rem;
+      font-weight: 400;
+    }
+  }
+}
+
 .account-menu {
   display: flex;
   align-items: center;
@@ -558,6 +577,26 @@
   }
 }
 
+/* The name of a rail item, beside the rail while it's hovered or focused (nav.js places it). */
+.rail-tip {
+  position: fixed;
+  z-index: 40;
+  padding: 0.3rem 0.6rem;
+  border-radius: var(--radius);
+  font-size: 0.85rem;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--text);
+  background: var(--sidebar-raised);
+  box-shadow: var(--shadow-float), inset 0 0 0 1px var(--border);
+  pointer-events: none;
+  opacity: 0;
+  translate: -0.25rem -50%;
+  transition: opacity 100ms, translate 100ms;
+
+  &.is-shown { opacity: 1; translate: 0 -50%; }
+}
+
 /* The toggle sits at the foot of the sidebar, above the account. */
 .rail-toggle + .account-menu { margin-top: 0; }
 
@@ -614,6 +653,11 @@
     .project-picker-name { padding-left: 0; }
     .rail-only { opacity: 1; }
     .rail-toggle i { rotate: 180deg; }
+    .site-subnav { display: none; }
+    .site-nav a[aria-current="page"]:has(+ .site-subnav [aria-current]) {
+      background: var(--sidebar-raised);
+      box-shadow: var(--shadow-sm), inset 0 0 0 1px var(--border);
+    }
     /* Collapsed, the project list opens beside the rail rather than beneath it, so the chevron in the tile points
        right, flipping left once open. */
     .project-picker form { top: 0; left: calc(100% + 0.6rem); right: auto; }
@@ -636,6 +680,11 @@
     }
     .project-picker-name { padding-left: 0; }
     .rail-only { opacity: 1; }
+    .site-subnav { display: none; }
+    .site-nav a[aria-current="page"]:has(+ .site-subnav [aria-current]) {
+      background: var(--sidebar-raised);
+      box-shadow: var(--shadow-sm), inset 0 0 0 1px var(--border);
+    }
     .project-picker form { top: 0; left: calc(100% + 0.6rem); right: auto; }
     .project-picker summary > .fa-chevron-down { rotate: -90deg; }
   }

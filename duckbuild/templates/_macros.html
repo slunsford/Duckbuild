@@ -83,17 +83,17 @@
 ) }}
 {%- endmacro %}
 
-{# The Jobs page: its title, its tabs (jobs, their runs, and the environments they run in) and, from a call block,
+{# The Deploy page: its title, its tabs (runs, the jobs that start them, and the environments they run in) and, from a call block,
    the current tab's actions. Import it `with context`. #}
-{% macro jobs_header(current) -%}
+{% macro deploy_header(current) -%}
 <header class="page-header">
-  <h1>Jobs</h1>
+  <h1>Deploy</h1>
   {% if caller is defined %}<div class="header-actions">{{ caller() }}</div>{% endif %}
 </header>
-<nav class="tabs" aria-label="Jobs">
+<nav class="tabs" aria-label="Deploy">
   {% for href, label, glyph in [
-    ("/jobs", "Jobs", "fa-solid fa-rocket"),
     ("/runs", "Runs", "fa-solid fa-play"),
+    ("/jobs", "Jobs", "fa-solid fa-list-check"),
     ("/environments", "Environments", "fa-solid fa-layer-group"),
   ] %}
   <a href="{{ href }}" {% if current == href %}aria-current="page"{% endif %}><i class="{{ glyph }}" aria-hidden="true"></i>{{ label }}</a>

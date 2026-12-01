@@ -97,4 +97,4 @@ def test_viewers_have_no_jobs_runs_or_environments(app, admin, sql):
     viewer = make_viewer(app, browser)
     for path in ("/jobs", "/runs", "/environments", "/prod", f"/jobs/{jobs['Nightly']}"):
         assert viewer.get(path).status_code == 403, path
-    assert 'href="/jobs"' not in viewer.get("/account").text
+    assert 'title="Deploy"' not in viewer.get("/account").text

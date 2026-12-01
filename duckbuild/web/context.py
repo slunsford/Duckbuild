@@ -55,9 +55,23 @@ class Ctx:
         return f"/admin/projects/{slug}" if slug else "/admin/projects"
 
     def environments_path(self, project_slug: str | None = None) -> str:
-        """A project's environments, on the Jobs page's Environments tab; /new and /reconcile hang off it."""
+        """A project's environments, on the Deploy page's Environments tab; /new and /reconcile hang off it."""
         slug = project_slug or (self.project["slug"] if self.project else None)
         return f"/projects/{slug}/environments" if slug else "/environments"
+
+    def docs_nav(self) -> list[tuple[str, str]]:
+        """The current project's docs sites this person may read, as (url, environment name), for the sidebar.
+        Pull request previews are left out. Matches the Docs page's own list and its addresses."""
+        if self.user is None or self.project is None:
+            return []
+        rows = self.conn.execute(
+            "select e.slug, e.name from docs_sites d join environments e on e.id = d.environment_id"
+            " where d.pr_number is null and e.project_id = %s and (not %s or e.for_viewers)"
+            " order by e.for_viewers desc, lower(e.name)",
+            (self.project["id"], self.user["role"] == "viewer"),
+        ).fetchall()
+        prefix = "/docs/" if len(self.projects) == 1 else f"/docs/{self.project['slug']}/"
+        return [(f"{prefix}{r['slug']}/", r["name"]) for r in rows]
 
     def use_project(self, slug: str) -> dict[str, Any]:
         """Show the project a page's path names, in the nav too. Raises NotFound if there isn't one."""

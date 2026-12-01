@@ -12,8 +12,8 @@ router = APIRouter()
 # Each entry: path, title, icon, and the settings on that page, so typing one finds the page that holds it.
 PAGES = [
     ("/", "Dashboard", "fa-solid fa-gauge-high", "overview stats trends"),
-    ("/jobs", "Jobs", "fa-solid fa-rocket", "schedules triggers"),
     ("/runs", "Runs", "fa-solid fa-play", "history logs"),
+    ("/jobs", "Jobs", "fa-solid fa-list-check", "schedules triggers"),
     (
         "/environments",
         "Environments",

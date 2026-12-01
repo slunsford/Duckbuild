@@ -18,6 +18,42 @@
     document.cookie = `duckbuild_rail=${rail ? 1 : 0}; path=/; max-age=31536000; samesite=lax`;
   });
 
+  // In the rail, where the labels are hidden, hovering or focusing an item shows its name in a tip beside the rail.
+  // One tip is reused, fixed to the viewport so the sidebar's clipping doesn't cut it off.
+  const tip = document.createElement("div");
+  tip.className = "rail-tip";
+  tip.setAttribute("aria-hidden", "true");
+
+  function railShown() {
+    const sidebar = document.querySelector(".sidebar");
+    return sidebar && sidebar.offsetWidth > 0 && sidebar.offsetWidth < 80;
+  }
+
+  function showTip(event) {
+    const item = event.target.closest?.(".sidebar [data-tip]");
+    if (!item || !railShown() || item.closest("details[open]")) return hideTip();
+    if (!tip.isConnected) document.body.append(tip);
+    const box = item.getBoundingClientRect();
+    tip.textContent = item.dataset.tip;
+    tip.style.left = `${box.right + 10}px`;
+    tip.style.top = `${box.top + box.height / 2}px`;
+    tip.classList.add("is-shown");
+  }
+
+  function hideTip() {
+    tip.classList.remove("is-shown");
+  }
+
+  document.addEventListener("pointerover", showTip);
+  document.addEventListener("focusin", (event) => {
+    if (event.target.matches(":focus-visible")) showTip(event);
+  });
+  document.addEventListener("pointerout", (event) => {
+    if (!event.relatedTarget?.closest?.(".sidebar [data-tip]")) hideTip();
+  });
+  document.addEventListener("focusout", hideTip);
+  document.addEventListener("click", hideTip);
+
   // Tab strips scroll sideways when they don't fit. Bring the current tab into view, and fade whichever edge has
   // more tabs past it, so it's clear there's more to scroll to.
   const strips = ".tabs, .filter-bar";

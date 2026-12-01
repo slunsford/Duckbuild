@@ -276,7 +276,7 @@ def list_jobs(ctx: Operator, environment: str | None = None) -> Response:
 
 @router.get("/jobs/new")
 def new_job_anywhere(ctx: Admin, environment: str | None = None) -> Response:
-    """The Jobs page's New job button: the form, starting on the filtered environment or the first one."""
+    """The Deploy page's New job button: the form, starting on the filtered environment or the first one."""
     row = ctx.conn.execute(
         "select slug from environments where project_id = %s and kind = 'dbt'"
         " order by (slug = %s) desc, name limit 1",

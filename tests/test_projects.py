@@ -216,22 +216,22 @@ def test_environment_slugs_cannot_be_the_apps_own_paths(admin):
     assert response.status_code == 422 and "own pages, so it can" in response.text
 
 
-def test_jobs_runs_and_environments_are_tabs_of_the_jobs_page(admin):
+def test_runs_jobs_and_environments_are_tabs_of_the_deploy_page(admin):
     browser, _ = admin
     browser.post("/projects/main/environments", data=ENV)
     for path in ("/jobs", "/runs", "/environments", "/projects/main/environments"):
         page = browser.get(path).text
-        assert '<nav class="tabs" aria-label="Jobs">' in page, path
-        assert 'href="/jobs" title="Jobs" aria-current="page"' in page, path
+        assert '<nav class="tabs" aria-label="Deploy">' in page, path
+        assert 'href="/runs" title="Deploy" aria-current="page"' in page, path
         assert 'title="Runs"' not in page, path  # Runs is a tab, not its own place in the nav.
-    tab = browser.get("/environments").text.split('aria-label="Jobs">')[1].split("</nav>")[0]
+    tab = browser.get("/environments").text.split('aria-label="Deploy">')[1].split("</nav>")[0]
     assert 'href="/environments" aria-current="page"' in tab
     assert 'href="/prod"' in browser.get("/environments").text
 
-    # An environment's pages sit under the Jobs page, not Settings.
+    # An environment's pages sit under the Deploy page, not Settings.
     for path in ("/prod", "/prod/edit", "/prod/edit/databases", "/prod/edit/alerts"):
         page = browser.get(path).text
-        assert 'href="/jobs" title="Jobs" aria-current="page"' in page, path
+        assert 'href="/runs" title="Deploy" aria-current="page"' in page, path
         assert 'aria-label="Settings"' not in page, path
 
     # A project's settings page counts its environments and links to the tab.

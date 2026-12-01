@@ -1,13 +1,13 @@
 {% extends "base.html" %}
-{% from "_macros.html" import jobs_header with context %}
+{% from "_macros.html" import deploy_header with context %}
 {% block title %}Environments{% endblock %}
 {% block content %}
 {% if ctx.can("admin") and ctx.project %}
-{% call jobs_header("/environments") %}
+{% call deploy_header("/environments") %}
   {% if environments %}<a class="button" href="{{ ctx.environments_path() }}/reconcile"><i class="fa-solid fa-scale-balanced" aria-hidden="true"></i>Reconcile</a>{% endif %}
   <a class="button button-primary" href="{{ ctx.environments_path() }}/new"><i class="fa-solid fa-plus" aria-hidden="true"></i>New environment</a>
 {% endcall %}
-{% else %}{{ jobs_header("/environments") }}{% endif %}
+{% else %}{{ deploy_header("/environments") }}{% endif %}
 
 {% if ctx.can("admin") and plan and plan.status == "ready" %}
 {% set waiting = plan.findings|selectattr("kind", "in", ["unrecorded_database", "unrecorded_share"])|rejectattr("adopted")|list %}

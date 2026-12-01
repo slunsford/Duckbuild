@@ -128,7 +128,7 @@ async def create_project(ctx: Admin) -> Response:
 
 @router.get("/admin/projects/{slug}")
 def show_project(slug: str, ctx: Admin) -> Response:
-    """The project's settings, read-only. Its environments are on the Jobs page's Environments tab."""
+    """The project's settings, read-only. Its environments are on the Deploy page's Environments tab."""
     ctx.use_project(slug)
     project = _project(ctx, slug)
     counts = ctx.conn.execute(

@@ -1,11 +1,11 @@
 {% extends "base.html" %}
-{% from "_macros.html" import datetime, jobs_header with context %}
+{% from "_macros.html" import datetime, deploy_header with context %}
 {% from "_status.html" import run_status, job_type %}
 {% block title %}Jobs{% endblock %}
 {% block content %}
 {% if ctx.can("admin") and environments %}
-{% call jobs_header("/jobs") %}<a class="button button-primary" href="/jobs/new{% if environment %}?environment={{ environment }}{% endif %}"><i class="fa-solid fa-plus" aria-hidden="true"></i>New job</a>{% endcall %}
-{% else %}{{ jobs_header("/jobs") }}{% endif %}
+{% call deploy_header("/jobs") %}<a class="button button-primary" href="/jobs/new{% if environment %}?environment={{ environment }}{% endif %}"><i class="fa-solid fa-plus" aria-hidden="true"></i>New job</a>{% endcall %}
+{% else %}{{ deploy_header("/jobs") }}{% endif %}
 
 {% if environments|length > 1 %}
 <nav class="filter-bar" aria-label="Filter by environment">

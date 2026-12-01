@@ -15,9 +15,9 @@
 </a>
 {%- endmacro -%}
 {%- set path = request.url.path -%}
-{#- The Jobs page has tabs for jobs, runs and environments, and an environment's pages sit under it:
+{#- The Deploy page has tabs for runs, jobs and environments, and an environment's pages sit under it:
     /<project>/<environment>/…, and /projects/<project>/environments/… for creating and reconciling them. -#}
-{%- set in_jobs = path.startswith(('/jobs', '/runs', '/environments', '/projects/'))
+{%- set in_deploy = path.startswith(('/jobs', '/runs', '/environments', '/projects/'))
     or (ctx is defined and ctx and path.split('/')[1] in ctx.projects|map(attribute='slug')) -%}
 {#- The project switcher: in the sidebar on wide screens, on the right of the top bar on narrow ones. #}
 {%- macro project_picker(place) %}
@@ -25,7 +25,7 @@
 <details class="project-picker {{ place }}">
   {#- The project's first letter on a tile, its name, and a chevron: the same everywhere. The phone top bar hides the
       name (it stays for screen readers) and the collapsed rail fades it, leaving the tile and chevron. #}
-  <summary><span class="project-mark" aria-hidden="true">{{ ctx.project.name[:1]|upper }}</span><span class="project-picker-name">{{ ctx.project.name }}</span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></summary>
+  <summary data-tip="{{ ctx.project.name }}"><span class="project-mark" aria-hidden="true">{{ ctx.project.name[:1]|upper }}</span><span class="project-picker-name">{{ ctx.project.name }}</span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></summary>
   <form method="post" action="/projects/switch">
     <input type="hidden" name="next" value="{{ path if path in ('/', '/runs', '/jobs') else '/' }}">
     {% for p in ctx.projects %}<button name="project" value="{{ p.slug }}" {% if p.id == ctx.project.id %}aria-current="true"{% endif %}>{{ p.name }}</button>{% endfor %}
@@ -95,19 +95,37 @@
     <div class="sidebar-head">
       {{ brand_link(true) }}
     </div>
-    <button class="jump-field" type="button" data-jump-open title="Go to…"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><span>Go to…</span><kbd class="jump-shortcut"></kbd></button>
+    <button class="jump-field" type="button" data-jump-open data-tip="Go to…"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><span>Go to…</span><kbd class="jump-shortcut"></kbd></button>
     {{ project_picker('sidebar-picker') }}
     <nav class="site-nav" aria-label="Main">
-      <a href="/" title="Dashboard" {% if path == '/' %}aria-current="page"{% endif %}><i class="fa-solid fa-gauge-high" aria-hidden="true"></i><span>Dashboard</span></a>
-      <a href="/docs" title="Docs" {% if path.startswith('/docs') %}aria-current="page"{% endif %}><i class="fa-solid fa-book" aria-hidden="true"></i><span>Docs</span></a>
-      {% if user.role != "viewer" %}<a href="/jobs" title="Jobs" {% if in_jobs %}aria-current="page"{% endif %}><i class="fa-solid fa-rocket" aria-hidden="true"></i><span>Jobs</span></a>{% endif %}
+      <a href="/" data-tip="Dashboard" {% if path == '/' %}aria-current="page"{% endif %}><i class="fa-solid fa-gauge-high" aria-hidden="true"></i><span>Dashboard</span></a>
+      <a href="/docs" data-tip="Docs" {% if path.startswith('/docs') %}aria-current="page"{% endif %}><i class="fa-solid fa-book" aria-hidden="true"></i><span>Docs</span></a>
+      {#- Each environment's docs site, once there's more than one to choose from; previews stay on the Docs page. #}
+      {%- set docs_sites = ctx.docs_nav() if ctx else [] %}
+      {% if docs_sites|length > 1 %}
+      <div class="site-subnav">
+        {% for href, label in docs_sites %}
+        <a href="{{ href }}" {% if path.startswith(href) and not path[href|length:].startswith('pr-') %}aria-current="page"{% endif %}>{{ label }}</a>
+        {% endfor %}
+      </div>
+      {% endif %}
+      {% if user.role != "viewer" %}
+      <a href="/runs" data-tip="Deploy" {% if in_deploy %}aria-current="page"{% endif %}><i class="fa-solid fa-rocket" aria-hidden="true"></i><span>Deploy</span></a>
+      {#- Its tabs, indented beneath it in the expanded sidebar; the rail hides them. #}
+      <div class="site-subnav">
+        {%- set deploy_tab = '/runs' if path.startswith('/runs') else '/jobs' if path.startswith('/jobs') else '/environments' %}
+        {% for href, label in [("/runs", "Runs"), ("/jobs", "Jobs"), ("/environments", "Environments")] %}
+        <a href="{{ href }}" {% if in_deploy and deploy_tab == href %}aria-current="page"{% endif %}>{{ label }}</a>
+        {% endfor %}
+      </div>
+      {% endif %}
       {% if user.role == "admin" %}
-      <a href="/admin/projects" title="Settings" {% if path.startswith('/admin') %}aria-current="page"{% endif %}><i class="fa-solid fa-gear" aria-hidden="true"></i><span>Settings</span></a>
+      <a href="/admin/projects" data-tip="Settings" {% if path.startswith('/admin') %}aria-current="page"{% endif %}><i class="fa-solid fa-gear" aria-hidden="true"></i><span>Settings</span></a>
       {% endif %}
     </nav>
-    <button class="rail-toggle" type="button" data-rail-toggle title="Collapse or expand the sidebar"><i class="fa-solid fa-angles-left" aria-hidden="true"></i><span>Collapse</span></button>
+    <button class="rail-toggle" type="button" data-rail-toggle data-tip="Expand"><i class="fa-solid fa-angles-left" aria-hidden="true"></i><span>Collapse</span></button>
     <div class="account-menu">
-      <a class="account-link" href="/account" title="Account" {% if path.startswith('/account') %}aria-current="page"{% endif %}>
+      <a class="account-link" href="/account" data-tip="{{ user.display_name }}" {% if path.startswith('/account') %}aria-current="page"{% endif %}>
         {{ avatar(user) }}
         <span class="account-name">{{ user.display_name }}<span class="account-role">{{ user.role|capitalize }}</span></span>
       </a>
@@ -116,7 +134,7 @@
   <nav class="tab-bar" aria-label="Main">
     <a href="/" title="Dashboard" {% if path == '/' %}aria-current="page"{% endif %}><i class="fa-solid fa-gauge-high" aria-hidden="true"></i><span>Dashboard</span></a>
       <a href="/docs" title="Docs" {% if path.startswith('/docs') %}aria-current="page"{% endif %}><i class="fa-solid fa-book" aria-hidden="true"></i><span>Docs</span></a>
-    {% if user.role != "viewer" %}<a href="/jobs" title="Jobs" {% if in_jobs %}aria-current="page"{% endif %}><i class="fa-solid fa-rocket" aria-hidden="true"></i><span>Jobs</span></a>{% endif %}
+    {% if user.role != "viewer" %}<a href="/runs" title="Deploy" {% if in_deploy %}aria-current="page"{% endif %}><i class="fa-solid fa-rocket" aria-hidden="true"></i><span>Deploy</span></a>{% endif %}
     {% if user.role == "admin" %}
     <a href="/admin/projects" title="Settings" {% if path.startswith('/admin') %}aria-current="page"{% endif %}><i class="fa-solid fa-gear" aria-hidden="true"></i><span>Settings</span></a>
     {% endif %}

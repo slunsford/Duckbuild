@@ -35,7 +35,7 @@
   <section class="jump-group" aria-label="Jobs">
     <h2>Jobs</h2>
     <ul>
-      {% for j in jobs %}{{ entry("/jobs/" ~ j.id, j.name, "fa-solid fa-rocket", (j.project_name ~ " · " if several else "") ~ j.environment_name, "job") }}{% endfor %}
+      {% for j in jobs %}{{ entry("/jobs/" ~ j.id, j.name, "fa-solid fa-list-check", (j.project_name ~ " · " if several else "") ~ j.environment_name, "job") }}{% endfor %}
     </ul>
   </section>
   {% endif %}

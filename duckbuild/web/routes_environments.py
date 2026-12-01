@@ -19,7 +19,7 @@ from duckbuild.web.context import Admin, Ctx, NotFound, Operator
 from duckbuild.web.paths import RESERVED_SLUGS
 from duckbuild.web.routes_alerts import recipients_for
 
-# A project's environments are listed, on the Jobs page's Environments tab, and created at
+# A project's environments are listed, on the Deploy page's Environments tab, and created at
 # /projects/<project>/environments. Everyone signed in can see them; only admins change them.
 router = APIRouter(prefix="/projects/{project}/environments")
 # /environments: the current project's.

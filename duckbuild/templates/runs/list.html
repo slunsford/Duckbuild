@@ -1,9 +1,9 @@
 {% extends "base.html" %}
-{% from "_macros.html" import commit, datetime, jobs_header with context %}
+{% from "_macros.html" import commit, datetime, deploy_header with context %}
 {% from "_status.html" import run_status, run_trigger %}
 {% block title %}Runs{% endblock %}
 {% block content %}
-{{ jobs_header("/runs") }}
+{{ deploy_header("/runs") }}
 {% if environments|length > 1 %}
 <nav class="filter-bar" aria-label="Filter by environment">
   <a href="/runs" {% if not environment %}aria-current="page"{% endif %}>All</a>
@@ -17,7 +17,7 @@
     <tr>
       <td class="card-head"><a href="/runs/{{ r.id }}">#{{ r.id }}</a></td>
       <td class="card-head">{{ run_status(r.status) }}</td>
-      <td data-label="Environment"><a href="/runs?environment={{ r.slug }}">{{ r.environment_name }}</a></td>
+      <td data-label="Environment"><a href="{{ env_url(r.project_slug, r.slug) }}">{{ r.environment_name }}</a></td>
       <td data-label="Job">{% if r.job_id %}<a href="/jobs/{{ r.job_id }}">{{ r|run_name }}</a>{% else %}{{ r|run_name }}{% endif %}</td>
       <td data-label="Commit">{% if r.git_sha %}{{ commit(r) }}{% endif %}</td>
       <td data-label="Queued">{{ run_trigger(r) }} {{ datetime(r.queued_at) }}</td>
