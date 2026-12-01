@@ -1,8 +1,8 @@
 """A run's node results, grouped for the run page: by outcome, then by resource type.
 
-What needs a look comes first and stays open (failures, warnings); the bulk of
-passing models and tests is a count until someone opens it. A small run has
-nothing worth hiding, so everything is open.
+What needs a look comes first (failures, warnings). Every outcome starts closed, as
+a count with its types, until someone opens it. Inside one, the bulk of passing
+tests stays closed too, unless the run is small or it needs a look.
 """
 
 import re
@@ -17,9 +17,9 @@ BUCKETS = (
     ("skipped", "Skipped", "fa-solid fa-forward", {"skipped", "no-op"}),
 )
 OTHER = ("other", "Other", "fa-regular fa-circle", set())
-# Buckets that stay open however long the list is.
+# Buckets whose type groups start open however long the list is.
 ATTENTION = {"failed", "warned", "other"}
-# Runs with this many results or fewer show everything.
+# Runs with this many results or fewer open every type group.
 COMPACT = 25
 # A section splits into collapsible type groups only above this many rows; below it, one table.
 NEST_ABOVE = 8
@@ -151,7 +151,7 @@ def group(nodes: list[dict[str, Any]], step_commands: dict[int, str] | None = No
                 else ", ".join(f"{t.count} {t.label}" for t in types),
                 types=types,
                 rows=[row for t in types for row in t.rows],
-                open=attention or compact,
+                open=False,
                 nested=nested,
                 show_type=len(types) > 1 and not nested,
                 show_status=key in ("failed", "other"),

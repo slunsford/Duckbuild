@@ -53,23 +53,23 @@ def test_outcomes_come_in_order_and_empty_ones_are_left_out():
     assert results.group([node("model.shop.a", "success")])[0].key == "passed"
 
 
-def test_what_needs_attention_is_open_and_the_bulk_is_closed():
+def test_outcomes_start_closed_and_inside_the_bulk_of_tests_is_closed():
     nodes = [*many(60, "test", "pass"), *many(10, "model", "success"), node("test.shop.w.aaaaaaaaaa", "warn")]
     buckets = {b.key: b for b in results.group(nodes)}
-    assert buckets["warned"].open and not buckets["passed"].open
+    assert not any(b.open for b in buckets.values())
     passed = {t.type: t for t in buckets["passed"].types}
     assert [t.type for t in buckets["passed"].types] == ["model", "test"]  # Models before tests.
     assert passed["model"].open and not passed["test"].open
 
 
-def test_a_small_run_shows_everything():
+def test_a_small_run_opens_every_type():
     buckets = results.group([*many(5, "test", "pass"), *many(3, "model", "success")])
-    assert all(b.open and all(t.open for t in b.types) for b in buckets)
+    assert all(not b.open and all(t.open for t in b.types) for b in buckets)
 
 
 def test_unknown_statuses_are_kept_not_dropped():
     buckets = results.group([node("model.shop.a", "partial success")])
-    assert [(b.key, b.open, b.show_status) for b in buckets] == [("other", True, True)]
+    assert [(b.key, b.open, b.show_status) for b in buckets] == [("other", False, True)]
 
 
 def test_run_page_groups_results(app, admin, sql, keys):
@@ -97,7 +97,7 @@ def test_run_page_groups_results(app, admin, sql, keys):
             ),
         )
     page = browser.get(f"/runs/{run_id}").text
-    assert '<details class="result-group result-group-failed" data-key="group:failed" open>' in page
+    assert '<details class="result-group result-group-failed" data-key="group:failed">' in page
     assert (
         '<details class="result-group result-group-passed" data-key="group:passed">' in page
     )  # Collapsed: 45 passing results.
