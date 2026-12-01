@@ -1,6 +1,6 @@
 /* The app shell: a sidebar beside the page on wide screens; below 64rem, a top bar (brand, project, search) and a
-   tab bar along the bottom with the same destinations as the sidebar. A portrait tablet (46rem to 64rem wide, and
-   tall enough that it isn't a phone on its side) has the sidebar too, always collapsed to the rail. */
+   tab bar along the bottom with the same destinations as the sidebar. A portrait tablet or narrow window (40rem to
+   64rem wide, and tall enough that it isn't a phone on its side) has the sidebar too, always collapsed to the rail. */
 
 .brand {
   display: flex;
@@ -273,7 +273,7 @@
 }
 
 /* Wide, or a portrait tablet: the sidebar is a fixed column beside the page, and the top bar goes away. */
-@media (width >= 64rem), (width >= 46rem) and (height >= 40rem) {
+@media (width >= 64rem), (width >= 40rem) and (height >= 40rem) {
   .topbar { display: none; }
 
   .sidebar {
@@ -285,6 +285,9 @@
     margin: 0;
     overflow: visible;
     border: 0;
+    /* Above the page, so the project list it opens over the page (beside the rail) isn't covered by anything
+       positioned there. The column itself never overlaps the page. */
+    z-index: 30;
   }
 
   /* Beside the sidebar, the page is a sheet inset from the window's edges, its content centered in it. */
@@ -306,7 +309,7 @@
 .tab-bar {
   position: fixed;
   left: 50%;
-  bottom: calc(0.6rem + env(safe-area-inset-bottom));
+  bottom: calc(0.3rem + env(safe-area-inset-bottom));
   z-index: 10;
   display: flex;
   gap: 0.15rem;
@@ -342,11 +345,11 @@
   .tab-avatar { width: 1.6rem; height: 1.6rem; }
   [aria-current="page"] .tab-avatar { box-shadow: 0 0 0 2px var(--accent); }
 }
-@media (width < 46rem), (width < 64rem) and (height < 40rem) {
+@media (width < 40rem), (width < 64rem) and (height < 40rem) {
   .has-sidebar .page { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
 }
 /* Declared after the tab bar, so it wins: where the sidebar shows, there's no tab bar. */
-@media (width >= 64rem), (width >= 46rem) and (height >= 40rem) {
+@media (width >= 64rem), (width >= 40rem) and (height >= 40rem) {
   .tab-bar { display: none; }
 }
 
@@ -583,7 +586,7 @@
   &:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 }
 
-@media (width >= 64rem), (width >= 46rem) and (height >= 40rem) {
+@media (width >= 64rem), (width >= 40rem) and (height >= 40rem) {
   :root.rail { --sidebar-width: 3.25rem; }
 
   /* With a logo, the favicon or letter waits where the logo starts, and fades in as the logo fades out. */
@@ -620,7 +623,7 @@
 
 /* A portrait tablet has room for the rail but not the full sidebar, so it is always the rail, whatever the cookie
    says, and there's no toggle. These match the collapsed rules above. */
-@media (46rem <= width < 64rem) and (height >= 40rem) {
+@media (40rem <= width < 64rem) and (height >= 40rem) {
   :root { --sidebar-width: 3.25rem; }
   .rail-toggle { display: none; }
   .rail-toggle + .account-menu { margin-top: auto; }
