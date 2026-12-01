@@ -38,6 +38,12 @@
     input.id = id;
     select.hidden = true;
     select.tabIndex = -1;
+    // The text box is what people use, so it follows the select's disabled state (see forms.js).
+    const syncDisabled = () => {
+      input.disabled = select.disabled;
+    };
+    syncDisabled();
+    new MutationObserver(syncDisabled).observe(select, { attributes: true, attributeFilter: ["disabled"] });
     select.before(box);
     box.append(input, list, select);
 

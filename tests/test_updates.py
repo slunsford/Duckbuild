@@ -422,3 +422,25 @@ def test_the_updates_page_shows_an_available_update_and_starts_it(admin, sql, up
     assert u["status"] == "installing"
     assert u["requested_by"] is not None
     assert "Installing main · 2222222" in browser.get("/admin/updates").text
+
+
+def test_the_window_is_only_for_automatic_updates(admin, sql):
+    browser, _ = admin
+    page = browser.get("/admin/updates").text
+    assert (
+        'id="window_start" name="window_start" type="time" value="" data-enabled-when="mode:auto" disabled'
+        in page
+    )
+    browser.post(
+        "/admin/updates",
+        data={"mode": "auto", "window_start": "00:00", "window_end": "02:00", "timezone": "UTC"},
+    )
+    assert 'value="00:00" data-enabled-when="mode:auto">' in browser.get("/admin/updates").text
+    # Another mode sends no window, and the one set is kept for when automatic updates are back on.
+    browser.post("/admin/updates", data={"mode": "notify"})
+    i = instance(sql)
+    assert (i["update_mode"], i["update_window_start"], i["update_window_end"]) == (
+        "notify",
+        time(0),
+        time(2),
+    )

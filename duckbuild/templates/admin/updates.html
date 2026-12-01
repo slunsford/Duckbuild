@@ -68,23 +68,25 @@
       {% if errors.mode %}<p class="field-error">{{ errors.mode }}</p>
       {% else %}<p class="field-hint">Admins get an alert for each new version, unless updates install automatically.</p>{% endif %}
     </div>
+    {% set auto_off = form.mode != "auto" %}
+    {% set when_auto = 'data-enabled-when="mode:auto"' ~ (" disabled" if auto_off else "") %}
     <div class="choice-group update-window" role="group" aria-labelledby="window-label">
       <p class="choice-label" id="window-label">Update window</p>
-      <p class="field-hint">Automatic updates start only between these times. Leave them empty to allow any time.</p>
+      <p class="field-hint">For automatic updates: they start only between these times. Leave them empty to allow any time.</p>
       <div class="inline-form">
-        <div class="field {% if errors.window_start %}has-error{% endif %}">
+        <div class="field {% if errors.window_start %}has-error{% endif %} {% if auto_off %}is-disabled{% endif %}">
           <label for="window_start">From</label>
-          <input id="window_start" name="window_start" type="time" value="{{ form.window_start }}">
+          <input id="window_start" name="window_start" type="time" value="{{ form.window_start }}" {{ when_auto|safe }}>
           {% if errors.window_start %}<p class="field-error">{{ errors.window_start }}</p>{% endif %}
         </div>
-        <div class="field {% if errors.window_end %}has-error{% endif %}">
+        <div class="field {% if errors.window_end %}has-error{% endif %} {% if auto_off %}is-disabled{% endif %}">
           <label for="window_end">Until</label>
-          <input id="window_end" name="window_end" type="time" value="{{ form.window_end }}">
+          <input id="window_end" name="window_end" type="time" value="{{ form.window_end }}" {{ when_auto|safe }}>
           {% if errors.window_end %}<p class="field-error">{{ errors.window_end }}</p>{% endif %}
         </div>
-        <div class="field {% if errors.timezone %}has-error{% endif %}">
+        <div class="field {% if errors.timezone %}has-error{% endif %} {% if auto_off %}is-disabled{% endif %}">
           <label for="update-timezone">Time zone</label>
-          {{ timezone_select("update-timezone", "timezone", timezones, form.timezone) }}
+          {{ timezone_select("update-timezone", "timezone", timezones, form.timezone, when_auto) }}
           {% if errors.timezone %}<p class="field-error">{{ errors.timezone }}</p>{% endif %}
         </div>
       </div>

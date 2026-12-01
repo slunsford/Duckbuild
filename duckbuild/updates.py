@@ -50,19 +50,26 @@ def window(instance: dict[str, Any]) -> Window:
     return Window(instance["update_window_start"], instance["update_window_end"], instance["update_timezone"])
 
 
+def format_time(value: time | None) -> str:
+    return value.strftime("%H:%M") if value else ""
+
+
 def save_settings(conn: Conn, mode: str, start: str, end: str, timezone: str) -> dict[str, str]:
-    """Save the mode and window from the form. Returns errors by field; saves nothing if there are any."""
-    errors: dict[str, str] = {}
+    """Save the mode and window from the form. Returns errors by field; saves nothing if there are any.
+
+    The window applies only to automatic updates, and the page sends it only then; otherwise it's kept as it was.
+    """
     if mode not in MODES:
-        errors["mode"] = "Choose how updates are installed."
+        return {"mode": "Choose how updates are installed."}
+    if mode != "auto":
+        conn.execute("update instance set update_mode = %s", (mode,))
+        return {}
+    errors: dict[str, str] = {}
     times: list[time | None] = []
     for field, value in (("window_start", start), ("window_end", end)):
         value = value.strip()
-        if not value:
-            times.append(None)
-            continue
         try:
-            times.append(time.fromisoformat(value))
+            times.append(time.fromisoformat(value) if value else None)
         except ValueError:
             errors[field] = "Enter a time like 02:00."
             times.append(None)

@@ -159,6 +159,7 @@
 .update-settings .update-window {
   margin: 1.25rem 0;
   .choice-label { margin-bottom: 0.25rem; }
+  &:has(input:disabled) > .choice-label { color: var(--text-muted); }
   .inline-form { margin-top: 0.75rem; align-items: start; }
   /* The time zone list is long; give it the room. */
   .inline-form .field:last-child { flex-basis: 16rem; }
