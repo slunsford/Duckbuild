@@ -299,6 +299,7 @@ FLIGHT_RUN = obj(
 )
 
 OUTPUTS: dict[str, dict[str, Any]] = {
+    "get_pages_guide": obj(guide=field("string", "The guide, as Markdown.")),
     "list_projects": obj(
         projects=items(
             obj(

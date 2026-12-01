@@ -194,7 +194,10 @@ def test_links_that_go_nowhere_are_reported(tmp_path):
 
 
 def test_summaries_read_as_plain_text():
-    assert content.plain("See [customers](model:customers). Uses `id`, mostly.") == "See customers. Uses id, mostly."
+    assert (
+        content.plain("See [customers](model:customers). Uses `id`, mostly.")
+        == "See customers. Uses id, mostly."
+    )
 
 
 def test_hand_written_html_is_sanitized(tmp_path):
@@ -202,7 +205,9 @@ def test_hand_written_html_is_sanitized(tmp_path):
     raw = data["views"]["pages/raw/"]
     assert "steal" not in raw["body_html"] and "onclick" not in raw["body_html"]
     assert "iframe" not in raw["body_html"]
-    assert "<h2>Hello</h2>" in raw["body_html"] and '<p style="color:red">red</p>' in raw["body_html"]
+    assert (
+        '<h2 id="hello">Hello</h2>' in raw["body_html"] and '<p style="color:red">red</p>' in raw["body_html"]
+    )
     assert raw["title"] == "Raw page"
 
 
@@ -452,11 +457,13 @@ def test_the_overview_leads_with_marts_and_metrics(served):
     page = served.get("/docs/prod/").text
     assert page.index('id="docs-marts"') < page.index('id="docs-metrics"') < page.index("Also documented")
     assert 'href="/docs/prod/model/orders/"' in page and 'href="/docs/prod/metric/revenue/"' in page
-    tabs = page[page.index('<nav class="tabs docs-tabs"') : page.index("</nav>", page.index('<nav class="tabs docs-tabs"'))]
+    tabs = page[
+        page.index('<nav class="tabs docs-tabs"') : page.index(
+            "</nav>", page.index('<nav class="tabs docs-tabs"')
+        )
+    ]
     assert [
-        t
-        for t in ("Overview", "Metrics", "Models", "Sources", "Macros", "Lineage", "Pages")
-        if t in tabs
+        t for t in ("Overview", "Metrics", "Models", "Sources", "Macros", "Lineage", "Pages") if t in tabs
     ]
     assert tabs.index("Metrics") < tabs.index("Models") < tabs.index("Sources")
     assert "Marts" not in tabs  # They head the models tab instead.
@@ -521,8 +528,19 @@ def test_the_docs_list_and_the_environment_picker(served):
     ]
     assert '<a href="/docs/prod/model/orders/" aria-current="page">Prod</a>' in picker
     assert '<a href="/docs/staging/model/orders/">Staging</a>' in picker
+    # An open pull request's preview follows the environments, at the same page.
+    assert '<li class="docs-picker-group" role="presentation">Pull requests</li>' in picker
+    assert 'href="/docs/staging/pr-3/model/orders/" title="Change">#3</a>' in picker
     preview = served.get("/docs/staging/pr-3/").text
     assert "Staging docs · pull request #3" in preview
+    assert 'aria-current="page" title="Change">#3<' in preview
+
+
+def test_viewers_and_closed_pull_requests_are_left_out_of_the_picker(app, served, sql):
+    viewer = make_viewer(app, served)
+    assert "Pull requests" not in viewer.get("/docs/prod/").text
+    sql.execute("update pull_requests set state = 'closed'")
+    assert "Pull requests" not in served.get("/docs/prod/").text
 
 
 def test_the_pages_directory_is_a_project_setting(admin, sql):
@@ -607,8 +625,83 @@ def test_a_node_skipped_after_an_upstream_failure_keeps_its_last_real_result(sql
         return run
 
     first = finished({"model.shop.stg": "success", "model.shop.orders": "success"}, 10)
-    second = finished({"model.shop.stg": "error", "model.shop.orders": "skipped", "model.shop.new": "skipped"}, 1)
+    second = finished(
+        {"model.shop.stg": "error", "model.shop.orders": "skipped", "model.shop.new": "skipped"}, 1
+    )
     latest = latest_results(sql, env, second, None)
     assert latest["model.shop.stg"]["status"] == "error"
-    assert (latest["model.shop.orders"]["status"], latest["model.shop.orders"]["run_id"]) == ("success", first)
+    assert (latest["model.shop.orders"]["status"], latest["model.shop.orders"]["run_id"]) == (
+        "success",
+        first,
+    )
     assert "model.shop.new" not in latest  # Never built: it shows as not run.
+
+
+def test_headings_get_githubs_anchors_without_taking_one_already_used():
+    html, contents = content.anchor_headings(
+        content.markdown(
+            "## How `total_actual` behaves\n\n## How `total_actual` behaves\n\n"
+            '<h2 id="mine">Mine</h2>\n\n## Sidebar\n\n### Not listed\n'
+        )
+    )
+    assert '<h2 id="how-total_actual-behaves">' in html and '<h2 id="how-total_actual-behaves-1">' in html
+    # The app's own ids are taken, and an id the author gave is kept.
+    assert '<h2 id="sidebar-1">' in html and '<h2 id="mine">' in html
+    assert [h["id"] for h in contents] == [
+        "how-total_actual-behaves",
+        "how-total_actual-behaves-1",
+        "mine",
+        "sidebar-1",
+    ]
+    assert contents[0]["title"] == "How total_actual behaves"
+
+
+def test_githubs_alerts_are_callouts_and_a_plain_quote_stays_one():
+    html = content.markdown("> [!WARNING]\n> Mind the *seed*.\n\n> [!tip]\n\n> Just a quote.\n")
+    assert (
+        '<blockquote class="callout warning">\n<p class="callout-title">Warning</p>\n<p>Mind the <em>seed</em>.</p>'
+        in html
+    )
+    assert '<blockquote class="callout tip">\n<p class="callout-title">Tip</p>\n</blockquote>' in html
+    assert "<blockquote>\n<p>Just a quote.</p>" in html
+    # A kind followed by text on the same line isn't an alert, as on GitHub.
+    assert "callout" not in content.markdown("> [!NOTE] inline\n")
+
+
+def test_an_image_on_its_own_is_a_figure_captioned_by_its_title():
+    html = content.markdown(
+        '![Flow](flow.svg "How <revenue> flows")\n\nText ![icon](i.png)\n\n- ![x](x.png)\n'
+    )
+    assert '<figure><img src="flow.svg" alt="Flow" title="How &lt;revenue&gt; flows">' in html
+    assert "<figcaption>How &lt;revenue&gt; flows</figcaption></figure>" in html
+    assert html.count("<figure>") == 1
+
+
+def test_a_page_has_its_description_and_contents(tmp_path):
+    pages = tmp_path / "long"
+    pages.mkdir()
+    (pages / "report.md").write_text(
+        "---\ntitle: Report\ndescription: What it says.\n---\n## One\n\n## Two\n\n## Three\n"
+    )
+    from duckbuild.docs.build import Linker, read_page
+
+    linker = Linker([], {}, set())
+    report = read_page("report.md", pages / "report.md", linker)
+    assert report.description == "What it says."
+    assert [h["id"] for h in report.contents] == ["one", "two", "three"]
+
+
+def test_operators_read_the_guide_to_writing_pages(app, served):
+    page = served.get("/writing-pages")
+    assert page.status_code == 200
+    assert '<blockquote class="callout note">' in page.text and 'class="docs-contents"' in page.text
+    assert "get_pages_guide" in page.text
+    assert make_viewer(app, served).get("/writing-pages", follow_redirects=False).status_code == 403
+
+
+def test_pages_lead_the_overview_and_their_tab_comes_after_it(served):
+    overview = served.get("/docs/prod/").text
+    assert overview.index('id="docs-pages"') < overview.index('id="docs-marts"')
+    assert 'href="pages/guides/"' in overview or "pages/guides/" in overview
+    tabs = overview[overview.index('class="tabs docs-tabs"') :]
+    assert tabs.index(">Overview<") < tabs.index("Pages<") < tabs.index("Models<")

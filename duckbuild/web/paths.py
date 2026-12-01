@@ -52,6 +52,7 @@ RESERVED_SLUGS = frozenset(
         "static",
         "sw",
         "webhooks",
+        "writing-pages",
     }
 )
 FIRST_SEGMENT = re.compile(r"^/([^/]+)")

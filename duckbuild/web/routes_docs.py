@@ -90,6 +90,10 @@ def _find(ctx: Ctx, segments: list[str]) -> tuple[dict[str, Any], int] | None:
     return None
 
 
+def _count_pages(items: list[dict[str, Any]]) -> int:
+    return sum((1 if i["path"] else 0) + _count_pages(i["children"]) for i in items)
+
+
 def _may_read(user: dict[str, Any], env: dict[str, Any], pr_number: int | None) -> bool:
     if user["role"] != "viewer":
         return True
@@ -148,16 +152,45 @@ def _asset(ctx: Ctx, row: dict[str, Any], rest: str) -> Path | None:
 
 
 def _pickers(ctx: Ctx, row: dict[str, Any], env: dict[str, Any], rest: str) -> list[dict[str, Any]]:
-    """The other environments' docs in the same project, each at this same page where it has one."""
+    """The other environments' docs in the same project, then, for operators and admins, the previews of its open
+    pull requests, each at this same page where it has one."""
     assert ctx.user is not None
+    several = len(ctx.projects)
     out = []
     for s in readable_sites(ctx.conn, ctx.user, env["project_id"]):
-        url = site_url(len(ctx.projects), s["project_slug"], s["environment_slug"])
+        url = site_url(several, s["project_slug"], s["environment_slug"])
         other = docs_site.load(_build_dir(ctx, s))
         if rest and other is not None and other.has(rest):
             url += rest
         current = s["environment_id"] == env["id"] and row["pr_number"] is None
         out.append({"name": s["environment_name"], "url": url, "current": current})
+    if not ctx.can("operator"):
+        return out
+    previews = ctx.conn.execute(
+        "select d.*, e.slug as environment_slug, e.name as environment_name, p.slug as project_slug, pr.title"
+        " from docs_sites d join environments e on e.id = d.environment_id join projects p on p.id = e.project_id"
+        " join pull_requests pr on pr.project_id = p.id and pr.number = d.pr_number"
+        " where p.id = %s and pr.state = 'open' order by d.pr_number desc, lower(e.name)",
+        (env["project_id"],),
+    ).fetchall()
+    # With previews from more than one environment, each says which it's of.
+    named = len({p["environment_id"] for p in previews}) > 1
+    for p in previews:
+        url = site_url(several, p["project_slug"], p["environment_slug"]) + f"pr-{p['pr_number']}/"
+        other = docs_site.load(_build_dir(ctx, p))
+        if rest and other is not None and other.has(rest):
+            url += rest
+        out.append(
+            {
+                # Just the number: a title is too long for the menu, so it's the link's tooltip.
+                "name": f"#{p['pr_number']}",
+                "title": p["title"],
+                "meta": p["environment_name"] if named else None,
+                "url": url,
+                "current": p["environment_id"] == env["id"] and row["pr_number"] == p["pr_number"],
+                "group": "Pull requests",
+            }
+        )
     return out
 
 
@@ -306,9 +339,23 @@ def docs_page(path: str, ctx: Public) -> Response:
             (f"models/#{layer}", TITLES[layer], len(site.of_layer(layer)))
             for layer in ("intermediate", "staging")
         ] + [(f"{k}s/", TITLES[k], len(site.of_kind(k))) for k in ("source", "seed", "snapshot", "macro")]
+        # The hand-written pages lead: the top of their tree, as the pages' own navigation orders it.
+        pages = [
+            {
+                "title": item["title"],
+                "path": item["path"],
+                "summary": site.views.get(item["path"], {}).get("summary"),
+                "pages": _count_pages(item["children"]),
+            }
+            for item in site.data.get("tree") or []
+            if item["path"]
+        ]
+        page_count = sum(1 for path, v in site.views.items() if v.get("view") == "page" and path != "pages/")
         response = ctx.render(
             "docs/overview.html",
             **common,
+            pages=pages[:FEATURED],
+            page_count=page_count,
             failing=[r for r in resources if r["status"] == "danger"],
             marts=marts[:FEATURED],
             mart_count=len(marts),

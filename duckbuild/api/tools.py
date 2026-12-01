@@ -30,6 +30,7 @@ from duckbuild import (
 )
 from duckbuild import flights as flights_module
 from duckbuild.api.registry import Call, ToolError, tool
+from duckbuild.docs import content as docs_content
 from duckbuild.schedules import ScheduleError
 from duckbuild.web import ansi, results
 from duckbuild.web import routes_environments as environments
@@ -137,6 +138,23 @@ def _follows(env: dict[str, Any]) -> str | None:
 
 def _limit(call: Call) -> int:
     return call.number("limit", 20, 1, 100) or 20
+
+
+# Writing docs pages
+
+
+@tool(
+    "get_pages_guide",
+    "read",
+    "Get the guide to writing docs pages",
+    "How to write the hand-written pages published with a project's docs, as Markdown: files and paths, links,"
+    " callouts, figures, tables, collapsible sections, badges, cards and columns, and what's removed. Read it"
+    " before writing or changing a file in a project's pages directory.",
+    read_only=True,
+    idempotent=True,
+)
+def get_pages_guide(call: Call) -> dict[str, Any]:
+    return {"guide": docs_content.pages_guide()}
 
 
 # Projects, environments and connections

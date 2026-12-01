@@ -12,7 +12,10 @@
   <summary><i class="fa-solid fa-layer-group" aria-hidden="true"></i><span>{{ env.name }}{% if docs_row.pr_number %} · #{{ docs_row.pr_number }}{% endif %}</span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></summary>
   <ul>
     {%- for p in pickers %}
-    <li><a href="{{ p.url }}"{% if p.current %} aria-current="page"{% endif %}>{{ p.name }}</a></li>
+    {%- if p.group and p.group != loop.previtem.group|default(none) %}
+    <li class="docs-picker-group" role="presentation">{{ p.group }}</li>
+    {%- endif %}
+    <li><a href="{{ p.url }}"{% if p.current %} aria-current="page"{% endif %}{% if p.title %} title="{{ p.title }}"{% endif %}>{{ p.name }}{% if p.meta %} <span class="docs-picker-meta">{{ p.meta }}</span>{% endif %}</a></li>
     {%- endfor %}
   </ul>
 </details>

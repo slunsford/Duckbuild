@@ -9,13 +9,16 @@ embedded objects. The docs' content security policy is the second line.
 import posixpath
 import re
 from collections.abc import Callable
-from html import unescape
+from html import escape, unescape
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 import nh3
 import yaml
 from markdown_it import MarkdownIt
+from markdown_it.rules_core import StateCore
+from markdown_it.token import Token
 
 # Everything nh3 allows by default, plus the structure long pages use.
 TAGS = nh3.ALLOWED_TAGS | {
@@ -82,9 +85,55 @@ RESOURCE_SCHEMES = {"model", "source", "seed", "snapshot", "metric", "macro"}
 URL_SCHEMES = {"http", "https", "mailto", "tel", *RESOURCE_SCHEMES}
 FRONT_MATTER = re.compile(r"\A---\s*\n(.*?)\n---\s*(?:\n|\Z)", re.S)
 
+# GitHub's alerts: a blockquote opening with `[!NOTE]` and the like is a callout, titled by its kind.
+ALERTS = {"note": "Note", "tip": "Tip", "important": "Important", "warning": "Warning", "caution": "Caution"}
+ALERT = re.compile(r"\A\[!(" + "|".join(ALERTS) + r")\][ \t]*(?:\n|\Z)", re.I)
+
+
+def _alerts(state: StateCore) -> None:
+    tokens = state.tokens
+    i = 0
+    while i < len(tokens) - 2:
+        quote, opening, inline = tokens[i], tokens[i + 1], tokens[i + 2]
+        match = (
+            quote.type == "blockquote_open"
+            and opening.type == "paragraph_open"
+            and ALERT.match(inline.content)
+        )
+        if match:
+            kind = match.group(1).lower()
+            quote.attrSet("class", f"callout {kind}")
+            inline.content = inline.content[match.end() :]
+            title = Token("html_block", "", 0, content=f'<p class="callout-title">{ALERTS[kind]}</p>\n')
+            if inline.content.strip():
+                tokens.insert(i + 1, title)
+            else:
+                tokens[i + 1 : i + 4] = [title]  # The marker was the paragraph's only line.
+        i += 1
+
+
+def _figures(state: StateCore) -> None:
+    """An image alone in its paragraph is a figure, captioned by its title if it has one."""
+    tokens = state.tokens
+    for i, token in enumerate(tokens):
+        if token.type != "paragraph_open" or token.hidden:
+            continue
+        children = tokens[i + 1].children or []
+        images = [c for c in children if c.type == "image"]
+        if len(images) != 1 or any(c.type not in ("image", "link_open", "link_close") for c in children):
+            continue
+        token.tag = tokens[i + 2].tag = "figure"
+        title = images[0].attrGet("title")
+        if title:
+            caption = Token("html_inline", "", 0, content=f"<figcaption>{escape(str(title))}</figcaption>")
+            children.append(caption)
+
+
 _markdown = MarkdownIt("commonmark", {"html": True, "linkify": False, "typographer": False}).enable(
     ["table", "strikethrough"]
 )
+_markdown.core.ruler.after("block", "alerts", _alerts)
+_markdown.core.ruler.after("inline", "figures", _figures)
 
 # Rewrites one href or src; returns the new value, or None to drop the attribute.
 LinkRewriter = Callable[[str, str], str | None]
@@ -136,6 +185,53 @@ def first_heading(html: str) -> str | None:
     if not match:
         return None
     return unescape(TAG.sub("", match.group(1))).strip() or None
+
+
+GUIDE = Path(__file__).with_name("pages_guide.md")
+
+
+def pages_guide() -> str:
+    """How to write pages, as Markdown: for people at /writing-pages, and for agents through the API."""
+    return GUIDE.read_text()
+
+
+HEADINGS = re.compile(r"<h([1-6])((?:\s[^>]*)?)>(.*?)</h\1>", re.S | re.I)
+ID = re.compile(r"""\sid=["']([^"']*)["']""")
+# The app's own element ids, which a heading's mustn't take.
+RESERVED_IDS = {"sidebar", "jump", "jump-results", "main", "content", "docs-contents-title"}
+
+
+def slug(text: str) -> str:
+    """A heading's anchor, as GitHub makes it, so a link to `#a-heading` works there and here."""
+    text = unescape(TAG.sub("", text)).strip().lower()
+    return re.sub(r"[^\w\- ]", "", text).replace(" ", "-")
+
+
+def anchor_headings(html: str) -> tuple[str, list[dict[str, str]]]:
+    """The page with an id on every heading that has none, and its second-level headings, for its contents."""
+    used = RESERVED_IDS | set(ID.findall(html))
+    contents: list[dict[str, str]] = []
+
+    def anchor(match: re.Match[str]) -> str:
+        level, attrs, inner = match.groups()
+        found = ID.search(attrs)
+        if found:
+            anchor_id = found.group(1)
+        else:
+            base = slug(inner)
+            if not base:
+                return match.group(0)
+            anchor_id, n = base, 0
+            while anchor_id in used:
+                n += 1
+                anchor_id = f"{base}-{n}"
+            used.add(anchor_id)
+            attrs = f'{attrs} id="{anchor_id}"'
+        if level == "2":
+            contents.append({"id": anchor_id, "title": unescape(TAG.sub("", inner)).strip()})
+        return f"<h{level}{attrs}>{inner}</h{level}>"
+
+    return HEADINGS.sub(anchor, html), contents
 
 
 LEADING_H1 = re.compile(r"^\s*<h1[^>]*>.*?</h1>\s*", re.S | re.I)

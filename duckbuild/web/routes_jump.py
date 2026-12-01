@@ -21,6 +21,12 @@ PAGES = [
     ),
     ("/account", "Account", "fa-regular fa-circle-user", "profile display name passkeys api tokens sign out"),
     ("/api", "API reference", "fa-solid fa-book", "api mcp tools tokens json endpoints agents claude code"),
+    (
+        "/writing-pages",
+        "Writing pages",
+        "fa-solid fa-pen-nib",
+        "docs pages markdown callouts badges cards diagrams agents claude code",
+    ),
 ]
 SETTINGS = [
     ("/admin/projects", "Projects", "fa-brands fa-git-alt", "repository repo git dbt directory branch"),

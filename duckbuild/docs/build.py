@@ -104,6 +104,8 @@ class Page:
     title: str
     order: float
     html: str = ""
+    description: str | None = None  # The front matter's, shown under the title.
+    contents: list[dict[str, str]] = field(default_factory=list)  # Its second-level headings: id and title.
 
 
 @dataclass
@@ -312,12 +314,16 @@ def read_page(source: str, file: Path, linker: Linker) -> Page:
             content.first_heading(html) or fallback_title or name.replace("-", " ").replace("_", " ").title()
         )
     order = meta.get("order")
+    description = meta.get("description")
+    html, contents = content.anchor_headings(html)
     return Page(
         source=source,
         path=here,
         title=title.strip(),
         order=float(order) if isinstance(order, int | float) else float("inf"),
         html=html,
+        description=description.strip() or None if isinstance(description, str) else None,
+        contents=contents,
     )
 
 
@@ -716,6 +722,10 @@ def build_site(inputs: Inputs, out_dir: Path) -> Built:
             "title": page.title,
             "source": page.source,
             "body_html": content.without_title(page.html, page.title),
+            "description": page.description,
+            "summary": page.description or content.plain(content.without_title(page.html, page.title)),
+            # A contents list once a page is long enough to need one.
+            "contents": page.contents if len(page.contents) >= 3 else [],
             "crumbs": crumbs,
         }
     if pages and "pages/" not in views:

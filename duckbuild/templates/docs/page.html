@@ -3,14 +3,30 @@
 {% block title %}{{ v.title }} · {{ site_title() }}{% endblock %}
 {% block page_class %}docs-page{% endblock %}
 {% block content %}
-{% if here == "pages/" %}{{ site_header() }}{% else %}{{ item_header(v.title, trail=trail) }}{% endif %}
-<div class="docs-pages{{ ' has-tree' if site.data.tree }}">
-  {% if v.body_html %}<article class="docs-prose">{% if here == "pages/" %}<h1>{{ v.title }}</h1>{% endif %}{{ v.body_html }}</article>{% endif %}
-  {% if site.data.tree %}
-  <nav class="docs-pages-nav" aria-label="Pages">
-    {% if here != "pages/" %}<a class="docs-pages-home" href="{{ link('pages/') }}">{{ site.views['pages/'].title }}</a>{% endif %}
-    {{ page_tree(site.data.tree) }}
-  </nav>
+{% if here == "pages/" %}{{ site_header() }}{% else %}{{ item_header(v.title, subtitle=v.description, trail=trail) }}{% endif %}
+<div class="docs-pages{{ ' has-aside' if site.data.tree or v.contents }}">
+  {% if v.body_html %}
+  <article class="docs-prose docs-page-body">
+    {% if here == "pages/" %}<h1>{{ v.title }}</h1>{% if v.description %}<p class="page-subtitle">{{ v.description }}</p>{% endif %}{% endif %}
+    {{ v.body_html }}
+  </article>
+  {% endif %}
+  {% if site.data.tree or v.contents %}
+  <aside class="docs-pages-aside">
+    {% if v.contents %}
+    <nav class="docs-contents" aria-labelledby="docs-contents-title">
+      <h2 id="docs-contents-title">On this page</h2>
+      <ol>{% for h in v.contents %}<li><a href="#{{ h.id }}">{{ h.title }}</a></li>{% endfor %}</ol>
+    </nav>
+    {% endif %}
+    {% if site.data.tree %}
+    <nav class="docs-pages-nav" aria-label="Pages">
+      {% if here != "pages/" %}<a class="docs-pages-home" href="{{ link('pages/') }}">{{ site.views['pages/'].title }}</a>{% endif %}
+      {{ page_tree(site.data.tree) }}
+      {% if ctx.can("operator") %}<a class="docs-pages-guide" href="/writing-pages"><i class="fa-solid fa-pen-nib" aria-hidden="true"></i>Writing pages</a>{% endif %}
+    </nav>
+    {% endif %}
+  </aside>
   {% endif %}
 </div>
 {% endblock %}

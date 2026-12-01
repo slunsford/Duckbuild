@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Writing pages{% endblock %}
+{% block page_class %}docs-page{% endblock %}
+{% block content %}
+<header class="page-header">
+  <div>
+    <h1>Writing pages</h1>
+    <p class="page-subtitle">Markdown and HTML pages published with the docs, and the styles they can use.</p>
+  </div>
+  <div class="header-actions" data-copy-scope>
+    {#- The guide as Markdown, for an agent's context or a rule in the repository. Off-screen rather than hidden, so
+        the copy still works where the clipboard API doesn't, by selecting it. #}
+    <textarea class="reference-markdown" readonly tabindex="-1" aria-hidden="true">{{ markdown }}</textarea>
+    <button type="button" class="button" data-copy-target=".reference-markdown"><i class="fa-brands fa-markdown" aria-hidden="true"></i>Copy as Markdown</button>
+  </div>
+</header>
+<div class="docs-pages has-aside">
+  <article class="docs-prose docs-page-body">
+    <div class="callout tip">
+      <p class="callout-title">For agents</p>
+      <p>An agent connected to the <a href="/api">MCP server</a> reads this guide with <code>get_pages_guide</code>. One working only in the repository can't, so copy it as Markdown into a rule there, such as <code>.claude/rules/docs-pages.md</code> loaded for <code>pages/**</code>.</p>
+    </div>
+    {{ body_html }}
+  </article>
+  <aside class="docs-pages-aside">
+    <nav class="docs-contents" aria-labelledby="docs-contents-title">
+      <h2 id="docs-contents-title">On this page</h2>
+      <ol>{% for h in contents %}<li><a href="#{{ h.id }}">{{ h.title }}</a></li>{% endfor %}</ol>
+    </nav>
+  </aside>
+</div>
+{% endblock %}

@@ -50,6 +50,7 @@ class Route:
 
 ROUTES = (
     Route("GET", "/projects", "list_projects"),
+    Route("GET", "/guides/pages", "get_pages_guide"),
     Route("GET", "/projects/{project}/environments", "list_environments"),
     Route("GET", "/projects/{project}/environments/{environment}", "get_environment"),
     Route("GET", "/projects/{project}/environments/{environment}/profile", "get_local_profile"),

@@ -5,6 +5,26 @@
 {% block content %}
 {{ site_header() }}
 
+{% if pages %}
+<section class="docs-featured" aria-labelledby="docs-pages">
+  <div class="docs-featured-head">
+    <h2 id="docs-pages">Pages</h2>
+    {% if page_count > pages|length %}<a href="{{ link('pages/') }}">All {{ page_count }} pages</a>{% endif %}
+  </div>
+  <ul class="docs-cards">
+    {%- for p in pages %}
+    <li>
+      <a class="docs-card" href="{{ link(p.path) }}">
+        <span class="docs-card-title"><span>{{ p.title }}</span></span>
+        {% if p.summary %}<span class="docs-card-summary">{{ p.summary }}</span>{% endif %}
+        {% if p.pages %}<span class="docs-card-meta">{{ p.pages }} page{{ "s" if p.pages != 1 }}</span>{% endif %}
+      </a>
+    </li>
+    {%- endfor %}
+  </ul>
+</section>
+{% endif %}
+
 {% if failing %}
 <section class="panel docs-failing">
   <h2>Failing</h2>
@@ -68,7 +88,7 @@
 </section>
 {% endif %}
 
-{% if not marts and not metrics and not counts %}
+{% if not pages and not marts and not metrics and not counts %}
 <section class="empty-state">
   <h2>Nothing documented yet</h2>
   <p>This environment's manifest has no models, sources or metrics.</p>

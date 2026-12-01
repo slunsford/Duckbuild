@@ -67,6 +67,18 @@
     &:hover { text-decoration: none; background: var(--hover); }
     &[aria-current] { color: var(--accent-strong); background: var(--accent-soft); font-weight: 550; }
   }
+  /* Open pull requests' previews follow the environments, under a label. */
+  .docs-picker-group {
+    margin-top: 0.3rem;
+    padding: 0.55rem 0.65rem 0.25rem;
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--text-faint);
+    border-top: 1px solid var(--border);
+  }
+  .docs-picker-meta { margin-left: 0.35rem; font-size: 0.85em; color: var(--text-muted); }
 }
 /* On a phone the header's actions wrap below the title, at the left, so the list opens rightward from there. */
 @media (width < 48rem) {
@@ -253,16 +265,23 @@
 .plain-list > li[data-filter-row]:not(:has(~ li:not([hidden]))) { border-bottom: 0; }
 tr[data-filter-row]:not(:has(~ tr:not([hidden]))) > td { border-bottom: 0; }
 
-/* Hand-written pages: the page, with the tree of pages beside it, or below it on narrow screens. */
-.docs-pages.has-tree {
+/* Hand-written pages: the page, with its contents and the tree of pages beside it. On narrow screens the contents
+   come first and the tree last. */
+.docs-pages.has-aside {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 15rem;
   gap: 2.5rem;
   align-items: start;
 }
-.docs-pages-nav {
+.docs-pages-aside {
   position: sticky;
   top: 1.5rem;
+  display: grid;
+  gap: 1.5rem;
+  max-height: calc(100dvh - 3rem);
+  overflow-y: auto;
+}
+.docs-pages-nav, .docs-contents {
   font-size: 0.9rem;
 
   a {
@@ -274,11 +293,36 @@ tr[data-filter-row]:not(:has(~ tr:not([hidden]))) > td { border-bottom: 0; }
     &[aria-current] { color: var(--text); font-weight: 550; background: var(--accent-soft); }
   }
   .docs-pages-home { margin-bottom: 0.25rem; font-weight: 550; color: var(--text); }
-  ul { margin: 0; padding: 0; list-style: none; }
+  ul, ol { margin: 0; padding: 0; list-style: none; }
+}
+/* The guide to writing pages, for operators, after the list. */
+.docs-pages-nav .docs-pages-guide {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+  i { font-size: 0.85em; color: var(--text-faint); }
+}
+.docs-contents h2 {
+  margin: 0 0 0.35rem;
+  padding: 0 0.6rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-faint);
 }
 @media (width < 56rem) {
-  .docs-pages.has-tree { grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
-  .docs-pages-nav { position: static; padding-top: 1.25rem; border-top: 1px solid var(--border); }
+  .docs-pages.has-aside { grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
+  .docs-pages-aside { display: contents; }
+  .docs-contents {
+    order: -1;
+    padding: 0.75rem 0.5rem;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+  }
+  .docs-pages-nav { padding-top: 1.25rem; border-top: 1px solid var(--border); }
 }
 
 /* Folders of hand-written pages open where the current page is, and indent their pages. */
@@ -320,20 +364,48 @@ tr[data-filter-row]:not(:has(~ tr:not([hidden]))) > td { border-bottom: 0; }
 
 .docs-description { max-width: 46rem; margin-bottom: 1.5rem; }
 
-/* Running text from Markdown and HTML: readable measure, spaced blocks, and tables and code that scroll. */
+/* Running text from Markdown and HTML: readable measure, spaced blocks, and tables and code that scroll. Hand-written
+   pages add callouts, figures, collapsible sections, badges, cards and columns (see the guide to writing pages). */
 .docs-prose {
-  max-width: 46rem;
+  --measure: 46rem;
+  max-width: var(--measure);
   overflow-wrap: break-word;
 
   > :last-child { margin-bottom: 0; }
   h1 { margin-bottom: 1rem; }
-  h2 { margin: 2rem 0 0.6rem; font-size: 1.3rem; }
-  h3 { margin: 1.5rem 0 0.5rem; font-size: 1.05rem; }
+  h2 { margin: 2.25rem 0 0.6rem; font-size: 1.3rem; }
+  h3 { margin: 1.75rem 0 0.5rem; font-size: 1.05rem; }
+  h4 { margin: 1.5rem 0 0.4rem; font-size: 0.95rem; }
+  /* The smallest headings label what follows, like a form's section. */
+  h5, h6 {
+    margin: 1.25rem 0 0.4rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+  h6 { color: var(--text-faint); }
+  :is(h1, h2, h3, h4, h5, h6, [id]) { scroll-margin-top: 1.5rem; }
+  :is(h2, h3, h4) + :is(h3, h4, h5, h6) { margin-top: 0.75rem; }
+  > :first-child { margin-top: 0; }
   ul, ol { margin: 0 0 1em; padding-left: 1.4em; }
   li + li { margin-top: 0.25em; }
+  li > :is(ul, ol) { margin: 0.25em 0 0; }
+  dl { margin: 0 0 1em; }
+  dt { font-weight: 600; }
+  dd { margin: 0.15em 0 0.6em 1.4em; }
   img { max-width: 100%; height: auto; border-radius: var(--radius); }
-  blockquote { margin: 0 0 1em; padding: 0.25rem 1rem; color: var(--text-muted); border-left: 3px solid var(--border-strong); }
   a { text-decoration: underline; text-decoration-color: color-mix(in oklab, currentColor, transparent 60%); }
+  mark { padding: 0 0.15em; color: inherit; background: color-mix(in oklab, var(--series-4), transparent 70%); border-radius: 3px; }
+  kbd {
+    padding: 0.05rem 0.4rem;
+    font: 500 0.8em/1.5 var(--font-sans);
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-bottom-width: 2px;
+    border-radius: 5px;
+  }
   pre {
     margin: 0 0 1em;
     padding: 0.85rem 1rem;
@@ -342,16 +414,177 @@ tr[data-filter-row]:not(:has(~ tr:not([hidden]))) > td { border-bottom: 0; }
     background: var(--log-bg);
     border-radius: var(--radius);
   }
+  hr { margin: 2rem 0; border: 0; border-top: 1px solid var(--border); }
+  .page-subtitle { margin: -0.5rem 0 1.5rem; color: var(--text-muted); }
+  .lead { font-size: 1.1rem; line-height: 1.55; }
+
+  /* Tables look like the app's: a card with a header row, and they scroll inside it when they're too wide. */
   table {
     display: block;
+    width: fit-content;
     max-width: 100%;
-    margin: 0 0 1em;
+    margin: 0 0 1.25em;
     overflow-x: auto;
-    border-collapse: collapse;
-    th, td { padding: 0.45rem 0.75rem; text-align: left; border-bottom: 1px solid var(--border); }
-    th { font-weight: 600; }
+    border-collapse: separate;
+    border-spacing: 0;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    th, td { padding: 0.5rem 0.75rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--border); }
+    thead th {
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--text-muted);
+      white-space: nowrap;
+      background: var(--surface-sunken);
+    }
+    tbody th { font-weight: 550; }
+    tr:last-child > :is(td, th) { border-bottom: 0; }
+    td > :last-child { margin-bottom: 0; }
   }
-  hr { margin: 2rem 0; border: 0; border-top: 1px solid var(--border); }
+
+  /* A plain quote is a quiet aside. */
+  blockquote {
+    margin: 0 0 1em;
+    padding: 0.6rem 1rem;
+    background: var(--surface-sunken);
+    border-left: 3px solid var(--border-strong);
+    border-radius: 0 var(--radius) var(--radius) 0;
+    > :last-child { margin-bottom: 0; }
+  }
+  /* Callouts: GitHub's alerts (> [!NOTE] and so on), tinted by kind and titled with it. */
+  .callout {
+    --tone: var(--series-1);
+    margin: 0 0 1.25em;
+    padding: 0.75rem 1rem;
+    background: color-mix(in oklab, var(--tone), var(--surface) 92%);
+    border: 1px solid color-mix(in oklab, var(--tone), transparent 75%);
+    border-left: 3px solid var(--tone);
+    border-radius: var(--radius);
+    > :last-child { margin-bottom: 0; }
+    &.tip { --tone: var(--ok); }
+    &.important { --tone: var(--series-7); }
+    &.warning { --tone: var(--warn); }
+    &.caution { --tone: var(--danger); }
+  }
+  .callout-title {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    margin: 0 0 0.3rem;
+    font-weight: 600;
+    color: var(--tone);
+    &::before { font: var(--fa-font-solid); font-size: 0.9em; content: "\f05a"; }
+  }
+  .tip .callout-title::before { content: "\f0eb"; }
+  .important .callout-title::before { content: "\f06a"; }
+  .warning .callout-title::before { content: "\f071"; }
+  .caution .callout-title::before { content: "\f057"; }
+
+  /* An image on its own is a figure, framed, with its title as a caption. Diagrams are usually drawn for a light
+     page, so an SVG keeps a white ground in the dark theme too. */
+  /* Full width rather than fitted: an SVG with only a viewBox has no size of its own, and would shrink to nothing. */
+  figure {
+    margin: 0 0 1.25em;
+    padding: 1rem;
+    overflow-x: auto;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-sm);
+    img { display: block; margin: 0 auto; border-radius: var(--radius-sm); }
+    img[src$=".svg" i] { background: white; }
+  }
+  figcaption { margin-top: 0.6rem; font-size: 0.85rem; text-align: center; color: var(--text-muted); }
+
+  /* Collapsible sections, as cards with the chevron the app's own use. */
+  details {
+    margin: 0 0 0.75rem;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-sm);
+    > :not(summary) { margin-inline: 1rem; }
+    > :not(summary):last-child { margin-bottom: 1rem; }
+    &[open] > summary { border-bottom: 1px solid var(--border); margin-bottom: 0.9rem; }
+  }
+  summary {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.75rem 1rem;
+    font-weight: 600;
+    cursor: pointer;
+    list-style: none;
+    border-radius: var(--radius-lg);
+    &::-webkit-details-marker { display: none; }
+    &::after { content: "\f054"; margin-left: auto; font: var(--fa-font-solid); font-size: 0.7em; color: var(--text-faint); transition: rotate 120ms; }
+    &:hover { background: var(--hover); }
+    &:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+    > :is(h2, h3, h4) { margin: 0; font-size: inherit; }
+  }
+  details[open] > summary { border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
+  details[open] > summary::after { rotate: 90deg; }
+
+  /* Badges: short labels in a tone, the app's status chips. */
+  .badge {
+    --tone: var(--text-muted);
+    display: inline-block;
+    padding: 0.05em 0.55em;
+    font-size: 0.75rem;
+    font-weight: 550;
+    font-style: normal;
+    line-height: 1.6;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+    vertical-align: 0.1em;
+    color: var(--tone);
+    background: color-mix(in oklab, var(--tone), transparent 89%);
+    border-radius: 999px;
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--tone), transparent 80%);
+    &.success { --tone: var(--ok); }
+    &.warning { --tone: var(--warn); }
+    &.danger { --tone: var(--danger); }
+    &.info { --tone: var(--series-1); }
+    &.accent { --tone: var(--accent-strong); }
+  }
+  summary .badge, :is(h4, h5, h6) .badge { font-size: 0.7rem; letter-spacing: normal; text-transform: none; }
+
+  /* Cards in a grid, and columns side by side; each falls to one column when there's no room. */
+  .cards, .columns {
+    display: grid;
+    gap: 1rem;
+    margin: 0 0 1.25em;
+  }
+  .cards { grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr)); }
+  .columns { grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); }
+  :is(.columns, .cards) > * { min-width: 0; }
+  .columns > div > :first-child { margin-top: 0; }
+  .columns > div > :last-child { margin-bottom: 0; }
+  .card {
+    --tone: var(--border);
+    padding: 0.9rem 1.1rem;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-top: 3px solid var(--tone);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-sm);
+    font-size: 0.92rem;
+    > :first-child { margin-top: 0; }
+    > :last-child { margin-bottom: 0; }
+    > :is(h2, h3, h4) { font-size: 1rem; margin-bottom: 0.4rem; }
+    &.success { --tone: var(--ok); }
+    &.warning { --tone: var(--warn); }
+    &.danger { --tone: var(--danger); }
+    &.info { --tone: var(--series-1); }
+    &.accent { --tone: var(--accent); }
+  }
+}
+/* A hand-written page has room beside its text: tables, figures, sections, cards and code can use the page's width,
+   while running text keeps its measure. */
+.docs-prose.docs-page-body {
+  max-width: none;
+  > :is(p, ul, ol, dl, blockquote, .callout, h1, h2, h3, h4, h5, h6) { max-width: var(--measure); }
 }
 /* Inside a table cell, a description is a short note. */
 td.docs-prose p:last-child { margin-bottom: 0; }
