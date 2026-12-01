@@ -559,4 +559,4 @@ def test_entra_gets_microsofts_button(app, admin, sql, provider, monkeypatch):
     assert f'value="{tenant}"' in browser.get("/admin/sign-in").text
     sql.execute("update instance set sign_in_method = 'oidc'")
     login = app.browser().get("/login").text
-    assert 'class="sso-microsoft"' in login and "Sign in with Microsoft" in login
+    assert 'class="button sso-microsoft"' in login and "Sign in with Microsoft" in login

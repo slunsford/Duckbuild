@@ -130,7 +130,7 @@
 {% macro sso_button(provider_key, name, href=None) -%}
 {% set tag = "a" if href else "button" %}
 {% if provider_key == "entra" -%}
-<{{ tag }} class="sso-microsoft"{% if href %} href="{{ href }}"{% endif %}><svg viewBox="0 0 21 21" width="21" height="21" aria-hidden="true"><rect x="1" y="1" width="9" height="9" fill="#f25022"/><rect x="11" y="1" width="9" height="9" fill="#7fba00"/><rect x="1" y="11" width="9" height="9" fill="#00a4ef"/><rect x="11" y="11" width="9" height="9" fill="#ffb900"/></svg>Sign in with Microsoft</{{ tag }}>
+<{{ tag }} class="button sso-microsoft"{% if href %} href="{{ href }}"{% endif %}><svg viewBox="0 0 21 21" width="21" height="21" aria-hidden="true"><rect x="1" y="1" width="9" height="9" fill="#f25022"/><rect x="11" y="1" width="9" height="9" fill="#7fba00"/><rect x="1" y="11" width="9" height="9" fill="#00a4ef"/><rect x="11" y="11" width="9" height="9" fill="#ffb900"/></svg>Sign in with Microsoft</{{ tag }}>
 {%- else -%}
 <{{ tag }} class="button button-primary"{% if href %} href="{{ href }}"{% endif %}><i class="fa-solid fa-right-to-bracket" aria-hidden="true"></i>Sign in with {{ name }}</{{ tag }}>
 {%- endif %}

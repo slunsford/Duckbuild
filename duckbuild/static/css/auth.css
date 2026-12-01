@@ -10,6 +10,8 @@
   @media (width < 48rem) { padding: 1.5rem; }
 
   .button { width: 100%; }
+  /* The sign-in page's heading is for screen readers only, so what follows it starts the card. */
+  > h1.visually-hidden + * { margin-top: 0; }
   .auth-help { margin: 1.25rem 0 0; color: var(--text-muted); font-size: 0.9em; }
 }
 
@@ -221,34 +223,24 @@
   &:has(#oidc_provider option[value="other"]:checked) [data-provider]:not([data-provider~="other"]) { display: none; }
 }
 
-/* Microsoft's sign-in button, drawn to its branding guidelines: the four-square logo, Segoe UI Semibold 15px,
-   41px tall, square corners. White with a gray edge in light mode, #2f2f2f in dark. */
-.sso-microsoft {
-  display: flex;
-  align-items: center;
-  justify-content: center;
+/* Microsoft's sign-in button: our button's shape, gloss and shine, with what its branding guidelines fix kept: the
+   four-square logo, the wording, Segoe UI 15px, and its colors (white with a gray edge in light mode, #2f2f2f in
+   dark). */
+.button.sso-microsoft {
   gap: 12px;
-  box-sizing: border-box;
-  width: 100%;
-  height: 41px;
-  padding: 0 12px;
   font: 600 15px "Segoe UI", system-ui, sans-serif;
   color: #5e5e5e;
-  text-decoration: none;
-  white-space: nowrap;
-  background: #fff;
-  border: 1px solid #8c8c8c;
-  border-radius: 0;
-  cursor: pointer;
+  background-color: #fff;
+  border-color: #8c8c8c;
 
   svg { flex: none; }
-  &:hover { text-decoration: none; background: #f3f3f3; }
-  &:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+  &:hover { background-color: #f3f3f3; border-color: #8c8c8c; }
+  &:focus-visible { border-color: var(--accent); }
   @media (prefers-color-scheme: dark) {
     color: #fff;
-    background: #2f2f2f;
+    background-color: #2f2f2f;
     border-color: #2f2f2f;
-    &:hover { background: #3b3b3b; }
+    &:hover { background-color: #3b3b3b; border-color: #3b3b3b; }
   }
 }
 

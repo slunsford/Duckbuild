@@ -4,7 +4,7 @@
 {% block page_class %}page-narrow{% endblock %}
 {% block content %}
 <section class="auth-card">
-  <h1>Sign in to {{ instance.name }}</h1>
+  <h1 class="visually-hidden">Sign in to {{ instance.name }}</h1>
   {% if instance.sign_in_method == "oidc" %}
   {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
   {{ sso_button(instance.oidc_provider, sso_name(instance), "/auth/oidc/start?next=" ~ next|urlencode) }}
