@@ -44,6 +44,7 @@ from duckbuild.web import (
     routes_sign_in,
     routes_updates,
     routes_webhooks,
+    settings_sections,
     trends,
 )
 from duckbuild.web.context import Forbidden, LoginRequired, NotFound, login_url
@@ -165,6 +166,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.templates.env.globals["merge_name"] = job_types.merge_name
     app.state.templates.env.globals["merge_word"] = job_types.merge_word
     app.state.templates.env.globals["env_url"] = _env_url
+    app.state.templates.env.globals["settings_sections"] = settings_sections.SETTINGS_SECTIONS
     app.state.templates.env.globals["sso_name"] = oidc.provider_name
     app.state.templates.env.globals["asset"] = lambda path: f"/static/{path}?v={asset_version()}"
     app.add_middleware(SameOriginMiddleware, origin=settings.origin)

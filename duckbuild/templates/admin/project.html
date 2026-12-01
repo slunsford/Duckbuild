@@ -2,7 +2,7 @@
 {% from "_macros.html" import datetime %}
 {% block title %}{{ project.name }}{% endblock %}
 {% block content %}
-{% set settings_tab = "/admin/projects" %}{% include "admin/_settings_header.html" %}
+{% set settings_section = "/admin/projects" %}{% include "admin/_settings_header.html" %}
 {% if request.query_params.get("saved") %}<p class="flash" role="status">Saved.</p>{% endif %}
 <header class="page-header">
   <h1>{{ project.name }}</h1>

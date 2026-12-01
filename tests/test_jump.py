@@ -19,7 +19,7 @@ def test_jump_menu_lists_pages_jobs_environments_and_projects(admin, sql):
     assert (
         'action="/projects/switch"' in menu and 'value="main"' in menu and 'value="finance"' not in menu
     )  # Not the current one.
-    assert 'href="/admin/branding"' in menu
+    assert 'href="/admin/branding"' in menu and 'href="/admin/updates"' in menu
 
 
 def test_jump_menu_leaves_out_what_a_viewer_cannot_open(app, admin):

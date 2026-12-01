@@ -522,6 +522,7 @@ def test_viewers_read_only_the_docs_of_environments_marked_for_them(app, served)
 def test_the_docs_list_and_the_environment_picker(served):
     listing = served.get("/docs").text
     assert 'href="/docs/prod/"' in listing and 'href="/docs/staging/"' in listing
+    assert 'href="/docs/staging/pr-3/">#3 Change</a>' in listing
     page = served.get("/docs/prod/model/orders/").text
     picker = page[
         page.index('class="docs-picker"') : page.index("</details>", page.index('class="docs-picker"'))
@@ -539,8 +540,10 @@ def test_the_docs_list_and_the_environment_picker(served):
 def test_viewers_and_closed_pull_requests_are_left_out_of_the_picker(app, served, sql):
     viewer = make_viewer(app, served)
     assert "Pull requests" not in viewer.get("/docs/prod/").text
+    assert "pr-3" not in viewer.get("/docs/", follow_redirects=True).text
     sql.execute("update pull_requests set state = 'closed'")
     assert "Pull requests" not in served.get("/docs/prod/").text
+    assert "pr-3" not in served.get("/docs").text
 
 
 def test_the_pages_directory_is_a_project_setting(admin, sql):

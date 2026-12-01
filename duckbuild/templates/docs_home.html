@@ -4,6 +4,7 @@
 {% block content %}
 <header class="page-header"><h1>Docs</h1></header>
 {% if sites %}
+{% if previews %}<h2 class="docs-home-heading">Environments</h2>{% endif %}
 <table class="data-table">
   <thead><tr><th>Environment</th>{% if ctx.projects|length > 1 %}<th>Project</th>{% endif %}<th>Rendered</th></tr></thead>
   <tbody>
@@ -16,7 +17,24 @@
     {% endfor %}
   </tbody>
 </table>
-{% else %}
+{% endif %}
+{% if previews %}
+<h2 class="docs-home-heading">Pull requests</h2>
+<table class="data-table">
+  <thead><tr><th>Pull request</th><th>Environment</th>{% if ctx.projects|length > 1 %}<th>Project</th>{% endif %}<th>Rendered</th></tr></thead>
+  <tbody>
+    {% for p in previews %}
+    <tr>
+      <td data-label="Pull request"><a href="{{ p.url }}">#{{ p.pr_number }} {{ p.title }}</a></td>
+      <td data-label="Environment">{{ p.environment_name }}</td>
+      {% if ctx.projects|length > 1 %}<td data-label="Project">{{ p.project_name }}</td>{% endif %}
+      <td data-label="Rendered">{{ datetime(p.rendered_at) }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% if not sites and not previews %}
 <section class="empty-state">
   <h2>No docs yet</h2>
   <p>An environment's docs are rendered after each of its runs.</p>

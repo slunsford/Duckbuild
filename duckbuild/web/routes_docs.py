@@ -151,6 +151,19 @@ def _asset(ctx: Ctx, row: dict[str, Any], rest: str) -> Path | None:
     return resolved if resolved.is_relative_to(build.resolve()) and resolved.is_file() else None
 
 
+def open_previews(conn: Conn, project_id: int | None = None) -> list[dict[str, Any]]:
+    """The docs previews of open pull requests, newest pull request first. Only operators and admins read these."""
+    return conn.execute(
+        "select d.*, e.slug as environment_slug, e.name as environment_name,"
+        " p.slug as project_slug, p.name as project_name, pr.title, pr.url as pr_url"
+        " from docs_sites d join environments e on e.id = d.environment_id join projects p on p.id = e.project_id"
+        " join pull_requests pr on pr.project_id = p.id and pr.number = d.pr_number"
+        " where pr.state = 'open' and (%s::bigint is null or p.id = %s::bigint)"
+        " order by lower(p.name), d.pr_number desc, lower(e.name)",
+        (project_id, project_id),
+    ).fetchall()
+
+
 def _pickers(ctx: Ctx, row: dict[str, Any], env: dict[str, Any], rest: str) -> list[dict[str, Any]]:
     """The other environments' docs in the same project, then, for operators and admins, the previews of its open
     pull requests, each at this same page where it has one."""
@@ -166,13 +179,7 @@ def _pickers(ctx: Ctx, row: dict[str, Any], env: dict[str, Any], rest: str) -> l
         out.append({"name": s["environment_name"], "url": url, "current": current})
     if not ctx.can("operator"):
         return out
-    previews = ctx.conn.execute(
-        "select d.*, e.slug as environment_slug, e.name as environment_name, p.slug as project_slug, pr.title"
-        " from docs_sites d join environments e on e.id = d.environment_id join projects p on p.id = e.project_id"
-        " join pull_requests pr on pr.project_id = p.id and pr.number = d.pr_number"
-        " where p.id = %s and pr.state = 'open' order by d.pr_number desc, lower(e.name)",
-        (env["project_id"],),
-    ).fetchall()
+    previews = open_previews(ctx.conn, env["project_id"])
     # With previews from more than one environment, each says which it's of.
     named = len({p["environment_id"] for p in previews}) > 1
     for p in previews:
@@ -229,14 +236,19 @@ def _sections(site: Site, tab: str) -> tuple[str, list[dict[str, Any]]]:
 @router.get("/docs")
 @router.get("/docs/")
 def docs_home(ctx: Viewer) -> Response:
-    """Every docs site this person may read; with just one, straight to it."""
+    """Every docs site this person may read, and open pull requests' previews; with just one site, straight to it."""
     assert ctx.user is not None
+    several = len(ctx.projects)
     sites = readable_sites(ctx.conn, ctx.user)
     for s in sites:
-        s["url"] = site_url(len(ctx.projects), s["project_slug"], s["environment_slug"])
-    if len(sites) == 1:
+        s["url"] = site_url(several, s["project_slug"], s["environment_slug"])
+    # Open pull requests' previews, for operators and admins.
+    previews = open_previews(ctx.conn) if ctx.can("operator") else []
+    for p in previews:
+        p["url"] = site_url(several, p["project_slug"], p["environment_slug"]) + f"pr-{p['pr_number']}/"
+    if len(sites) == 1 and not previews:
         return RedirectResponse(sites[0]["url"], status_code=303)
-    return ctx.render("docs_home.html", sites=sites)
+    return ctx.render("docs_home.html", sites=sites, previews=previews)
 
 
 def jump_entries(ctx: Ctx, docs_path: str) -> dict[str, Any] | None:

@@ -265,7 +265,7 @@ def _page(
     ).fetchall()
     return ctx.render(
         "admin/sign_in.html",
-        settings_tab="/admin/sign-in",
+        settings_section="/admin/sign-in",
         form=form or _saved_form(ctx.instance),
         providers=oidc.PROVIDERS,
         passkey_days=oidc.PASSKEY_WINDOW.days,

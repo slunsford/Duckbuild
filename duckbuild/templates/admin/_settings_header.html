@@ -1,16 +1,6 @@
 <header class="page-header"><h1>Settings</h1></header>
 <nav class="tabs" aria-label="Settings">
-  {% for href, label, glyph in [
-    ("/admin/projects", "Projects", "fa-brands fa-git-alt"),
-    ("/admin/connections", "Connections", "fa-solid fa-plug"),
-    ("/admin/users", "People", "fa-solid fa-users"),
-    ("/admin/sign-in", "Sign-in", "fa-solid fa-right-to-bracket"),
-    ("/admin/github", "GitHub", "fa-brands fa-github"),
-    ("/admin/email", "Email", "fa-regular fa-envelope"),
-    ("/admin/branding", "Branding", "fa-solid fa-palette"),
-    ("/admin/updates", "Updates", "fa-solid fa-arrows-rotate"),
-    ("/admin/audit", "Audit log", "fa-solid fa-clock-rotate-left"),
-  ] %}
-  <a href="{{ href }}" {% if path.startswith(href) or settings_tab == href %}aria-current="page"{% endif %}><i class="{{ glyph }}" aria-hidden="true"></i>{{ label }}</a>
+  {% for href, label, glyph, _ in settings_sections %}
+  <a href="{{ href }}" {% if path.startswith(href) or settings_section == href %}aria-current="page"{% endif %}><i class="{{ glyph }}" aria-hidden="true"></i>{{ label }}</a>
   {% endfor %}
 </nav>
