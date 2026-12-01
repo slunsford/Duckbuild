@@ -34,6 +34,10 @@ print("profile:", json.dumps((profiles_dir / "profiles.yml").read_text()), flush
 for _ in range(int(behaviour.get("sleep", 0) * 10)):
     time.sleep(0.1)
 
+if behaviour.get("killed"):
+    # As the kernel's out-of-memory killer would: no summary, no run_results.json.
+    os.kill(os.getpid(), 9)
+
 target = project_dir / "target"
 (target / "metadata").mkdir(parents=True, exist_ok=True)
 (target / "manifest.json").write_text(json.dumps(behaviour.get("manifest", {"nodes": {}})))

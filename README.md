@@ -21,7 +21,7 @@ Python, Postgres, server-rendered Jinja and htmx with plain CSS, and the dbt v2 
 
 ## Running it
 
-On a host with Docker, a DNS name pointing at it, and ports 80 and 443 open. Copy `.env.example` to `.env` and fill it in, then:
+On a host with Docker, at least 4 GB of RAM, a DNS name pointing at it, and ports 80 and 443 open. The services take about 1 GB on their own, and dbt needs the rest: on a smaller host the kernel kills a large build partway through, and its log says so. Copy `.env.example` to `.env` and fill it in, then:
 
 ```sh
 docker run --rm ghcr.io/slunsford/duckbuild:stable duckbuild keygen   # paste all four keys into .env
@@ -35,7 +35,7 @@ Back up two things: the Postgres volume (`docker compose exec postgres pg_dump -
 
 ### Setting up a host
 
-On a fresh Ubuntu 26.04 Droplet (2 GB of RAM or more, created with your SSH key):
+On a fresh Ubuntu 26.04 Droplet (4 GB of RAM or more, created with your SSH key):
 
 1. Point a DNS A record for your domain at it, and attach a firewall that allows inbound TCP 22, 80 and 443 only. DigitalOcean's Cloud Firewall (**Networking → Firewalls**) works; `ufw` doesn't, because Docker bypasses it.
 2. Paste `deploy/cloud-init.yaml` into the **Startup scripts** box when you create the Droplet. DigitalOcean installs your key for `root`; on first boot the script copies it to a new `deploy` user, installs Docker and creates `~/duckbuild`. It takes a minute or two; `/var/log/cloud-init-output.log` shows progress. Without the box, run the same steps by hand as root: `adduser --disabled-password --gecos "" deploy`, copy `~/.ssh/authorized_keys` to `/home/deploy/.ssh/` and `chown` it, then `curl -fsSL https://get.docker.com | sh` and `usermod -aG docker deploy`.

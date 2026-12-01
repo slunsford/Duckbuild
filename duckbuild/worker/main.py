@@ -430,6 +430,7 @@ class Worker:
             child_env = self._child_env(run_dir, token)
             dest = artifacts.run_artifacts_dir(self.settings.artifacts_dir, run["id"])
             status, exit_code, kept_manifest = "success", 0, False
+            error: str | None = None
             for step in run_steps:
                 position, args = step["position"], step["args"]
                 conn.execute(
@@ -460,6 +461,9 @@ class Worker:
                     log=log_writer,
                     should_cancel=heartbeat.cancel_requested.is_set,
                 )
+                if not cancelled and (killed := process.killed_message(exit_code)):
+                    log_writer.write(killed)
+                    error = killed
                 kept = artifacts.collect(project_dir / "target", dest, step=position)
                 if kept:
                     log_writer.write(kept_summary(kept))
@@ -508,7 +512,7 @@ class Worker:
                     git_ref=ref,
                     write_log=log_writer.write,
                 )
-            self._finish(conn, run["id"], status, exit_code=exit_code)
+            self._finish(conn, run["id"], status, exit_code=exit_code, error=error)
             if (
                 status == "success"
                 # A pull request's build is a preview: it must never become what others defer to.
