@@ -151,6 +151,22 @@ def _follow(proc, lines, log: RunLog, should_cancel: Callable[[], bool]) -> tupl
     return proc.wait(), cancelled
 
 
+def killed_message(exit_code: int) -> str | None:
+    """What to tell people when dbt didn't exit but was stopped by a signal (a negative exit code), else None."""
+    if exit_code >= 0:
+        return None
+    if -exit_code == signal.SIGKILL:
+        return (
+            "dbt was killed by the system (SIGKILL) before it finished, most likely because the host ran out of"
+            " memory. Give the host more memory, or lower the environment's dbt threads."
+        )
+    try:
+        name = signal.Signals(-exit_code).name
+    except ValueError:
+        name = f"signal {-exit_code}"
+    return f"dbt was stopped by {name} before it finished."
+
+
 def _signal(proc: subprocess.Popen, sig: int) -> None:
     with contextlib.suppress(ProcessLookupError):
         os.killpg(proc.pid, sig)

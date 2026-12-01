@@ -201,6 +201,16 @@ def test_dbt_failure_and_release_resolution(worker, sql, keys, repo):
     )
 
 
+def test_dbt_killed_by_the_system(worker, sql, keys, repo):
+    set_behaviour(repo, killed=True)
+    run_id = runs.enqueue_job(sql, make_job(sql, make_env(sql, keys)), "manual")
+    worker.run_once()
+    run = run_row(sql, run_id)
+    assert run["status"] == "error" and run["exit_code"] == -9
+    assert "most likely because the host ran out of memory" in run["error"]
+    assert "killed by the system (SIGKILL)" in log_text(sql, run_id)
+
+
 def test_missing_ref(worker, sql, keys):
     env_id = make_env(sql, keys, ref_name="nope")
     run_id = runs.enqueue_job(sql, make_job(sql, env_id), "manual")
