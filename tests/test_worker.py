@@ -3,6 +3,8 @@ import threading
 import time
 from pathlib import Path
 
+import yaml
+
 from duckbuild import runs, sealing
 from tests.conftest import git, install_dbt
 
@@ -127,6 +129,42 @@ def test_defer_uses_latest_successful_run(worker, sql, keys):
     assert f"$ dbt build --select state:modified+ --target ci --state <run {first}> --defer" in log_text(
         sql, second
     )
+
+
+def test_defer_attaches_the_deferred_to_database(worker, sql, keys):
+    """Unbuilt models resolve to the deferred-to environment's relations, so its database must be attached."""
+    calls = []
+    worker.prepare_account = lambda token, target, attachments, work_dir: (
+        calls.append([a["alias"] for a in attachments]) or []
+    )
+    env_id = make_env(sql, keys)
+    ci_id = make_env(sql, keys, slug="ci")
+    runs.enqueue_job(sql, make_job(sql, env_id), "manual")
+    worker.run_once()
+    # Its own build defers to nothing, so it attaches only what the environment does.
+    assert calls == [["ingest"]]
+
+    # Another environment's job, deferring to prod.
+    other = runs.enqueue_job(sql, make_job(sql, ci_id, name="CI", defer_environment_id=env_id), "ci")
+    worker.run_once()
+    assert calls[-1] == ["analytics_prod", "ingest"]
+    assert {"path": "md:analytics_prod", "alias": "analytics_prod"} in printed_attachments(sql, other)
+
+    # A pull request's build into a database of its own, deferring to its own environment.
+    pr = runs.enqueue_job(sql, make_job(sql, env_id, name="PR", defer_environment_id=env_id), "ci")
+    sql.execute("update runs set database_override = 'analytics_prod_pr_7' where id = %s", (pr,))
+    worker.run_once()
+    assert calls[-1] == ["analytics_prod", "ingest"]
+    assert {"path": "md:analytics_prod", "alias": "analytics_prod"} in printed_attachments(sql, pr)
+
+
+def printed_attachments(sql, run_id):
+    """The attachments in the profile the fake dbt printed for the run's last step."""
+    line = [x for x in log_text(sql, run_id).splitlines() if x.startswith("profile: ")][-1]
+    profile = yaml.safe_load(json.loads(line.removeprefix("profile: ")))
+    [outputs] = [p["outputs"] for p in profile.values()]
+    [output] = outputs.values()
+    return output["attach"]
 
 
 def test_defer_without_state_runs_without_it(worker, sql, keys):

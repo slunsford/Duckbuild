@@ -371,7 +371,7 @@ class Worker:
                 log_writer.secrets.append(token)
                 # dbt connects to the target and attaches everything at start-up, so they have to exist first.
                 # This only adds: an empty target database, or a share that was shared but not attached.
-                attachments = ingest.run_attachments(conn, env)
+                attachments = self._run_attachments(conn, run, env)
                 for note in self.prepare_account(
                     token, env["target_database"], attachments, self.settings.work_dir
                 ):
@@ -396,7 +396,7 @@ class Worker:
 
             profiles_dir = run_dir / "profiles"
             profiles_dir.mkdir(parents=True)
-            attachments = ingest.run_attachments(conn, env)
+            attachments = self._run_attachments(conn, run, env)
             profile = profiles.profile_name(project_dir)
             # Developers' downloaded profiles are named to match.
             conn.execute(
@@ -1089,6 +1089,31 @@ class Worker:
             raise RunError(
                 "The token couldn't be opened. Was the key pair changed? Set the token again."
             ) from None
+
+    def _run_attachments(self, conn: Conn, run: dict[str, Any], env: dict[str, Any]) -> list[dict[str, Any]]:
+        """What the run's profile attaches: the environment's attachments, and the database it defers to.
+
+        With --defer, every model the run doesn't build resolves to the deferred-to environment's relations, by
+        their full name. A pull request builds into a database of its own, and a job can defer to another
+        environment, so that database has to be attached too, under its own name (MotherDuck doesn't alias an
+        owned database). Only once there's state to defer to, so a database not built yet isn't asked for.
+        """
+        attachments = ingest.run_attachments(conn, env)
+        if run["job_id"] is None:
+            return attachments
+        row = conn.execute(
+            "select e.target_database from jobs j join environments e on e.id = j.defer_environment_id"
+            " join environment_state s on s.environment_id = e.id where j.id = %s",
+            (run["job_id"],),
+        ).fetchone()
+        database = row["target_database"] if row else None
+        if not database or database == env["target_database"]:
+            return attachments
+        if any(a["alias"] == database for a in attachments):
+            return attachments
+        return sorted(
+            [*attachments, {"alias": database, "source": f"md:{database}"}], key=lambda a: a["alias"]
+        )
 
     def _state_args(self, conn: Conn, run: dict[str, Any], log_writer: process.RunLog) -> list[str]:
         if run["job_id"] is None:
