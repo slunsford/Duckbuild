@@ -26,12 +26,14 @@
         <td class="card-head"><span class="person">{{ avatar(u, "avatar-small") }}{{ u.display_name }}</span>{% if u.disabled_at %} <span class="status status-muted"><i class="fa-solid fa-pause" aria-hidden="true"></i>Disabled</span>{% endif %}</td>
         <td data-label="Email">{{ u.email }}</td>
         <td data-label="Role">
+          {% if u.id == user.id %}{{ u.role|capitalize }}{% else %}
           <form class="role-form" method="post" action="/admin/users/{{ u.id }}/role">
             <select name="role" aria-label="Role for {{ u.display_name }}" onchange="this.form.requestSubmit()">
               {% for role in roles %}<option value="{{ role }}" {% if u.role == role %}selected{% endif %}>{{ role|capitalize }}</option>{% endfor %}
             </select>
             <noscript><button class="link-button">Change</button></noscript>
           </form>
+          {% endif %}
         </td>
         <td data-label="Last sign-in">{{ datetime(u.last_sign_in) }}</td>
         <td class="row-actions">

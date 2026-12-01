@@ -289,13 +289,16 @@ def _target(ctx: Ctx, user_id: int) -> dict[str, Any]:
 @router.post("/users/{user_id}/role")
 def change_role(user_id: int, role: Annotated[str, Form()], ctx: Admin) -> Response:
     target = _target(ctx, user_id)
+    assert ctx.user is not None
+    # Nobody changes their own role: another admin has to, so an admin can't demote themselves by mistake.
+    if user_id == ctx.user["id"]:
+        return _users_page(ctx, error="Another admin has to change your role.", status=422)
     if role not in auth.ROLES:
         return _users_page(ctx, error="Choose a role.", status=422)
     if target["role"] == "admin" and role != "admin" and _other_active_admins(ctx, user_id) == 0:
         return _users_page(ctx, error="The instance needs at least one admin.", status=422)
     if role != target["role"]:
         ctx.conn.execute("update users set role = %s where id = %s", (role, user_id))
-        assert ctx.user is not None
         audit.record(
             ctx.conn, ctx.user["id"], "user.role", "user", user_id, {"from": target["role"], "to": role}
         )
@@ -305,11 +308,13 @@ def change_role(user_id: int, role: Annotated[str, Form()], ctx: Admin) -> Respo
 @router.post("/users/{user_id}/disable")
 def disable_user(user_id: int, ctx: Admin) -> Response:
     target = _target(ctx, user_id)
+    assert ctx.user is not None
+    if user_id == ctx.user["id"]:
+        return _users_page(ctx, error="You can't disable your own account.", status=422)
     if target["role"] == "admin" and _other_active_admins(ctx, user_id) == 0:
         return _users_page(ctx, error="The instance needs at least one admin.", status=422)
     ctx.conn.execute("update users set disabled_at = now() where id = %s and disabled_at is null", (user_id,))
     ctx.conn.execute("delete from sessions where user_id = %s", (user_id,))
-    assert ctx.user is not None
     audit.record(ctx.conn, ctx.user["id"], "user.disable", "user", user_id)
     return RedirectResponse("/admin/users", status_code=303)
 

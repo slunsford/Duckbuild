@@ -98,6 +98,33 @@ def test_last_admin_cannot_be_demoted_or_disabled(app, admin, sql):
     assert sql.execute("select role::text as role from users").fetchone()["role"] == "admin"
 
 
+def test_admins_cannot_change_their_own_role_even_with_another_admin(app, admin, sql):
+    browser, _ = admin
+    me = sql.execute("select id from users").fetchone()["id"]
+    other = sql.execute(
+        "insert into users (email, display_name, role, webauthn_id)"
+        " values ('bo@example.com', 'Bo', 'admin', '\\x01') returning id"
+    ).fetchone()["id"]
+    page = browser.get("/admin/users").text
+    assert f'action="/admin/users/{me}/role"' not in page
+    assert f'action="/admin/users/{other}/role"' in page
+    assert browser.post(f"/admin/users/{me}/role", data={"role": "viewer"}).status_code == 422
+    assert browser.post(f"/admin/users/{me}/disable").status_code == 422
+    assert sql.execute(
+        "select role::text as role, disabled_at from users where id = %s", (me,)
+    ).fetchone() == {
+        "role": "admin",
+        "disabled_at": None,
+    }
+    # Another admin's role still changes.
+    assert (
+        browser.post(
+            f"/admin/users/{other}/role", data={"role": "operator"}, follow_redirects=False
+        ).status_code
+        == 303
+    )
+
+
 def test_cross_origin_posts_are_refused(app, admin):
     browser, _ = admin
     response = browser.post("/logout", headers={"Origin": "https://evil.example"})
