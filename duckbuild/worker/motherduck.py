@@ -124,8 +124,8 @@ def drop_pr_schemas(token: str, database: str, number: int, work_dir: Path) -> l
 
 
 def read_account(token: str, work_dir: Path, username: str | None = None) -> dict[str, Any]:
-    """What the token's account owns: its databases, and its shares with their settings and grants. With its
-    username, also the roles it's in.
+    """What the token's account owns: its databases, and its shares with their settings and grants, and what it
+    has attached and could attach. With its username, also the roles it's in.
 
     Grants are read with SHOW GRANTS, which says whether each grantee is a user or a role; owned_shares only
     names them. Only restricted shares have grants. Roles come from SHOW ROLES TO USER, which includes roles held
@@ -136,6 +136,18 @@ def read_account(token: str, work_dir: Path, username: str | None = None) -> dic
             databases = sorted(
                 r[0] for r in conn.execute("select name from md_information_schema.databases").fetchall()
             )
+            # Everything the account has attached, its own databases and shares from others alike, and the
+            # shares others granted it, which it can attach.
+            attached = sorted(
+                r[0]
+                for r in conn.execute(
+                    "select database_name from duckdb_databases() where not internal"
+                ).fetchall()
+            )
+            shared_with_me = {
+                r[0]: r[1]
+                for r in conn.execute("select name, url from md_information_schema.shared_with_me").fetchall()
+            }
             shares: list[dict[str, Any]] = [
                 {
                     "name": name,
@@ -173,7 +185,13 @@ def read_account(token: str, work_dir: Path, username: str | None = None) -> dic
                 roles = sorted({str(row[at]) for row in cursor.fetchall()})
             except duckdb.Error:
                 roles = None
-    return {"databases": databases, "shares": shares, "roles": roles}
+    return {
+        "databases": databases,
+        "shares": shares,
+        "roles": roles,
+        "attached": attached,
+        "shared_with_me": shared_with_me,
+    }
 
 
 def read_relations(token: str, schemas: list[list[str]], work_dir: Path) -> list[list[str]]:

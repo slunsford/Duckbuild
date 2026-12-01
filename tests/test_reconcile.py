@@ -638,3 +638,97 @@ def test_checking_finds_leftovers_from_the_latest_run(admin, sql, worker):
     worker.process_reconcile()
     plan = sql.execute("select * from reconcile_plans order by id desc").fetchone()
     assert "Drop table analytics_prod.main.hand_made" in [o["summary"] for o in plan["operations"]]
+
+
+# Shares a dbt environment's runs read by name
+
+
+def reader(attachments, id=2, connection_id=2):
+    e = env(id=id, connection_id=connection_id, target="analytics_dev")
+    e["service_account"] = "dev_sa"
+    e["attachments"] = [{"alias": alias, "source": source} for alias, source in attachments]
+    return e
+
+
+def test_a_share_shared_with_the_account_but_not_attached_is_attached():
+    e = reader([("ingest", "md:ingest")])
+    url = "md:_share/ingest/0b8a3c9e-6f0f-4d4e-9a52-3f1d0c2b7a11"
+    ops, findings, _ = plan_for(
+        [e],
+        {
+            "2": {
+                "databases": ["analytics_dev"],
+                "shares": [],
+                "attached": ["analytics_dev"],
+                "shared_with_me": {"ingest": url},
+            }
+        },
+    )
+    assert [(o["action"], o["statements"]) for o in ops] == [("attach", [f"attach '{url}' as \"ingest\""])]
+    assert ops[0]["summary"] == "Attach share ingest, which Env 2's runs read as ingest"
+    assert not findings
+
+
+def test_an_attached_share_needs_nothing():
+    e = reader([("ingest", "md:ingest"), ("raw", "md:_share/raw/0b8a3c9e-6f0f-4d4e-9a52-3f1d0c2b7a11")])
+    ops, findings, _ = plan_for(
+        [e],
+        {
+            "2": {
+                "databases": ["analytics_dev"],
+                "shares": [],
+                "attached": ["analytics_dev", "ingest"],
+                "shared_with_me": {},
+            }
+        },
+    )
+    assert not ops and not findings
+
+
+def test_a_share_granted_in_the_same_plan_is_attached_after_the_grant():
+    owner = env(
+        id=1,
+        connection_id=1,
+        target="ingest",
+        shares=[("ingest", "ingest", "restricted", [["user", "dev_sa"]])],
+    )
+    e = reader([("ingest", "md:ingest")])
+    url = "md:_share/ingest/0b8a3c9e-6f0f-4d4e-9a52-3f1d0c2b7a11"
+    ops, _, _ = plan_for(
+        [owner, e],
+        {
+            "1": {"databases": ["ingest"], "shares": [{**seen_share("ingest", "ingest"), "url": url}]},
+            "2": {
+                "databases": ["analytics_dev"],
+                "shares": [],
+                "attached": ["analytics_dev"],
+                "shared_with_me": {},
+            },
+        },
+    )
+    assert [o["action"] for o in ops] == ["grant", "attach"]
+    assert ops[1]["connection_id"] == 2
+
+
+def test_a_share_nobody_shared_is_reported():
+    e = reader([("ingest", "md:ingest")])
+    ops, findings, _ = plan_for(
+        [e],
+        {
+            "2": {
+                "databases": ["analytics_dev"],
+                "shares": [],
+                "attached": ["analytics_dev"],
+                "shared_with_me": {},
+            }
+        },
+    )
+    assert not ops
+    assert findings == [
+        {
+            "kind": "not_attachable",
+            "environment": "Env 2",
+            "detail": "Its runs read md:ingest as ingest, but dev_sa has no database or share named ingest,"
+            " and none is shared with it.",
+        }
+    ]

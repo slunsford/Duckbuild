@@ -16,7 +16,7 @@ def test_create_environment(admin, sql):
     browser, _ = admin
     response = browser.post("/projects/main/environments", data=ENV, follow_redirects=False)
     assert response.status_code == 303, response.text
-    assert response.headers["location"] == "/prod"
+    assert response.headers["location"] == "/prod?reconcile=1"
 
     env = sql.execute(
         "select e.ref_name, p.slug as project, c.service_account from environments e"
@@ -233,3 +233,24 @@ def test_schema_is_optional_and_checked(admin, sql):
     assert sql.execute("select dbt_schema from environments").fetchone()["dbt_schema"] == "prod"
     bad = browser.post("/main/prod", data={**ENV, "dbt_schema": "prod; drop"})
     assert bad.status_code == 422 and "A schema name" in bad.text
+
+
+def test_saving_database_settings_prompts_for_reconcile(admin, sql):
+    browser, _ = admin
+    created = browser.post("/projects/main/environments", data=ENV, follow_redirects=False)
+    assert created.headers["location"] == "/prod?reconcile=1"
+    page = browser.get(created.headers["location"]).text
+    assert "the reconcile plan is applied" in page
+    assert 'action="/projects/main/environments/reconcile"' in page
+    assert "the reconcile plan is applied" not in browser.get("/prod").text
+
+    # A new branch is nothing reconcile carries; a new database is.
+    branch = browser.post(
+        "/prod", data={**ENV, "ref_kind": "branch", "ref_name": "main"}, follow_redirects=False
+    )
+    assert branch.headers["location"] == "/prod"
+    moved = browser.post("/prod", data={**ENV, "target_database": "analytics"}, follow_redirects=False)
+    assert moved.headers["location"] == "/prod?reconcile=1"
+
+    owned = browser.post("/main/prod/owned/databases", data={"name": "analytics_extra"})
+    assert "the reconcile plan is applied" in owned.text

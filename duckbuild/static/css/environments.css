@@ -269,3 +269,20 @@
   color: var(--text-muted);
   background: none;
 }
+
+/* After a save MotherDuck has to catch up with: the reconcile plan is a click away. */
+.reconcile-prompt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  margin: 0 0 1.5rem;
+  padding: 0.75rem 0.9rem 0.75rem 1rem;
+  background: color-mix(in oklab, var(--accent), transparent 90%);
+  border: 1px solid color-mix(in oklab, var(--accent), transparent 70%);
+  border-radius: var(--radius);
+
+  p { display: flex; align-items: center; gap: 0.6rem; margin: 0; font-weight: 500; }
+  i { color: var(--accent); }
+}

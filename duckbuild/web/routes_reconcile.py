@@ -206,10 +206,15 @@ def _owning(ctx: Ctx, project: str, slug: str) -> dict[str, Any]:
 
 
 def _owned_partial(
-    ctx: Ctx, env: dict[str, Any], error: str | None = None, form: dict[str, Any] | None = None
+    ctx: Ctx,
+    env: dict[str, Any],
+    error: str | None = None,
+    form: dict[str, Any] | None = None,
+    prompt: bool = False,
 ) -> Response:
     return ctx.render(
         "environments/_owned.html",
+        reconcile_project=env["project_slug"] if prompt else None,
         env=env,
         owned=reconcile.owned(ctx.conn, env),
         error=error,
@@ -222,7 +227,7 @@ def _changed(ctx: Ctx, env: dict[str, Any], action: str, detail: dict[str, Any])
     assert ctx.user is not None
     audit.record(ctx.conn, ctx.user["id"], action, "environment", env["slug"], detail)
     reconcile.supersede(ctx.conn, env["project_id"])
-    return _owned_partial(ctx, env)
+    return _owned_partial(ctx, env, prompt=True)
 
 
 def _claimed_elsewhere(ctx: Ctx, env: dict[str, Any], kind: str, name: str) -> bool:

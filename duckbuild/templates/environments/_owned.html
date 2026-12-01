@@ -28,6 +28,7 @@
 </div>
 {%- endmacro %}
 <div id="owned" class="owned">
+  {% if reconcile_project %}{% include "environments/_reconcile_prompt.html" %}{% endif %}
   <section class="panel">
     <h2>Databases it owns</h2>
     <p class="panel-intro">Reconcile creates any that are missing, as <code>{{ env.service_account }}</code>. Removing one here doesn't drop it: the drop waits on the <a href="{{ ctx.environments_path(env.project_slug) }}/reconcile">reconcile plan</a> until someone ticks it.</p>

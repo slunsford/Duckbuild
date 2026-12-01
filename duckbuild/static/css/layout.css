@@ -412,6 +412,12 @@
   dt { padding-right: 1.5rem; color: var(--text-muted); }
   dd { margin: 0; min-width: 0; }
   dt:last-of-type, dt:last-of-type + dd { padding-bottom: 0.15rem; }
+  /* A list as a value starts on its label's line, one item to a line. */
+  dd > .plain-list {
+    margin: 0;
+    li { padding: 0; border: 0; }
+    li + li { margin-top: 0.4rem; }
+  }
 }
 
 .panel-header {

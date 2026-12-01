@@ -32,6 +32,7 @@ ACTIONS = (
     "create_share",
     "replace_share",
     "grant",
+    "attach",
     "revoke",
     "drop_relation",
     "drop_share",
@@ -49,6 +50,7 @@ UPDATE_MODES = ("automatic", "manual")
 GRANTEE_TYPES = ("user", "role")
 IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
 GRANTEE = re.compile(r"^[A-Za-z0-9_.@+-]{1,128}$")
+ATTACH_BY_NAME = re.compile(r"^md:(?!_share/)([A-Za-z_][A-Za-z0-9_]{0,62})$")
 
 
 def quote(name: str) -> str:
@@ -118,6 +120,13 @@ def load_environments(conn: Conn, project_id: int) -> list[dict[str, Any]]:
                 if share["managed"] and not share["removed"] and share["access"] == "restricted"
                 else []
             )
+        # What a dbt environment's runs attach by name, which its account must have: md:<name> means a database
+        # or attached share of that name. Shares given by URL are attached by dbt itself, each run.
+        env["attachments"] = (
+            [a for a in ingest.run_attachments(conn, env) if ATTACH_BY_NAME.match(a["source"])]
+            if env["kind"] == "dbt"
+            else []
+        )
         env["kept_relations"] = [
             [r["database_name"], r["schema_name"], r["name"]]
             for r in conn.execute(
@@ -473,6 +482,33 @@ def plan(
                     [f"revoke read on share {quote(name)} from {kind} {quote(grantee)}"],
                 )
 
+        # Shares its runs read by name, attached to its account. A read from before attachments were read has no
+        # "attached", and isn't judged.
+        if "attached" in seen:
+            have_names = have_databases | set(seen["attached"])
+            for a in env.get("attachments", []):
+                by_name = ATTACH_BY_NAME.match(a["source"])
+                if by_name is None or by_name[1] in have_names:
+                    continue
+                name = by_name[1]
+                url = seen["shared_with_me"].get(name) or _planned_share_url(name, env, envs, observed)
+                if url:
+                    op(
+                        env,
+                        "attach",
+                        f"Attach share {name}, which {env['name']}'s runs read as {a['alias']}",
+                        [f"attach {sql_string(url)} as {quote(name)}"],
+                    )
+                else:
+                    findings.append(
+                        {
+                            "kind": "not_attachable",
+                            "environment": env["name"],
+                            "detail": f"Its runs read {a['source']} as {a['alias']}, but {env['service_account']}"
+                            f" has no database or share named {name}, and none is shared with it.",
+                        }
+                    )
+
         checked = (observed.get("relations") or {}).get(str(env["id"]))
         if checked and "unchecked" in checked:
             findings.append(
@@ -546,6 +582,31 @@ def plan(
     for i, o in enumerate(ops, 1):
         o["id"] = i
     return ops, findings, forget
+
+
+def sql_string(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+def _planned_share_url(
+    name: str, env: dict[str, Any], envs: list[dict[str, Any]], observed: dict[str, Any]
+) -> str | None:
+    """The URL of a share this plan grants to the environment's account, so it can be attached once it is: the
+    grants run first. Only a share this project's environments keep, and only one granted to that account."""
+    for owner in envs:
+        seen = observed.get(str(owner["connection_id"])) or {}
+        if "error" in seen:
+            continue
+        for share in owner["shares"]:
+            if share["name"] != name or share["removed"]:
+                continue
+            grantees = {g for _, g in share["grants"]} | {d.get("grantee") for d in share.get("derived", [])}
+            if env["service_account"] not in grantees:
+                continue
+            for have in seen.get("shares", []):
+                if have["name"] == name and have.get("url"):
+                    return have["url"]
+    return None
 
 
 def owned(conn: Conn, env: dict[str, Any]) -> dict[str, Any]:

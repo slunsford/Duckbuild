@@ -53,6 +53,10 @@ FIELDS = (
 )
 # Everything the form saves, beyond the kind, project and connection.
 SAVED = (*FIELDS, "reads_from_id", "reads_nothing", "for_viewers", "github_deployments")
+# Fields whose change reconcile has to carry to MotherDuck: what a dbt or flights environment owns and runs as,
+# and whose raw data it reads, which decides the share's grants. A local environment reconciles only those grants.
+RECONCILED = ("target_database", "connection_id", "reads_from_id", "reads_nothing")
+RECONCILED_LOCAL = ("reads_from_id", "reads_nothing")
 # What a new local environment's targets start as.
 LOCAL_DEFAULTS = {"threads": 4, "md_target": "md", "file_target": "local", "default_target": "md"}
 
@@ -525,7 +529,9 @@ async def create_environment(project: str, ctx: Admin) -> Response:
             "project_id": current["id"],
         },
     )
-    return RedirectResponse(ctx.env_path(project, env["slug"]), status_code=303)
+    # A new dbt or flights environment owns a database that reconcile creates.
+    prompt = "?reconcile=1" if kind in ("dbt", "flights") else ""
+    return RedirectResponse(ctx.env_path(project, env["slug"]) + prompt, status_code=303)
 
 
 @scoped.get("/{slug}")
@@ -548,9 +554,17 @@ def show_environment(project: str, slug: str, ctx: Operator) -> Response:
         (env["id"],),
     ).fetchall()
     flights = ingest.reads_from(ctx.conn, env)
+    # After a save that MotherDuck has to catch up with. A local environment's grants are on its flights
+    # environment's share, so they're in that project's plan.
+    reconcile_project = None
+    if ctx.request.query_params.get("reconcile") and ctx.can("admin"):
+        reconcile_project = (
+            flights["project_slug"] if env["kind"] == "local" and flights else env["project_slug"]
+        )
     if env["kind"] == "local":
         return ctx.render(
             "environments/local.html",
+            reconcile_project=reconcile_project,
             env=env,
             reads=ingest.attachment(ctx.conn, env),
             reads_from=flights,
@@ -560,6 +574,7 @@ def show_environment(project: str, slug: str, ctx: Operator) -> Response:
         )
     return ctx.render(
         "environments/detail.html",
+        reconcile_project=reconcile_project,
         env=env,
         reads=ingest.attachment(ctx.conn, env),
         reads_from=flights,
@@ -674,7 +689,9 @@ async def update_environment(project: str, slug: str, ctx: Admin) -> Response:
     changed = {k: {"from": env[k], "to": values[k]} for k in (*SAVED, "connection_id") if env[k] != values[k]}
     if changed:
         audit.record(ctx.conn, ctx.user["id"], "environment.update", "environment", values["slug"], changed)
-    return RedirectResponse(ctx.env_path(project, values["slug"]), status_code=303)
+    reconciled = RECONCILED_LOCAL if env["kind"] == "local" else () if env["kind"] == "guides" else RECONCILED
+    prompt = "?reconcile=1" if any(k in changed for k in reconciled) else ""
+    return RedirectResponse(ctx.env_path(project, values["slug"]) + prompt, status_code=303)
 
 
 @scoped.post("/{slug}/delete")
@@ -715,9 +732,13 @@ def download_profile(project: str, slug: str, ctx: Operator) -> Response:
     )
 
 
-def _developers_partial(ctx: Ctx, env: dict[str, Any], error: str | None = None, form=None) -> Response:
+def _developers_partial(
+    ctx: Ctx, env: dict[str, Any], error: str | None = None, form=None, prompt: bool = False
+) -> Response:
+    flights = ingest.reads_from(ctx.conn, env) if prompt else None
     return ctx.render(
         "environments/_developers.html",
+        reconcile_project=flights["project_slug"] if flights else None,
         env=env,
         developers=ingest.developers(ctx.conn, env["id"]),
         grantee_types=reconcile.GRANTEE_TYPES,
@@ -756,7 +777,7 @@ def add_developer(
     assert ctx.user is not None
     audit.record(ctx.conn, ctx.user["id"], "environment.add_developer", "environment", slug, form)
     _developers_changed(ctx, env)
-    return _developers_partial(ctx, env)
+    return _developers_partial(ctx, env, prompt=True)
 
 
 @scoped.post("/{slug}/developers/{developer_id}/delete")
@@ -771,4 +792,4 @@ def remove_developer(project: str, slug: str, developer_id: int, ctx: Admin) -> 
     assert ctx.user is not None
     audit.record(ctx.conn, ctx.user["id"], "environment.remove_developer", "environment", slug, row)
     _developers_changed(ctx, env)
-    return _developers_partial(ctx, env)
+    return _developers_partial(ctx, env, prompt=True)

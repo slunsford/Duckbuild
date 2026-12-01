@@ -123,7 +123,7 @@ def test_environment_slugs_are_per_project_and_urls_name_the_project(admin, sql)
     add_project(browser)
     for slug in ("main", "finance"):
         response = browser.post(f"/projects/{slug}/environments", data=ENV, follow_redirects=False)
-        assert response.status_code == 303 and response.headers["location"] == f"/{slug}/prod"
+        assert response.status_code == 303 and response.headers["location"] == f"/{slug}/prod?reconcile=1"
     assert browser.get("/main/prod").status_code == 200 and browser.get("/finance/prod").status_code == 200
     assert browser.get("/finance/stage").status_code == 404
 
@@ -171,7 +171,7 @@ def test_slug_fields_follow_the_name_on_every_form(admin):
 def test_one_project_uses_short_paths_and_a_second_redirects_them_to_the_full_path(admin, sql):
     browser, _ = admin
     created = browser.post("/projects/main/environments", data=ENV, follow_redirects=False)
-    assert created.headers["location"] == "/prod"
+    assert created.headers["location"] == "/prod?reconcile=1"
     # Short paths work, and every link on the page is short too.
     assert browser.get("/prod").status_code == 200 and browser.get("/prod/edit").status_code == 200
     assert 'href="/prod/edit"' in browser.get("/prod").text

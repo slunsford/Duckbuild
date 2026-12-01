@@ -4,6 +4,7 @@
   "create_share": "fa-solid fa-share-nodes",
   "replace_share": "fa-solid fa-rotate",
   "grant": "fa-solid fa-user-plus",
+  "attach": "fa-solid fa-link",
   "revoke": "fa-solid fa-user-minus",
   "drop_relation": "fa-solid fa-table",
   "drop_share": "fa-regular fa-trash-can",
@@ -153,7 +154,7 @@
   </div>
   {% else %}
   <section class="panel">
-    <p class="in-sync"><i class="fa-solid fa-circle-check" aria-hidden="true"></i>MotherDuck has every database, share and grant the environments record.</p>
+    <p class="in-sync"><i class="fa-solid fa-circle-check" aria-hidden="true"></i>MotherDuck has every database, share and grant the environments record, and each account has the shares its runs read.</p>
   </section>
   {% endif %}
 
@@ -163,6 +164,17 @@
     <h2>Couldn't read</h2>
     <ul class="plain-list">
       {% for f in problems %}<li><strong>{{ f.connection }}</strong>: <span class="form-error">{{ f.detail }}</span> Its environments are left out of this plan.</li>{% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  {% set unattachable = plan.findings|selectattr("kind", "equalto", "not_attachable")|list %}
+  {% if unattachable %}
+  <section class="panel">
+    <h2>Can't attach</h2>
+    <p class="panel-intro">Runs fail until these are shared with the environment's account, or the attachment changes.</p>
+    <ul class="plain-list">
+      {% for f in unattachable %}<li><strong>{{ f.environment }}</strong>: {{ f.detail }}</li>{% endfor %}
     </ul>
   </section>
   {% endif %}

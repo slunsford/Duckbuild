@@ -10,6 +10,7 @@
   </div>
   {% if ctx.can("admin") %}<a class="button" href="{{ env_url(env.project_slug, env.slug) }}/edit"><i class="fa-solid fa-pen" aria-hidden="true"></i>Edit</a>{% endif %}
 </header>
+{% if reconcile_project %}{% include "environments/_reconcile_prompt.html" %}{% endif %}
 
 <section class="panel">
   <h2>Settings</h2>
