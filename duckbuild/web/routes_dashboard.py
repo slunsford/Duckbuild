@@ -18,6 +18,11 @@ def setup_steps(conn: Conn, project_id: int | None) -> list[dict[str, Any]]:
     row = conn.execute(
         "select (select count(*) from projects) as projects,"
         " i.resend_secret_id is not null and i.sender_address is not null as email,"
+        " i.github_app_id is not null and i.github_key_secret_id is not null"
+        "  and i.github_webhook_secret_id is not null as github,"
+        # Only a repository on github.com goes through the app; before there's a project, assume it will.
+        " not exists (select 1 from projects) or exists (select 1 from projects"
+        "  where repo_url like 'https://github.com/%%' or repo_url like 'git@github.com:%%') as on_github,"
         " (select count(*) from connections) as connections,"
         " (select count(*) from connections where token_secret_id is null) as tokenless,"
         " (select count(*) from environments where project_id = %(p)s) as environments,"
@@ -27,7 +32,7 @@ def setup_steps(conn: Conn, project_id: int | None) -> list[dict[str, Any]]:
         {"p": project_id},
     ).fetchone()
     assert row is not None
-    return [
+    steps = [
         {"done": row["projects"] > 0, "label": "Add a project", "href": "/admin/projects/new"},
         {
             "done": row["connections"] > 0 and row["tokenless"] == 0,
@@ -38,6 +43,10 @@ def setup_steps(conn: Conn, project_id: int | None) -> list[dict[str, Any]]:
         {"done": row["jobs"] > 0, "label": "Add a job", "href": "/jobs"},
         {"done": row["email"], "label": "Set up email for alerts", "href": "/admin/email"},
     ]
+    if row["on_github"]:
+        # Without it a private repository can't be read, and pull requests get no checks.
+        steps.insert(1, {"done": row["github"], "label": "Set up the GitHub App", "href": "/admin/github"})
+    return steps
 
 
 @router.get("/")

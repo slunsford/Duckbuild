@@ -69,3 +69,22 @@ def test_settings_area_is_for_admins(app, admin):
     viewer = make_viewer(app, browser)
     assert ">Settings<" not in viewer.get("/").text
     assert viewer.get("/admin/users").status_code == 403
+
+
+def test_setup_checklist_asks_for_the_github_app_for_a_github_repo(app, admin, sql):
+    browser, _ = admin
+    # The fixture's repository isn't on GitHub, so the app isn't a step.
+    assert 'href="/admin/github"' not in browser.get("/").text
+
+    sql.execute("update projects set repo_url = 'https://github.com/acme/analytics.git'")
+    assert '<a href="/admin/github">Set up the GitHub App</a>' in browser.get("/").text
+
+    secret = sql.execute(
+        "insert into secrets (purpose, sealed, hint) values ('x', 'x', 'x') returning id"
+    ).fetchone()["id"]
+    sql.execute(
+        "update instance set github_app_id = '1', github_key_secret_id = %s, github_webhook_secret_id = %s",
+        (secret, secret),
+    )
+    page = browser.get("/").text
+    assert '<li class="is-done">Set up the GitHub App</li>' in page
