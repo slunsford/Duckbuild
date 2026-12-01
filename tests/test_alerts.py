@@ -129,7 +129,9 @@ def test_delivery_sends_one_email_per_address(sql, configured):
     call = sender.calls[0]
     assert call["api_key"] == RESEND_KEY and call["sender"] == "\"Acme 'Data'\" <alerts@example.com>"
     assert call["idempotency_key"].startswith("duckbuild-alert-delivery-")
-    assert "Email is working" in call["text"] and call["html"].startswith("<!doctype html>")
+    assert "Nightly in Analytics › Production failed" in call["text"] and call["html"].startswith(
+        "<!doctype html>"
+    )
     assert {d["status"] for d in deliveries(sql)} == {"sent"}
     assert alerts.deliver_pending(sql, configured, send=sender) == 0
 
@@ -334,3 +336,13 @@ def test_a_key_that_is_set_shows_only_a_rotate_button(app, admin, sql):
     assert (
         '<details class="rotate" open>' in failed.text
     )  # A failed save keeps the field open beside its error.
+
+
+def test_the_test_email_looks_like_a_real_jobs_failure_alert(sql, job):
+    message = alerts.test_message(sql, "https://duckbuild.example.com")
+    assert message.kind == "test"
+    assert message.subject == "[Duckbuild] Test: Failed: Nightly in Main › Prod"
+    assert [f.label for f in message.facts] == ["Run", "Step", "Commit", "Took", "Finished"]
+    assert message.nodes and message.error
+    text, html = mail.render(message)
+    assert "Nothing failed" in text and "model.analytics.orders" in html

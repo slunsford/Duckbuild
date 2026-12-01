@@ -87,18 +87,50 @@ def create_alert(
 
 
 def test_message(conn: Conn, base_url: str) -> mail.Message:
-    """What Settings → Email sends: the same layout as a real alert."""
+    """What Settings → Email sends: a job's failure alert, as one would arrive, with example contents.
+
+    It names a real job and environment when there is one, so it reads like the alerts that will come.
+    """
     instance = _instance(conn)
+    job = conn.execute(
+        "select j.name, j.environment_id, e.name as environment_name from jobs j"
+        " join environments e on e.id = j.environment_id order by j.id limit 1"
+    ).fetchone()
+    where = (
+        f"{job['name']} in {environment_label(conn, job['environment_id'], job['environment_name'])}"
+        if job
+        else "Nightly in Analytics › Production"
+    )
     return mail.Message(
         kind="test",
         instance_name=instance["name"],
         accent=instance["accent_color"],
-        subject=f"[{instance['name']}] Test email",
-        headline="Email is working",
-        intro=f"This is a test from {instance['name']}. Failure and recovery alerts arrive in this format.",
-        facts=[mail.Fact("Instance", base_url, href=base_url)],
+        subject=f"[{instance['name']}] Test: Failed: {where}",
+        headline=f"{where} failed",
+        intro="This is a test of how a failure alert looks. Nothing failed: the run, step and models below are"
+        " examples.",
+        facts=[
+            mail.Fact("Run", "#128", href=f"{base_url}/admin/email"),
+            mail.Fact("Step", "2 of 2: dbt build --select tag:nightly", code=True),
+            mail.Fact("Commit", "main at 3f2a9c1e8b7d", code=True),
+            mail.Fact("Took", "4m 12s"),
+            mail.Fact("Finished", _fmt(datetime.now(UTC))),
+        ],
+        error="Database Error in model orders (models/marts/orders.sql)\n"
+        '  Binder Error: Referenced column "amount" not found in FROM clause!',
+        nodes=[
+            mail.Node(
+                "model.analytics.orders",
+                "error",
+                'Binder Error: Referenced column "amount" not found in FROM clause!',
+            ),
+            mail.Node(
+                "test.analytics.not_null_orders_order_id", "fail", "Got 3 results, configured to fail if != 0"
+            ),
+        ],
         link=f"{base_url}/admin/email",
         link_label="Open email settings",
+        note="You won't get another email for this job until it succeeds again.",
     )
 
 
