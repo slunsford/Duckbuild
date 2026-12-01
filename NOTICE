@@ -1,0 +1,13 @@
+Duckbuild
+Copyright 2026 The Duckbuild Authors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes third-party material under its own terms:
+
+- Font Awesome Free (https://fontawesome.com), in duckbuild/static/vendor/fontawesome: icons under CC BY 4.0,
+  fonts under the SIL Open Font License 1.1 and code under the MIT License. See its LICENSE.txt.
+- htmx (https://htmx.org), in duckbuild/static/vendor/htmx.min.js, under the BSD Zero-Clause License.
+- Passkey provider names and icons, in duckbuild/passkey_providers.json, from the community-sourced list at
+  https://github.com/passkeydeveloper/passkey-authenticator-aaguids, which includes names from the FIDO Alliance
+  Metadata Service (https://fidoalliance.org/metadata/). Product names and icons belong to their owners.

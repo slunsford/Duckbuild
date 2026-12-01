@@ -2,6 +2,7 @@
 name = "duckbuild-semantic"
 version = "0.1.0"
 description = "Duckbuild's semantic layer: MetricFlow over each environment's semantic manifest"
+license = "Apache-2.0"
 # MetricFlow doesn't support Python 3.15 yet, so this service runs on 3.14 in a virtualenv of its own.
 requires-python = ">=3.14,<3.15"
 dependencies = [

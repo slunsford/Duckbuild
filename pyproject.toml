@@ -3,6 +3,8 @@ name = "duckbuild"
 version = "0.1.0"
 description = "A self-hosted replacement for dbt Cloud on MotherDuck"
 readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.15"
 dependencies = [
     "fastapi>=0.163",

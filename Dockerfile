@@ -38,7 +38,7 @@ built = md.version("duckdb")
 assert built == locked, f"The duckdb stage built {built} but uv.lock has {locked}: update DUCKDB_VERSION in the Dockerfile."
 PY
 COPY duckbuild ./duckbuild
-COPY README.md ./
+COPY README.md LICENSE NOTICE ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --inexact --no-dev --no-install-package duckdb
 

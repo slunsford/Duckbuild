@@ -101,4 +101,4 @@ To reach it from your other devices over Tailscale, run `bin/dev --tailscale`. I
 
 ## License
 
-Not chosen yet; see the open questions in the design doc.
+Apache License 2.0; see [LICENSE](LICENSE). [NOTICE](NOTICE) credits the third-party material Duckbuild includes.
