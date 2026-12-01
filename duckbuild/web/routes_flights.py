@@ -17,7 +17,8 @@ from duckbuild.web.routes_schedules import _posted_schedule, blackouts_for, post
 scoped = APIRouter(prefix="/{project}")
 
 FLIGHT_COLUMNS = (
-    "f.*, e.name as environment_name, e.slug, e.flights_dir, p.slug as project_slug, p.repo_url,"
+    "f.*, e.name as environment_name, e.slug, e.flights_dir, p.slug as project_slug, p.name as project_name,"
+    " e.project_id, p.repo_url,"
     " r.id as last_run_id, r.run_number as last_run_number, r.status as last_status,"
     " coalesce(r.started_at, r.created_at) as last_run_at"
 )
@@ -112,6 +113,7 @@ def _flight_page(
         active=any(r["status"] in flights.ACTIVE for r in recent),
         recipients=recipients_for(ctx.conn, flight_id=flight["id"]),
         inherited_recipients=recipients_for(ctx.conn, environment_id=flight["environment_id"]),
+        project_recipients=recipients_for(ctx.conn, project_id=flight["project_id"]),
         schedules=_flight_schedules(ctx.conn, flight["id"]),
         blackouts=blackouts_for(ctx.conn, "flight_blackouts", "flight_id", flight["id"]),
         day_sets=schedules.DAY_SETS,

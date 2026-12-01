@@ -58,6 +58,7 @@ def show_job(job_id: int, ctx: Operator) -> Response:
         recipients=recipients_for(ctx.conn, job_id=job_id),
         landed=operations.job_flight_names(ctx.conn, job_id),
         inherited_recipients=recipients_for(ctx.conn, environment_id=job["environment_id"]),
+        project_recipients=recipients_for(ctx.conn, project_id=job["project_id"]),
         webhooks=job_webhook_names(ctx.conn, job_id),
         webhook_when=job_webhooks.WHEN,
     )

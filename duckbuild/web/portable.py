@@ -1,7 +1,7 @@
 """A project's settings as a file: export one, and import it as a new project, here or on another instance.
 
 The file holds the project, its environments with their attachments, flight config, owned databases, shares and grants, their
-jobs with schedules and blackout windows, alert recipients, a local environment's developers, the semantic layer's
+jobs with schedules and blackout windows, alert recipients for the project, its environments and jobs, a local environment's developers, the semantic layer's
 settings, the connection run history is copied as, and the connections they use. It never holds a token:
 a connection the importing instance doesn't have is added without one, and someone sets it there.
 
@@ -79,6 +79,7 @@ def export(conn: Conn, project_id: int) -> dict[str, Any]:
         "duckbuild": FORMAT,
         "exported_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "project": dict(project),
+        "alert_recipients": _recipients(conn, "project_id", project_id),
         "connections": conn.execute(
             "select name, organization, service_account from connections where id = any(%s) order by name",
             (used,),
@@ -320,10 +321,13 @@ def plan_import(conn: Conn, doc: dict[str, Any], slug: str = "", name: str = "")
                 f"its connection {run_history['connection'] or '(none)'} isn't among the file's connections.",
             )
 
+    recipients = _check_recipients(check, doc, "Project")
+
     if check.problems:
         raise NotImportable(check.problems)
     return {
         "project": project,
+        "recipients": recipients,
         "connections": [
             {**values, "existing": existing.get(cname)} for cname, values in sorted(wanted.items())
         ],
@@ -612,6 +616,7 @@ def apply_import(conn: Conn, settings, user_id: int, plan: dict[str, Any]) -> di
             ),
         ).fetchone()
         assert project is not None
+        _add_recipients(conn, "project_id", project["id"], plan["recipients"])
         connection_ids, added = {}, []
         for c in plan["connections"]:
             if c["existing"]:

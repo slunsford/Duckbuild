@@ -17,6 +17,7 @@ def build_project(browser, sql) -> None:
     browser.post(f"{owned}/shares/{share}/grants", data={"grantee_type": "role", "grantee": "analysts"})
     browser.post("/main/prod", data={**ENV, "attach_alias": "lookups", "attach_source": "md:lookups"})
     browser.post("/main/prod/recipients", data={"email": "team@example.com"})
+    browser.post("/admin/projects/main/recipients", data={"email": "lead@example.com"})
     browser.post(
         "/projects/main/environments",
         data=ENV | {"slug": "ci", "name": "CI", "target_database": "analytics_ci", "dbt_target": "ci"},
@@ -91,6 +92,7 @@ def test_export_holds_every_setting_but_no_token(admin, sql):
     ]
     assert prod["attachments"] == [{"alias": "lookups", "source": "md:lookups"}]
     assert prod["alert_recipients"] == ["team@example.com"]
+    assert doc["alert_recipients"] == ["lead@example.com"]
     (job,) = envs["ci"]["jobs"]
     assert job["defer_to"] == "prod" and job["pr_isolation"] == "schema"
     assert job["schedules"] == [{"cron": "0 6 * * 1-5", "timezone": "Europe/Paris", "enabled": True}]

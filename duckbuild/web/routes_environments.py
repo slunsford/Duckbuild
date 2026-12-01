@@ -626,6 +626,7 @@ def show_environment(project: str, slug: str, ctx: Operator) -> Response:
         else [],
         env_guides=routes_guides.environment_guides(ctx.conn, env["id"]) if env["kind"] == "guides" else [],
         recipients=recipients_for(ctx.conn, environment_id=env["id"]),
+        project_recipients=recipients_for(ctx.conn, project_id=env["project_id"]),
     )
 
 
@@ -674,6 +675,7 @@ def edit_alerts(project: str, slug: str, ctx: Admin) -> Response:
         env=env,
         tab="alerts",
         recipients=recipients_for(ctx.conn, environment_id=env["id"]),
+        project_recipients=recipients_for(ctx.conn, project_id=env["project_id"]),
         recipients_url=f"{ctx.env_path(project, slug)}/recipients",
     )
 

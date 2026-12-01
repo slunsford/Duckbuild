@@ -22,6 +22,12 @@
   </dl>
 </section>
 
+{% set section_id = "project-alerts" %}
+{% set alerts_heading = "Alert recipients for everything" %}
+{% set alerts_intro = "Emailed about every job, flight, deploy and publish in every environment of this project, in addition to each one's own recipients: once when it starts failing and once when it recovers." %}
+{% set recipients_url = "/admin/projects/" ~ project.slug ~ "/recipients" %}
+{% include "_recipients.html" %}
+
 <section class="panel">
   <h2>Run history</h2>
   {% if not history.on %}

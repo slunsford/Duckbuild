@@ -146,7 +146,7 @@ def _limit(call: Call) -> int:
     "list_projects",
     "read",
     "List projects",
-    "Every project on the instance: one dbt repository each, with its environments counted.",
+    "Every project on the instance: one dbt repository each, with its environments counted and its alert recipients.",
     read_only=True,
 )
 def list_projects(call: Call) -> dict[str, Any]:
@@ -154,7 +154,9 @@ def list_projects(call: Call) -> dict[str, Any]:
         {k: v for k, v in r.items() if k != "id"}
         for r in call.conn.execute(
             "select p.id, p.name, p.slug, p.repo_url as repository, p.dbt_project_dir,"
-            " (select count(*) from environments e where e.project_id = p.id) as environments"
+            " (select count(*) from environments e where e.project_id = p.id) as environments,"
+            " array(select r.email from alert_recipients r where r.project_id = p.id order by lower(r.email))"
+            " as alert_recipients"
             " from projects p order by lower(p.name)"
         ).fetchall()
         if call.identity.sees(r["id"])
@@ -456,6 +458,14 @@ def get_job(call: Call) -> dict[str, Any]:
             (job["environment_id"],),
         )
     ]
+    project_recipients = [
+        r["email"]
+        for r in call.conn.execute(
+            "select r.email from alert_recipients r join environments e on e.project_id = r.project_id"
+            " where e.id = %s order by lower(r.email)",
+            (job["environment_id"],),
+        )
+    ]
     hooks = [
         {"name": h["name"], "when": h["fires_on"], "host": h["host"]}
         for h in job_webhook_names(call.conn, job["id"])
@@ -496,6 +506,7 @@ def get_job(call: Call) -> dict[str, Any]:
             "state": job["alert_state"],
             "recipients": recipients,
             "environment_recipients": inherited,
+            "project_recipients": project_recipients,
         },
         "webhooks": hooks,
         "trigger_log": log,

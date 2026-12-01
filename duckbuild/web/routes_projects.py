@@ -10,6 +10,7 @@ from psycopg import errors
 from duckbuild import audit, checks, connections, history, reconcile, semantic
 from duckbuild.web.context import PROJECT_COOKIE, Admin, Ctx, NotFound, Viewer
 from duckbuild.web.paths import RESERVED_SLUGS
+from duckbuild.web.routes_alerts import recipients_for
 
 router = APIRouter()
 
@@ -143,6 +144,7 @@ def show_project(slug: str, ctx: Admin) -> Response:
         semantic_queries=semantic.recent_queries(ctx.conn, project["id"]),
         semantic_tables=semantic.TABLES,
         history=history.status(ctx.conn, project["id"]),
+        recipients=recipients_for(ctx.conn, project_id=project["id"]),
     )
 
 

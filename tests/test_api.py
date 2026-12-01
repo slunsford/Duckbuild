@@ -161,6 +161,9 @@ def test_reading_projects_environments_and_jobs(app, admin, sql):
     assert jobs[0]["name"] == "Nightly" and jobs[0]["type"] == "Custom"
     detail = call(client, "get_job", job_id=job).json()
     assert detail["steps"] == ["dbt build"] and detail["url"].endswith(f"/jobs/{job}")
+    browser.post("/admin/projects/main/recipients", data={"email": "lead@example.com"})
+    assert call(client, "list_projects").json()["projects"][0]["alert_recipients"] == ["lead@example.com"]
+    assert call(client, "get_job", job_id=job).json()["alerts"]["project_recipients"] == ["lead@example.com"]
     assert call(client, "list_connections").json()["connections"][0]["token_set"] is True
 
 

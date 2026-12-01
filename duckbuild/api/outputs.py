@@ -205,6 +205,7 @@ JOB = obj(
         state=field("string", "ok or failing."),
         recipients=items(field("string")),
         environment_recipients=items(field("string"), "Who hears about every job in its environment."),
+        project_recipients=items(field("string"), "Who hears about everything in its project."),
     ),
     webhooks=items(
         obj(
@@ -289,6 +290,9 @@ OUTPUTS: dict[str, dict[str, Any]] = {
                 repository=field("string"),
                 dbt_project_dir=field("string"),
                 environments=field("integer"),
+                alert_recipients=items(
+                    field("string"), "Who hears about every job, flight, deploy and publish in the project."
+                ),
             )
         ),
         total=TOTAL,

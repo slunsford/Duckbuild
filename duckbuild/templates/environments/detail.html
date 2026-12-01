@@ -43,7 +43,8 @@
     <dd>{% if attachments %}<ul class="plain-list">{% for a in attachments %}<li><code>{{ a.alias }}</code> <span class="muted">from</span> <code>{{ a.source }}</code></li>{% endfor %}</ul>{% else %}Nothing{% endif %}</dd>
     {% endif %}
     <dt>{{ {"flights": "Alerts for every flight", "guides": "Alerts about publishing"}.get(env.kind, "Alerts for every job") }}</dt>
-    <dd>{{ recipients|map(attribute="email")|join(", ") or "No one" }}</dd>
+    <dd>{{ recipients|map(attribute="email")|join(", ") or "No one" }}
+      {% if project_recipients %}<span class="fact-note">Also {{ project_recipients|map(attribute="email")|join(", ") }}, for everything in {% if ctx.can("admin") %}<a href="/admin/projects/{{ env.project_slug }}#project-alerts">{{ env.project_name }}</a>{% else %}{{ env.project_name }}{% endif %}.</span>{% endif %}</dd>
   </dl>
 </section>
 

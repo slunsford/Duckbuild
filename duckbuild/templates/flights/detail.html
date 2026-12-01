@@ -91,6 +91,8 @@
 {% set alerts_heading = "Alert recipients" %}
 {% set alerts_intro = "Emailed about this flight only: once when it starts failing and once when it recovers." %}
 {% set inherited_from = flight.environment_name %}
+{% set project_name = flight.project_name %}
+{% set project_slug = flight.project_slug %}
 {% set recipients_url = url ~ "/recipients" %}
 {% include "_recipients.html" %}
 {% endblock %}

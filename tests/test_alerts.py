@@ -75,6 +75,93 @@ def test_alerts_on_new_failure_and_recovery_only(worker, sql, repo, job):
     assert ">Recovered</span>" in recovery[0]["html"]
 
 
+def test_project_recipients_hear_about_every_environment(worker, sql, repo, job):
+    project = sql.execute("select id from projects").fetchone()["id"]
+    sql.execute(
+        "insert into alert_recipients (project_id, email) values (%s, 'lead@example.com'), (%s, 'TEAM@example.com')",
+        (project, project),
+    )
+    set_behaviour(repo, exit=1)
+    run_job(worker, sql, job)
+    # The job's, its environment's and its project's, without duplicates.
+    assert sorted(d["email"] for d in deliveries(sql)) == [
+        "lead@example.com",
+        "ops@example.com",
+        "team@example.com",
+    ]
+    # Another project's recipients hear nothing.
+    other = sql.execute(
+        "insert into projects (slug, name, repo_url) values ('other', 'Other', 'https://example.com/x.git') returning id"
+    ).fetchone()["id"]
+    sql.execute("insert into alert_recipients (project_id, email) values (%s, 'else@example.com')", (other,))
+    assert "else@example.com" not in alerts.recipients(
+        sql,
+        environment_id=sql.execute("select environment_id from jobs where id = %s", (job,)).fetchone()[
+            "environment_id"
+        ],
+    )
+
+
+def test_project_recipients_are_edited_on_the_project_page_and_a_jobs_alerts_tab(app, admin, sql):
+    from tests.test_runs_web import make_viewer
+    from tests.test_schedules import make_scheduled_job
+
+    browser, _ = admin
+    job, _ = make_scheduled_job(browser, sql)
+    project = sql.execute("select id from projects where slug = 'main'").fetchone()["id"]
+
+    added = browser.post(
+        "/admin/projects/main/recipients", data={"email": "Lead@Example.com"}, follow_redirects=False
+    )
+    assert added.headers["location"] == "/admin/projects/main#project-alerts"
+    bad = browser.post("/admin/projects/main/recipients", data={"email": "nope"}, follow_redirects=False)
+    assert "recipient_error=invalid" in bad.headers["location"]
+    page = browser.get("/admin/projects/main").text
+    assert "lead@example.com" in page and 'action="/admin/projects/main/recipients"' in page
+    assert sql.execute(
+        "select action, target_type, target_id from audit_log order by id desc limit 1"
+    ).fetchone() == {"action": "alert_recipient.add", "target_type": "project", "target_id": "main"}
+
+    # Shown wherever the alerts go, beside the job's and the environment's own.
+    assert "for everything in" in browser.get(f"/jobs/{job}").text
+    assert 'href="/admin/projects/main#project-alerts"' in browser.get("/main/prod/edit/alerts").text
+
+    # Operators can't open the project's page, so they edit them on a job's alerts tab.
+    operator = make_viewer(app, browser, "operator")
+    assert operator.get("/admin/projects/main").status_code == 403
+    assert (
+        operator.post("/admin/projects/main/recipients", data={"email": "x@example.com"}).status_code == 403
+    )
+    tab = operator.get(f"/jobs/{job}/edit/alerts").text
+    assert 'id="project-alerts"' in tab and f'action="/recipients/project/{project}"' in tab
+    back = f"/jobs/{job}/edit/alerts"
+    moved = operator.post(
+        f"/recipients/project/{project}",
+        data={"email": "ops@example.com", "back": back},
+        follow_redirects=False,
+    )
+    assert moved.headers["location"] == f"{back}#project-alerts"
+    assert (
+        make_viewer(app, browser)
+        .post(f"/recipients/project/{project}", data={"email": "v@example.com"})
+        .status_code
+        == 403
+    )
+
+    rows = sql.execute(
+        "select id, email from alert_recipients where project_id = %s order by email", (project,)
+    ).fetchall()
+    assert [r["email"] for r in rows] == ["lead@example.com", "ops@example.com"]
+    removed = browser.post(f"/recipients/{rows[0]['id']}/delete", follow_redirects=False)
+    assert removed.headers["location"] == "/admin/projects/main#project-alerts"
+    assert (
+        sql.execute(
+            "select count(*) as n from alert_recipients where project_id = %s", (project,)
+        ).fetchone()["n"]
+        == 1
+    )
+
+
 def test_errors_alert_but_cancellations_do_not(worker, sql, keys, job):
     sql.execute("update environments set dbt_version = '9.9.9'")
     run_job(worker, sql, job)

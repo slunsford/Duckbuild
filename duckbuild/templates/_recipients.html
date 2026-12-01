@@ -21,6 +21,9 @@
     {% else %}{{ inherited_from }} has no recipients for all its {{ subject }}s.{% endif %}
   </p>
   {% endif %}
+  {% if project_name and project_recipients %}
+  <p class="muted">Also emailed, for everything in {% if ctx.can("admin") and project_slug %}<a href="/admin/projects/{{ project_slug }}#project-alerts">{{ project_name }}</a>{% else %}{{ project_name }}{% endif %}: {{ project_recipients|map(attribute="email")|join(", ") }}.</p>
+  {% endif %}
   {% if ctx.can("operator") %}
   <form class="inline-form" method="post" action="{{ recipients_url }}">
     {% if back %}<input type="hidden" name="back" value="{{ back }}">{% endif %}

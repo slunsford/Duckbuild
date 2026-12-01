@@ -61,7 +61,8 @@
     <dt>Alerts</dt>
     <dd>
       {{ recipients|map(attribute="email")|join(", ") or "No one for this job alone" }}{{ fact_edit("/jobs/%d/edit/alerts"|format(job.id), "Edit alerts") }}
-      <span class="fact-note">{% if inherited_recipients %}Also {{ inherited_recipients|map(attribute="email")|join(", ") }}, for every job in {{ job.environment_name }}.{% else %}{{ job.environment_name }} has no recipients for all its jobs.{% endif %}</span>
+      <span class="fact-note">{% if inherited_recipients %}Also {{ inherited_recipients|map(attribute="email")|join(", ") }}, for every job in {{ job.environment_name }}.{% else %}{{ job.environment_name }} has no recipients for all its jobs.{% endif %}
+        {% if project_recipients %}Also {{ project_recipients|map(attribute="email")|join(", ") }}, for everything in {{ job.project_name }}.{% endif %}</span>
     </dd>
     <dt>Webhooks</dt>
     <dd>

@@ -46,7 +46,7 @@ def _environment(conn: Conn, project: str, slug: str, *, for_jobs: bool = False)
 
 def _job(conn: Conn, job_id: int) -> dict[str, Any]:
     job = conn.execute(
-        "select j.*, e.slug, p.slug as project_slug, p.name as project_name, e.name as environment_name, e.ref_kind::text as ref_kind,"
+        "select j.*, e.slug, e.project_id, p.slug as project_slug, p.name as project_name, e.name as environment_name, e.ref_kind::text as ref_kind,"
         " e.ref_name,"
         " d.name as defer_name,"
         " (select count(*) from job_schedules s where s.job_id = j.id) as schedule_total"

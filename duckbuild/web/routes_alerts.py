@@ -18,12 +18,17 @@ scoped = APIRouter(prefix="/{project}")  # Included after the other routers; see
 
 
 def recipients_for(
-    conn: Conn, *, environment_id: int | None = None, job_id: int | None = None, flight_id: int | None = None
+    conn: Conn,
+    *,
+    project_id: int | None = None,
+    environment_id: int | None = None,
+    job_id: int | None = None,
+    flight_id: int | None = None,
 ):
     return conn.execute(
-        "select id, email from alert_recipients where environment_id = %s or job_id = %s or flight_id = %s"
-        " order by lower(email)",
-        (environment_id, job_id, flight_id),
+        "select id, email from alert_recipients"
+        " where project_id = %s or environment_id = %s or job_id = %s or flight_id = %s order by lower(email)",
+        (project_id, environment_id, job_id, flight_id),
     ).fetchall()
 
 
@@ -45,18 +50,21 @@ def _add(
     back: str,
     anchor: str = "alerts",
     flight_id: int | None = None,
+    project: dict | None = None,
 ) -> Response:
     email = email.strip().lower()
     if not alerts.valid_email(email):
         return RedirectResponse(f"{back}?recipient_error=invalid&in={anchor}#{anchor}", status_code=303)
     ctx.conn.execute(
-        "insert into alert_recipients (environment_id, job_id, flight_id, email) values (%s, %s, %s, %s)"
-        " on conflict do nothing",
-        (environment_id, job_id, flight_id, email),
+        "insert into alert_recipients (project_id, environment_id, job_id, flight_id, email)"
+        " values (%s, %s, %s, %s, %s) on conflict do nothing",
+        (project["id"] if project else None, environment_id, job_id, flight_id, email),
     )
     assert ctx.user is not None
     target = (
-        ("environment", environment_id)
+        ("project", project["slug"])
+        if project
+        else ("environment", environment_id)
         if environment_id
         else ("flight", flight_id)
         if flight_id
@@ -83,6 +91,46 @@ def add_environment_recipient_from_job(
         raise NotFound()
     return _add(
         ctx, email, environment_id=environment_id, job_id=None, back=_back(back, "/"), anchor="env-alerts"
+    )
+
+
+def _project_row(ctx: Ctx, *, slug: str | None = None, project_id: int | None = None) -> dict:
+    row = ctx.conn.execute(
+        "select id, slug from projects where slug = %s or id = %s", (slug, project_id)
+    ).fetchone()
+    if row is None:
+        raise NotFound()
+    return row
+
+
+@router.post("/admin/projects/{slug}/recipients")
+def add_project_recipient(slug: str, ctx: Admin, email: Annotated[str, Form()]) -> Response:
+    project = _project_row(ctx, slug=slug)
+    return _add(
+        ctx,
+        email,
+        environment_id=None,
+        job_id=None,
+        project=project,
+        back=f"/admin/projects/{slug}",
+        anchor="project-alerts",
+    )
+
+
+# Likewise for the project-wide recipients, since only admins open a project's page.
+@router.post("/recipients/project/{project_id}")
+def add_project_recipient_from_job(
+    project_id: int, ctx: Operator, email: Annotated[str, Form()], back: Annotated[str, Form()] = ""
+) -> Response:
+    project = _project_row(ctx, project_id=project_id)
+    return _add(
+        ctx,
+        email,
+        environment_id=None,
+        job_id=None,
+        project=project,
+        back=_back(back, "/"),
+        anchor="project-alerts",
     )
 
 
@@ -116,6 +164,7 @@ def edit_job_alerts(job_id: int, ctx: Operator) -> Response:
         tab="alerts",
         recipients=recipients_for(ctx.conn, job_id=job_id),
         inherited_recipients=recipients_for(ctx.conn, environment_id=job["environment_id"]),
+        project_recipients=recipients_for(ctx.conn, project_id=job["project_id"]),
         recipients_url=f"/jobs/{job_id}/recipients",
     )
 
@@ -123,9 +172,11 @@ def edit_job_alerts(job_id: int, ctx: Operator) -> Response:
 @router.post("/recipients/{recipient_id}/delete")
 def remove_recipient(recipient_id: int, ctx: Operator, back: Annotated[str, Form()] = "") -> Response:
     row = ctx.conn.execute(
-        "delete from alert_recipients r where id = %s returning r.email, r.job_id, r.environment_id, r.flight_id,"
-        " (select p.slug from environments e join projects p on p.id = e.project_id"
-        "  where e.id = coalesce(r.environment_id, (select environment_id from flights where id = r.flight_id)))"
+        "delete from alert_recipients r where id = %s"
+        " returning r.email, r.job_id, r.environment_id, r.flight_id, r.project_id,"
+        " coalesce((select slug from projects where id = r.project_id),"
+        "  (select p.slug from environments e join projects p on p.id = e.project_id"
+        "   where e.id = coalesce(r.environment_id, (select environment_id from flights where id = r.flight_id))))"
         "  as project_slug,"
         " (select slug from environments e"
         "  where e.id = coalesce(r.environment_id, (select environment_id from flights where id = r.flight_id)))"
@@ -141,6 +192,8 @@ def remove_recipient(recipient_id: int, ctx: Operator, back: Annotated[str, Form
         if row["job_id"]
         else ("flight", row["flight_id"])
         if row["flight_id"]
+        else ("project", row["project_slug"])
+        if row["project_id"]
         else ("environment", row["environment_id"])
     )
     audit.record(ctx.conn, ctx.user["id"], "alert_recipient.remove", *target, {"email": row["email"]})
@@ -150,9 +203,17 @@ def remove_recipient(recipient_id: int, ctx: Operator, back: Annotated[str, Form
         default = (
             f"{ctx.env_path(row['project_slug'], row['slug'])}/flights/{quote(row['flight_name'], safe='')}"
         )
+    elif row["project_id"]:
+        default = f"/admin/projects/{row['project_slug']}"
     else:
         default = f"{ctx.env_path(row['project_slug'], row['slug'])}/edit/alerts"
-    anchor = "alerts" if row["job_id"] or row["flight_id"] else "env-alerts"
+    anchor = (
+        "alerts"
+        if row["job_id"] or row["flight_id"]
+        else "project-alerts"
+        if row["project_id"]
+        else "env-alerts"
+    )
     return RedirectResponse(f"{_back(back, default)}#{anchor}", status_code=303)
 
 

@@ -41,11 +41,15 @@ def valid_email(address: str) -> bool:
 # Deciding when to alert
 
 
-def recipients(conn: Conn, job_id: int | None, environment_id: int | None) -> list[str]:
+def recipients(
+    conn: Conn, *, environment_id: int, job_id: int | None = None, flight_id: int | None = None
+) -> list[str]:
+    """Who hears about something in an environment: its own recipients, the environment's and its project's."""
     rows = conn.execute(
         "select distinct lower(email) as email from alert_recipients"
-        " where job_id = %s or environment_id = %s order by 1",
-        (job_id, environment_id),
+        " where job_id = %s or flight_id = %s or environment_id = %s"
+        " or project_id = (select project_id from environments where id = %s) order by 1",
+        (job_id, flight_id, environment_id, environment_id),
     ).fetchall()
     return [r["email"] for r in rows]
 
@@ -172,7 +176,7 @@ def on_run_finished(conn: Conn, run_id: int, base_url: str) -> int | None:
             return None  # Already failing: one email per failure, not one per failed run.
         message = _failure(conn, run, base_url)
 
-    to = recipients(conn, run["job_id"], run["environment_id"])
+    to = recipients(conn, job_id=run["job_id"], environment_id=run["environment_id"])
     if not to:
         log.info("%s alert for run %s has no recipients", message.kind, run["id"])
         return None
@@ -181,7 +185,7 @@ def on_run_finished(conn: Conn, run_id: int, base_url: str) -> int | None:
 
 def on_deploy_finished(conn: Conn, run_id: int, base_url: str) -> int | None:
     """The state-change rule for a flights environment's deploys and a guides environment's publishes, mailed to
-    the environment's recipients."""
+    the environment's recipients and its project's."""
     run = conn.execute(
         "select r.id, r.kind, r.status::text as status, r.error, r.git_ref, r.git_sha, r.started_at, r.finished_at,"
         " r.environment_id, e.name as environment_name from runs r join environments e on e.id = r.environment_id"
@@ -254,7 +258,7 @@ def on_deploy_finished(conn: Conn, run_id: int, base_url: str) -> int | None:
             note=f"You won't get another email about {doing.lower()} these {things} until a {attempt} succeeds"
             " again.",
         )
-    to = recipients(conn, None, run["environment_id"])
+    to = recipients(conn, environment_id=run["environment_id"])
     if not to:
         return None
     return create_alert(conn, message, to=to, run_id=run["id"])
@@ -345,15 +349,11 @@ def on_flight_run_finished(
             link_label="View run",
             note="You won't get another email for this flight until it succeeds again.",
         )
-    rows = conn.execute(
-        "select distinct lower(email) as email from alert_recipients"
-        " where flight_id = %s or environment_id = %s order by 1",
-        (run["flight_id"], run["environment_id"]),
-    ).fetchall()
-    if not rows:
+    to = recipients(conn, flight_id=run["flight_id"], environment_id=run["environment_id"])
+    if not to:
         log.info("%s alert for flight run %s has no recipients", message.kind, run["id"])
         return None
-    alert_id = create_alert(conn, message, to=[r["email"] for r in rows], run_id=None)
+    alert_id = create_alert(conn, message, to=to, run_id=None)
     conn.execute(
         "update alerts set flight_id = %s, flight_run_id = %s where id = %s",
         (run["flight_id"], run["id"], alert_id),
