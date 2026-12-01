@@ -259,3 +259,26 @@ def test_a_refused_token_shows_motherducks_reason_alone():
         "MotherDuck refused the token: Your request is not authenticated. Please check your MotherDuck token."
     )
     assert refusal("Couldn't connect: IO Error: no network") == "Couldn't connect: IO Error: no network"
+
+
+def test_creating_a_connection_with_a_token_opens_its_page_to_show_the_check(admin, worker, sql):
+    browser, _ = admin
+    response = browser.post(
+        "/admin/connections",
+        data={"name": "Staging", "service_account": "staging_sa", "token": "md_staging_token_wxyz"},
+        follow_redirects=False,
+    )
+    c = connection(sql, "Staging")
+    assert response.status_code == 303 and response.headers["location"] == f"/admin/connections/{c['id']}"
+    page = browser.get(response.headers["location"]).text
+    assert "Signing in to MotherDuck" in page and 'id="connection-check-form"' in page
+
+    worker.check_account = lambda token, work_dir: {"user": "someone_else", "databases": 0, "shares": 0}
+    check_work.answer_pending(worker)
+    assert "signs in as someone_else, not staging_sa" in browser.get(f"/admin/connections/{c['id']}/check").text
+
+    # Without a token there's nothing to check, so it goes back to the list.
+    blank = browser.post(
+        "/admin/connections", data={"name": "Later", "service_account": "later_sa"}, follow_redirects=False
+    )
+    assert blank.headers["location"] == "/admin/connections?saved=1"

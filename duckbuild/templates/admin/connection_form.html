@@ -22,10 +22,11 @@
     {% include "admin/_connection_check.html" %}
   </div>
   {% else %}
-  {{ field("token", "Token", {}, errors, type="password", hint="Optional now; runs can't start until it's set. Sealed so only the worker can read it.", attrs='autocomplete="off"') }}
+  {{ field("token", "Token", {}, errors, type="password", hint="Optional now; runs can't start until it's set. Checked with MotherDuck when you create the connection. Sealed so only the worker can read it.", attrs='autocomplete="off"') }}
   {% endif %}
   <div class="form-actions">
     <button class="button button-primary">{% if connection %}Save{% else %}Create connection{% endif %}</button>
+    {% if connection and connection.token_hint is not none %}<button class="button" form="connection-check-form"><i class="fa-solid fa-plug-circle-check" aria-hidden="true"></i>Validate</button>{% endif %}
     <a class="button" href="/admin/connections">Cancel</a>
   </div>
 </form>

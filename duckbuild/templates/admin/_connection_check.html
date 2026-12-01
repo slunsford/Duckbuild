@@ -10,5 +10,4 @@
     {% if state in ("valid", "failed") %}<span class="muted">{% if state == "valid" %}· {% endif %}{{ datetime(connection.checked_at) }}</span>{% endif %}
   </p>
   {% if state == "failed" %}<p class="field-error">{{ connection.check_error }}</p>{% endif %}
-  <button class="button button-small" form="connection-check-form" {% if state == "checking" %}disabled{% endif %}><i class="fa-solid fa-plug-circle-check" aria-hidden="true"></i>Validate</button>
 </div>

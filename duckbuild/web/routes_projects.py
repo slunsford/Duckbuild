@@ -259,12 +259,16 @@ async def create_connection(ctx: Admin) -> Response:
         errs["token"] = problem
     if not errs:
         assert ctx.user is not None
-        if connections.create(ctx.conn, ctx.settings, ctx.user["id"], values, form.get("token", "")) is None:
+        created = connections.create(ctx.conn, ctx.settings, ctx.user["id"], values, form.get("token", ""))
+        if created is None:
             errs["name"] = "Another connection uses this name."
     if errs:
         return ctx.render(
             "admin/connection_form.html", connection=None, values=values, errors=errs, status_code=422
         )
+    if form.get("token", "").strip():
+        # Saving the token started its check; its page shows the result as it comes in.
+        return RedirectResponse(f"/admin/connections/{created['id']}", status_code=303)
     return RedirectResponse("/admin/connections?saved=1", status_code=303)
 
 
