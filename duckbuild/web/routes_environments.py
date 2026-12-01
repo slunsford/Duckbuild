@@ -683,8 +683,8 @@ async def update_environment(project: str, slug: str, ctx: Admin) -> Response:
     env = _load(ctx.conn, project, slug)
     data = await ctx.request.form()
     form = {k: str(v) for k, v in data.items()}
-    # What an environment is for is fixed when it's created.
-    values, errs = validate(form, env["kind"])
+    # What an environment is for, and its slug, are fixed when it's created: too much is named after the slug.
+    values, errs = validate({**form, "slug": env["slug"]}, env["kind"])
     check_reads_from(ctx.conn, values, errs)
     read_attachments(data, ctx.conn, values, env["kind"], env["project_id"], errs)
     read_flight_config(data, values, env["kind"], errs)

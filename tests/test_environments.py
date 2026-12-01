@@ -266,3 +266,14 @@ def test_an_attachment_without_an_alias_takes_its_sources_name(admin, sql):
     # An empty list shows only the button until a row is added.
     form = browser.get("/projects/main/environments/new").text
     assert "<template data-row-template>" in form and 'value="" placeholder="md:lookups' in form
+
+
+def test_an_environments_slug_is_fixed_once_created(admin, sql):
+    browser, _ = admin
+    browser.post("/projects/main/environments", data=ENV)
+    saved = browser.post("/prod", data={**ENV, "slug": "production", "name": "Live"}, follow_redirects=False)
+    assert saved.headers["location"] == "/prod"
+    row = sql.execute("select slug, name from environments").fetchone()
+    assert (row["slug"], row["name"]) == ("prod", "Live")
+    form = browser.get("/prod/edit").text
+    assert '<input id="slug" value="prod" readonly' in form and 'name="slug"' not in form

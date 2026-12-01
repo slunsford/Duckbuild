@@ -40,7 +40,15 @@
       {% if errors.get('kind') %}<p class="field-error">{{ errors.kind }}</p>{% endif %}
     </div>
     {{ field("name", "Name", values, errors, required=True, hint="Shown in the UI, e.g. Production.") }}
-    {{ field("slug", "Slug", values, errors, required=True, hint="Used in URLs, e.g. prod. Follows the name until you set your own. Changing it changes the environment's links.", attrs='data-slug-from="name"') }}
+    {% if env %}
+    <div class="field">
+      <label for="slug">Slug</label>
+      <input id="slug" value="{{ env.slug }}" readonly aria-describedby="slug-help">
+      <p class="field-hint" id="slug-help">Fixed once the environment is created: its pages, docs links, API paths and pull request databases all use it.</p>
+    </div>
+    {% else %}
+    {{ field("slug", "Slug", values, errors, required=True, hint="Used in URLs, e.g. prod. Follows the name until you set your own, and can't change once the environment is created.", attrs='data-slug-from="name"') }}
+    {% endif %}
     <div class="field" data-for="dbt">
       <label class="check"><input type="checkbox" name="for_viewers" {% if values.get('for_viewers') %}checked{% endif %}> Visible to viewers</label>
       <p class="field-hint">Viewers see its jobs' health and when its data was last built, never logs, results or settings.</p>

@@ -163,9 +163,10 @@ def test_slug_fields_follow_the_name_on_every_form(admin):
     marker = 'data-slug-from="name"'
     assert marker in browser.get("/admin/projects/new").text
     assert marker in browser.get("/projects/main/environments/new").text
-    # Saved records follow too, but only while the slug is still what its name makes (decided in the browser).
+    # A saved project follows too, but only while its slug is still what its name makes (decided in the browser).
     assert marker in browser.get("/admin/projects/main/edit").text
-    assert marker in browser.get("/prod/edit").text
+    # An environment's slug is fixed once it's created.
+    assert marker not in browser.get("/prod/edit").text
 
 
 def test_one_project_uses_short_paths_and_a_second_redirects_them_to_the_full_path(admin, sql):
