@@ -20,7 +20,7 @@ def test_deploys_alert_when_they_start_failing_and_recover(worker, sql, keys, re
     failed = deploy(worker, sql, env_id)
     assert run_row(sql, failed)["status"] == "failed"
     alert = sql.execute("select kind, subject, body from alerts").fetchone()
-    assert alert["kind"] == "failure" and alert["subject"].endswith("Failed: Deploying Ingest's flights")
+    assert alert["kind"] == "failure" and alert["subject"].endswith("Failed: Deploying flights in Main › Ingest")
     assert "Couldn't deploy orders: Binder Error: no" in alert["body"]
     deploy(worker, sql, env_id)  # Still failing: no more email.
     assert sql.execute("select count(*) as n from alerts").fetchone()["n"] == 1

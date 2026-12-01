@@ -295,9 +295,16 @@ class Updater:
     # Checking
 
     def published(self, me: Me) -> bool:
-        """Whether the services run an image pulled from a registry, rather than one built on the host."""
+        """Whether the services run an image pulled from a registry, rather than one built on the host.
+
+        A published image records the repository it went to. Docker's registry digests alone aren't enough: with
+        its containerd image store, a pulled image can have none.
+        """
         running = self.docker.image(me.image_id)
-        return running is None or bool(running.get("RepoDigests"))
+        if running is None:
+            return True
+        labels = (running.get("Config") or {}).get("Labels") or {}
+        return bool(labels.get(REPOSITORY_LABEL) or running.get("RepoDigests"))
 
     def repository(self, me: Me) -> str:
         """Where the running image was published, as it says itself, so a fork's images follow the fork."""

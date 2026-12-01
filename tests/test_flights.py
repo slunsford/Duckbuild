@@ -390,13 +390,13 @@ def test_runs_are_followed_and_alert_on_changes(worker, sql, keys, repo):
     run = sql.execute("select status, log from flight_runs where run_number = %s", (number,)).fetchone()
     assert run == {"status": "succeeded", "log": "token **** printed"}
     alert = sql.execute("select kind, subject, body, flight_id from alerts").fetchone()
-    assert alert["kind"] == "recovery" and alert["subject"].endswith("Recovered: orders in Ingest")
+    assert alert["kind"] == "recovery" and alert["subject"].endswith("Recovered: orders in Main › Ingest")
     assert "Run #3 succeeded on its schedule. It's the first success since run #1 failed" in alert["body"]
 
     account.add_run("orders", "FAILED", exit_code=1, lines=["oops"])
     follow(worker)
     alert = sql.execute("select kind, subject, body from alerts order by id desc").fetchone()
-    assert alert["kind"] == "failure" and "Failed: orders in Ingest" in alert["subject"]
+    assert alert["kind"] == "failure" and "Failed: orders in Main › Ingest" in alert["subject"]
     assert "failed with exit code 1" in alert["body"] and "oops" in alert["body"]
     to = sql.execute("select email from alert_deliveries order by id desc").fetchone()
     assert to["email"] == "ops@example.com"

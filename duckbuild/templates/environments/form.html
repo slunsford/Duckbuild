@@ -77,7 +77,7 @@
         {% endfor %}
         <option value="new" {% if values.get('connection_id') == 'new' or not connections %}selected{% endif %}>New connection…</option>
       </select>
-      <p class="field-hint">The service account runs act as. Connections are shared, so this one can serve other environments too. Manage them in Settings.</p>
+      <p class="field-hint">The service account runs act as. Connections are shared, so this one can serve other environments too. <a href="/admin/connections">Manage them in Settings</a>.</p>
       {% if errors.get('connection_id') %}<p class="field-error">{{ errors.connection_id }}</p>{% endif %}
     </div>
     <div class="new-connection" data-for="dbt flights guides">
@@ -162,13 +162,13 @@
     <div class="field {% if errors.get('dbt_version') %}has-error{% endif %}">
       <label for="dbt_version">dbt version</label>
       <select id="dbt_version" name="dbt_version" aria-describedby="dbt_version-help">
-        <option value="" {% if not pin %}selected{% endif %}>The instance’s dbt{% if dbt.instance %} ({{ dbt.instance }}){% endif %}</option>
+        <option value="" {% if not pin %}selected{% endif %}>Default{% if dbt.instance %} ({{ dbt.instance }}){% endif %}</option>
         {% for v in dbt.versions %}<option value="{{ v }}" {% if pin == v %}selected{% endif %}>dbt {{ v }}</option>{% endfor %}
         <option value="other" {% if other %}selected{% endif %}>Another version…</option>
       </select>
       {% if errors.get('dbt_version') %}<p class="field-error" id="dbt_version-help">{{ errors.dbt_version }}</p>
       {% else %}<div id="dbt_version-help">
-        <p class="field-hint" data-for="dbt">Pin one to keep this environment on it when the instance’s dbt updates on Settings › Updates. DuckDB comes with dbt.</p>
+        <p class="field-hint" data-for="dbt">Default follows the dbt updates on <a href="/admin/updates#dbt">Settings › Updates</a>; a version pinned here stays put. DuckDB comes with dbt.</p>
         <p class="field-hint" data-for="local">The version developers should install, shown next to the download.</p>
       </div>{% endif %}
     </div>
@@ -194,7 +194,7 @@
       </select>
       {% if own|length != 1 %}<p class="field-hint">The project's flights environment is used once the project has exactly one.</p>{% endif %}
       <p class="field-hint" data-for="dbt">Its database's share is granted to this environment's service account and attached under the name its dbt sources use, so you don't add either by hand.</p>
-      <p class="field-hint" data-for="local">Its database's share is granted to the developers' MotherDuck users and roles, which you list on the Databases tab, and the profile attaches it by URL under the name dbt sources use.</p>
+      <p class="field-hint" data-for="local">Its database's share is granted to the developers' MotherDuck users and roles, which you list on {% if env and env.kind == "local" %}the <a href="{{ env_url(env.project_slug, env.slug) }}/edit/databases">Databases tab</a>{% else %}its Databases tab once it's created{% endif %}, and the profile attaches it by URL under the name dbt sources use.</p>
       {% if errors.get('reads_from') %}<p class="field-error">{{ errors.reads_from }}</p>{% endif %}
     </div>
 

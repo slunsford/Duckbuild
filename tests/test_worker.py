@@ -166,7 +166,7 @@ def test_unpinned_dbt_uses_the_instances(worker, sql, keys):
     worker.run_once()
     run = run_row(sql, run_id)
     assert run["status"] == "success" and (run["dbt_version"], run["duckdb_version"]) == ("2.0.10", "1.5.4")
-    assert "Using dbt 2.0.10 (the instance’s), which bundles DuckDB 1.5.4" in log_text(sql, run_id)
+    assert "Using dbt 2.0.10 (default), which bundles DuckDB 1.5.4" in log_text(sql, run_id)
 
 
 def test_parse_needs_no_token(worker, sql, keys):

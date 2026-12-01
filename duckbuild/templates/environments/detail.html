@@ -31,7 +31,7 @@
     {% else %}
     <dt>Builds into</dt><dd><code>{{ env.target_database }}.{{ env.dbt_schema or "main" }}</code>{% if not env.dbt_schema %} <span class="muted">(dbt's default schema)</span>{% endif %}</dd>
     <dt>dbt target</dt><dd><code>{{ env.dbt_target }}</code></dd>
-    <dt>dbt version</dt><dd>{% if env.dbt_version %}{{ env.dbt_version }} <span class="muted">(pinned)</span>{% elif dbt_instance %}{{ dbt_instance }} <span class="muted">(the instance’s)</span>{% else %}The instance’s{% endif %}</dd>
+    <dt>dbt version</dt><dd>{% if env.dbt_version %}{{ env.dbt_version }} <span class="muted">(pinned)</span>{% elif dbt_instance %}{{ dbt_instance }} <span class="muted">(default)</span>{% else %}Default{% endif %}</dd>
     <dt>Reads raw data from</dt>
     <dd>{% if reads %}<a href="{{ env_url(reads.flights.project_slug, reads.flights.slug) }}">{{ reads.flights.name }}</a>{% if reads.flights.project_slug != env.project_slug %} <span class="muted">in {{ reads.flights.project_name }}</span>{% endif %}: share <code>{{ reads.source[3:] }}</code> attached as <code>{{ reads.alias }}</code>{% elif reads_from %}{{ reads_from.name }} <span class="muted">(it has no share yet)</span>{% else %}Nothing{% endif %}</dd>
     {% endif %}

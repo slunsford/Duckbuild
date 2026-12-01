@@ -579,3 +579,12 @@ def test_dbt_settings_save_with_the_rest(admin, sql):
     )
     page = browser.get("/admin/updates").text
     assert "dbt 2.0.13" in page and "Install dbt 2.0.14" in page
+
+
+def test_a_pulled_image_without_registry_digests_still_counts_as_published(up, sql, docker):
+    """Docker's containerd image store can report no digests for a pulled image; its label says where it's from."""
+    docker.images[OLD] = docker._image(OLD, "main", "1111111", digests=False)
+    docker.images[OLD]["Config"]["Labels"][updater.REPOSITORY_LABEL] = "ghcr.io/acme/duckbuild"
+    up.tick(NOON)
+    assert instance(sql)["update_check_error"] is None
+    assert updates.available(instance(sql))

@@ -54,12 +54,12 @@ def test_alerts_on_new_failure_and_recovery_only(worker, sql, repo, job):
     # Job and environment recipients, without duplicates.
     assert sorted(d["email"] for d in sent) == ["ops@example.com", "team@example.com"]
     assert sent[0]["kind"] == "failure"
-    assert sent[0]["subject"] == "[Duckbuild] Failed: Nightly in Prod"
+    assert sent[0]["subject"] == "[Duckbuild] Failed: Nightly in Main › Prod"
     assert f"/runs/{first_failure}" in sent[0]["body"] and "model.analytics.orders: error" in sent[0]["body"]
     # Text and HTML say the same things: the failed step, the failing node, a link to the run.
     assert "Step: 1 of 1: dbt build" in sent[0]["body"]
     html = sent[0]["html"]
-    assert ">Failed</span>" in html and "Nightly in Prod failed" in html
+    assert ">Failed</span>" in html and "Nightly in Main › Prod failed" in html
     assert "1 of 1: dbt build" in html and "model.analytics.orders" in html
     assert f'href="http://testserver/runs/{first_failure}"' in html and ">View run</a>" in html
 

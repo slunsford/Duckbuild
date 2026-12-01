@@ -340,7 +340,7 @@ class Worker:
                 supported = None  # Offline steps don't connect, so they can run without knowing.
             choice = self.choose_dbt(conn, env, supported, log_writer)
             log_writer.write(
-                f"Using dbt {choice.dbt_version} ({'pinned' if choice.pinned else 'the instance’s'}),"
+                f"Using dbt {choice.dbt_version} ({'pinned' if choice.pinned else 'default'}),"
                 f" which bundles DuckDB {choice.duckdb_version}"
                 + (f"; MotherDuck supports up to {supported}" if supported else "")
             )

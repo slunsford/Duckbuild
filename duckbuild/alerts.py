@@ -116,6 +116,7 @@ def on_run_finished(conn: Conn, run_id: int, base_url: str) -> int | None:
     ).fetchone()
     if run is None or run["status"] not in ("success", "failed", "error"):
         return None  # No job, still running, or cancelled: cancelling isn't a failure.
+    run["environment_name"] = environment_label(conn, run["environment_id"], run["environment_name"])
 
     if run["status"] == "success":
         changed = conn.execute(
@@ -157,6 +158,7 @@ def on_deploy_finished(conn: Conn, run_id: int, base_url: str) -> int | None:
     ).fetchone()
     if run is None or run["status"] not in ("success", "failed", "error"):
         return None
+    run["environment_name"] = environment_label(conn, run["environment_id"], run["environment_name"])
     if run["status"] == "success":
         changed = conn.execute(
             "update environments set deploy_alert_state = 'ok', deploy_failing_since_run_id = null"
@@ -178,7 +180,7 @@ def on_deploy_finished(conn: Conn, run_id: int, base_url: str) -> int | None:
     doing, things, attempt = (
         ("Publishing", "guides", "publish") if guides else ("Deploying", "flights", "deploy")
     )
-    where = f"{doing} {run['environment_name']}'s {things}"
+    where = f"{doing} {things} in {run['environment_name']}"
     link = f"{base_url}/runs/{run['id']}"
     if run["status"] == "success":
         since = f"run #{changed['since_id']}" if changed["since_id"] else f"an earlier {attempt}"
@@ -264,7 +266,9 @@ def on_flight_run_finished(
     if changed is None or quiet:
         return None
     instance = _instance(conn)
-    where = f"{run['flight_name']} in {run['environment_name']}"
+    where = (
+        f"{run['flight_name']} in {environment_label(conn, run['environment_id'], run['environment_name'])}"
+    )
     link = f"{base_url}{flight_path(run['project_slug'], run['slug'], run['flight_name'])}/runs/{run['id']}"
     facts = [mail.Fact("Run", f"#{run['run_number']}", href=link)]
     if run["flight_version"]:
@@ -323,6 +327,16 @@ def on_flight_run_finished(
         (run["flight_id"], run["id"], alert_id),
     )
     return alert_id
+
+
+def environment_label(conn: Conn, environment_id: int, name: str) -> str:
+    """An environment's name in an alert, after its project's (Analytics → Production): environment names are only
+    unique within a project."""
+    row = conn.execute(
+        "select p.name from environments e join projects p on p.id = e.project_id where e.id = %s",
+        (environment_id,),
+    ).fetchone()
+    return f"{row['name']} › {name}" if row else name
 
 
 def _instance(conn: Conn) -> dict[str, Any]:

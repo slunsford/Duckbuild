@@ -159,15 +159,12 @@
 .update-settings {
   h3 { margin: 2rem 0 0.35rem; font-size: 1rem; }
   form > h3:first-child { margin-top: 1rem; }
-  h3 + .field-hint { margin-bottom: 1rem; max-width: 44rem; }
-  .check .muted { margin-left: 0.25rem; }
-}
-.update-settings .update-window {
-  margin: 1.25rem 0;
-  .choice-label { margin-bottom: 0.25rem; }
-  &:has(input:disabled) > .choice-label { color: var(--text-muted); }
-  .inline-form { margin-top: 0.75rem; align-items: start; }
+  h3 + .field-hint { margin-bottom: 0.25rem; }
+  /* Pickers side by side, each with its hint under it. */
+  .inline-form { align-items: start; margin-top: 0.75rem; }
+  .inline-form .field { flex-basis: 14rem; }
   /* The time zone list is long; give it the room. */
-  .inline-form .field:last-child { flex-basis: 16rem; }
+  .update-window .field:last-child { flex-basis: 16rem; }
+  .form-actions { margin-top: 1.75rem; }
 }
 .update-error { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
