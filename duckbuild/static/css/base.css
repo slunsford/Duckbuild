@@ -87,6 +87,28 @@ code { overflow-wrap: anywhere; }
   &.status-danger { --tone: var(--danger); }
 }
 
+/* Something in progress: an arc that fades toward its tail, painted through a mask. A font glyph this small
+   snaps to the pixel grid off its centre, so fa-spin swings it in a little circle; this ring turns about its own
+   centre. Its margins fill out the 1.25em an icon takes, so it lines up with the icons beside it. */
+.spinner {
+  display: inline-block;
+  flex: none;
+  width: 1em;
+  height: 1em;
+  margin-inline: 0.125em;
+  vertical-align: -0.125em;
+  background: currentColor;
+  /* The arc runs clockwise from 40deg for 0.86turn. The gradient fades it in from its tail to its head, and stops
+     just past the head's round cap so the tail's cap doesn't show. */
+  mask:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7.1' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' pathLength='100' stroke-dasharray='86 14' transform='rotate(-50 8 8)'/%3E%3C/svg%3E") center / 100% 100% no-repeat,
+    conic-gradient(from 40deg, transparent, #000 0.86turn 0.91turn, transparent 0);
+  mask-composite: intersect;
+  animation: spin 2s linear infinite;
+}
+@keyframes spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+
 /* A chip after a name (a job's type, Failing) sits a little apart from it. */
 a + .status, a + .status + .status { margin-left: 0.45rem; }
 

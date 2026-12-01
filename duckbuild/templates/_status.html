@@ -1,7 +1,7 @@
 {% macro run_status(status) -%}
 {%- set label, glyph = {
   "queued": ("Queued", "fa-regular fa-clock"),
-  "running": ("Running", "fa-solid fa-circle-notch fa-spin"),
+  "running": ("Running", "spinner"),
   "success": ("Succeeded", "fa-solid fa-circle-check"),
   "failed": ("Failed", "fa-solid fa-circle-xmark"),
   "error": ("Error", "fa-solid fa-triangle-exclamation"),
@@ -46,7 +46,7 @@
 {%- set label, glyph, look = {
   "requested": ("Starting", "fa-regular fa-clock", "queued"),
   "pending": ("Pending", "fa-regular fa-clock", "queued"),
-  "running": ("Running", "fa-solid fa-circle-notch fa-spin", "running"),
+  "running": ("Running", "spinner", "running"),
   "succeeded": ("Succeeded", "fa-solid fa-circle-check", "success"),
   "failed": ("Failed", "fa-solid fa-circle-xmark", "failed"),
   "interrupted": ("Interrupted", "fa-solid fa-plug-circle-xmark", "error"),
