@@ -8,7 +8,7 @@
 
 <section class="panel">
   <h2>Resend</h2>
-  <p class="panel-intro">Alerts are sent through <a href="https://resend.com">Resend</a>. The key is sealed so only the worker can read it.</p>
+  <p class="panel-intro">Alerts are sent through <a href="https://resend.com/api-keys" target="_blank" rel="noopener">Resend</a>. The key is sealed so only the worker can read it.</p>
   <dl class="details">
     <dt>API key</dt>
     <dd>{% if key %}{{ secret_status(key.created_at, key.hint) }}{% else %}<span class="status status-warn">Not set</span>{% endif %}</dd>
