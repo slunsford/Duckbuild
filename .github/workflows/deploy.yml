@@ -51,6 +51,8 @@ jobs:
 
   deploy:
     needs: image
+    # Forks without a host to deploy to skip this instead of failing.
+    if: vars.DEPLOY_HOST != ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1

@@ -2,8 +2,6 @@
 
 Duckbuild is a self-hosted, open-source replacement for dbt Cloud, built for teams that develop locally with dbt and DuckDB and deploy to MotherDuck.
 
-It's early. [docs/design.md](docs/design.md) is the plan; so far the web app has first-install setup, passkey sign-in, invites and roles, branding, environments with sealed tokens, and an audit log.
-
 ## What it does
 
 - Runs dbt v2 (the Apache 2.0 open-source build) natively on DuckDB, so deployed jobs behave like local builds
