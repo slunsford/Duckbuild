@@ -22,6 +22,9 @@
     {% if env.kind == "flights" %}
     <dt>Flights write to</dt><dd><code>{{ env.target_database }}</code></dd>
     <dt>Flights directory</dt><dd><code>{{ env.flights_dir }}/</code></dd>
+    <dt>Database config key</dt><dd>{% if env.flight_database_key %}<code>{{ env.flight_database_key }}</code>{% else %}None{% endif %}</dd>
+    <dt>Deploy snapshots</dt><dd>Kept {{ env.snapshot_keep_days }} days{% if env.deploy_without_snapshot %}; deploys go ahead without one when it can&#39;t be taken{% endif %}</dd>
+    <dt>Pull request runs</dt><dd>Up to {{ env.pr_flight_minutes }} minutes each</dd>
     <dt>dbt sources call it</dt><dd><code>{{ env.source_name }}</code></dd>
     <dt>Share</dt><dd>{% if flights and flights.share_name %}<code>{{ flights.share_name }}</code>, kept by Duckbuild{% else %}None yet{% endif %}</dd>
     <dt>Read by</dt>
@@ -52,7 +55,10 @@
 <section class="panel" id="flights">
   <header class="panel-header">
     <h2>Flights</h2>
-    {% if ctx.can("operator") %}<form method="post" action="{{ env_url(env.project_slug, env.slug) }}/deploy"><button class="button"><i class="fa-solid fa-cloud-arrow-up" aria-hidden="true"></i>Deploy</button></form>{% endif %}
+    {% if ctx.can("operator") %}<div class="header-actions">
+      <form method="post" action="{{ env_url(env.project_slug, env.slug) }}/preview"><button class="button"><i class="fa-solid fa-eye" aria-hidden="true"></i>Preview</button></form>
+      <form method="post" action="{{ env_url(env.project_slug, env.slug) }}/deploy"><button class="button"><i class="fa-solid fa-cloud-arrow-up" aria-hidden="true"></i>Deploy</button></form>
+    </div>{% endif %}
   </header>
   {% if env_flights %}
   <table class="data-table">

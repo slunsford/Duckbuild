@@ -123,6 +123,19 @@ ENVIRONMENT = obj(
         "string", "Flights environments only: the name dbt sources use for its database."
     ),
     guides_dir=field("string", "Guides environments only: where its guides are in the repository."),
+    flight_database_key=field(
+        "string?",
+        "Flights environments only: the config key every deploy sets to its database, or null if none.",
+    ),
+    snapshot_keep_days=field(
+        "integer", "Flights environments only: how many days a deploy's named snapshot keeps its name."
+    ),
+    deploy_without_snapshot=field(
+        "boolean", "Flights environments only: whether a deploy goes ahead when it can't take a snapshot."
+    ),
+    pr_flight_minutes=field(
+        "integer", "Flights environments only: the longest a pull request's run of a changed flight may take."
+    ),
     targets=obj(
         "Local environments only: the profile's targets.",
         md=field("string?", "The target that builds in MotherDuck, or null if it's off."),
@@ -596,6 +609,9 @@ OUTPUTS: dict[str, dict[str, Any]] = {
     },
     "deploy_flights": obj(
         run_id=field("integer", "The deploy's run; follow it with get_run."), result=RESULT, url=URL
+    ),
+    "preview_flights_deploy": obj(
+        run_id=field("integer", "The preview's run; follow it with get_run."), result=RESULT, url=URL
     ),
     "list_guides": obj(
         environment=field("string"),

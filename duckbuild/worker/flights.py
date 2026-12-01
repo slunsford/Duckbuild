@@ -1,9 +1,14 @@
-"""Deploying a flights environment's flights, and following their runs in MotherDuck."""
+"""Deploying a flights environment's flights, checking a pull request's, and following their runs in MotherDuck."""
 
+import contextlib
 import logging
 import shutil
 import time
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
+
+from psycopg.types.json import Jsonb
 
 from duckbuild import alerts, flights, landings
 from duckbuild.db import Conn
@@ -27,75 +32,85 @@ LOCK_SPACE = 0x0F1167
 # Deploying
 
 
-def deploy(worker: Worker, conn: Conn, run: dict[str, Any]) -> None:
-    """Push every flight in the environment's flights directory that differs from what's deployed."""
-    from duckbuild.worker.main import ENVIRONMENT_FOR_RUN
-
-    run_dir = worker.settings.work_dir / "runs" / str(run["id"])
-    log_writer = process.RunLog(conn, run["id"])
-    heartbeat = process.Heartbeat(worker.connect, run["id"], worker.heartbeat_seconds)
-    heartbeat.start()
-    try:
-        env = conn.execute(ENVIRONMENT_FOR_RUN, (run["environment_id"],)).fetchone()
-        assert env is not None
-        project = conn.execute("select repo_url from projects where id = %s", (env["project_id"],)).fetchone()
-        assert project is not None
-        token = worker._open_token(env)
-        log_writer.secrets.append(token)
-        _, sha, checkout = worker._checkout(conn, run, env, project, log_writer, run_dir)
-        worker._deployment_started(conn, run["id"], log_writer)
-        found, problems = flights.scan(checkout, env["flights_dir"])
-        overrides = {
-            r["name"]: r["value"]
-            for r in conn.execute(
-                "select name, value from environment_flight_config where environment_id = %s order by name",
-                (env["id"],),
-            ).fetchall()
-        }
-        if overrides and found:
-            log_writer.write(f"Config from {env['name']}, over each flight's own: {', '.join(overrides)}")
-            for flight in found:
-                flight.config = {**(flight.config or {}), **overrides}
-        for problem in problems:
-            log_writer.write(f"Couldn't read {problem}")
-        ok = not problems
-        if found:
-            log_writer.write(
-                f"Found {len(found)} flight{'s' if len(found) != 1 else ''} in {env['flights_dir']}/: "
-                + ", ".join(f.name for f in found)
-            )
-        elif not problems:
-            log_writer.write(f"There are no flights in {env['flights_dir']}/ at {sha[:12]}.")
-        with worker.flight_api(token, worker.settings.work_dir) as api:
-            ok = _push(conn, api, env, run, sha, found, list(overrides), log_writer) and ok
-        _missing(conn, env, found, problems, log_writer)
-        worker._finish(conn, run["id"], "success" if ok else "failed", exit_code=0 if ok else 1)
-    except RunError as e:
-        log_writer.write(f"Run stopped: {e}")
-        worker._finish(conn, run["id"], "error", error=str(e))
-    except Exception as e:
-        log.exception("Deploy run %s failed unexpectedly", run["id"])
-        log_writer.write("Run stopped by an internal error; see the worker log.")
-        worker._finish(conn, run["id"], "error", error=f"Internal error: {type(e).__name__}")
-    finally:
-        heartbeat.stop()
-        log_writer.flush()
-        shutil.rmtree(run_dir, ignore_errors=True)
-    worker._alert(conn, run["id"])
+class Cancelled(Exception):
+    """Someone cancelled the run while it waited on flight runs."""
 
 
-def _push(
-    conn: Conn,
-    api: Any,
-    env: dict[str, Any],
-    run: dict[str, Any],
-    sha: str,
-    found: list[flights.Flight],
-    override_keys: list[str],
-    log_writer: process.RunLog,
-) -> bool:
-    ok = True
-    deployed = {f["flight_name"]: f for f in api.list_flights()} if found else {}
+@dataclass
+class Plan:
+    """What a deploy does to one flight. how is create (new), again (deployed before, gone from MotherDuck now),
+    take_over (the account has one by that name), record (the one this environment deploys) or refused (another
+    environment deploys that name). `flight` carries the config it's deployed with."""
+
+    flight: flights.Flight
+    how: str
+    flight_id: str | None = None
+    version: int | None = None
+    existing: dict[str, Any] | None = None
+    wanted: dict[str, Any] = field(default_factory=dict)
+    grant: list[tuple[str, str]] = field(default_factory=list)
+    revoke: list[tuple[str, str]] = field(default_factory=list)
+    odd: list[str] = field(default_factory=list)
+    refused: str | None = None
+
+    @property
+    def new(self) -> bool:
+        return self.how in ("create", "again")
+
+    @property
+    def runs(self) -> bool:
+        """Whether its code, requirements or config change, so a run should try them."""
+        return self.new or flights.runs_code(self.wanted)
+
+
+@dataclass
+class Setup:
+    sha: str
+    ref: str
+    found: list[flights.Flight]
+    problems: list[str]
+    overrides: dict[str, str]
+    keys: list[str]
+
+
+def _setup(
+    worker: Worker, conn: Conn, run: dict[str, Any], env: dict[str, Any], log_writer, run_dir
+) -> Setup:
+    """Check out the commit, read its flights, and give each the config it's deployed with: its own, then the
+    environment's overrides, then the database key set to the environment's database."""
+    project = conn.execute("select repo_url from projects where id = %s", (env["project_id"],)).fetchone()
+    assert project is not None
+    ref, sha, checkout = worker._checkout(conn, run, env, project, log_writer, run_dir)
+    found, problems = flights.scan(checkout, env["flights_dir"])
+    overrides = {
+        r["name"]: r["value"]
+        for r in conn.execute(
+            "select name, value from environment_flight_config where environment_id = %s order by name",
+            (env["id"],),
+        ).fetchall()
+    }
+    key = env["flight_database_key"]
+    overrides.pop(key or "", None)
+    for flight in found:
+        flight.config = flights.config_for(flight, overrides, key, env["target_database"])
+    if found and (overrides or key):
+        named = [*overrides, *([f"{key}={env['target_database']}"] if key else [])]
+        log_writer.write(f"Config from {env['name']}, over each flight's own: {', '.join(named)}")
+    for problem in problems:
+        log_writer.write(f"Couldn't read {problem}")
+    if found:
+        log_writer.write(
+            f"Found {len(found)} flight{'s' if len(found) != 1 else ''} in {env['flights_dir']}/: "
+            + ", ".join(f.name for f in found)
+        )
+    elif not problems:
+        log_writer.write(f"There are no flights in {env['flights_dir']}/ at {sha[:12]}.")
+    return Setup(sha, ref, found, problems, overrides, [*overrides, *([key] if key else [])])
+
+
+def _plan(conn: Conn, api: Any, env: dict[str, Any], setup: Setup) -> list[Plan]:
+    """What deploying each flight would send, from what MotherDuck has now. Reads only."""
+    deployed = {f["flight_name"]: f for f in api.list_flights()} if setup.found else {}
     by_id = {str(f["flight_id"]): f for f in deployed.values()}
     ours = {
         r["name"]: r
@@ -110,101 +125,367 @@ def _push(
             (env["connection_id"], env["id"]),
         ).fetchall()
     }
-    snapshot_done = False
-    for flight in found:
-        for note in flight.notes:
-            log_writer.write(f"{flight.name}: {note}")
+    plans: list[Plan] = []
+    for flight in setup.found:
         if flight.name in taken:
-            log_writer.write(
-                f"Didn't deploy {flight.name}: {taken[flight.name]} already deploys a flight by that name"
-                f" as {env['service_account']}."
+            plans.append(
+                Plan(
+                    flight,
+                    "refused",
+                    refused=f"{taken[flight.name]} already deploys a flight by that name as {env['service_account']}.",
+                )
             )
-            ok = False
             continue
         mine = ours.get(flight.name)
         current = by_id.get(str(mine["flight_id"])) if mine else None
-        if mine and current is None:
-            log_writer.write(f"{flight.name} is no longer in MotherDuck; deploying it again.")
+        how = "record"
         if current is None and flight.name in deployed:
-            current = deployed[flight.name]
-            log_writer.write(
-                f"Taking over {flight.name}, which {env['service_account']} already has in MotherDuck."
+            current, how = deployed[flight.name], "take_over"
+        if current is None:
+            plan = Plan(flight, "again" if mine else "create", wanted=flights.changes(flight, None))
+            plan.grant = list(flight.run_grantees or [])
+            plans.append(plan)
+            continue
+        existing = api.version(current["flight_id"], current["current_version"])
+        dropped = [k for k in (mine["override_keys"] if mine else []) if k not in setup.keys]
+        if dropped and flight.config is None:
+            # The repository says nothing about config: keep MotherDuck's, less what the environment set.
+            flight.config = {k: v for k, v in (existing.get("config") or {}).items() if k not in dropped}
+        plan = Plan(
+            flight,
+            how,
+            flight_id=str(current["flight_id"]),
+            version=current["current_version"],
+            existing=existing,
+            wanted=flights.changes(flight, existing),
+        )
+        if flight.run_grantees is not None:
+            plan.grant, plan.revoke, plan.odd = flights.grant_changes(
+                flight.run_grantees, api.grantees(current["flight_id"])
             )
+        plans.append(plan)
+    return plans
+
+
+def deploy(worker: Worker, conn: Conn, run: dict[str, Any]) -> None:
+    """Push every flight in the environment's flights directory that differs from what's deployed, after a
+    snapshot of its database; make each flight's Run grants match; check what was deployed; then run each flight
+    whose code or config changed, and wait for it."""
+    from duckbuild.worker.main import ENVIRONMENT_FOR_RUN
+
+    run_dir = worker.settings.work_dir / "runs" / str(run["id"])
+    log_writer = process.RunLog(conn, run["id"])
+    heartbeat = process.Heartbeat(worker.connect, run["id"], worker.heartbeat_seconds)
+    heartbeat.start()
+    try:
+        env = conn.execute(ENVIRONMENT_FOR_RUN, (run["environment_id"],)).fetchone()
+        assert env is not None
+        token = worker._open_token(env)
+        log_writer.secrets.append(token)
+        setup = _setup(worker, conn, run, env, log_writer, run_dir)
+        worker._deployment_started(conn, run["id"], log_writer)
+        with worker.flight_api(token, worker.settings.work_dir) as api:
+            status = _deploy(worker, conn, api, env, run, setup, heartbeat, log_writer)
+        _missing(conn, env, setup.found, setup.problems, log_writer)
+        worker._finish(conn, run["id"], status, exit_code=0 if status == "success" else 1)
+    except Cancelled:
+        log_writer.write("Cancelled.")
+        worker._finish(conn, run["id"], "cancelled")
+    except RunError as e:
+        log_writer.write(f"Run stopped: {e}")
+        worker._finish(conn, run["id"], "error", error=str(e))
+    except Exception as e:
+        log.exception("Deploy run %s failed unexpectedly", run["id"])
+        log_writer.write("Run stopped by an internal error; see the worker log.")
+        worker._finish(conn, run["id"], "error", error=f"Internal error: {type(e).__name__}")
+    finally:
+        heartbeat.stop()
+        log_writer.flush()
+        shutil.rmtree(run_dir, ignore_errors=True)
+    worker._alert(conn, run["id"])
+
+
+def _deploy(
+    worker: Worker,
+    conn: Conn,
+    api: Any,
+    env: dict[str, Any],
+    run: dict[str, Any],
+    setup: Setup,
+    heartbeat: process.Heartbeat,
+    log_writer: process.RunLog,
+) -> str:
+    ok = not setup.problems
+    plans = _plan(conn, api, env, setup)
+    for plan in plans:
+        for note in plan.flight.notes:
+            log_writer.write(f"{plan.flight.name}: {note}")
+        if plan.how == "refused":
+            log_writer.write(f"Didn't deploy {plan.flight.name}: {plan.refused}")
+            ok = False
+        elif plan.how == "again":
+            log_writer.write(f"{plan.flight.name} is no longer in MotherDuck; deploying it again.")
+        elif plan.how == "take_over":
+            log_writer.write(
+                f"Taking over {plan.flight.name}, which {env['service_account']} already has in MotherDuck."
+            )
+    plans = [p for p in plans if p.how != "refused"]
+    if any(p.new or p.wanted for p in plans) and not _snapshot(api, env, run, log_writer):
+        log_writer.write("Deployed nothing: a deploy keeps a restore point of the database first.")
+        return "failed"
+
+    pushed: list[Plan] = []
+    for plan in plans:
+        flight = plan.flight
         try:
-            if current is None:
-                wanted = flights.changes(flight, None)
-                if not snapshot_done:
-                    snapshot_done = _snapshot(api, env, run, log_writer)
-                made = api.create(flight.name, wanted)
-                flight_id, version = made["flight_id"], made["current_version"]
-                log_writer.write(f"Created {flight.name} (version {version})")
+            if plan.new:
+                made = api.create(flight.name, plan.wanted)
+                plan.flight_id, plan.version = str(made["flight_id"]), made["current_version"]
+                log_writer.write(f"Created {flight.name} (version {plan.version})")
+            elif plan.wanted:
+                plan.version = api.update(plan.flight_id, plan.wanted)["current_version"]
+                log_writer.write(
+                    f"Updated {flight.name}: {flights.describe(plan.wanted)} (version {plan.version})"
+                )
             else:
-                flight_id = current["flight_id"]
-                existing = api.version(flight_id, current["current_version"])
-                dropped = [k for k in (mine["override_keys"] if mine else []) if k not in override_keys]
-                if dropped and flight.config is None:
-                    # The repository says nothing about config: keep MotherDuck's, less what the environment set.
-                    flight.config = {
-                        k: v for k, v in (existing.get("config") or {}).items() if k not in dropped
-                    }
-                wanted = flights.changes(flight, existing)
-                if wanted:
-                    if not snapshot_done:
-                        snapshot_done = _snapshot(api, env, run, log_writer)
-                    version = api.update(flight_id, wanted)["current_version"]
-                    log_writer.write(f"Updated {flight.name}: {flights.describe(wanted)} (version {version})")
-                else:
-                    version = current["current_version"]
-                    log_writer.write(f"{flight.name} is up to date (version {version})")
+                log_writer.write(f"{flight.name} is up to date (version {plan.version})")
         except RunError as e:
             log_writer.write(f"Couldn't deploy {flight.name}: {e}")
             ok = False
             continue
-        changed = current is None or bool(wanted)
-        conn.execute(
-            "insert into flights (environment_id, name, path, flight_id, version, deployed_sha, deployed_at,"
-            " deployed_run_id, override_keys)"
-            " values (%(env)s, %(name)s, %(path)s, %(id)s, %(version)s, %(sha)s, now(), %(run)s, %(keys)s)"
-            " on conflict (environment_id, name) do update set path = excluded.path,"
-            " override_keys = excluded.override_keys,"
-            " flight_id = excluded.flight_id, version = excluded.version, missing_since = null,"
-            " deployed_sha = case when %(changed)s or flights.flight_id <> excluded.flight_id"
-            "   then excluded.deployed_sha else flights.deployed_sha end,"
-            " deployed_at = case when %(changed)s or flights.flight_id <> excluded.flight_id"
-            "   then excluded.deployed_at else flights.deployed_at end,"
-            " deployed_run_id = case when %(changed)s or flights.flight_id <> excluded.flight_id"
-            "   then excluded.deployed_run_id else flights.deployed_run_id end",
-            {
-                "env": env["id"],
-                "name": flight.name,
-                "path": flight.path,
-                "id": str(flight_id),
-                "version": version,
-                "sha": sha,
-                "run": run["id"],
-                "changed": changed,
-                "keys": override_keys,
-            },
+        _record(conn, env, run, setup, plan)
+        pushed.append(plan)
+
+    ok = _grants(api, pushed, log_writer) and ok
+    verified = _verify(api, pushed, log_writer)
+    if not (ok and verified):
+        if any(p.runs and p.flight.run_on_deploy for p in pushed):
+            log_writer.write("Ran nothing: every flight has to deploy and check out first.")
+        return "failed"
+    to_run = [p for p in pushed if p.runs and p.flight.run_on_deploy]
+    for plan in pushed:
+        if plan.runs and not plan.flight.run_on_deploy:
+            log_writer.write(f"Didn't run {plan.flight.name}: its run_on_deploy is false.")
+    if to_run:
+        results = _run_and_wait(
+            worker,
+            api,
+            [(p.flight.name, p.flight_id, p.flight.max_runtime_sec) for p in to_run],
+            heartbeat,
+            log_writer,
+        )
+        ok = all(r["status"] == "succeeded" for r in results.values())
+    if ok:
+        _prune(api, env, log_writer)
+    return "success" if ok else "failed"
+
+
+def _record(conn: Conn, env: dict[str, Any], run: dict[str, Any], setup: Setup, plan: Plan) -> None:
+    changed = plan.new or bool(plan.wanted) or plan.how == "take_over"
+    conn.execute(
+        "insert into flights (environment_id, name, path, flight_id, version, deployed_sha, deployed_at,"
+        " deployed_run_id, override_keys)"
+        " values (%(env)s, %(name)s, %(path)s, %(id)s, %(version)s, %(sha)s, now(), %(run)s, %(keys)s)"
+        " on conflict (environment_id, name) do update set path = excluded.path,"
+        " override_keys = excluded.override_keys,"
+        " flight_id = excluded.flight_id, version = excluded.version, missing_since = null,"
+        " deployed_sha = case when %(changed)s or flights.flight_id <> excluded.flight_id"
+        "   then excluded.deployed_sha else flights.deployed_sha end,"
+        " deployed_at = case when %(changed)s or flights.flight_id <> excluded.flight_id"
+        "   then excluded.deployed_at else flights.deployed_at end,"
+        " deployed_run_id = case when %(changed)s or flights.flight_id <> excluded.flight_id"
+        "   then excluded.deployed_run_id else flights.deployed_run_id end",
+        {
+            "env": env["id"],
+            "name": plan.flight.name,
+            "path": plan.flight.path,
+            "id": plan.flight_id,
+            "version": plan.version,
+            "sha": setup.sha,
+            "run": run["id"],
+            "changed": changed,
+            "keys": setup.keys,
+        },
+    )
+
+
+def _grants(api: Any, pushed: list[Plan], log_writer: process.RunLog) -> bool:
+    """Make each flight's Run grants match its run_grantees, then read them back. A flight without the key keeps
+    whatever grants it has."""
+    ok = True
+    for plan in pushed:
+        if plan.flight.run_grantees is None:
+            continue
+        name = plan.flight.name
+        try:
+            for grantee in plan.grant:
+                api.grant(plan.flight_id, grantee)
+                log_writer.write(f"Granted run on {name} to {flights.grantee_words(grantee)}")
+            for grantee in plan.revoke:
+                api.grant(plan.flight_id, grantee, revoke=True)
+                log_writer.write(f"Revoked run on {name} from {flights.grantee_words(grantee)}")
+            for odd in plan.odd:
+                log_writer.write(
+                    f"Left {odd}'s grant on {name} alone: remove it in MotherDuck if it shouldn't be there."
+                )
+            grant, revoke, _ = flights.grant_changes(plan.flight.run_grantees, api.grantees(plan.flight_id))
+        except RunError as e:
+            log_writer.write(f"Couldn't set who may run {name}: {e}")
+            ok = False
+            continue
+        if grant or revoke:
+            log_writer.write(f"{name}'s grants don't match its run_grantees after setting them.")
+            ok = False
+    return ok
+
+
+def _verify(api: Any, pushed: list[Plan], log_writer: process.RunLog) -> bool:
+    """Read back each flight that changed and compare it with the repository."""
+    changed = [p for p in pushed if p.new or p.wanted]
+    if not changed:
+        return True
+    try:
+        listed = {str(f["flight_id"]): f for f in api.list_flights()}
+    except RunError as e:
+        log_writer.write(f"Couldn't read back what was deployed: {e}")
+        return False
+    ok = True
+    for plan in changed:
+        current = listed.get(str(plan.flight_id))
+        try:
+            if current is None:
+                raise RunError("it isn't in MotherDuck")
+            differs = flights.changes(plan.flight, api.version(plan.flight_id, current["current_version"]))
+        except RunError as e:
+            log_writer.write(f"Couldn't check {plan.flight.name} after deploying it: {e}")
+            ok = False
+            continue
+        if differs:
+            log_writer.write(
+                f"{plan.flight.name} doesn't match the repository after deploying: {flights.describe(differs)}"
+            )
+            ok = False
+    if ok:
+        log_writer.write(
+            f"Checked {len(changed)} deployed flight{'s' if len(changed) != 1 else ''} against the repository"
         )
     return ok
 
 
+def _run_and_wait(
+    worker: Worker,
+    api: Any,
+    items: list[tuple[str, str, int | None]],
+    heartbeat: process.Heartbeat,
+    log_writer: process.RunLog,
+    limited: dict[str, int] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Run each flight (name, id, max runtime) once and wait for them all. Returns each one's
+    {status, run_number, tail}, where status is a run status, "not started" or "timed out". A flight in `limited`
+    ran under that many seconds' limit, so a run cut off near it was stopped by the limit, not by a fault."""
+    results: dict[str, dict[str, Any]] = {}
+    pending: dict[str, tuple[str, int]] = {}
+    longest = 0
+    for name, flight_id, runtime in items:
+        try:
+            number = api.run(flight_id)["run_number"]
+        except RunError as e:
+            log_writer.write(f"Couldn't start {name}: {e}")
+            results[name] = {"status": "not started", "run_number": None, "tail": [str(e)]}
+            continue
+        log_writer.write(f"Started run {number} of {name}")
+        pending[name] = (flight_id, number)
+        longest = max(longest, runtime or 3600)
+    deadline = time.monotonic() + longest + 600
+    while pending:
+        if heartbeat.cancel_requested.is_set():
+            for flight_id, number in pending.values():
+                with contextlib.suppress(RunError):
+                    api.cancel(flight_id, number)
+            raise Cancelled()
+        for name, (flight_id, number) in list(pending.items()):
+            found = next((r for r in api.runs(flight_id, 5) if r["run_number"] == number), None)
+            if found is None:
+                continue
+            status = flights.run_status(found.get("status"), found.get("exit_code"))
+            if status not in flights.FINISHED:
+                continue
+            del pending[name]
+            try:
+                tail = api.logs(flight_id, number, 20)
+            except RunError as e:
+                tail = [f"Couldn't read its log: {e}"]
+            if status == "interrupted" and limited and name in limited:
+                status = "stopped at the limit"
+            results[name] = {"status": status, "run_number": number, "tail": tail}
+            log_writer.write(f"{name}'s run {number}: {status}")
+            if status not in ("succeeded", "stopped at the limit"):
+                for line in tail:
+                    log_writer.write(f"  {line}")
+        if pending and time.monotonic() > deadline:
+            for name, (_, number) in pending.items():
+                log_writer.write(f"Stopped waiting for {name}'s run {number}.")
+                results[name] = {"status": "timed out", "run_number": number, "tail": []}
+            break
+        if pending:
+            time.sleep(worker.flight_poll_seconds)
+    return results
+
+
 def _snapshot(api: Any, env: dict[str, Any], run: dict[str, Any], log_writer: process.RunLog) -> bool:
     """Take a named snapshot of the environment's database before the first change, so it can be restored.
+    Returns whether the deploy may go on.
 
-    A database that doesn't exist yet has nothing to keep. A plan without named snapshots can't take one, which
-    is logged; the deploy goes on.
+    A database that doesn't exist yet has nothing to keep. When nothing has been written since the latest snapshot
+    and it already has a name, for example from another deployer, that one is the restore point. A snapshot that
+    can't be taken stops the deploy, unless the environment allows deploying without one.
     """
     database = env["target_database"]
+    name = flights.snapshot_name(run["id"])
     try:
         if not api.database_exists(database):
             return True
-        name = flights.snapshot_name(run["id"])
         api.snapshot(database, name)
         log_writer.write(f"Took the snapshot {name} of {database}")
+        return True
     except RunError as e:
-        log_writer.write(f"Couldn't take a named snapshot of {database}, so deploying without one: {e}")
-    return True
+        error = e
+    if "already has a name" in str(error).lower():
+        try:
+            latest = api.latest_snapshot_name(database)
+        except RunError:
+            latest = None
+        if latest:
+            log_writer.write(
+                f"Nothing has been written to {database} since its snapshot {latest}, so that's the restore point."
+            )
+            return True
+    if env["deploy_without_snapshot"]:
+        log_writer.write(f"Couldn't take a named snapshot of {database}, so deploying without one: {error}")
+        return True
+    log_writer.write(f"Couldn't take a named snapshot of {database}: {error}")
+    return False
+
+
+def _prune(api: Any, env: dict[str, Any], log_writer: process.RunLog) -> None:
+    """Take the names off this environment's deploy snapshots older than it keeps them, so MotherDuck's usual
+    retention can collect them. Only names Duckbuild gave are touched."""
+    database = env["target_database"]
+    cutoff = datetime.now(UTC) - timedelta(days=env["snapshot_keep_days"])
+    try:
+        if not api.database_exists(database):
+            return
+        for snapshot in api.named_snapshots(database, flights.SNAPSHOT_PREFIX):
+            taken = snapshot["created_ts"]
+            if taken.tzinfo is None:
+                taken = taken.replace(tzinfo=UTC)
+            if taken < cutoff:
+                api.unname_snapshot(database, snapshot["snapshot_name"])
+                log_writer.write(
+                    f"Took the name off {snapshot['snapshot_name']}, older than {env['snapshot_keep_days']} days"
+                )
+    except RunError as e:
+        log_writer.write(f"Couldn't tidy up old deploy snapshots of {database}: {e}")
 
 
 def _missing(
@@ -226,6 +507,242 @@ def _missing(
             f"{row['name']} is no longer in {env['flights_dir']}/. It stays deployed in MotherDuck"
             " until someone deletes it there."
         )
+
+
+# Checking a pull request's flights, or previewing a deploy
+
+
+def check(worker: Worker, conn: Conn, run: dict[str, Any]) -> None:
+    """Say what deploying a commit would change, flight by flight. For a pull request from the repository itself
+    (database_override names its clone), also run each changed flight against a clone of the environment's
+    database. Without a pull request it previews what the environment follows."""
+    from duckbuild.worker.main import ENVIRONMENT_FOR_RUN
+
+    run_dir = worker.settings.work_dir / "runs" / str(run["id"])
+    log_writer = process.RunLog(conn, run["id"])
+    heartbeat = process.Heartbeat(worker.connect, run["id"], worker.heartbeat_seconds)
+    heartbeat.start()
+    if run["pr_number"] is not None:
+        worker._report_ci(conn, run["id"], "started")
+    try:
+        env = conn.execute(ENVIRONMENT_FOR_RUN, (run["environment_id"],)).fetchone()
+        assert env is not None
+        token = worker._open_token(env)
+        log_writer.secrets.append(token)
+        setup = _setup(worker, conn, run, env, log_writer, run_dir)
+        with worker.flight_api(token, worker.settings.work_dir) as api:
+            plans = _plan(conn, api, env, setup)
+            report = _report(env, setup, plans)
+            _write_plan(report, env, log_writer)
+            if run["pr_number"] is not None:
+                _try_pr(worker, conn, api, env, run, setup, plans, report, heartbeat, log_writer)
+        conn.execute("update runs set flights_report = %s where id = %s", (Jsonb(report), run["id"]))
+        failed = bool(report["problems"]) or any(
+            f["change"] == "refused"
+            or (f.get("run") or {}).get("status") not in (None, "succeeded", "stopped at the limit")
+            for f in report["flights"]
+        )
+        worker._finish(conn, run["id"], "failed" if failed else "success", exit_code=1 if failed else 0)
+    except Cancelled:
+        log_writer.write("Cancelled.")
+        worker._finish(conn, run["id"], "cancelled")
+    except RunError as e:
+        log_writer.write(f"Run stopped: {e}")
+        worker._finish(conn, run["id"], "error", error=str(e))
+    except Exception as e:
+        log.exception("Flights check %s failed unexpectedly", run["id"])
+        log_writer.write("Run stopped by an internal error; see the worker log.")
+        worker._finish(conn, run["id"], "error", error=f"Internal error: {type(e).__name__}")
+    finally:
+        heartbeat.stop()
+        log_writer.flush()
+        shutil.rmtree(run_dir, ignore_errors=True)
+    worker._alert(conn, run["id"])
+
+
+def _report(env: dict[str, Any], setup: Setup, plans: list[Plan]) -> dict[str, Any]:
+    """The plan as a check run and comment show it: each flight a deploy would change, with its fields, config
+    keys (old and new values), grants and whether it would run."""
+    out: list[dict[str, Any]] = []
+    unchanged = 0
+    for plan in plans:
+        entry: dict[str, Any] = {
+            "name": plan.flight.name,
+            "path": plan.flight.path,
+            "fields": [],
+            "config": [],
+        }
+        if plan.how == "refused":
+            out.append({**entry, "change": "refused", "error": plan.refused})
+            continue
+        if not (plan.new or plan.wanted or plan.grant or plan.revoke or plan.how == "take_over"):
+            unchanged += 1
+            continue
+        old = (plan.existing or {}).get("config") or {}
+        new = plan.wanted.get("config")
+        entry.update(
+            change={"create": "new", "again": "new", "take_over": "take_over"}.get(plan.how, "changed"),
+            fields=[flights.FIELD_NAMES[k] for k in plan.wanted if k != "config" or not plan.new],
+            config=flights.config_changes(None if plan.new else old, new) if new is not None else [],
+            grant=[flights.grantee_words(g) for g in plan.grant],
+            revoke=[flights.grantee_words(g) for g in plan.revoke],
+            runs_on_deploy=plan.runs and plan.flight.run_on_deploy,
+        )
+        if plan.how == "take_over":
+            entry["version"] = plan.version
+        out.append(entry)
+    return {"problems": setup.problems, "flights": out, "unchanged": unchanged, "database": None}
+
+
+def _write_plan(report: dict[str, Any], env: dict[str, Any], log_writer: process.RunLog) -> None:
+    if report["flights"]:
+        log_writer.write(f"Deploying this to {env['name']} would:")
+        for entry in report["flights"]:
+            log_writer.write(f"  {entry['name']}: {flights.change_words(entry)}")
+    elif not report["problems"]:
+        log_writer.write(f"Deploying this would change nothing in {env['name']}.")
+    if report["unchanged"]:
+        log_writer.write(
+            f"{report['unchanged']} flight{'s are' if report['unchanged'] != 1 else ' is'} up to date."
+        )
+
+
+def _try_pr(
+    worker: Worker,
+    conn: Conn,
+    api: Any,
+    env: dict[str, Any],
+    run: dict[str, Any],
+    setup: Setup,
+    plans: list[Plan],
+    report: dict[str, Any],
+    heartbeat: process.Heartbeat,
+    log_writer: process.RunLog,
+) -> None:
+    """Run each flight the pull request changes, as a flight of its own (pr-<n>-<name>), writing to a clone of the
+    environment's database, under the environment's time limit for pull requests."""
+    number = run["pr_number"]
+    clone = run["database_override"]
+    entries = {e["name"]: e for e in report["flights"]}
+    changed = [p for p in plans if p.how != "refused" and p.runs and p.flight.name in entries]
+    if not changed or setup.problems:
+        return
+    if clone is None:
+        log_writer.write(
+            "Ran nothing: the pull request is from a fork, and its code would run with the account's secrets."
+        )
+        return
+    key = env["flight_database_key"]
+    if not key:
+        log_writer.write(
+            f"Ran nothing: {env['name']} has no database config key, so a run couldn't be kept out of"
+            f" {env['target_database']}."
+        )
+        return
+    to_run = [p for p in changed if p.flight.run_on_pull_request]
+    for plan in changed:
+        if not plan.flight.run_on_pull_request:
+            log_writer.write(f"Didn't run {plan.flight.name}: its run_on_pull_request is false.")
+    if not to_run:
+        return
+    _clone(conn, api, env, run, clone, log_writer)
+    report["database"] = clone
+    limit = env["pr_flight_minutes"] * 60
+    ours = {
+        r["name"]: str(r["flight_id"])
+        for r in conn.execute(
+            "select name, flight_id from pull_request_flights where environment_id = %s and pr_number = %s",
+            (env["id"], number),
+        ).fetchall()
+    }
+    deployed = {f["flight_name"]: f for f in api.list_flights()}
+    items: list[tuple[str, str, int | None]] = []
+    limited: dict[str, int] = {}
+    names: dict[str, str] = {}
+    for plan in to_run:
+        flight = plan.flight
+        name = flights.pr_name(number, flight.name)
+        runtime = min(limit, flight.max_runtime_sec or limit)
+        if runtime < (flight.max_runtime_sec or 0) or not flight.max_runtime_sec:
+            limited[name] = runtime
+        # What the manifest leaves out is whatever the deployed flight has, as a deploy would leave it.
+        kept = {
+            k: (plan.existing or {}).get(k)
+            for k in ("access_token_name", "flight_secret_names", "instance_type")
+            if getattr(flight, k) is None and (plan.existing or {}).get(k) is not None
+        }
+        trial = replace(
+            flight,
+            name=name,
+            config={**(flight.config or {}), key: clone, flights.PR_CONFIG: str(number)},
+            max_runtime_sec=runtime,
+            run_grantees=None,
+            **kept,
+        )
+        current = deployed.get(name)
+        try:
+            if current is not None and str(current["flight_id"]) != ours.get(name):
+                raise RunError(
+                    f"{env['service_account']} already has a flight called {name} that Duckbuild didn't make"
+                )
+            if current is None:
+                flight_id = str(api.create(name, flights.changes(trial, None))["flight_id"])
+                conn.execute(
+                    "insert into pull_request_flights (project_id, pr_number, environment_id, name, flight_id)"
+                    " values (%s, %s, %s, %s, %s) on conflict (environment_id, pr_number, name)"
+                    " do update set flight_id = excluded.flight_id",
+                    (env["project_id"], number, env["id"], name, flight_id),
+                )
+            else:
+                flight_id = str(current["flight_id"])
+                wanted = flights.changes(trial, api.version(flight_id, current["current_version"]))
+                if wanted:
+                    api.update(flight_id, wanted)
+        except RunError as e:
+            log_writer.write(f"Couldn't set up {name}: {e}")
+            entries[flight.name]["run"] = {"status": "not started", "error": str(e)}
+            continue
+        log_writer.write(f"Deployed {flight.name} as {name}, writing to {clone}")
+        items.append((name, flight_id, runtime))
+        names[name] = flight.name
+    results = _run_and_wait(worker, api, items, heartbeat, log_writer, limited)
+    for name, result in results.items():
+        entries[names.get(name, name)]["run"] = {
+            "status": result["status"],
+            "run_number": result["run_number"],
+            "tail": result["tail"][-10:],
+        }
+
+
+def _clone(
+    conn: Conn, api: Any, env: dict[str, Any], run: dict[str, Any], clone: str, log_writer: process.RunLog
+) -> None:
+    """A fresh zero-copy clone of the environment's database for the pull request, so incremental flights carry on
+    from production's state. A clone from an earlier commit is replaced; a database by that name that Duckbuild
+    didn't make is never touched."""
+    made = conn.execute(
+        "select 1 from pull_request_databases where project_id = %s and pr_number = %s and environment_id = %s"
+        " and name = %s",
+        (env["project_id"], run["pr_number"], env["id"], clone),
+    ).fetchone()
+    if api.database_exists(clone):
+        if not made:
+            raise RunError(
+                f"A database called {clone} exists that Duckbuild didn't make, so it can't be used."
+            )
+        api.drop_database(clone)
+    database = env["target_database"]
+    if api.database_exists(database):
+        api.clone(database, clone)
+        log_writer.write(f"Cloned {database} as {clone}")
+    else:
+        api.create_database(clone)
+        log_writer.write(f"Made {clone}: {database} doesn't exist yet, so there's nothing to clone")
+    conn.execute(
+        "insert into pull_request_databases (project_id, pr_number, environment_id, name) values (%s, %s, %s, %s)"
+        " on conflict do nothing",
+        (env["project_id"], run["pr_number"], env["id"], clone),
+    )
 
 
 # Following runs

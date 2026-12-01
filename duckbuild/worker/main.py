@@ -111,6 +111,8 @@ class Worker:
         self.name = name or f"{socket.gethostname()}:{os.getpid()}"
         self.release_lookup = release_lookup
         self.heartbeat_seconds = 10.0
+        # How often a deploy or check waiting on flight runs reads them.
+        self.flight_poll_seconds = 10.0
         # Swappable so tests don't reach MotherDuck.
         self.prepare_account = prepare_account
         self.drop_pr_schemas = drop_pr_schemas
@@ -319,6 +321,9 @@ class Worker:
             return
         if run["kind"] == "guides_check":
             guide_work.check(self, conn, run)
+            return
+        if run["kind"] == "flights_check":
+            flight_work.check(self, conn, run)
             return
         if run["kind"] == "diff_save":
             self.execute_diff_save(conn, run)
@@ -689,6 +694,8 @@ class Worker:
                         " where project_id = %s and pr_number = %s and environment_id = %s and name = %s",
                         (env["project_id"], number, env["id"], name),
                     )
+            if env["kind"] == "flights":
+                self._delete_pr_flights(conn, env, token, number, log_writer)
             if run["schema_override"]:
                 dropped = self.drop_pr_schemas(token, env["target_database"], number, self.settings.work_dir)
                 for schema in dropped:
@@ -706,6 +713,31 @@ class Worker:
         finally:
             heartbeat.stop()
             log_writer.flush()
+
+    def _delete_pr_flights(
+        self, conn: Conn, env: dict[str, Any], token: str, number: int, log_writer: process.RunLog
+    ) -> None:
+        """Delete the flights a pull request's checks made. They're Duckbuild's own, named after the pull request."""
+        made = conn.execute(
+            "select name, flight_id from pull_request_flights where environment_id = %s and pr_number = %s"
+            " order by name",
+            (env["id"], number),
+        ).fetchall()
+        if not made:
+            return
+        with self.flight_api(token, self.settings.work_dir) as api:
+            for flight in made:
+                try:
+                    api.delete(flight["flight_id"])
+                    log_writer.write(f"Deleted flight {flight['name']}")
+                except RunError as e:
+                    if "not found" not in str(e).lower() and "could not find" not in str(e).lower():
+                        raise
+                    log_writer.write(f"The flight {flight['name']} was already gone.")
+                conn.execute(
+                    "delete from pull_request_flights where environment_id = %s and pr_number = %s and name = %s",
+                    (env["id"], number, flight["name"]),
+                )
 
     def execute_diff_save(self, conn: Conn, run: dict[str, Any]) -> None:
         """Write a pull request run's data diff to MotherDuck: every differing row, beside the pull request's build.

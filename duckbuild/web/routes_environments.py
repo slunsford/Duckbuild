@@ -50,9 +50,26 @@ FIELDS = (
     "default_target",
     "flights_dir",
     "guides_dir",
+    "flight_database_key",
+    "snapshot_keep_days",
+    "pr_flight_minutes",
 )
 # Everything the form saves, beyond the kind, project and connection.
-SAVED = (*FIELDS, "reads_from_id", "reads_nothing", "for_viewers", "github_deployments")
+SAVED = (
+    *FIELDS,
+    "reads_from_id",
+    "reads_nothing",
+    "for_viewers",
+    "github_deployments",
+    "deploy_without_snapshot",
+)
+# What a new flights environment's deploy settings start as, and what the other kinds keep.
+FLIGHT_DEFAULTS = {
+    "flight_database_key": "TARGET_DATABASE",
+    "snapshot_keep_days": 30,
+    "pr_flight_minutes": 10,
+    "deploy_without_snapshot": False,
+}
 # Fields whose change reconcile has to carry to MotherDuck: what a dbt or flights environment owns and runs as,
 # and whose raw data it reads, which decides the share's grants. A local environment reconciles only those grants.
 RECONCILED = ("target_database", "connection_id", "reads_from_id", "reads_nothing")
@@ -67,7 +84,24 @@ GIT_REF = re.compile(r"^(?!.*\.\.)(?!/)[A-Za-z0-9._/-]{1,200}(?<!/)$")
 VERSION = re.compile(r"^\d+\.\d+\.\d+[0-9A-Za-z.+-]*$")
 ALIAS = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 FLIGHTS_DIR = re.compile(r"^(?!/)(?!.*\.\.)[A-Za-z0-9._/-]{1,200}(?<!/)$")
+FLIGHT_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,99}$")
 ATTACH_SOURCE = re.compile(r"^md:(_share/[A-Za-z0-9_]+/[0-9a-f-]{36}|[A-Za-z_][A-Za-z0-9_]{0,62})$")
+
+
+def _validate_flight_deploys(values: dict[str, Any], errs: dict[str, str]) -> None:
+    values["flight_database_key"] = values["flight_database_key"] or None
+    key = values["flight_database_key"]
+    if key is not None and (not FLIGHT_KEY.match(key) or key.upper().startswith("MOTHERDUCK_")):
+        errs["flight_database_key"] = "A config name such as TARGET_DATABASE, not one of MotherDuck's own."
+    for name, low, high, message in (
+        ("snapshot_keep_days", 1, 3650, "A number of days from 1 to 3,650."),
+        ("pr_flight_minutes", 1, 240, "A number of minutes from 1 to 240."),
+    ):
+        raw = str(values[name] or FLIGHT_DEFAULTS[name])
+        if raw.isdigit() and low <= int(raw) <= high:
+            values[name] = int(raw)
+        else:
+            errs[name] = message
 
 
 def validate(form: dict[str, str], kind: str) -> tuple[dict[str, Any], dict[str, str]]:
@@ -84,6 +118,11 @@ def validate(form: dict[str, str], kind: str) -> tuple[dict[str, Any], dict[str,
     if not values["name"]:
         errs["name"] = "Required."
     values["guides_dir"] = values["guides_dir"].strip("/") or "guides"
+    values["deploy_without_snapshot"] = form.get("deploy_without_snapshot") in ("on", "true")
+    if kind == "flights":
+        _validate_flight_deploys(values, errs)
+    else:
+        values.update(FLIGHT_DEFAULTS)
     if kind == "local":
         # Developers build from whatever they have checked out, so it follows no ref.
         values.update(ref_kind="release", ref_name=None)
@@ -505,6 +544,7 @@ def new_environment(project: str, ctx: Admin) -> Response:
         "flights_dir": "flights",
         "guides_dir": "guides",
         **LOCAL_DEFAULTS,
+        **FLIGHT_DEFAULTS,
         "md_target_on": True,
         "file_target_on": True,
         "attachments": [],
@@ -706,12 +746,18 @@ async def update_environment(project: str, slug: str, ctx: Admin) -> Response:
                     saved(ctx.conn, {**env, **values}, env["project_id"])
                     assert ctx.user is not None
                     save_attachments(ctx.conn, {**env, **values}, values["attachments"], ctx.user["id"])
-                    # Deployed flights carry their config, so a change goes out with a deploy.
+                    # Deployed flights carry their config, so a change goes out with a deploy. So does a new
+                    # database, or key for it, since every flight's config names it.
+                    database_moved = env["kind"] == "flights" and any(
+                        env[k] != values[k] for k in ("target_database", "flight_database_key")
+                    )
                     if (
                         save_flight_config(
                             ctx.conn, {**env, **values}, values["flight_config"], ctx.user["id"]
                         )
-                        and ctx.conn.execute(
+                        or database_moved
+                    ) and (
+                        ctx.conn.execute(
                             "select 1 from flights where environment_id = %s", (env["id"],)
                         ).fetchone()
                     ):

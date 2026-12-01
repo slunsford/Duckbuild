@@ -646,6 +646,7 @@ def test_every_result_matches_its_output_schema(app, admin, sql, monkeypatch):
         ("list_flight_runs", {"environment": "ingest", "flight": "orders"}),
         ("get_flight_run", {"flight_run_id": flight_run}),
         ("deploy_flights", {"environment": "ingest"}),
+        ("preview_flights_deploy", {"environment": "ingest"}),
         ("run_flight", {"environment": "ingest", "flight": "orders"}),
         ("cancel_flight_run", {"flight_run_id": flight_run}),
         ("list_guides", {"environment": "guides"}),

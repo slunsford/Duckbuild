@@ -81,6 +81,15 @@ def deploy(project: str, slug: str, ctx: Operator) -> Response:
     return RedirectResponse(f"/runs/{run_id}", status_code=303)
 
 
+@scoped.post("/{slug}/preview")
+def preview(project: str, slug: str, ctx: Operator) -> Response:
+    """Say what a deploy would change, without changing anything."""
+    env = _flights_environment(ctx.conn, project, slug)
+    assert ctx.user is not None
+    run_id = operations.preview_flights(ctx.conn, env["id"], ctx.user["id"])
+    return RedirectResponse(f"/runs/{run_id}", status_code=303)
+
+
 def _flight_schedules(conn: Conn, flight_id: int) -> list[dict[str, Any]]:
     return [
         {

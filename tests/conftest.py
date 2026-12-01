@@ -176,6 +176,7 @@ def worker(settings, keys, tmp_path, repo, sql) -> Worker:
     # The instance's dbt, as the worker would have installed it.
     sql.execute("update instance set dbt_version = '2.0.0'")
     w = Worker(worker_settings, name="test-worker", release_lookup=lambda url, pre, token=None: "v1.0.0")
+    w.flight_poll_seconds = 0.01
     w.heartbeat_seconds = 0.2
     w.prepare_account = (
         lambda token, target_database, attachments, work_dir: []

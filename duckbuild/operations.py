@@ -343,6 +343,24 @@ def deploy_flights(
     return run_id, True
 
 
+def preview_flights(
+    conn: Conn, environment_id: int, actor_id: int | None, via: dict[str, Any] | None = None
+) -> int:
+    """Queue a preview of a flights environment's deploy: what deploying what it follows would change, flight by
+    flight. It changes nothing in MotherDuck."""
+    run_id = runs.enqueue(
+        conn,
+        environment_id=environment_id,
+        steps=[],
+        trigger="manual",
+        triggered_by=actor_id,
+        kind="flights_check",
+    )
+    if actor_id is not None:
+        record(conn, actor_id, "flights.preview", "run", run_id, {"environment": environment_id}, via)
+    return run_id
+
+
 # Guides
 
 

@@ -5,6 +5,10 @@ in the layout the motherduck CLI reads: main.py, an optional requirements.txt an
 file. The repository decides what it states. A field the metadata leaves out keeps whatever MotherDuck has, so
 a flight's settings can still be changed there. Schedules don't come from the repository at all: pushing a
 cron in a manifest would arm it the moment it deploys.
+
+Three keys are the repository's own, since MotherDuck has no field for them: run_grantees (who may run the flight
+besides its owner, as role:<name>, user:<name> or organization), run_on_deploy and run_on_pull_request (whether a
+deploy or a pull request's check runs a changed flight once, true unless set false).
 """
 
 import json
@@ -23,6 +27,14 @@ INSTANCE_TYPES = ("F4", "F16", "F32")
 # Keys the metadata may have that Duckbuild leaves alone: the CLI's own bookkeeping, and the schedule.
 IGNORED = {"id", "version", "flight_id"}
 SCHEDULE_KEYS = {"schedule", "schedule_cron", "cron"}
+# Who a flight's Run grant goes to: a role or user by a plain name, or the whole organization.
+GRANTEE = re.compile(r"^(role|user):([A-Za-z_][A-Za-z0-9_]*)$")
+# What a deploy names its restore points: duckbuild_deploy_<run>.
+SNAPSHOT_PREFIX = "duckbuild_deploy_"
+# A pull request's flights in MotherDuck are named after it, so they can't be mistaken for the real ones.
+PR_PREFIX = "pr-{number}-"
+# Config a pull request's run of a flight gets, so a flight can cut its work down when it's only being checked.
+PR_CONFIG = "DUCKBUILD_PULL_REQUEST"
 # What's left of a long log once a run has finished.
 LOG_LINES = 2000
 
@@ -45,6 +57,10 @@ class Flight:
     instance_type: str | None = None
     access_token_name: str | None = None
     flight_secret_names: list[str] | None = None
+    # Who may run it besides its owner, as (kind, name), with ("organization", "") for everyone in it.
+    run_grantees: list[tuple[str, str]] | None = None
+    run_on_deploy: bool = True
+    run_on_pull_request: bool = True
     notes: list[str] = field(default_factory=list)
 
 
@@ -117,6 +133,13 @@ def read(directory: Path, path: str) -> Flight:
         if not isinstance(secrets, list) or not all(isinstance(s, str) for s in secrets):
             raise ValueError("flight_secret_names must be a list of secret names.")
         flight.flight_secret_names = list(secrets)
+    if "run_grantees" in meta:
+        flight.run_grantees = grantees(meta["run_grantees"])
+    for key in ("run_on_deploy", "run_on_pull_request"):
+        if key in meta:
+            if not isinstance(meta[key], bool):
+                raise ValueError(f"{key} must be true or false.")
+            setattr(flight, key, meta[key])
     if SCHEDULE_KEYS & meta.keys():
         flight.notes.append(
             "Left its schedule alone: Duckbuild doesn't deploy schedules from the repository."
@@ -132,12 +155,134 @@ def read(directory: Path, path: str) -> Flight:
             "access_token_name",
             "flight_secret_names",
             "secret_names",
+            "run_grantees",
+            "run_on_deploy",
+            "run_on_pull_request",
         }
     )
     unknown = sorted(meta.keys() - known)
     if unknown:
         flight.notes.append(f"Ignored {', '.join(unknown)} in {METADATA}.")
     return flight
+
+
+def grantees(value: Any) -> list[tuple[str, str]]:
+    """run_grantees as (kind, name): role:<name>, user:<name> or organization, each once."""
+    if not isinstance(value, list):
+        raise ValueError('run_grantees must be a list such as ["role:builder"].')
+    out: list[tuple[str, str]] = []
+    for entry in value:
+        if entry == "organization":
+            grantee = ("organization", "")
+        else:
+            match = GRANTEE.match(entry) if isinstance(entry, str) else None
+            if not match:
+                raise ValueError(
+                    f"run_grantees has {entry!r}, which isn't role:<name>, user:<name> or organization."
+                )
+            grantee = (match.group(1), match.group(2).lower())
+        if grantee in out:
+            raise ValueError(f"run_grantees lists {entry} twice.")
+        out.append(grantee)
+    return out
+
+
+def grantee_words(grantee: tuple[str, str]) -> str:
+    return "organization" if grantee[0] == "organization" else f"{grantee[0]}:{grantee[1]}"
+
+
+def grant_changes(
+    wanted: list[tuple[str, str]], current: list[dict[str, Any]]
+) -> tuple[list[tuple[str, str]], list[tuple[str, str]], list[str]]:
+    """What turns a flight's Run grants, as MD_LIST_FLIGHT_GRANTEES lists them, into the repository's: (grant,
+    revoke, left alone). A grant Duckbuild can't write as a plain statement, such as a name that needs quoting, is
+    left for a person, and never revoked by guess."""
+    have: set[tuple[str, str]] = set()
+    odd: list[str] = []
+    for row in current:
+        if (row.get("privilege") or "run").lower() != "run":
+            continue
+        kind = (row.get("grantee_type") or "").lower()
+        name = str(row.get("grantee_name") or "")
+        if kind == "organization":
+            have.add(("organization", ""))
+        elif kind in ("role", "user") and GRANTEE.match(f"{kind}:{name}"):
+            have.add((kind, name.lower()))
+        else:
+            odd.append(f"{kind or 'grantee'} {name}".strip())
+    return (
+        [g for g in wanted if g not in have],
+        sorted(have - set(wanted)),
+        odd,
+    )
+
+
+def config_for(
+    flight: Flight, overrides: dict[str, str], database_key: str | None, database: str
+) -> dict[str, str] | None:
+    """The config a flight is deployed with: its own, then the environment's overrides, then the database key set
+    to the environment's database. None when none of them says anything, which keeps MotherDuck's."""
+    if flight.config is None and not overrides and not database_key:
+        return None
+    config = {**(flight.config or {}), **overrides}
+    if database_key:
+        config[database_key] = database
+    return config
+
+
+def config_changes(old: dict[str, str] | None, new: dict[str, str]) -> list[dict[str, str | None]]:
+    """Each config key that differs: {key, old, new}, with None for a key that's added or taken away."""
+    old = old or {}
+    return [
+        {"key": k, "old": old.get(k), "new": new.get(k)}
+        for k in sorted(old.keys() | new.keys())
+        if old.get(k) != new.get(k)
+    ]
+
+
+def change_words(entry: dict[str, Any]) -> str:
+    """One flight's planned change as the log, check run and comment say it."""
+    if entry["change"] == "refused":
+        return f"Can't be deployed: {entry['error']}"
+    parts = []
+    if entry["change"] == "new":
+        parts.append("New")
+    elif entry["change"] == "take_over":
+        parts.append(f"Takes over version {entry['version']}")
+    fields = [f for f in entry["fields"] if f != "config"]
+    if entry["config"]:
+        keys = ", ".join(config_words(c) for c in entry["config"])
+        fields.append(f"config ({keys})")
+    if fields:
+        parts.append(("changes " if parts else "Changes ") + ", ".join(fields))
+    if entry.get("grant"):
+        parts.append("grants run to " + ", ".join(entry["grant"]))
+    if entry.get("revoke"):
+        parts.append("revokes run from " + ", ".join(entry["revoke"]))
+    if entry.get("runs_on_deploy"):
+        parts.append("runs once deployed")
+    run = entry.get("run")
+    if run:
+        parts.append(f"pull request run: {run['status']}")
+    return "; ".join(parts) if parts else "No changes"
+
+
+def config_words(change: dict[str, Any]) -> str:
+    def shown(value: str | None) -> str:
+        if value is None:
+            return "unset"
+        return value if len(value) <= 60 else value[:57] + "…"
+
+    return f"{change['key']}: {shown(change['old'])} → {shown(change['new'])}"
+
+
+def runs_code(changed: dict[str, Any]) -> bool:
+    """Whether a change is one a run should try: new code, requirements or config. A chart or setting isn't."""
+    return any(k in changed for k in ("source_code", "requirements_txt", "config"))
+
+
+def pr_name(number: int, name: str) -> str:
+    return PR_PREFIX.format(number=number) + name
 
 
 def _text(path: Path, label: str, limit: int) -> str | None:
@@ -217,7 +362,7 @@ def run_status(status: str | None, exit_code: int | None) -> str:
 
 
 def snapshot_name(run_id: int) -> str:
-    return f"duckbuild_deploy_{run_id}"
+    return f"{SNAPSHOT_PREFIX}{run_id}"
 
 
 # A run's @flight-run progress lines: `@flight-run <node> <running|ok|failed|skipped> [key=value ...]`.

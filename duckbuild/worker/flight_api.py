@@ -99,11 +99,55 @@ class FlightAPI:
             f"select flight_id, current_version from MD_UPDATE_FLIGHT(flight_id := {_uuid(flight_id)}, {args})"
         )[0]
 
+    def delete(self, flight_id: Any) -> None:
+        self._rows(f"call MD_DELETE_FLIGHT(flight_id := {_uuid(flight_id)})")
+
+    def grantees(self, flight_id: Any) -> list[dict[str, Any]]:
+        """Who besides its owner holds a privilege on the flight: grantee_name, grantee_type and privilege."""
+        return self._rows(
+            f"select grantee_name, grantee_type, privilege from MD_LIST_FLIGHT_GRANTEES({_uuid(flight_id)})"
+        )
+
+    def grant(self, flight_id: Any, grantee: tuple[str, str], revoke: bool = False) -> None:
+        """Grant or revoke Run on the flight. Names are checked to be plain identifiers before they get here."""
+        kind, name = grantee
+        target = "ORGANIZATION" if kind == "organization" else f"{kind.upper()} {ident(name)}"
+        verb, preposition = ("REVOKE", "FROM") if revoke else ("GRANT", "TO")
+        self._rows(f"{verb} RUN ON FLIGHT {text(str(flight_id))} {preposition} {target}")
+
     def database_exists(self, name: str) -> bool:
         return bool(self._rows(f"select 1 from md_information_schema.databases where name = {text(name)}"))
 
     def snapshot(self, database: str, name: str) -> None:
         self._rows(f"create snapshot {ident(name)} of {ident(database)}")
+
+    def latest_snapshot_name(self, database: str) -> str | None:
+        rows = self._rows(
+            "select snapshot_name from md_information_schema.database_snapshots"
+            f" where database_name = {text(database)} order by created_ts desc limit 1"
+        )
+        return (rows[0]["snapshot_name"] or None) if rows else None
+
+    def named_snapshots(self, database: str, prefix: str) -> list[dict[str, Any]]:
+        """The database's snapshots whose names start with `prefix`, with when each was taken (created_ts)."""
+        return self._rows(
+            "select snapshot_name, created_ts from md_information_schema.database_snapshots"
+            f" where database_name = {text(database)} and starts_with(snapshot_name, {text(prefix)})"
+        )
+
+    def unname_snapshot(self, database: str, name: str) -> None:
+        """Take a snapshot's name away. It deletes nothing: the snapshot falls back under the usual retention."""
+        self._rows(f"alter snapshot {ident(database)}.{ident(name)} set snapshot_name = ''")
+
+    def clone(self, source: str, name: str) -> None:
+        """A zero-copy clone of a database the account owns."""
+        self._rows(f"create database {ident(name)} from {ident(source)}")
+
+    def create_database(self, name: str) -> None:
+        self._rows(f"create database {ident(name)}")
+
+    def drop_database(self, name: str) -> None:
+        self._rows(f"drop database if exists {ident(name)}")
 
     def runs(self, flight_id: Any, limit: int = 20) -> list[dict[str, Any]]:
         return self._rows(

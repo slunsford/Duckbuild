@@ -246,6 +246,12 @@ def get_environment(call: Call) -> dict[str, Any]:
     if env["kind"] == "flights":
         out["dbt_sources_call_it"] = env["source_name"]
         out["github_deployments"] = env["github_deployments"]
+        out |= {
+            "flight_database_key": env["flight_database_key"],
+            "snapshot_keep_days": env["snapshot_keep_days"],
+            "deploy_without_snapshot": env["deploy_without_snapshot"],
+            "pr_flight_minutes": env["pr_flight_minutes"],
+        }
     if env["kind"] == "guides":
         out["guides_dir"] = env["guides_dir"]
         out["github_deployments"] = env["github_deployments"]
@@ -1572,6 +1578,23 @@ ENVIRONMENT_CHANGES = {
         "items": {"type": "string"},
         "description": "The environment's alert recipients: the whole list, replacing what's there.",
     },
+    "flight_database_key": {
+        "type": ["string", "null"],
+        "description": "Flights environments: the config key every deploy sets to its database, such as"
+        " TARGET_DATABASE; null when its flights don't read their database from config.",
+    },
+    "snapshot_keep_days": {
+        "type": "integer",
+        "description": "Flights environments: how many days a deploy's named snapshot keeps its name.",
+    },
+    "deploy_without_snapshot": {
+        "type": "boolean",
+        "description": "Flights environments: whether a deploy goes ahead when it can't take a snapshot first.",
+    },
+    "pr_flight_minutes": {
+        "type": "integer",
+        "description": "Flights environments: the longest a pull request's run of a changed flight may take.",
+    },
 }
 
 
@@ -1628,6 +1651,14 @@ def update_environment(call: Call) -> dict[str, Any]:
         else ("none" if env["reads_nothing"] else str(env["reads_from_id"] or "")),
         "for_viewers": "on" if a.get("for_viewers", env["for_viewers"]) else "",
         "github_deployments": "on" if a.get("github_deployments", env["github_deployments"]) else "",
+        "flight_database_key": (a["flight_database_key"] or "")
+        if "flight_database_key" in a
+        else env["flight_database_key"] or "",
+        "snapshot_keep_days": str(a.get("snapshot_keep_days", env["snapshot_keep_days"])),
+        "pr_flight_minutes": str(a.get("pr_flight_minutes", env["pr_flight_minutes"])),
+        "deploy_without_snapshot": "on"
+        if a.get("deploy_without_snapshot", env["deploy_without_snapshot"])
+        else "",
     }
     values, errs = environments.validate(form, env["kind"])
     environments.check_reads_from(call.conn, values, errs)
@@ -1904,6 +1935,24 @@ def deploy_flights(call: Call) -> dict[str, Any]:
         else "A deploy was already waiting; it will deploy the newest commit.",
         "url": _url(call, f"/runs/{run_id}"),
     }
+
+
+@tool(
+    "preview_flights_deploy",
+    "operate",
+    "Preview a flights deploy",
+    "Queue a preview of a flights environment's deploy: it checks out what the environment follows and lists, flight"
+    " by flight, what a deploy would change (fields, config keys with old and new values, grants, and whether it"
+    " would run). It changes nothing in MotherDuck. Follow it with get_run.",
+    {"project": PROJECT, "environment": ENVIRONMENT},
+    ("environment",),
+    read_only=False,
+    open_world=True,
+)
+def preview_flights_deploy(call: Call) -> dict[str, Any]:
+    env = _environment(call, ("flights",))
+    run_id = operations.preview_flights(call.conn, env["id"], call.actor_id, call.via)
+    return {"run_id": run_id, "result": "Queued a preview.", "url": _url(call, f"/runs/{run_id}")}
 
 
 @tool(

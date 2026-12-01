@@ -181,6 +181,8 @@ def run_name(run) -> str:
         return "Publish guides"
     if run.get("kind") == "guides_check":
         return "Check guides"
+    if run.get("kind") == "flights_check":
+        return "Check flights" if run.get("pr_number") is not None else "Preview flights deploy"
     if run.get("kind") == "diff_save":
         return "Save data diff"
     if run["job_name"]:

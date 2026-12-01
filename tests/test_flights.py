@@ -30,6 +30,14 @@ class FakeAccount:
         self.tokens: list[str] = []
         self.published: list[tuple] = []
         self.query_history: list[str] | None = None
+        # How a run started through the API ends: at once, as this status, or (None) not until finish() is called.
+        self.run_result: str | None = "SUCCEEDED"
+        self.grants: dict[str, list[dict]] = {}
+        self.named: dict[str, list[dict]] = {}  # database -> snapshots
+        self.fail_snapshot: str | None = None
+        self.deleted: list[str] = []
+        self.dropped: list[str] = []
+        self.clones: list[tuple[str, str]] = []
 
     @contextlib.contextmanager
     def open(self, token, work_dir):
@@ -75,7 +83,52 @@ class FakeAccount:
         return name in self.databases
 
     def snapshot(self, database, name):
+        if self.fail_snapshot:
+            raise RunError(self.fail_snapshot)
         self.snapshots.append((database, name))
+        self.named.setdefault(database, []).append({"snapshot_name": name, "created_ts": datetime.now(UTC)})
+
+    def latest_snapshot_name(self, database):
+        found = self.named.get(database) or []
+        return found[-1]["snapshot_name"] if found else None
+
+    def named_snapshots(self, database, prefix):
+        return [dict(s) for s in self.named.get(database, []) if s["snapshot_name"].startswith(prefix)]
+
+    def unname_snapshot(self, database, name):
+        self.named[database] = [s for s in self.named[database] if s["snapshot_name"] != name]
+
+    def clone(self, source, name):
+        self.clones.append((source, name))
+        self.databases.add(name)
+
+    def create_database(self, name):
+        self.databases.add(name)
+
+    def drop_database(self, name):
+        self.dropped.append(name)
+        self.databases.discard(name)
+
+    def delete(self, flight_id):
+        self.deleted.append(str(flight_id))
+        name = next(n for n, fid in self.flights.items() if fid == str(flight_id))
+        del self.flights[name]
+
+    def grantees(self, flight_id):
+        return [dict(g) for g in self.grants.get(str(flight_id), [])]
+
+    def grant(self, flight_id, grantee, revoke=False):
+        kind, name = grantee
+        rows = self.grants.setdefault(str(flight_id), [])
+        row = {"grantee_name": name or "_ORG_1", "grantee_type": kind.upper(), "privilege": "RUN"}
+        if revoke:
+            rows[:] = [
+                r
+                for r in rows
+                if (r["grantee_type"].lower(), r["grantee_name"]) != (kind, row["grantee_name"])
+            ]
+        else:
+            rows.append(row)
 
     def runs(self, flight_id, limit=20):
         return list(reversed(self.run_data[str(flight_id)]))[:limit]
@@ -83,7 +136,13 @@ class FakeAccount:
     def run(self, flight_id):
         name = next(n for n, fid in self.flights.items() if fid == str(flight_id))
         number = self.add_run(name, "PENDING", scheduled=False)
-        return self.run_data[str(flight_id)][number - 1]
+        found = dict(self.run_data[str(flight_id)][number - 1])
+        if self.run_result == "INTERRUPTED":
+            # Cut off, for example by its time limit: MotherDuck reports a failure with no exit code.
+            self.finish(name, number, "FAILED", exit_code=None)
+        elif self.run_result:
+            self.finish(name, number, self.run_result, exit_code=0 if self.run_result == "SUCCEEDED" else 1)
+        return found
 
     def logs(self, flight_id, number, limit):
         return self.log_data[(str(flight_id), number)][-limit:]
@@ -140,7 +199,9 @@ def write_flight(repo: Path, name: str, source="print('hi')\n", meta=None, requi
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "main.py").write_text(source)
     (directory / "requirements.txt").write_text(requirements)
-    (directory / "flight.metadata.json").write_text(json.dumps(meta if meta is not None else {"name": name}))
+    # Unless a test says otherwise, a deploy doesn't run the flight, so run numbers stay the test's own.
+    meta = meta if meta is not None else {"name": name, "run_on_deploy": False}
+    (directory / "flight.metadata.json").write_text(json.dumps(meta))
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", f"flight {name}")
 
@@ -152,6 +213,7 @@ def flights_env(sql, keys, slug="ingest", **overrides) -> int:
         "source_name": "ingest",
         "dbt_target": None,
         "dbt_version": None,
+        "flight_database_key": None,
         **overrides,
     }
     env_id = make_env(sql, keys, slug=slug, **values)
@@ -404,6 +466,7 @@ def test_runs_are_followed_and_alert_on_changes(worker, sql, keys, repo):
 
 def test_runs_started_and_cancelled_from_duckbuild(worker, sql, keys, repo, admin):
     account = FakeAccount()
+    account.run_result = None
     worker.flight_api = account.open
     env_id = flights_env(sql, keys)
     write_flight(repo, "orders")

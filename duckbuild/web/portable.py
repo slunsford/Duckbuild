@@ -118,6 +118,7 @@ def _export_environment(conn: Conn, env: dict[str, Any], slugs: dict[int, str]) 
         (env["id"],),
     ).fetchall()
     if env["kind"] == "flights":
+        out["deploy_without_snapshot"] = env["deploy_without_snapshot"]
         out["flight_config"] = conn.execute(
             "select name, value from environment_flight_config where environment_id = %s order by name",
             (env["id"],),
@@ -351,6 +352,7 @@ def _check_environment(
             "for_viewers": "on" if e.get("for_viewers") is True else "",
             # On unless the file says otherwise, as for a new environment; older exports don't have it.
             "github_deployments": "" if e.get("github_deployments") is False else "on",
+            "deploy_without_snapshot": "on" if e.get("deploy_without_snapshot") is True else "",
         },
         kind,
     )
@@ -635,6 +637,7 @@ def apply_import(conn: Conn, settings, user_id: int, plan: dict[str, Any]) -> di
                 "reads_nothing",
                 "for_viewers",
                 "github_deployments",
+                "deploy_without_snapshot",
                 "kind",
                 "project_id",
                 "connection_id",
@@ -647,6 +650,7 @@ def apply_import(conn: Conn, settings, user_id: int, plan: dict[str, Any]) -> di
                     v["reads_nothing"],
                     v["for_viewers"],
                     v["github_deployments"],
+                    v["deploy_without_snapshot"],
                     v["kind"],
                     project["id"],
                     connection_ids.get(env["connection"]),
