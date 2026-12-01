@@ -115,3 +115,12 @@
   {%- else %}{{ person.display_name[:1]|upper }}{% endif -%}
 </span>
 {%- endmacro %}
+
+{# Where a Validate check stands: valid, failed, checking, unchecked or missing (see checks.py). #}
+{% macro check_status(state) -%}
+{% if state == "valid" %}<span class="status status-ok"><i class="fa-solid fa-check" aria-hidden="true"></i>Valid</span>
+{%- elif state == "failed" %}<span class="status status-danger"><i class="fa-solid fa-xmark" aria-hidden="true"></i>Failed</span>
+{%- elif state == "checking" %}<span class="status status-muted"><i class="fa-solid fa-circle-notch fa-spin" aria-hidden="true"></i>Checking</span>
+{%- elif state == "missing" %}<span class="status status-warn"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>Missing</span>
+{%- else %}<span class="status status-muted">Not checked</span>{% endif %}
+{%- endmacro %}

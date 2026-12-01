@@ -19,6 +19,7 @@
         <p class="field-hint">{% if errors.get('token') %}<span class="field-error">{{ errors.token }}</span>{% else %}Replaces the current token when you save, for every environment that uses this connection. Sealed so only the worker can read it.{% endif %}</p>
       </div>
     </details>
+    {% include "admin/_connection_check.html" %}
   </div>
   {% else %}
   {{ field("token", "Token", {}, errors, type="password", hint="Optional now; runs can't start until it's set. Sealed so only the worker can read it.", attrs='autocomplete="off"') }}
@@ -29,6 +30,7 @@
   </div>
 </form>
 {% if connection %}
+<form id="connection-check-form" method="post" action="/admin/connections/{{ connection.id }}/check" hx-post="/admin/connections/{{ connection.id }}/check" hx-target="#connection-check" hx-swap="outerHTML"></form>
 <section class="panel danger-zone">
   <h2>Delete connection</h2>
   {% if errors.get("delete") %}<p class="field-error">{{ errors.delete }}</p>{% endif %}

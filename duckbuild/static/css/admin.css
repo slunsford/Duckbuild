@@ -89,8 +89,23 @@
   li { display: flex; gap: 0.5em; padding: 0.15rem 0; }
   .check-ok i { color: var(--ok); }
   .check-warn i { color: var(--warn); }
+  .check-failed i { color: var(--danger); }
+  .check-info i { color: var(--text-muted); }
   .details + & { margin-top: 1rem; }
   &:last-child { margin-bottom: 0; }
+}
+
+/* What a Validate button found, with the button beneath. */
+.check-result {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+
+  p { margin: 0; }
+  .check-summary .status { margin-right: 0.35rem; }
+  .check-list { margin: 0; }
 }
 
 .semantic-layer {

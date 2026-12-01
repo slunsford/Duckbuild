@@ -350,6 +350,13 @@ OUTPUTS: dict[str, dict[str, Any]] = {
                 organization=field("string?"),
                 service_account=field("string"),
                 token_set=field("boolean"),
+                token_check=field(
+                    "string",
+                    "The last Validate check: valid, failed, checking, unchecked, or missing when no token is set.",
+                ),
+                checked_at=field("date-time?"),
+                checked_as=field("string?", "The MotherDuck account the token signed in as."),
+                check_error=field("string?", "Why the last check failed."),
                 environments=field("integer", "How many environments use it."),
             )
         ),

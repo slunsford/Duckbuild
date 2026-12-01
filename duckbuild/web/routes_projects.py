@@ -7,7 +7,7 @@ from fastapi import APIRouter, Form
 from fastapi.responses import RedirectResponse, Response
 from psycopg import errors
 
-from duckbuild import audit, connections, history, reconcile, semantic
+from duckbuild import audit, checks, connections, history, reconcile, semantic
 from duckbuild.web.context import PROJECT_COOKIE, Admin, Ctx, NotFound, Viewer
 from duckbuild.web.paths import RESERVED_SLUGS
 
@@ -237,7 +237,7 @@ def _connection(ctx: Ctx, connection_id: int) -> dict[str, Any]:
 @router.get("/admin/connections")
 def connections_page(ctx: Admin) -> Response:
     rows = ctx.conn.execute(
-        "select c.*, c.token_secret_id is not null as has_token,"
+        "select c.*,"
         " (select count(*) from environments e where e.connection_id = c.id) as environment_count"
         " from connections c order by lower(c.organization) nulls last, lower(c.name)"
     ).fetchall()
@@ -300,7 +300,29 @@ async def update_connection(connection_id: int, ctx: Admin) -> Response:
     }
     if changed:
         audit.record(ctx.conn, ctx.user["id"], "connection.update", "connection", connection_id, changed)
+    if "service_account" in changed and not form.get("token", "").strip():
+        # The last check compared the token with the old name.
+        checks.request_connection(ctx.conn, connection_id)
     return RedirectResponse("/admin/connections?saved=1", status_code=303)
+
+
+def _check(ctx: Ctx, connection_id: int) -> Response:
+    connection = _connection(ctx, connection_id)
+    return ctx.render("admin/_connection_check.html", connection=connection)
+
+
+@router.get("/admin/connections/{connection_id}/check")
+def connection_check(connection_id: int, ctx: Admin) -> Response:
+    return _check(ctx, connection_id)
+
+
+@router.post("/admin/connections/{connection_id}/check")
+def validate_connection(connection_id: int, ctx: Admin) -> Response:
+    _connection(ctx, connection_id)
+    checks.request_connection(ctx.conn, connection_id)
+    if ctx.request.headers.get("HX-Request"):
+        return _check(ctx, connection_id)
+    return RedirectResponse(f"/admin/connections/{connection_id}", status_code=303)
 
 
 @router.post("/admin/connections/{connection_id}/delete")

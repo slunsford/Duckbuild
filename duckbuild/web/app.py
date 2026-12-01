@@ -15,7 +15,7 @@ from jinja2 import pass_context
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.routing import Route
 
-from duckbuild import auth, db, diffs, github, job_types
+from duckbuild import auth, checks, db, diffs, github, job_types
 from duckbuild.api import http as api_http
 from duckbuild.api import mcp_server
 from duckbuild.api import reference as api_reference
@@ -159,6 +159,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.templates.env.filters["docs_status"] = docs_build.status_class
     app.state.templates.env.filters["breakable"] = docs_site.breakable
     app.state.templates.env.globals["job_type_label"] = job_types.label
+    app.state.templates.env.filters["connection_check"] = checks.connection_state
+    app.state.templates.env.filters["github_check"] = checks.github_state
     app.state.templates.env.globals["commit_url"] = github.commit_url
     app.state.templates.env.globals["merge_name"] = job_types.merge_name
     app.state.templates.env.globals["merge_word"] = job_types.merge_word

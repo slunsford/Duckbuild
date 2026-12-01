@@ -1,0 +1,14 @@
+{% from "_macros.html" import check_status, datetime %}
+{% set state = connection|connection_check %}
+<div class="check-result" id="connection-check" aria-live="polite"
+     {% if state == "checking" %}hx-get="/admin/connections/{{ connection.id }}/check" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+  <p class="check-summary">
+    {{ check_status(state) }}
+    {% if state == "valid" %}Signed in as <code>{{ connection.checked_as }}</code> · {{ connection.checked_databases }} database{{ "" if connection.checked_databases == 1 else "s" }} · {{ connection.checked_shares }} share{{ "" if connection.checked_shares == 1 else "s" }} shared with it
+    {%- elif state == "checking" %}Signing in to MotherDuck…
+    {%- elif state == "unchecked" %}Validate to sign in with the token and see which account it is.{% endif %}
+    {% if state in ("valid", "failed") %}<span class="muted">{% if state == "valid" %}· {% endif %}{{ datetime(connection.checked_at) }}</span>{% endif %}
+  </p>
+  {% if state == "failed" %}<p class="field-error">{{ connection.check_error }}</p>{% endif %}
+  <button class="button button-small" form="connection-check-form" {% if state == "checking" %}disabled{% endif %}><i class="fa-solid fa-plug-circle-check" aria-hidden="true"></i>Validate</button>
+</div>

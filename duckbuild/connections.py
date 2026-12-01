@@ -7,7 +7,7 @@ from typing import Any
 
 from psycopg import errors
 
-from duckbuild import audit, sealing
+from duckbuild import audit, checks, sealing
 from duckbuild.db import Conn
 from duckbuild.settings import Settings
 
@@ -77,3 +77,4 @@ def set_token(conn: Conn, settings: Settings, user_id: int, connection: dict[str
     if old and old["token_secret_id"]:
         conn.execute("delete from secrets where id = %s", (old["token_secret_id"],))
     audit.record(conn, user_id, "connection.token.set", "connection", connection["id"])
+    checks.request_connection(conn, connection["id"])

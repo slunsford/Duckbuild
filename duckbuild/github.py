@@ -164,6 +164,22 @@ class GitHubApp:
             self._installations[repo] = data["id"]
         return self._installations[repo]
 
+    # For the Validate button
+
+    def app_info(self) -> dict[str, Any]:
+        """The app as GitHub has it: name, permissions and events."""
+        return self._request("GET", "/app", app_jwt(self.app_id, self.key_pem, self.clock()))
+
+    def hook_config(self) -> dict[str, Any]:
+        """The app's webhook settings: URL and content type (never its secret)."""
+        return self._request("GET", "/app/hook/config", app_jwt(self.app_id, self.key_pem, self.clock()))
+
+    def installation(self, repo: str) -> dict[str, Any]:
+        """The app's installation on a repository, with the permissions it has accepted."""
+        return self._request(
+            "GET", f"/repos/{repo}/installation", app_jwt(self.app_id, self.key_pem, self.clock())
+        )
+
     def call(
         self, installation_id: int, method: str, path: str, payload: dict[str, Any] | None = None
     ) -> Any:

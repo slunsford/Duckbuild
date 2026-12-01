@@ -2,12 +2,12 @@
 
 import re
 import secrets
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import PlainTextResponse, RedirectResponse, Response
 
-from duckbuild import audit, runs, sealing, webhooks
+from duckbuild import audit, checks, runs, sealing, webhooks
 from duckbuild.db import Conn
 from duckbuild.github import GitHubError, private_key
 from duckbuild.web.context import Admin, Ctx, get_conn
@@ -95,6 +95,7 @@ def _page(
         permissions=PERMISSIONS,
         new_secret=new_secret,
         error=error,
+        check=_check_state(ctx),
         status_code=status,
     )
 
@@ -102,6 +103,32 @@ def _page(
 @router.get("/admin/github")
 def github_page(ctx: Admin) -> Response:
     return _page(ctx)
+
+
+def _check(ctx: Ctx) -> Response:
+    return ctx.render("admin/_github_check.html", check=_check_state(ctx))
+
+
+def _check_state(ctx: Ctx) -> dict[str, Any]:
+    row = ctx.conn.execute(
+        "select github_app_id, github_key_secret_id, github_check_requested_at, github_check_started_at,"
+        " github_checked_at, github_check from instance"
+    ).fetchone()
+    assert row is not None
+    return row
+
+
+@router.get("/admin/github/check")
+def github_check(ctx: Admin) -> Response:
+    return _check(ctx)
+
+
+@router.post("/admin/github/check")
+def validate_github(ctx: Admin) -> Response:
+    checks.request_github(ctx.conn)
+    if ctx.request.headers.get("HX-Request"):
+        return _check(ctx)
+    return RedirectResponse("/admin/github", status_code=303)
 
 
 def _seal(ctx: Ctx, purpose: str, plaintext: str) -> int:
@@ -159,6 +186,7 @@ def save_app(
         None,
         {"app_id": app_id, "key_replaced": bool(pem)},
     )
+    checks.request_github(ctx.conn)
     return RedirectResponse("/admin/github", status_code=303)
 
 

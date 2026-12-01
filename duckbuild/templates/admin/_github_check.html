@@ -1,0 +1,21 @@
+{% from "_macros.html" import check_status, datetime %}
+{% set state = check|github_check %}
+<div class="check-result" id="github-check" aria-live="polite"
+     {% if state == "checking" %}hx-get="/admin/github/check" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+  <p class="check-summary">
+    {{ check_status(state) }}
+    {% if state == "checking" %}Signing in to GitHub as the app…
+    {%- elif state == "unchecked" %}Validate to sign in as the app and compare its settings with what Duckbuild needs.{% endif %}
+    {% if state in ("valid", "failed") %}<span class="muted">{{ datetime(check.github_checked_at) }}</span>{% endif %}
+  </p>
+  {% if state in ("valid", "failed") %}
+  <ul class="check-list">
+    {% for f in check.github_check %}
+    <li class="{{ {True: 'check-ok', False: 'check-failed'}.get(f.ok, 'check-info') }}"><i class="fa-solid {{ {True: 'fa-check', False: 'fa-xmark'}.get(f.ok, 'fa-circle-info') }}" aria-hidden="true"></i><span><strong>{{ f.name }}</strong>: {{ f.detail }}</span></li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  <form method="post" action="/admin/github/check" hx-post="/admin/github/check" hx-target="#github-check" hx-swap="outerHTML">
+    <button class="button button-small" {% if state == "checking" %}disabled{% endif %}><i class="fa-solid fa-plug-circle-check" aria-hidden="true"></i>Validate</button>
+  </form>
+</div>

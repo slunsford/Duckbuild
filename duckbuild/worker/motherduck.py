@@ -6,6 +6,8 @@ client is pinned to a version MotherDuck supports.
 """
 
 import hashlib
+import re
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +18,8 @@ from duckbuild.worker.errors import RunError
 
 # What prepare_account says when it makes the target database; the worker records those made for pull requests.
 CREATED = "Created the database "
+# A Validate check reads three small tables; past this it's stopped.
+CHECK_SECONDS = 30
 
 
 def session_path(token: str) -> str:
@@ -121,6 +125,36 @@ def drop_pr_schemas(token: str, database: str, number: int, work_dir: Path) -> l
         except duckdb.Error as e:
             raise RunError(f"Couldn't drop the pull request's schemas: {e}") from e
     return dropped
+
+
+def refusal(message: str) -> str:
+    """MotherDuck's own reason from a failed sign-in, without the extension's wrapping around it."""
+    match = re.search(r"Request failed: (.*?)(?: \(.*)?\"?\)?$", message)
+    return f"MotherDuck refused the token: {match.group(1)}" if match else message
+
+
+def check_account(token: str, work_dir: Path) -> dict[str, Any]:
+    """Who the token signs in as, how many databases its account owns and how many shares it's been granted."""
+    try:
+        session = connect(token, work_dir)
+    except RunError as e:
+        raise RunError(refusal(str(e))) from e
+    with session as conn:
+        timer = threading.Timer(CHECK_SECONDS, conn.interrupt)
+        timer.start()
+        try:
+            user = conn.execute("select current_user").fetchone()
+            databases = conn.execute("select count(*) from md_information_schema.databases").fetchone()
+            shares = conn.execute("select count(*) from md_information_schema.shared_with_me").fetchone()
+        except duckdb.Error as e:
+            raise RunError(f"Signed in, but couldn't read the account: {str(e).splitlines()[0][:300]}") from e
+        finally:
+            timer.cancel()
+    return {
+        "user": str(user[0]) if user else "",
+        "databases": int(databases[0]) if databases else 0,
+        "shares": int(shares[0]) if shares else 0,
+    }
 
 
 def read_account(token: str, work_dir: Path, username: str | None = None) -> dict[str, Any]:

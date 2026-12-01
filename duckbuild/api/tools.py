@@ -15,6 +15,7 @@ from starlette.datastructures import FormData, UploadFile
 
 from duckbuild import (
     alerts,
+    checks,
     ci,
     diff_queries,
     diffs,
@@ -342,7 +343,7 @@ def get_local_profile(call: Call) -> dict[str, Any]:
     "read",
     "List connections",
     "MotherDuck service accounts environments run as, by name, organization and service account, with whether a"
-    " token is set. Never the token.",
+    " token is set and what the last Validate check found. Never the token.",
     read_only=True,
 )
 def list_connections(call: Call) -> dict[str, Any]:
@@ -350,6 +351,7 @@ def list_connections(call: Call) -> dict[str, Any]:
     projects = None if call.identity.projects is None else list(call.identity.projects)
     rows = call.conn.execute(
         "select c.name, c.organization, c.service_account, c.token_secret_id is not null as token_set,"
+        " c.token_secret_id, c.check_requested_at, c.check_started_at, c.checked_at, c.checked_as, c.check_error,"
         " (select count(*) from environments e where e.connection_id = c.id"
         "   and (%(p)s::bigint[] is null or e.project_id = any(%(p)s))) as environments"
         " from connections c where %(p)s::bigint[] is null or exists (select 1 from environments e"
@@ -357,7 +359,12 @@ def list_connections(call: Call) -> dict[str, Any]:
         " order by lower(c.organization) nulls last, lower(c.name)",
         {"p": projects},
     ).fetchall()
-    return {"connections": rows, "total": len(rows)}
+    hidden = ("token_secret_id", "check_requested_at", "check_started_at")
+    out = [
+        {k: v for k, v in r.items() if k not in hidden} | {"token_check": checks.connection_state(r)}
+        for r in rows
+    ]
+    return {"connections": out, "total": len(out)}
 
 
 # Jobs

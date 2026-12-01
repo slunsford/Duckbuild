@@ -54,6 +54,14 @@
   {% endif %}
 </section>
 
+{% if state.github_app_id and state.key_set_at %}
+<section class="panel">
+  <h2>Validation</h2>
+  <p class="panel-intro">Signs in as the app and checks its permissions, events and webhook URL, the webhook secret against the latest delivery, and that it's installed on every project's repository.</p>
+  {% include "admin/_github_check.html" %}
+</section>
+{% endif %}
+
 <section class="panel">
   <h2>Recent deliveries</h2>
   {% if deliveries %}

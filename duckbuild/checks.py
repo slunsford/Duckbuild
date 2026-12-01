@@ -1,0 +1,172 @@
+"""Validate buttons: checking that a connection's token and the GitHub App are set up right.
+
+Both need a sealed secret, and only the worker can open one, so the web app asks by setting a *_requested_at column
+and the worker answers on a thread of its own (worker/checks.py), so a check never waits behind a dbt build.
+"""
+
+from typing import Any
+
+from duckbuild.db import Conn
+
+NOTIFY_CHANNEL = "duckbuild_checks"
+# A check still running after this long was left by a worker that stopped.
+STALE_AFTER = "2 minutes"
+STOPPED = "The worker checking this stopped responding. Validate again."
+
+# What the app needs, by GitHub's name for each repository permission. The settings page lists the same ones.
+GITHUB_PERMISSIONS = {
+    "checks": "write",
+    "contents": "read",
+    "deployments": "write",
+    "metadata": "read",
+    "pull_requests": "write",
+}
+GITHUB_EVENTS = ("pull_request", "push", "release")
+_LEVELS = {"read": 1, "write": 2, "admin": 3}
+
+
+# Connections
+
+
+def request_connection(conn: Conn, connection_id: int) -> None:
+    """Ask the worker to sign in with the connection's token and say who it is. Does nothing without a token."""
+    conn.execute(
+        "update connections set check_requested_at = now() where id = %s and token_secret_id is not null",
+        (connection_id,),
+    )
+    conn.execute(f"notify {NOTIFY_CHANNEL}")
+
+
+def connection_state(connection: dict[str, Any]) -> str:
+    """missing (no token), checking, unchecked, valid or failed."""
+    if connection.get("token_secret_id") is None:
+        return "missing"
+    if connection.get("check_requested_at") or connection.get("check_started_at"):
+        return "checking"
+    if connection.get("checked_at") is None:
+        return "unchecked"
+    return "failed" if connection.get("check_error") else "valid"
+
+
+def account_mismatch(signed_in_as: str, service_account: str) -> str | None:
+    """Why a token that signed in isn't the connection's account, or None when it is."""
+    if signed_in_as.strip().lower() == service_account.strip().lower():
+        return None
+    return (
+        f"The token signs in as {signed_in_as}, not {service_account}."
+        f" Set the service account to {signed_in_as}, or use {service_account}'s token."
+    )
+
+
+# The GitHub App
+
+
+def request_github(conn: Conn) -> None:
+    """Ask the worker to sign in as the GitHub App and compare its settings. Does nothing until it can sign in."""
+    conn.execute(
+        "update instance set github_check_requested_at = now()"
+        " where github_app_id is not null and github_key_secret_id is not null"
+    )
+    conn.execute(f"notify {NOTIFY_CHANNEL}")
+
+
+def github_state(instance: dict[str, Any]) -> str:
+    """missing (no app ID or key), checking, unchecked, valid or failed."""
+    if not instance.get("github_app_id") or instance.get("github_key_secret_id") is None:
+        return "missing"
+    if instance.get("github_check_requested_at") or instance.get("github_check_started_at"):
+        return "checking"
+    found = instance.get("github_check")
+    if instance.get("github_checked_at") is None or found is None:
+        return "unchecked"
+    return "failed" if any(f["ok"] is False for f in found) else "valid"
+
+
+def finding(name: str, ok: bool | None, detail: str) -> dict[str, Any]:
+    return {"name": name, "ok": ok, "detail": detail}
+
+
+def missing_permissions(granted: dict[str, str] | None) -> list[str]:
+    """The permissions `granted` lacks, as "Checks: write"."""
+    granted = granted or {}
+    return [
+        f"{name.replace('_', ' ').capitalize()}: {level}"
+        for name, level in GITHUB_PERMISSIONS.items()
+        if _LEVELS.get(granted.get(name, ""), 0) < _LEVELS[level]
+    ]
+
+
+def github_findings(
+    app: dict[str, Any],
+    hook: dict[str, Any] | None,
+    webhook_url: str,
+    secret_set: bool,
+    last_delivery: dict[str, Any] | None,
+    repos: dict[str, dict[str, Any] | str],
+) -> list[dict[str, Any]]:
+    """Compare what GitHub says about the app with what Duckbuild needs.
+
+    `app` is GET /app, `hook` GET /app/hook/config (None if it couldn't be read), and `repos` each project
+    repository's installation (GET /repos/<repo>/installation), or why it couldn't be read.
+    """
+    out = [finding("App", True, f"Signs in as {app.get('name') or app.get('slug')}.")]
+
+    missing = missing_permissions(app.get("permissions"))
+    out.append(
+        finding("Permissions", False, "The app is missing " + ", ".join(missing) + ".")
+        if missing
+        else finding("Permissions", True, "The app has every permission Duckbuild needs.")
+    )
+    events = [e for e in GITHUB_EVENTS if e not in (app.get("events") or [])]
+    out.append(
+        finding(
+            "Events",
+            False,
+            "The app isn't subscribed to "
+            + ", ".join(e.replace("_", " ").capitalize() for e in events)
+            + ". Subscribing needs the permissions above first.",
+        )
+        if events
+        else finding("Events", True, "Pull request, Push and Release.")
+    )
+
+    if hook is None:
+        out.append(finding("Webhook", False, "GitHub didn't return the app's webhook settings."))
+    elif not hook.get("url"):
+        out.append(finding("Webhook", False, f"The app has no webhook URL. Set it to {webhook_url}."))
+    elif hook["url"].rstrip("/") != webhook_url.rstrip("/"):
+        out.append(finding("Webhook", False, f"The app sends events to {hook['url']}, not {webhook_url}."))
+    elif hook.get("content_type") != "json":
+        out.append(finding("Webhook", False, "Set the webhook's content type to application/json."))
+    else:
+        out.append(finding("Webhook", True, f"Events go to {webhook_url}."))
+
+    if not secret_set:
+        out.append(finding("Webhook secret", False, "Make a webhook secret and paste it into the app."))
+    elif last_delivery is None:
+        out.append(finding("Webhook secret", None, "Nothing has arrived yet to check it against."))
+    elif last_delivery["status"] == "rejected":
+        out.append(
+            finding("Webhook secret", False, last_delivery["note"] or "The last delivery was rejected.")
+        )
+    else:
+        out.append(finding("Webhook secret", True, "The last delivery's signature matched."))
+
+    for repo, installation in repos.items():
+        name = f"Installed on {repo}"
+        if isinstance(installation, str):
+            out.append(finding(name, False, installation))
+            continue
+        lacking = missing_permissions(installation.get("permissions"))
+        out.append(
+            finding(
+                name,
+                False,
+                "The installation hasn't accepted " + ", ".join(lacking) + ". Accept them in its settings.",
+            )
+            if lacking
+            else finding(name, True, f"Installation {installation.get('id')}.")
+        )
+    if not repos:
+        out.append(finding("Repositories", None, "No project builds from a GitHub repository yet."))
+    return out

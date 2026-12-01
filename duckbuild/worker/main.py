@@ -36,7 +36,19 @@ from duckbuild import (
 )
 from duckbuild.db import Conn
 from duckbuild.settings import Settings
-from duckbuild.worker import artifacts, dbt_install, flight_api, git, guide_api, process, profiles, versions
+from duckbuild.worker import (
+    artifacts,
+    dbt_install,
+    flight_api,
+    git,
+    guide_api,
+    process,
+    profiles,
+    versions,
+)
+from duckbuild.worker import (
+    checks as check_work,
+)
 from duckbuild.worker import diff as data_diff
 from duckbuild.worker import diff_queries as diff_query_work
 from duckbuild.worker import docs as docs_site
@@ -48,6 +60,7 @@ from duckbuild.worker.errors import RunError
 from duckbuild.worker.motherduck import (
     CREATED,
     attach_share,
+    check_account,
     drop_pr_database,
     drop_pr_schemas,
     prepare_account,
@@ -103,6 +116,7 @@ class Worker:
         self.drop_pr_schemas = drop_pr_schemas
         self.drop_pr_database = drop_pr_database
         self.read_account = read_account
+        self.check_account = check_account
         self.read_relations = read_relations
         self.run_statements = run_statements
         self.run_diff = data_diff.run_diff
@@ -171,6 +185,8 @@ class Worker:
         threading.Thread(target=diff_query_work.serve, args=(self,), name="diff-queries", daemon=True).start()
         # dbt downloads are large, so they happen beside the runs too.
         threading.Thread(target=dbt_install.serve, args=(self,), name="dbt-installs", daemon=True).start()
+        # Validate buttons are answered in seconds, whatever the runs are doing.
+        threading.Thread(target=check_work.serve, args=(self,), name="checks", daemon=True).start()
         with self.connect() as listener:
             listener.execute(f"listen {runs.NOTIFY_CHANNEL}")
             while True:
