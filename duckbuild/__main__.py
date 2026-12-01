@@ -1,4 +1,4 @@
-"""Command line: `duckbuild web`, `migrate`, `keygen`, `use-passkeys`, the long-running services and the updater's helper."""
+"""Command line: `duckbuild web`, `migrate`, `keygen`, `setup-code`, `use-passkeys`, the long-running services and the updater's helper."""
 
 import argparse
 import contextlib
@@ -41,6 +41,9 @@ def main() -> None:
     )
     commands.add_parser(
         "use-passkeys", help="Switch sign-in back to passkeys, if single sign-on stops working"
+    )
+    commands.add_parser(
+        "setup-code", help="Print a new one-time setup code, and only that (the one in the log stops working)"
     )
     args = parser.parse_args()
 
@@ -98,6 +101,18 @@ def main() -> None:
                 print("their own link below, within the next hour. Each link works once.\n")
                 for email, url in links:
                     print(f"  {email}\n  {url}\n")
+        case "setup-code":
+            import sys
+
+            from psycopg.rows import dict_row
+
+            from duckbuild import auth
+
+            with db.Conn.connect(get_settings().database_url, row_factory=dict_row) as conn:
+                code = auth.ensure_setup_code(conn)
+            if code is None:
+                sys.exit("Setup is already done, so there's no setup code.")
+            print(code)
         case "keygen":
             if args.pair is None:
                 keys = sealing.generate_keypair()

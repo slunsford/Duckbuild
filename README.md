@@ -27,7 +27,7 @@ On a host with Docker, a DNS name pointing at it, and ports 80 and 443 open. Cop
 docker run --rm ghcr.io/slunsford/duckbuild:stable duckbuild keygen   # paste all four keys into .env
 bin/install-dbt 2.0.11                          # a dbt v2 binary, into ./dbt
 docker compose up -d
-docker compose logs web                         # shows the one-time setup code
+docker compose exec web duckbuild setup-code    # prints a one-time setup code
 ```
 
 Caddy serves the app over HTTPS at `DOMAIN` and gets its certificate on its own. Open `DUCKBUILD_BASE_URL/setup`, enter the code and register the first admin's passkey. `DUCKBUILD_BASE_URL` can't change afterward without losing every passkey, so choose the final host name first. Add more dbt versions with `bin/install-dbt <version>`. To have people sign in through an OIDC provider such as Entra ID instead, set it up and test it under Settings › Sign-in; if it ever stops working, `docker compose exec web duckbuild use-passkeys` switches back. If no admin has a passkey, it prints a one-time link for each admin to add one, good for an hour.

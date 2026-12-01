@@ -115,7 +115,7 @@ def announce_setup_code(code: str, settings: Settings) -> None:
     bar = "=" * 64
     log.warning(
         "\n%s\n  Duckbuild isn't set up yet.\n  Open %s/setup and enter this one-time code:\n\n      %s\n\n"
-        "  A new code is issued each time the server starts.\n%s",
+        "  A new code is issued each time the server starts, and by `duckbuild setup-code`.\n%s",
         bar,
         settings.base_url,
         code,

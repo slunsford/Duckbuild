@@ -112,3 +112,27 @@ def test_setup_code_changes_on_restart(sql):
     assert first != second
     assert not auth.check_setup_code(sql, first)
     assert auth.check_setup_code(sql, second.lower().replace("-", " "))
+
+
+def test_setup_code_command_prints_only_a_new_code(database_url, sql, monkeypatch, capsys):
+    import pytest
+
+    from duckbuild import __main__ as cli
+    from duckbuild.settings import get_settings
+
+    monkeypatch.setenv("DATABASE_URL", database_url)
+    monkeypatch.setattr("sys.argv", ["duckbuild", "setup-code"])
+    get_settings.cache_clear()
+    try:
+        logged = auth.ensure_setup_code(sql)
+        cli.main()
+        printed = capsys.readouterr().out
+        assert re.fullmatch(r"[A-Z2-9]{4}(-[A-Z2-9]{4}){3}\n", printed)
+        assert auth.check_setup_code(sql, printed.strip())
+        assert not auth.check_setup_code(sql, logged)  # The code in the log stops working.
+
+        sql.execute("update instance set setup_done_at = now()")
+        with pytest.raises(SystemExit, match="Setup is already done"):
+            cli.main()
+    finally:
+        get_settings.cache_clear()
