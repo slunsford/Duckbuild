@@ -42,6 +42,7 @@ from duckbuild.web import (
     routes_runs,
     routes_schedules,
     routes_sign_in,
+    routes_updates,
     routes_webhooks,
     trends,
 )
@@ -195,6 +196,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(routes_projects.router)
     app.include_router(routes_reconcile.router)
     app.include_router(routes_admin.router)
+    app.include_router(routes_updates.router)
     app.include_router(routes_admin.public)
     app.include_router(routes_github.router)
     app.include_router(routes_jump.router)

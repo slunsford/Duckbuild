@@ -1,0 +1,123 @@
+{% extends "base.html" %}
+{% from "_macros.html" import datetime, timezone_select %}
+{% block title %}Updates{% endblock %}
+{% block content %}
+{% include "admin/_settings_header.html" %}
+{% set i = updates_instance %}
+
+<section class="panel update-version">
+  <h2>Version</h2>
+  <dl class="details">
+    <dt>Running</dt>
+    <dd>{{ running or i.update_running_version or "A development build" }}</dd>
+    {% if i.update_image %}
+    <dt>Image</dt>
+    <dd><code>{{ i.update_image }}</code></dd>
+    {% endif %}
+    <dt>Updater</dt>
+    <dd>
+      {% if updater_running %}<span class="status status-ok">Running</span>
+      {% elif i.updater_seen_at %}<span class="status status-warn">Stopped</span> <span class="muted">Last seen {{ datetime(i.updater_seen_at) }}</span>
+      {% else %}<span class="status status-warn">Not running</span>{% endif %}
+    </dd>
+    {% if i.update_checked_at %}
+    <dt>Checked</dt>
+    <dd>{{ datetime(i.update_checked_at) }}</dd>
+    {% endif %}
+    {% if available %}
+    <dt>Available</dt>
+    <dd><span class="status status-type">{{ i.update_available_version }}</span></dd>
+    {% elif i.update_checked_at and not i.update_check_error %}
+    <dt>Available</dt>
+    <dd>Up to date</dd>
+    {% endif %}
+  </dl>
+  {% if not updater_running %}
+  <p class="muted">The updater service in <code>compose.yaml</code> checks for and installs updates. Without it, update by running <code>docker compose pull</code> and <code>docker compose up -d</code> on the host.</p>
+  {% endif %}
+  {% if i.update_check_error %}<p class="form-error" role="alert">{{ i.update_check_error }}</p>{% endif %}
+
+  {% if active %}
+  <p class="flash" role="status">
+    {% if active.status == "waiting" %}Updating to {{ active.to_version }} once {{ waiting_on }} running run{{ "" if waiting_on == 1 else "s" }} finish{{ "es" if waiting_on == 1 else "" }}. New runs wait until then.
+    {% elif active.status == "installing" %}Installing {{ active.to_version }}. The app restarts on its own, and may be unreachable for a minute.
+    {% else %}{{ active.to_version }} didn't start properly, so {{ active.from_version }} is going back on.{% endif %}
+  </p>
+  {% if active.status == "waiting" %}
+  <form method="post" action="/admin/updates/cancel"><button class="button">Cancel update</button></form>
+  {% endif %}
+  {% elif updater_running %}
+  <div class="form-actions">
+    {% if available %}
+    <form method="post" action="/admin/updates/install"><button class="button button-primary" {% if i.update_install_requested_at %}disabled{% endif %}>{% if i.update_install_requested_at %}Starting…{% else %}Install {{ i.update_available_version }}{% endif %}</button></form>
+    {% endif %}
+    <form method="post" action="/admin/updates/check"><button class="button" {% if i.update_check_requested_at %}disabled{% endif %}><i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i>{% if i.update_check_requested_at %}Checking…{% else %}Check now{% endif %}</button></form>
+  </div>
+  {% endif %}
+</section>
+
+<section class="panel update-settings">
+  <h2>Settings</h2>
+  <p class="panel-intro">The updater checks every five minutes for a newer image of the tag this instance runs. Before installing one, it waits for running runs to finish and backs up Postgres to <code>backups/</code> beside <code>.env</code>, keeping the last five. If the new version doesn't start, it goes back to the old one.</p>
+  <form method="post" action="/admin/updates">
+    <div class="choice-group {% if errors.mode %}has-error{% endif %}" role="radiogroup" aria-labelledby="mode-label">
+      <p class="choice-label" id="mode-label">New versions</p>
+      {% for value, label in modes.items() %}
+      <label class="check"><input type="radio" name="mode" value="{{ value }}" {% if form.mode == value %}checked{% endif %}> {{ label }}</label>
+      {% endfor %}
+      {% if errors.mode %}<p class="field-error">{{ errors.mode }}</p>
+      {% else %}<p class="field-hint">Admins get an alert for each new version, unless updates install automatically.</p>{% endif %}
+    </div>
+    <div class="choice-group update-window" role="group" aria-labelledby="window-label">
+      <p class="choice-label" id="window-label">Update window</p>
+      <p class="field-hint">Automatic updates start only between these times. Leave them empty to allow any time.</p>
+      <div class="inline-form">
+        <div class="field {% if errors.window_start %}has-error{% endif %}">
+          <label for="window_start">From</label>
+          <input id="window_start" name="window_start" type="time" value="{{ form.window_start }}">
+          {% if errors.window_start %}<p class="field-error">{{ errors.window_start }}</p>{% endif %}
+        </div>
+        <div class="field {% if errors.window_end %}has-error{% endif %}">
+          <label for="window_end">Until</label>
+          <input id="window_end" name="window_end" type="time" value="{{ form.window_end }}">
+          {% if errors.window_end %}<p class="field-error">{{ errors.window_end }}</p>{% endif %}
+        </div>
+        <div class="field {% if errors.timezone %}has-error{% endif %}">
+          <label for="update-timezone">Time zone</label>
+          {{ timezone_select("update-timezone", "timezone", timezones, form.timezone) }}
+          {% if errors.timezone %}<p class="field-error">{{ errors.timezone }}</p>{% endif %}
+        </div>
+      </div>
+    </div>
+    <div class="form-actions"><button class="button button-primary">Save</button></div>
+  </form>
+</section>
+
+<section class="panel">
+  <h2>History</h2>
+  {% if history %}
+  <table class="data-table">
+    <thead><tr><th>Update</th><th>Status</th><th>Detail</th></tr></thead>
+    <tbody>
+      {% for u in history %}
+      <tr>
+        <td>{{ u.from_version }} → {{ u.to_version }}<br><span class="muted">{{ datetime(u.started_at) }}{% if u.requested_by_name %} · {{ u.requested_by_name }}{% endif %}</span></td>
+        <td data-label="Status">
+          {% if u.status == "done" %}<span class="status status-ok">Installed</span>
+          {% elif u.status in ("failed", "rolled_back") %}<span class="status status-danger">{{ "Rolled back" if u.status == "rolled_back" else "Failed" }}</span>
+          {% elif u.status == "cancelled" %}<span class="status status-muted">Cancelled</span>
+          {% else %}<span class="status status-warn">In progress</span>{% endif %}
+        </td>
+        <td data-label="Detail">
+          {% if u.error %}<span class="update-error">{{ u.error }}</span>{% endif %}
+          {% if u.backup %}<span class="muted">Backup: <code>{{ u.backup }}</code></span>{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">No updates yet.</p>
+  {% endif %}
+</section>
+{% endblock %}

@@ -1,9 +1,8 @@
 #cloud-config
 # Paste into a DigitalOcean Droplet's "Startup scripts" box (Ubuntu 26.04). Nothing to edit.
 #
-# In the "SSH Key" section, select your own key and the deploy key (the public half of the
-# DEPLOY_SSH_KEY secret). DigitalOcean installs them for root; this copies them to `deploy`,
-# installs Docker and creates the directory the deploy workflow copies files into.
+# In the "SSH Key" section, select your own key. DigitalOcean installs it for root; this copies
+# it to `deploy`, installs Docker and creates the directory Duckbuild runs from.
 #
 # Progress and errors: /var/log/cloud-init-output.log on the Droplet.
 

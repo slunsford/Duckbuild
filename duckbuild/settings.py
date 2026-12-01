@@ -33,6 +33,9 @@ class Settings:
     dbt_dir: Path = Path("/opt/dbt")
     duckdb_version_url: str = "https://api.motherduck.com/latest_supported_duckdb_version.txt"
     github_api_url: str = "https://api.github.com"
+    # Baked into published images: a release's version or the branch ("main"), and the commit.
+    version: str | None = None
+    revision: str | None = None
 
     @property
     def rp_id(self) -> str:
@@ -62,4 +65,6 @@ def get_settings() -> Settings:
         dbt_dir=Path(os.environ.get("DUCKBUILD_DBT_DIR", "/opt/dbt")),
         # Only for GitHub Enterprise Server.
         github_api_url=os.environ.get("DUCKBUILD_GITHUB_API_URL", "https://api.github.com").rstrip("/"),
+        version=os.environ.get("DUCKBUILD_VERSION") or None,
+        revision=os.environ.get("DUCKBUILD_REVISION") or None,
     )

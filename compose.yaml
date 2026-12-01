@@ -1,7 +1,8 @@
-# Duckbuild on one host. Copy .env.example to .env and fill it in first.
+# Duckbuild on one host. Copy .env.example to .env and fill it in first. The updater replaces this file with each
+# new version's, so put changes of your own in compose.override.yaml, which Compose reads too.
 
 x-image: &image
-  # Production sets this to the image the Deploy workflow publishes; the default builds locally.
+  # Production sets this to an image the Publish workflow publishes, :main or :stable; the default builds locally.
   image: ${DUCKBUILD_IMAGE:-duckbuild:local}
   build: .
 
@@ -79,6 +80,25 @@ services:
     environment:
       <<: *database
       DUCKBUILD_BASE_URL: ${DUCKBUILD_BASE_URL:?set in .env}
+
+  # Checks for a newer image of DUCKBUILD_IMAGE's tag, and installs it as Settings › Updates says. It's the only
+  # service with the Docker socket, which is as good as root on the host, and it listens on no port.
+  updater:
+    <<: *image
+    command: ["duckbuild", "updater"]
+    user: root
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      <<: *database
+      DUCKBUILD_BASE_URL: ${DUCKBUILD_BASE_URL:?set in .env}
+      # Only for a private image: a registry user and a token that can read packages.
+      DUCKBUILD_REGISTRY_USER: ${DUCKBUILD_REGISTRY_USER:-}
+      DUCKBUILD_REGISTRY_TOKEN: ${DUCKBUILD_REGISTRY_TOKEN:-}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
 
   caddy:
     image: caddy:2.11

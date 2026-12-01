@@ -36,28 +36,26 @@ Back up two things: the Postgres volume (`docker compose exec postgres pg_dump -
 
 ### Setting up a host
 
-On a fresh Ubuntu 26.04 Droplet (2 GB of RAM or more, created with an SSH key):
+On a fresh Ubuntu 26.04 Droplet (2 GB of RAM or more, created with your SSH key):
 
 1. Point a DNS A record for your domain at it, and attach a firewall that allows inbound TCP 22, 80 and 443 only. DigitalOcean's Cloud Firewall (**Networking → Firewalls**) works; `ufw` doesn't, because Docker bypasses it.
-2. Paste `deploy/cloud-init.yaml` into the **Startup scripts** box when you create the Droplet, and select both your own SSH key and the deploy key from [Deploying on every push](#deploying-on-every-push). DigitalOcean installs the keys for `root`; on first boot the script copies them to a new `deploy` user, installs Docker and creates `~/duckbuild`. It takes a minute or two; `/var/log/cloud-init-output.log` shows progress. Without the box, run the same steps by hand as root: `adduser --disabled-password --gecos "" deploy`, copy `~/.ssh/authorized_keys` to `/home/deploy/.ssh/` and `chown` it, then `curl -fsSL https://get.docker.com | sh` and `usermod -aG docker deploy`.
-3. From a checkout on your own machine, copy the files the host needs. Later deploys keep `compose.yaml` and `Caddyfile` current.
+2. Paste `deploy/cloud-init.yaml` into the **Startup scripts** box when you create the Droplet. DigitalOcean installs your key for `root`; on first boot the script copies it to a new `deploy` user, installs Docker and creates `~/duckbuild`. It takes a minute or two; `/var/log/cloud-init-output.log` shows progress. Without the box, run the same steps by hand as root: `adduser --disabled-password --gecos "" deploy`, copy `~/.ssh/authorized_keys` to `/home/deploy/.ssh/` and `chown` it, then `curl -fsSL https://get.docker.com | sh` and `usermod -aG docker deploy`.
+3. As `deploy`, in `~/duckbuild`, take the files the host needs from the image you'll run: `:stable` for releases, or `:main` for every push to `main` (see [Updates](#updates)). If the image is private, run `docker login ghcr.io` first, with a token that can read packages.
 
    ```sh
-   scp compose.yaml Caddyfile bin/install-dbt .env.example deploy@<host>:duckbuild/
+   docker run --rm ghcr.io/<owner>/<repo>:stable tar -C /app/deploy -c . | tar -x
    ```
 
-4. As `deploy`, in `~/duckbuild`: `cp .env.example .env` and set `DUCKBUILD_BASE_URL`, `DOMAIN`, `POSTGRES_PASSWORD` and `DUCKBUILD_IMAGE`, then `./install-dbt 2.0.11 ./dbt`.
-5. Set up the deploy workflow below and push to `main`, so the image exists. Then on the host, run `docker login ghcr.io` if the package is private, `docker compose pull`, and `docker compose run --rm web duckbuild keygen`. Paste all four keys into `.env` and keep a copy off the host. Run `docker compose up -d`.
+4. `cp .env.example .env` and set `DUCKBUILD_BASE_URL`, `DOMAIN`, `POSTGRES_PASSWORD` and `DUCKBUILD_IMAGE` (the same image, all lowercase), then `./install-dbt 2.0.11 ./dbt`.
+5. Run `docker compose run --rm web duckbuild keygen`, paste all four keys into `.env` and keep a copy off the host. Run `docker compose up -d`.
 
-### Deploying on every push
+### Updates
 
-`.github/workflows/deploy.yml` builds the image on each push to `main`, publishes it to `ghcr.io/<owner>/<repo>` (lowercased), copies `compose.yaml` and `Caddyfile` to the host, then runs `docker compose pull` and `up -d`. Set up once:
+`.github/workflows/publish.yml` builds the image and publishes it to `ghcr.io/<owner>/<repo>` (lowercased): as `:main` on every push to `main`, and as `:stable` and its version when a release is published. An instance follows the tag in `DUCKBUILD_IMAGE`.
 
-1. Set `DUCKBUILD_IMAGE=ghcr.io/<owner>/<repo>:latest`, all lowercase, in the host's `.env`. If the package is private, the host needs `docker login ghcr.io` with a token that has `read:packages`.
-2. Make an SSH key for deploys and add its public half to the deploy user's `authorized_keys`.
-3. In the repository's **Settings → Secrets and variables → Actions**, add the private key as the secret `DEPLOY_SSH_KEY`, and these as variables: `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_KNOWN_HOSTS` (the output of `ssh-keyscan <host>`) and, if it isn't `~/duckbuild`, `DEPLOY_DIR`.
+The `updater` service checks for a newer image every five minutes. Under **Settings › Updates**, choose whether it tells admins or installs updates on its own, and when it may. Before installing, it waits for running runs to finish (new ones wait in the queue) and backs up Postgres to `backups/` beside `.env`, keeping the last five. It replaces `compose.yaml` and `Caddyfile` with the new version's, so put changes of your own in `compose.override.yaml`. If the new version's web app isn't healthy within five minutes, it goes back to the old one, unless a migration already ran; then it stops and alerts admins, and going back means restoring that backup.
 
-The first deploy fails at the restart step if the host has no `.env` yet, but the image is still published. The web app applies database migrations when it starts, so a deploy needs no other step.
+The updater is the only service with the Docker socket, which amounts to root on the host. If the image is private, set `DUCKBUILD_REGISTRY_USER` and `DUCKBUILD_REGISTRY_TOKEN` in `.env` so it can pull. To update by hand instead, run `docker compose pull` and `docker compose up -d`.
 
 ## Connecting GitHub
 

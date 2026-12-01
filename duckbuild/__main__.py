@@ -1,4 +1,4 @@
-"""Command line: `duckbuild web`, `migrate`, `keygen`, `use-passkeys` and the long-running services."""
+"""Command line: `duckbuild web`, `migrate`, `keygen`, `use-passkeys`, the long-running services and the updater's helper."""
 
 import argparse
 import contextlib
@@ -19,10 +19,19 @@ def main() -> None:
     for name, help_text in (
         ("worker", "Run queued dbt runs"),
         ("scheduler", "Start jobs on their schedules"),
+        ("updater", "Keep the instance on the newest image of its tag"),
     ):
         sub = commands.add_parser(name, help=help_text)
         sub.add_argument("--reload", action="store_true", help="Restart on code changes (development)")
     commands.add_parser("migrate", help="Apply database migrations")
+    helper = commands.add_parser(
+        "install-update",
+        help="Back up and replace the services (the updater runs this in a container of its own)",
+    )
+    helper.add_argument("--image", required=True)
+    helper.add_argument("--project", required=True)
+    helper.add_argument("--file", action="append", default=[], dest="files")
+    helper.add_argument("--backup")
     keygen = commands.add_parser("keygen", help="Print new key pairs for a fresh install's .env")
     keygen.add_argument(
         "pair",
@@ -53,6 +62,21 @@ def main() -> None:
             _long_running("duckbuild.__main__._worker", reload=args.reload)
         case "scheduler":
             _long_running("duckbuild.__main__._scheduler", reload=args.reload)
+        case "updater":
+            _long_running("duckbuild.__main__._updater", reload=args.reload)
+        case "install-update":
+            from pathlib import Path
+
+            from duckbuild import updater
+
+            updater.install(
+                updater.Docker(),
+                image=args.image,
+                project=args.project,
+                workdir=Path.cwd(),
+                files=args.files,
+                backup=args.backup,
+            )
         case "migrate":
             applied = db.migrate(get_settings().database_url)
             print("\n".join(applied) if applied else "Nothing to apply.")
@@ -112,6 +136,12 @@ def _scheduler() -> None:
     from duckbuild.scheduler import main as scheduler_main
 
     _until_stopped(lambda: scheduler_main(get_settings()))
+
+
+def _updater() -> None:
+    from duckbuild.updater import main as updater_main
+
+    _until_stopped(lambda: updater_main(get_settings()))
 
 
 def _until_stopped(run) -> None:

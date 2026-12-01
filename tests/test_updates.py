@@ -1,0 +1,424 @@
+"""Updates: the updater follows its image's tag, installs new images, and puts the old one back when one fails."""
+
+import os
+from datetime import UTC, datetime, time, timedelta
+from pathlib import Path
+
+import pytest
+
+from duckbuild import runs, updater, updates
+from tests.test_worker import make_env, make_job
+
+IMAGE = "ghcr.io/acme/duckbuild:main"
+OLD = "sha256:" + "a" * 64
+NEW = "sha256:" + "b" * 64
+PROJECT = "duckbuild"
+WORKDIR = "/home/deploy/duckbuild"
+NOON = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+
+
+class FakeDocker(updater.Docker):
+    """The host's Docker: the updater's container, the web app, Postgres, images and helper containers."""
+
+    def __init__(self):
+        self.images = {
+            OLD: self._image(OLD, "main", "1111111aaaa"),
+            NEW: self._image(NEW, "main", "2222222bbbb"),
+        }
+        self.tags = {IMAGE: OLD}
+        self.registry = NEW  # What the tag points to in the registry.
+        self.pull_error: str | None = None
+        self.running = OLD
+        self.web_health = "healthy"
+        self.helpers: dict[str, dict] = {}
+        self.started: list[tuple[str, str, list[str]]] = []
+        self.pruned = False
+
+    @staticmethod
+    def _image(image_id, version, revision, digests=True):
+        return {
+            "Id": image_id,
+            "RepoDigests": [f"ghcr.io/acme/duckbuild@sha256:{image_id[-8:]}"] if digests else [],
+            "Config": {
+                "Labels": {
+                    "org.opencontainers.image.version": version,
+                    "org.opencontainers.image.revision": revision,
+                }
+            },
+        }
+
+    def replace(self, image_id: str) -> None:
+        """What the helper's `docker compose up -d` does: every service on the tag's image."""
+        self.running = image_id
+
+    def inspect(self, ref):
+        if ref == "me":
+            return {
+                "Image": self.running,
+                "Config": {
+                    "Image": IMAGE,
+                    "Labels": {
+                        "com.docker.compose.project": PROJECT,
+                        "com.docker.compose.project.working_dir": WORKDIR,
+                        "com.docker.compose.project.config_files": f"{WORKDIR}/compose.yaml",
+                    },
+                },
+            }
+        return self.helpers.get(ref)
+
+    def image(self, ref):
+        return self.images.get(self.tags.get(ref, ref))
+
+    def login(self, registry, user, token):
+        pass
+
+    def pull(self, ref):
+        if self.pull_error:
+            raise updater.DockerError(self.pull_error)
+        self.tags[ref] = self.registry
+
+    def tag(self, image_id, ref):
+        self.tags[ref] = image_id
+
+    def service(self, project, service):
+        assert service == "web"
+        return {"Image": self.running, "State": {"Running": True, "Health": {"Status": self.web_health}}}
+
+    def start_helper(self, name, image_id, workdir, command):
+        self.started.append((name, image_id, command))
+        self.helpers[name] = {"State": {"Running": True, "ExitCode": 0}}
+
+    def logs(self, name):
+        return "pg_dump: error: connection refused"
+
+    def remove(self, name):
+        self.helpers.pop(name, None)
+
+    def prune_images(self):
+        self.pruned = True
+
+
+@pytest.fixture
+def docker():
+    return FakeDocker()
+
+
+@pytest.fixture
+def up(settings, docker):
+    return updater.Updater(settings, docker=docker, hostname="me")
+
+
+def instance(sql):
+    return sql.execute("select * from instance").fetchone()
+
+
+def latest(sql):
+    return sql.execute("select * from updates order by id desc limit 1").fetchone()
+
+
+def set_mode(sql, mode, start=None, end=None, timezone="UTC"):
+    sql.execute(
+        "update instance set update_mode = %s, update_window_start = %s, update_window_end = %s, update_timezone = %s",
+        (mode, start, end, timezone),
+    )
+
+
+def test_it_reports_what_it_runs_and_what_the_tag_points_to(up, sql, docker):
+    up.tick(NOON)
+    i = instance(sql)
+    assert i["update_image"] == IMAGE
+    assert i["update_running_version"] == "main · 1111111"
+    assert i["update_available_id"] == NEW
+    assert i["update_available_version"] == "main · 2222222"
+    assert i["update_check_error"] is None
+    assert updates.available(i)
+
+
+def test_notify_mode_tells_admins_once_per_image(up, sql, admin):
+    up.tick(NOON)
+    up.tick(NOON + timedelta(minutes=10))
+    alerts = sql.execute("select kind, subject from alerts").fetchall()
+    assert [(a["kind"], a["subject"]) for a in alerts] == [
+        ("update", "[Duckbuild] Update available: main · 2222222")
+    ]
+    assert sql.execute("select email from alert_deliveries").fetchone()["email"] == "ada@example.com"
+    assert latest(sql) is None  # Told, not installed.
+
+
+def test_checks_wait_five_minutes_unless_asked(up, sql, docker):
+    up.tick(NOON)
+    docker.registry = OLD
+    up.tick(NOON + timedelta(minutes=1))
+    assert instance(sql)["update_available_id"] == NEW
+    updates.request_check(sql)
+    up.tick(NOON + timedelta(minutes=2))
+    assert instance(sql)["update_available_id"] == OLD
+    assert instance(sql)["update_check_requested_at"] is None
+
+
+def test_off_never_checks_on_its_own(up, sql, docker):
+    set_mode(sql, "off")
+    up.tick(NOON)
+    assert instance(sql)["update_checked_at"] is None
+
+
+def test_a_failed_pull_is_shown(up, sql, docker):
+    docker.pull_error = "unauthorized"
+    up.tick(NOON)
+    assert instance(sql)["update_check_error"] == f"Couldn't pull {IMAGE}: unauthorized"
+
+
+def test_a_local_build_has_nothing_to_check(up, sql, docker):
+    docker.images[OLD] = docker._image(OLD, "", "", digests=False)
+    up.tick(NOON)
+    assert "was built on this host" in instance(sql)["update_check_error"]
+    assert not updates.available(instance(sql))
+
+
+def test_an_automatic_update_installs_and_finishes_after_the_restart(up, sql, docker):
+    set_mode(sql, "auto")
+    up.tick(NOON)
+    u = latest(sql)
+    assert u["status"] == "installing"
+    assert (u["from_version"], u["to_version"]) == ("main · 1111111", "main · 2222222")
+    assert u["backup"].startswith("backups/duckbuild-")
+    assert u["migrations"] > 40
+    # The helper runs from the updater's own image, beside .env.
+    name, image_id, command = docker.started[0]
+    assert (name, image_id) == (f"{PROJECT}-update-{u['id']}", OLD)
+    assert command == [
+        "duckbuild", "install-update", "--image", IMAGE, "--project", PROJECT,
+        "--file", f"{WORKDIR}/compose.yaml", "--backup", u["backup"],
+    ]  # fmt: skip
+    assert instance(sql)["runs_paused_at"] is not None
+
+    docker.replace(NEW)
+    docker.web_health = "starting"
+    up.tick(NOON + timedelta(minutes=1))
+    assert latest(sql)["status"] == "installing"
+    docker.web_health = "healthy"
+    up.tick(NOON + timedelta(minutes=2))
+    u = latest(sql)
+    assert u["status"] == "done" and u["finished_at"] is not None
+    assert instance(sql)["runs_paused_at"] is None
+    assert instance(sql)["update_running_version"] == "main · 2222222"
+    assert not updates.available(instance(sql))
+    assert docker.pruned and not docker.helpers
+
+
+def test_an_update_waits_for_running_runs_and_holds_new_ones(up, sql, docker, keys, worker):
+    env = make_env(sql, keys)
+    running = runs.enqueue_job(sql, make_job(sql, env), "manual")
+    assert worker.claim(sql)["id"] == running
+    set_mode(sql, "auto")
+    up.tick(NOON)
+    assert latest(sql)["status"] == "waiting"
+    assert not docker.started
+
+    queued = runs.enqueue_job(sql, make_job(sql, make_env(sql, keys, slug="staging")), "manual")
+    assert worker.claim(sql) is None  # Held while the update waits.
+    sql.execute("update runs set status = 'success', finished_at = now() where id = %s", (running,))
+    up.tick(NOON + timedelta(minutes=1))
+    assert latest(sql)["status"] == "installing"
+    docker.replace(NEW)
+    up.tick(NOON + timedelta(minutes=2))
+    assert worker.claim(sql)["id"] == queued
+
+
+def test_a_waiting_update_can_be_cancelled(up, sql, docker, keys, worker):
+    env = make_env(sql, keys)
+    runs.enqueue_job(sql, make_job(sql, env), "manual")
+    worker.claim(sql)
+    updates.request_check(sql)
+    up.tick(NOON)
+    updates.request_install(sql, None)
+    up.tick(NOON)
+    assert latest(sql)["status"] == "waiting"
+    assert updates.cancel(sql)
+    assert latest(sql)["status"] == "cancelled"
+    assert instance(sql)["runs_paused_at"] is None
+
+
+def test_automatic_updates_wait_for_the_window(up, sql, docker):
+    set_mode(sql, "auto", time(2), time(4), "America/Chicago")
+    up.tick(NOON)
+    assert latest(sql) is None
+    up.tick(datetime(2026, 12, 2, 8, 30, tzinfo=UTC))  # 02:30 in Chicago.
+    assert latest(sql)["status"] == "installing"
+
+
+def test_the_window_can_cross_midnight():
+    w = updates.Window(time(22), time(4), "UTC")
+    assert w.contains(datetime(2026, 12, 1, 23, tzinfo=UTC))
+    assert w.contains(datetime(2026, 12, 1, 3, tzinfo=UTC))
+    assert not w.contains(datetime(2026, 12, 1, 12, tzinfo=UTC))
+    assert updates.Window(None, None, "UTC").contains(NOON)
+
+
+def test_an_unhealthy_update_goes_back_to_the_old_image(up, sql, docker, admin):
+    set_mode(sql, "auto")
+    up.tick(NOON)
+    docker.replace(NEW)
+    docker.web_health = "unhealthy"
+    up.tick(NOON + timedelta(minutes=1))
+    assert latest(sql)["status"] == "installing"
+    up.tick(NOON + timedelta(minutes=6))
+    u = latest(sql)
+    assert u["status"] == "rolling_back"
+    assert docker.tags[IMAGE] == OLD  # The tag points back at the old image, which the helper starts.
+    name, image_id, command = docker.started[-1]
+    assert (name, image_id) == (f"{PROJECT}-update-{u['id']}-rollback", NEW)
+    assert "--backup" not in command
+
+    docker.replace(OLD)
+    docker.web_health = "healthy"
+    up.tick(NOON + timedelta(minutes=7))
+    u = latest(sql)
+    assert u["status"] == "rolled_back"
+    assert u["error"] == "The web app wasn't healthy five minutes after the update."
+    assert instance(sql)["runs_paused_at"] is None
+    assert (
+        "Update to main · 2222222 rolled back"
+        in sql.execute("select subject from alerts order by id desc").fetchone()["subject"]
+    )
+
+    # It doesn't try the same image again on its own, but an admin can.
+    docker.tags[IMAGE] = NEW
+    up.tick(NOON + timedelta(minutes=20))
+    assert latest(sql)["id"] == u["id"]
+    updates.request_install(sql, None)
+    up.tick(NOON + timedelta(minutes=21))
+    assert latest(sql)["status"] == "installing"
+
+
+def test_no_rollback_once_the_database_is_migrated(up, sql, docker):
+    set_mode(sql, "auto")
+    up.tick(NOON)
+    docker.replace(NEW)
+    docker.web_health = "unhealthy"
+    sql.execute("insert into schema_migrations (name) values ('9999_newer.sql')")
+    up.tick(NOON + timedelta(minutes=6))
+    u = latest(sql)
+    assert u["status"] == "failed"
+    assert f"restore {u['backup']}" in u["error"]
+    assert docker.tags[IMAGE] == NEW
+
+
+def test_a_helper_that_fails_before_replacing_anything(up, sql, docker):
+    set_mode(sql, "auto")
+    up.tick(NOON)
+    name = docker.started[0][0]
+    docker.helpers[name] = {"State": {"Running": False, "ExitCode": 1}}
+    up.tick(NOON + timedelta(minutes=1))
+    u = latest(sql)
+    assert u["status"] == "failed"
+    assert "pg_dump: error" in u["error"]
+    assert name not in docker.helpers
+
+
+# The helper
+
+
+class HelperDocker(updater.Docker):
+    def __init__(self, files):
+        self.files = files
+        self.calls = []
+
+    def service(self, project, service):
+        return {"Id": "pg"}
+
+    def dump(self, container_id, path):
+        path.write_bytes(b"PGDMP")
+        self.calls.append(("dump", path.name))
+
+    def read_file(self, ref, path):
+        return self.files.get(path)
+
+    def compose_up(self, project, files):
+        self.calls.append(("up", project, files))
+
+
+def test_the_helper_backs_up_copies_the_deploy_files_and_starts_the_services(tmp_path: Path):
+    (tmp_path / "compose.yaml").write_text("old")
+    (tmp_path / "Caddyfile").write_text("same")
+    backups = tmp_path / "backups"
+    backups.mkdir()
+    for n in range(6):
+        (backups / f"duckbuild-2026010{n}-000000.dump").write_bytes(b"")
+    docker = HelperDocker({"/app/deploy/compose.yaml": "new", "/app/deploy/Caddyfile": "same"})
+    compose = str(tmp_path / "compose.yaml")
+    updater.install(
+        docker,
+        image=IMAGE,
+        project=PROJECT,
+        workdir=tmp_path,
+        files=[compose],
+        backup="backups/duckbuild-20261201-120000.dump",
+    )
+    assert (tmp_path / "compose.yaml").read_text() == "new"
+    assert sorted(p.name for p in backups.iterdir()) == [
+        "duckbuild-20260102-000000.dump",
+        "duckbuild-20260103-000000.dump",
+        "duckbuild-20260104-000000.dump",
+        "duckbuild-20260105-000000.dump",
+        "duckbuild-20261201-120000.dump",
+    ]
+    assert oct((backups / "duckbuild-20261201-120000.dump").stat().st_mode & 0o777) == "0o600"
+    assert docker.calls[-1] == ("up", PROJECT, [compose])
+    assert os.stat(tmp_path / "compose.yaml").st_uid == os.stat(tmp_path).st_uid
+
+
+def test_the_helper_leaves_a_compose_file_compose_doesnt_read(tmp_path: Path):
+    (tmp_path / "compose.yaml").write_text("old")
+    docker = HelperDocker({"/app/deploy/compose.yaml": "new"})
+    updater.install(
+        docker,
+        image=IMAGE,
+        project=PROJECT,
+        workdir=tmp_path,
+        files=[str(tmp_path / "custom.yaml")],
+        backup=None,
+    )
+    assert (tmp_path / "compose.yaml").read_text() == "old"
+
+
+def test_registry_names():
+    assert updater.registry_of("ghcr.io/acme/duckbuild:main") == "ghcr.io"
+    assert updater.registry_of("acme/duckbuild:main") == "docker.io"
+    assert updater.registry_of("localhost:5000/duckbuild") == "localhost:5000"
+
+
+# The page
+
+
+def test_the_updates_page_saves_the_mode_and_window(admin, sql):
+    browser, _ = admin
+    page = browser.get("/admin/updates")
+    assert page.status_code == 200
+    assert "Not running" in page.text
+    response = browser.post(
+        "/admin/updates",
+        data={"mode": "auto", "window_start": "02:00", "window_end": "04:00", "timezone": "Europe/Berlin"},
+    )
+    assert response.status_code == 200
+    i = instance(sql)
+    assert (i["update_mode"], i["update_window_start"], i["update_window_end"], i["update_timezone"]) == (
+        "auto", time(2), time(4), "Europe/Berlin",
+    )  # fmt: skip
+    bad = browser.post("/admin/updates", data={"mode": "auto", "window_start": "02:00", "timezone": "UTC"})
+    assert bad.status_code == 422
+    assert "Set both times, or neither." in bad.text
+
+
+def test_the_updates_page_shows_an_available_update_and_starts_it(admin, sql, up, docker):
+    browser, _ = admin
+    up.tick(NOON)
+    page = browser.get("/admin/updates").text
+    assert "Install main · 2222222" in page
+    browser.post("/admin/updates/install")
+    assert instance(sql)["update_install_requested_at"] is not None
+    up.tick(NOON)
+    u = latest(sql)
+    assert u["status"] == "installing"
+    assert u["requested_by"] is not None
+    assert "Installing main · 2222222" in browser.get("/admin/updates").text

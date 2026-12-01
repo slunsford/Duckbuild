@@ -142,6 +142,8 @@ class Worker:
                 "update runs set status = 'running', started_at = now(), heartbeat_at = now(), worker = %s"
                 " where id = ("
                 "   select r.id from runs r where r.status = 'queued'"
+                # An update is waiting for running runs to finish.
+                "   and (select runs_paused_at from instance) is null"
                 "   and not exists (select 1 from runs x where x.environment_id = r.environment_id"
                 "                   and x.status = 'running')"
                 "   order by r.queued_at, r.id limit 1 for update skip locked"

@@ -6,4 +6,4 @@ __pycache__/
 CLAUDE.local.md
 !.env.example
 .dev/
-.bench/
+.bench//backups/

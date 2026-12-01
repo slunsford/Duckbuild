@@ -18,8 +18,27 @@ TEMPLATES = Path(__file__).parent / "templates" / "email"
 # Status colors with a text label beside them, never color alone. The dark_
 # pair is for clients that honor prefers-color-scheme in email.
 TONES = {
-    "failure": {"label": "Failed", "fg": "#9f1f1f", "bg": "#fdecec", "dark_fg": "#ffb4b4", "dark_bg": "#3d1a1a"},
-    "recovery": {"label": "Recovered", "fg": "#0f5f2f", "bg": "#e6f4ea", "dark_fg": "#9fdcb2", "dark_bg": "#16331f"},
+    "failure": {
+        "label": "Failed",
+        "fg": "#9f1f1f",
+        "bg": "#fdecec",
+        "dark_fg": "#ffb4b4",
+        "dark_bg": "#3d1a1a",
+    },
+    "recovery": {
+        "label": "Recovered",
+        "fg": "#0f5f2f",
+        "bg": "#e6f4ea",
+        "dark_fg": "#9fdcb2",
+        "dark_bg": "#16331f",
+    },
+    "update": {
+        "label": "Update",
+        "fg": "#1f4f9f",
+        "bg": "#e8effc",
+        "dark_fg": "#adc6ff",
+        "dark_bg": "#1b2b4a",
+    },
     "test": {"label": "Test", "fg": "#1f4f9f", "bg": "#e8effc", "dark_fg": "#adc6ff", "dark_bg": "#1b2b4a"},
 }
 
@@ -41,7 +60,7 @@ class Node:
 
 @dataclass(frozen=True)
 class Message:
-    kind: str  # failure, recovery, test
+    kind: str  # failure, recovery, test, update
     instance_name: str
     accent: str
     subject: str

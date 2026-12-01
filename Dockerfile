@@ -71,10 +71,24 @@ RUN useradd --system --uid 10001 duckbuild \
     && mkdir -p /var/lib/duckbuild/artifacts /var/lib/duckbuild/work \
     && chown -R duckbuild /var/lib/duckbuild
 
+# The updater drives Docker through the host's socket: the CLI and its Compose plugin, both static binaries.
+COPY --from=docker:29-cli /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=docker/compose-bin:v5.1.1 /docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose
+
 # The virtualenv has absolute paths, so it goes to the same place it was built.
 COPY --from=build /app /app
 COPY --from=semantic /opt/python /opt/python
 COPY --from=semantic /app/semantic/.venv /app/semantic/.venv
+# What a host needs beside .env. The updater copies compose.yaml and Caddyfile from each new image, and a new
+# host can take all four from the image it will run.
+COPY compose.yaml Caddyfile .env.example bin/install-dbt /app/deploy/
+
+# The publish workflow names the version (a release's, or the branch) and the commit.
+ARG DUCKBUILD_VERSION=
+ARG DUCKBUILD_REVISION=
+ENV DUCKBUILD_VERSION=${DUCKBUILD_VERSION} DUCKBUILD_REVISION=${DUCKBUILD_REVISION}
+LABEL org.opencontainers.image.version=${DUCKBUILD_VERSION} org.opencontainers.image.revision=${DUCKBUILD_REVISION}
+
 WORKDIR /app
 USER duckbuild
 ENV PATH="/app/.venv/bin:$PATH"
