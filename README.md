@@ -24,7 +24,7 @@ Python, Postgres, server-rendered Jinja and htmx with plain CSS, and the dbt v2 
 On a host with Docker, a DNS name pointing at it, and ports 80 and 443 open. Copy `.env.example` to `.env` and fill it in, then:
 
 ```sh
-docker compose run --rm web duckbuild keygen   # paste all four keys into .env
+docker run --rm ghcr.io/slunsford/duckbuild:stable duckbuild keygen   # paste all four keys into .env
 bin/install-dbt 2.0.11                          # a dbt v2 binary, into ./dbt
 docker compose up -d
 docker compose logs web                         # shows the one-time setup code
@@ -47,7 +47,7 @@ On a fresh Ubuntu 26.04 Droplet (2 GB of RAM or more, created with your SSH key)
    ```
 
 4. `cp .env.example .env` and set `DUCKBUILD_BASE_URL`, `DOMAIN` and `POSTGRES_PASSWORD`, then `./install-dbt 2.0.11 ./dbt`. To start on other images, such as your fork's, set `DUCKBUILD_IMAGE` too (all lowercase), and take the files from that image instead. If it's private, run `docker login ghcr.io` first, with a token that can read packages.
-5. Run `docker compose run --rm web duckbuild keygen`, paste all four keys into `.env` and keep a copy off the host. Run `docker compose up -d`.
+5. Run `docker run --rm ghcr.io/slunsford/duckbuild:stable duckbuild keygen`, paste all four keys into `.env` and keep a copy off the host. It's `docker run`, not `docker compose run`, because Compose won't start anything until the keys are set. Run `docker compose up -d`.
 
 ### Updates
 
