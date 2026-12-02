@@ -72,6 +72,32 @@ def effects(log_text: str | None, database: str) -> list[str] | None:
     return sorted(set(found)) if found else None
 
 
+STEP = re.compile(r"^\s*@flight-run\s+\S+\s+(running|ok|failed|skipped)\b")
+ROWS = re.compile(r"""(?:^|\s)rows=(?:"([^"]*)"|'([^']*)'|(\S+))""")
+
+
+def empty(log_text: str | None, database: str) -> list[str]:
+    """The tables a run's @flight-run lines say got no rows: each finished step that names one printed rows=0
+    or was skipped. A step that names a table without a count may have loaded it, and so may one whose count
+    covers several tables when it isn't 0."""
+    counted: dict[str, bool] = {}
+    for line in (log_text or "").splitlines():
+        step = STEP.match(line)
+        if not step or step.group(1) == "running":
+            continue
+        rows = ROWS.search(line)
+        count = next(g for g in rows.groups() if g is not None) if rows else None
+        none = step.group(1) == "skipped" or count == "0"
+        for match in EFFECT.finditer(line):
+            value = next(g for g in match.groups() if g is not None)
+            for effect in value.split(","):
+                kind, _, name = effect.strip().partition(":")
+                if kind == "table" and name:
+                    table = qualify(name, database)
+                    counted[table] = counted.get(table, True) and none
+    return sorted(t for t, none in counted.items() if none)
+
+
 def written(queries: list[str], database: str) -> list[str] | None:
     """The tables a run's queries wrote, or None when none of them recognizably wrote one."""
     found = {qualify(m.group(1), database) for q in queries if (m := WRITE.match(q))}
@@ -331,13 +357,14 @@ def for_run(conn: Conn, run_id: int) -> dict[str, Any] | None:
         )
         flight["runs"].append({"id": r["flight_run_id"], "number": r["run_number"]})
     run = conn.execute(
-        "select trigger, landed_scope, landed_sources from runs where id = %s", (run_id,)
+        "select trigger, landed_scope, landed_sources, landed_empty from runs where id = %s", (run_id,)
     ).fetchone()
     return {
         "flights": list(flights.values()),
         "narrowed": run["trigger"] == "flights",
         "scope": run["landed_scope"],
         "sources": run["landed_sources"] or [],
+        "empty": run["landed_empty"] or [],
     }
 
 
@@ -350,27 +377,27 @@ def _names(names: list[str]) -> str:
 # What the run builds
 
 
-def landed_tables(conn: Conn, run_id: int) -> tuple[list[str], list[str] | None, dict[str, Any] | None]:
-    """The flights that landed for a run, the tables they wrote (None if any run's are unknown), and the
-    flights environment they came from."""
+def landed_tables(
+    conn: Conn, run_id: int
+) -> tuple[list[str], list[str] | None, dict[str, Any] | None, list[str]]:
+    """The flights that landed for a run, the tables they loaded rows into (None if any run's are unknown), the
+    flights environment they came from, and the tables they wrote that got no rows in any of them."""
     rows = conn.execute(
-        "select f.name, r.wrote, e.target_database, e.source_name from flight_landings l"
+        "select f.name, r.wrote, r.empty, e.target_database, e.source_name from flight_landings l"
         " join flight_runs r on r.id = l.flight_run_id join flights f on f.id = l.flight_id"
         " join environments e on e.id = f.environment_id where l.run_id = %s order by f.name",
         (run_id,),
     ).fetchall()
     if not rows:
-        return [], None, None
+        return [], None, None, []
     names = sorted({r["name"] for r in rows})
-    tables: set[str] | None = set()
-    for r in rows:
-        if r["wrote"] is None:
-            tables = None
-            break
-        assert tables is not None
-        tables |= set(r["wrote"])
     source = {"database": rows[0]["target_database"], "alias": rows[0]["source_name"]}
-    return names, sorted(tables) if tables is not None else None, source
+    if any(r["wrote"] is None for r in rows):
+        return names, None, source, []
+    # A table counts once any of the runs loaded rows into it.
+    wrote = {t for r in rows for t in r["wrote"]}
+    loaded = {t for r in rows for t in set(r["wrote"]) - set(r["empty"] or [])}
+    return names, sorted(loaded), source, sorted(wrote - loaded)
 
 
 def selectors(manifest: Path, tables: list[str], database: str, alias: str) -> list[str] | None:

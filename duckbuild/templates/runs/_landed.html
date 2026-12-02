@@ -1,17 +1,35 @@
 {#- The flights a run took in and the sources it built from, as rows of a details list. Flights link only where
-    their pages exist for the reader. -#}
+    their pages exist for the reader. A long list starts closed, under its count. -#}
+{% macro listed(count, noun) %}
+{% if count > 5 %}<details class="landed-list"><summary>{{ count }} {{ noun }}</summary>{{ caller() }}</details>
+{% else %}{{ caller() }}{% endif %}
+{% endmacro %}
+
 {% macro landed_rows(landed) %}
 <dt>Landed</dt>
-<dd>{% for f in landed.flights %}{% if f.url %}<a href="{{ f.url }}">{{ f.name }}</a>{% else %}{{ f.name }}{% endif %} ({% for r in f.runs %}{% if f.url %}<a href="{{ f.url }}/runs/{{ r.id }}">#{{ r.number }}</a>{% else %}#{{ r.number }}{% endif %}{{ ", " if not loop.last }}{% endfor %}){{ ", " if not loop.last }}{% endfor %}</dd>
+<dd>{% call listed(landed.flights|length, "flights") %}<ul class="plain-list">
+  {% for f in landed.flights %}<li>{% if f.url %}<a href="{{ f.url }}">{{ f.name }}</a>{% else %}{{ f.name }}{% endif %} ({% for r in f.runs %}{% if f.url %}<a href="{{ f.url }}/runs/{{ r.id }}">#{{ r.number }}</a>{% else %}#{{ r.number }}{% endif %}{{ ", " if not loop.last }}{% endfor %})</li>
+  {% endfor %}</ul>{% endcall %}</dd>
 {% if not landed.narrowed %}
 <dt>Sources</dt><dd>All: it builds everything the job builds</dd>
 {% elif landed.scope == "sources" %}
-<dt>Sources</dt><dd>{% for s in landed.sources %}<code>{{ s }}</code>{{ ", " if not loop.last }}{% endfor %}, and what's downstream of them</dd>
+<dt>Sources</dt>
+<dd>{% call listed(landed.sources|length, "sources") %}<ul class="plain-list">
+  {% for s in landed.sources %}<li><code>{{ s }}</code></li>
+  {% endfor %}</ul>{% endcall %}</dd>
 {% elif landed.scope == "unknown_tables" %}
 <dt>Sources</dt><dd>All: it couldn't tell which tables the flights wrote</dd>
 {% elif landed.scope == "no_build" %}
 <dt>Sources</dt><dd>All: there's no successful build to find the sources in yet</dd>
 {% elif landed.scope == "no_sources" %}
 <dt>Sources</dt><dd>None: no dbt source reads what landed, so there was nothing to build</dd>
+{% elif landed.scope == "no_rows" %}
+<dt>Sources</dt><dd>None: nothing that landed got any rows, so there was nothing to build</dd>
+{% endif %}
+{% if landed.empty %}
+<dt>No rows</dt>
+<dd>{% call listed(landed.empty|length, "tables") %}<ul class="plain-list">
+  {% for t in landed.empty %}<li><code>{{ t }}</code></li>
+  {% endfor %}</ul>{% endcall %}</dd>
 {% endif %}
 {% endmacro %}

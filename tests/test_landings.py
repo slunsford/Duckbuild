@@ -24,6 +24,25 @@ def test_tables_from_effects_and_queries():
     ]
     assert landings.effects("no progress here", "ingest") is None
 
+    counted = "\n".join(
+        [
+            "@flight-run orders running effect=table:main.orders",
+            "@flight-run orders ok rows=0 effect=table:main.orders",
+            "@flight-run items ok rows=0 effect=table:main.items",
+            "@flight-run items_backfill ok rows=5 effect=table:main.items",
+            "@flight-run both ok rows=3 effect=table:main.a,table:main.b",
+            "@flight-run uncounted ok effect=table:main.c",
+            "@flight-run old skipped effect=table:main.d",
+            "@flight-run none ok rows=0 effect=table:main.e,table:main.f",
+        ]
+    )
+    assert landings.empty(counted, "ingest") == [
+        "ingest.main.d",
+        "ingest.main.e",
+        "ingest.main.f",
+        "ingest.main.orders",
+    ]
+
     queries = [
         "select 1",
         'CREATE OR REPLACE TABLE "ingest".main.orders AS SELECT 1',
@@ -169,6 +188,38 @@ def test_a_watched_flight_landing_starts_a_narrowed_build(worker, sql, keys, rep
     assert "Couldn't tell which tables landed" in log_text(sql, third)
     assert "$ dbt build --target prod" in log_text(sql, third)
     assert landings.for_run(sql, third)["scope"] == "unknown_tables"
+
+    # Tables that got no rows are left out of the build. (The full build above replaced the manifest.)
+    sql.execute("update environment_state set run_id = %s where environment_id = %s", (state_run, prod))
+    account.add_run(
+        "orders",
+        "SUCCEEDED",
+        exit_code=0,
+        lines=[
+            "@flight-run load ok rows=4 effect=table:main.orders",
+            "@flight-run extra ok rows=0 effect=table:main.other",
+        ],
+    )
+    follow(worker)
+    Scheduler(worker.settings).tick(sql)
+    fourth = sql.execute("select max(id) as id from runs where job_id = %s", (job_id,)).fetchone()["id"]
+    worker.run_once()
+    log = log_text(sql, fourth)
+    assert "Leaving out ingest.main.other, which got no rows." in log
+    assert "$ dbt build --select source:shop.orders+ --target prod" in log
+    assert landings.for_run(sql, fourth)["empty"] == ["ingest.main.other"]
+
+    # When nothing got rows, there's nothing to build.
+    account.add_run(
+        "orders", "SUCCEEDED", exit_code=0, lines=["@flight-run load ok rows=0 effect=table:main.orders"]
+    )
+    follow(worker)
+    Scheduler(worker.settings).tick(sql)
+    fifth = sql.execute("select max(id) as id from runs where job_id = %s", (job_id,)).fetchone()["id"]
+    worker.run_once()
+    assert "Nothing that landed got any rows, so there's nothing to build." in log_text(sql, fifth)
+    assert run_row(sql, fifth)["status"] == "success"
+    assert landings.for_run(sql, fifth)["scope"] == "no_rows"
 
 
 def test_landings_wait_to_settle_and_for_all(worker, sql, keys, repo):
@@ -429,7 +480,7 @@ def test_a_failed_runs_landings_go_to_the_next_run(worker, sql, keys, repo):
     assert second != first
     reason = sql.execute("select reason from trigger_log where run_id = %s", (second,)).fetchone()["reason"]
     assert reason == f"orders landed. It also rebuilds what run #{first} didn't."
-    _, tables, _ = landings.landed_tables(sql, second)
+    _, tables, _, _ = landings.landed_tables(sql, second)
     assert tables == ["ingest.main.items", "ingest.main.orders"]
     # The failed run's page still says what it took in.
     assert len(landings.for_run(sql, first)["flights"][0]["runs"]) == 1

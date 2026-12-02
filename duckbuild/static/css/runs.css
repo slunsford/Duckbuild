@@ -307,3 +307,15 @@
   .filter-box { flex: 1 1 14rem; max-width: 26rem; min-width: 0; margin: 0 0 0 auto; }
   .filter-box-field { max-width: none; min-width: 0; }
 }
+
+/* A run's long list of landed flights, sources or tables, closed under its count. */
+.landed-list {
+  summary { color: var(--accent-strong); cursor: pointer; }
+  /* As many columns as fit, filled top to bottom. */
+  .plain-list {
+    margin: 0.5rem 0 0;
+    columns: 16rem;
+    column-gap: 1.5rem;
+    li { padding: 0 0 0.4rem; border: 0; break-inside: avoid; }
+  }
+}

@@ -1324,13 +1324,19 @@ class Worker:
         The sources come from the latest successful build's manifest: this environment's, else the one the job
         defers to. When the tables or the manifest are unknown, the steps run as the job defines them.
         """
-        names, tables, source = landings.landed_tables(conn, run["id"])
+        names, tables, source, nothing = landings.landed_tables(conn, run["id"])
         if names:
             log_writer.write(f"Landed: {', '.join(names)}")
         if tables is None or source is None:
             log_writer.write("Couldn't tell which tables landed, so building everything the job builds.")
             self._landed_scope(conn, run["id"], "unknown_tables")
             return run_steps
+        if nothing:
+            log_writer.write(f"Leaving out {', '.join(nothing)}, which got no rows.")
+        if not tables and nothing:
+            log_writer.write("Nothing that landed got any rows, so there's nothing to build.")
+            self._landed_scope(conn, run["id"], "no_rows", empty=nothing)
+            return None
         state = conn.execute(
             "select s.run_id from environment_state s join jobs j on j.id = %s"
             " where s.environment_id in (j.environment_id, j.defer_environment_id)"
@@ -1351,17 +1357,17 @@ class Worker:
             log_writer.write(
                 "There's no successful build to find the sources in yet, so building everything the job builds."
             )
-            self._landed_scope(conn, run["id"], "no_build")
+            self._landed_scope(conn, run["id"], "no_build", empty=nothing)
             return run_steps
         if not select:
             log_writer.write(
                 f"No dbt source reads {', '.join(tables) or 'what landed'}, so there's nothing to build."
             )
-            self._landed_scope(conn, run["id"], "no_sources")
+            self._landed_scope(conn, run["id"], "no_sources", empty=nothing)
             return None
         log_writer.write(f"Building what reads {', '.join(tables)}: {' '.join(select)}")
         self._landed_scope(
-            conn, run["id"], "sources", [s.removeprefix("source:").removesuffix("+") for s in select]
+            conn, run["id"], "sources", [s.removeprefix("source:").removesuffix("+") for s in select], nothing
         )
         narrowed = []
         for step in run_steps:
@@ -1375,10 +1381,18 @@ class Worker:
             narrowed.append(step)
         return narrowed
 
-    def _landed_scope(self, conn: Conn, run_id: int, scope: str, sources: list[str] | None = None) -> None:
-        """Record how a flights landed run chose what to build, for its page."""
+    def _landed_scope(
+        self,
+        conn: Conn,
+        run_id: int,
+        scope: str,
+        sources: list[str] | None = None,
+        empty: list[str] | None = None,
+    ) -> None:
+        """Record how a flights landed run chose what to build, and the tables it left out, for its page."""
         conn.execute(
-            "update runs set landed_scope = %s, landed_sources = %s where id = %s", (scope, sources, run_id)
+            "update runs set landed_scope = %s, landed_sources = %s, landed_empty = %s where id = %s",
+            (scope, sources, empty or None, run_id),
         )
 
     def _settle_steps(self, conn: Conn, run_id: int, status: str) -> None:

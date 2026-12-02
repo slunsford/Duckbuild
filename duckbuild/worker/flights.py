@@ -1038,5 +1038,9 @@ def land(
         )
     except RunError as e:
         log.warning("Couldn't publish %s's new data to the share's readers: %s", flight["name"], e)
-    conn.execute("update flight_runs set wrote = %s where id = %s", (wrote, flight_run_id))
+    # Row counts come only from the effects: a table the queries wrote may have got rows.
+    nothing = [t for t in landings.empty(log_text, database) if t in wrote] if wrote and not truncated else []
+    conn.execute(
+        "update flight_runs set wrote = %s, empty = %s where id = %s", (wrote, nothing or None, flight_run_id)
+    )
     landings.record(conn, flight_run_id)

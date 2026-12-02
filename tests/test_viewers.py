@@ -118,15 +118,31 @@ def test_a_flights_landed_run_says_what_landed_and_what_it_built(app, admin, sql
         (flight,),
     ).fetchone()["id"]
     run = finished_run(
-        sql, jobs["Nightly"], trigger="flights", landed_scope="sources", landed_sources=["shop.orders"]
+        sql,
+        jobs["Nightly"],
+        trigger="flights",
+        landed_scope="sources",
+        landed_sources=["shop.orders"],
+        landed_empty=["ingest.main.refunds"],
     )
     sql.execute("insert into run_landings (run_id, flight_run_id) values (%s, %s)", (run, flight_run))
 
     page = make_viewer(app, browser, "operator").get(f"/runs/{run}").text
     assert '<a href="/ingest/flights/orders">orders</a>' in page
     assert f'<a href="/ingest/flights/orders/runs/{flight_run}">#7</a>' in page
-    assert "<code>shop.orders</code>, and what's downstream" in page
+    assert "<li><code>shop.orders</code></li>" in page and "downstream" not in page
+    assert "<li><code>ingest.main.refunds</code></li>" in page and "landed-list" not in page
 
     # Viewers see the same, without links to flight pages they can't open.
-    page = make_viewer(app, browser).get(f"/runs/{run}").text
-    assert "orders (#7)" in page and "<code>shop.orders</code>" in page and "/ingest/flights" not in page
+    viewer = make_viewer(app, browser)
+    page = viewer.get(f"/runs/{run}").text
+    assert (
+        "<li>orders (#7)</li>" in page
+        and "<code>shop.orders</code>" in page
+        and "/ingest/flights" not in page
+    )
+
+    # A long list starts closed, under its count.
+    sql.execute("update runs set landed_sources = %s where id = %s", ([f"shop.t{i}" for i in range(12)], run))
+    page = viewer.get(f"/runs/{run}").text
+    assert '<details class="landed-list"><summary>12 sources</summary>' in page
