@@ -83,8 +83,8 @@ class Site:
 
     @cached_property
     def nav(self) -> dict[str, Any]:
-        """What the docs sidebar lists, below the hand-written pages: marts and metrics down to each one, intermediate
-        and staging by folder, then the other kinds with how many there are."""
+        """What the docs sidebar lists, below the hand-written pages: marts down to each one, metrics by domain,
+        intermediate and staging by folder, then the other kinds with how many there are."""
         groups = []
         for layer in LAYERS:
             rows = self.of_layer(layer)
@@ -107,7 +107,8 @@ class Site:
                         "path": "metrics/",
                         "glyph": GLYPHS["metric"],
                         "count": len(metrics),
-                        "open": True,
+                        # A project can have hundreds: they're listed by domain, each linking to its heading.
+                        "open": False,
                     }
                     | folders(metrics, "domain", last="Other")
                 )
@@ -117,7 +118,7 @@ class Site:
         ]
         # A group of just one folder doesn't need it: its models or metrics are listed under the group itself, and a
         # folder that only links to its heading is left out. Intermediate and staging list only their folders, never
-        # their models, even those in no folder.
+        # their models, even those in no folder; so do metrics, by domain.
         for g in groups:
             if len(g["folders"]) == 1 and not g["loose"]:
                 g["loose"] = g["folders"][0]["rows"]

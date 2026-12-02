@@ -483,7 +483,7 @@ def test_the_overview_leads_with_marts_and_metrics(served):
     assert "Also documented" not in page and 'class="tabs' not in page
 
 
-def test_the_sidebar_lists_the_site_with_marts_and_metrics_down_to_each_one(served):
+def test_the_sidebar_lists_the_site_with_marts_down_to_each_one_and_metrics_by_domain(served):
     nav = section_nav(served.get("/docs/prod/model/orders/").text)
     order = [
         'href="/docs/prod/"',
@@ -495,12 +495,12 @@ def test_the_sidebar_lists_the_site_with_marts_and_metrics_down_to_each_one(serv
         "/docs/prod/macros/",
     ]
     assert [nav.index(o) for o in order] == sorted(nav.index(o) for o in order)
-    # Marts and metrics go down to each one; the current page is marked, and its group with it.
+    # Marts go down to each one; the current page is marked, and its group with it.
     assert 'href="/docs/prod/model/orders/" title="orders" aria-current="page"' in nav
     assert 'href="/docs/prod/marts/" aria-current="true"' in nav
-    # Metrics have just the one domain, so they're listed under Metrics without it.
-    metrics = nav[nav.index("/docs/prod/metrics/") :]
-    assert 'href="/docs/prod/metric/revenue/"' in metrics and "<summary><span>Finance</span>" not in nav
+    # Metrics can run to hundreds, so they're listed by domain, never one by one; with just the one domain, not even
+    # that.
+    assert "/docs/prod/metric/revenue/" not in nav and "folder-finance" not in nav
     assert "Writing pages" in nav  # For operators and admins
     assert nav.index('class="docs-picker"') < nav.index('href="/docs/prod/"')  # The picker heads it
 
