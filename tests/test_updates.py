@@ -1,6 +1,7 @@
 """Updates: the updater follows its image's tag, installs new images, and puts the old one back when one fails."""
 
 import os
+import re
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
 
@@ -437,6 +438,20 @@ def test_the_updates_page_shows_an_available_update_and_starts_it(admin, sql, up
     assert u["status"] == "installing"
     assert u["requested_by"] is not None
     assert "Installing main · 2222222" in browser.get("/admin/updates").text
+
+
+def test_the_page_follows_a_check_or_install_until_it_settles(admin, sql):
+    browser, _ = admin
+    sql.execute("update instance set dbt_version = '2.0.0'")
+    polls = lambda: re.findall(r'hx-select="#(\w+)"', browser.get("/admin/updates").text)  # noqa: E731
+    assert polls() == []
+    browser.post("/admin/updates/check")
+    browser.post("/admin/updates/dbt/check")
+    assert polls() == ["version", "dbt", "history"]
+    sql.execute("update instance set update_check_requested_at = null, dbt_check_requested_at = null")
+    assert polls() == []
+    sql.execute("update instance set dbt_install_requested_at = now()")
+    assert polls() == ["dbt"]
 
 
 def test_the_window_is_only_for_automatic_updates(admin, sql):

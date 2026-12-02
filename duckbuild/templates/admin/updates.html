@@ -4,8 +4,13 @@
 {% block content %}
 {% include "admin/_settings_header.html" %}
 {% set i = updates_instance %}
+{# While the updater or worker has a request to answer, a section polls itself, so its buttons and facts follow along without a reload. While Duckbuild restarts the polls fail, and they carry on until it's back. #}
+{% set version_busy = i.update_check_requested_at or i.update_install_requested_at or active %}
+{% set dbt = namespace(busy=i.dbt_check_requested_at or i.dbt_install_requested_at or not i.dbt_version) %}
+{% for version in dbt_pinned %}{% set d = dbt_installs.get(version) %}{% if not d or d.status not in ("installed", "failed") %}{% set dbt.busy = True %}{% endif %}{% endfor %}
+{% macro poll(id, busy) %}{% if busy %}hx-get="/admin/updates" hx-trigger="every 3s" hx-select="#{{ id }}" hx-target="this" hx-swap="outerHTML"{% endif %}{% endmacro %}
 
-<section class="panel update-version">
+<section class="panel update-version" id="version" {{ poll("version", version_busy) }}>
   <h2>Version</h2>
   <dl class="details">
     <dt>Running</dt>
@@ -61,7 +66,7 @@
   {% endif %}
 </section>
 
-<section class="panel update-version" id="dbt">
+<section class="panel update-version" id="dbt" {{ poll("dbt", dbt.busy) }}>
   <h2>dbt</h2>
   <dl class="details">
     <dt>In use</dt>
@@ -137,7 +142,7 @@
   </form>
 </section>
 
-<section class="panel">
+<section class="panel" id="history" {{ poll("history", version_busy) }}>
   <h2>History</h2>
   {% if history %}
   <table class="data-table">
