@@ -370,7 +370,7 @@ def test_check_then_apply(admin, sql, worker):
     ran.clear()
     browser.post(f"/projects/main/environments/reconcile/{plan['id']}/apply", data={"confirm": "1"})
     worker.process_reconcile()
-    assert ran == [("md_secret_token_abcd", ['use "analytics_prod"', 'drop database "stale_db"'])]
+    assert ran == [("md_secret_token_abcd", ['drop database "stale_db"'])]
     assert not sql.execute("select 1 from environment_databases where id = %s", (stale_id,)).fetchone()
 
     audit = [

@@ -18,6 +18,8 @@ from duckbuild.worker.errors import Blocked, RunError
 
 # What prepare_account says when it makes the target database; the worker records those made for pull requests.
 CREATED = "Created the database "
+# The in-memory catalog each session works in, so none depends on the account having a default database.
+LOCAL = "duckbuild_local"
 # A Validate check reads three small tables; past this it's stopped.
 CHECK_SECONDS = 30
 
@@ -34,16 +36,29 @@ def session_path(token: str) -> str:
 
 
 def connect(token: str, work_dir: Path) -> duckdb.DuckDBPyConnection:
-    """A connection to MotherDuck as the token's account. The token goes in config, never in a string we log."""
+    """A connection to MotherDuck as the token's account. The token goes in config, never in a string we log.
+
+    `md:` starts in the account's default database, my_db. An account without one (dropped, or a service account
+    that never had it) starts in no catalog at all, and every query fails with `Catalog "" does not exist`. So each
+    session moves to an empty in-memory catalog of its own: nothing here relies on a current database, every name
+    is qualified, and no MotherDuck database is ever the one in use, so any of them can be dropped.
+    """
     extensions = work_dir / "duckdb-extensions"
     extensions.mkdir(parents=True, exist_ok=True)
     try:
-        return duckdb.connect(
+        conn = duckdb.connect(
             session_path(token),
             config={"motherduck_token": token, "extension_directory": str(extensions)},
         )
     except duckdb.Error as e:
         raise RunError(f"Couldn't connect to MotherDuck as the service account: {e}") from e
+    try:
+        conn.execute(f"attach if not exists ':memory:' as {LOCAL}")
+        conn.execute(f"use {LOCAL}")
+    except duckdb.Error as e:
+        conn.close()
+        raise RunError(f"Connected to MotherDuck, but couldn't start a session: {e}") from e
+    return conn
 
 
 def prepare_account(

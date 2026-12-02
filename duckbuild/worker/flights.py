@@ -94,7 +94,12 @@ def _setup(
     for flight in found:
         flight.config = flights.config_for(flight, overrides, key, env["target_database"])
     if found and (overrides or key):
-        named = [*overrides, *([f"{key}={env['target_database']}"] if key else [])]
+        # A pull request's runs write to its clone; the plan still compares against a deploy's config.
+        clone = run["database_override"] if run["kind"] == "flights_check" else None
+        database = (
+            f"{env['target_database']} (runs here write to {clone})" if clone else env["target_database"]
+        )
+        named = [*overrides, *([f"{key}={database}"] if key else [])]
         log_writer.write(f"Config from {env['name']}, over each flight's own: {', '.join(named)}")
     for problem in problems:
         log_writer.write(f"Couldn't read {problem}")

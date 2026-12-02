@@ -357,9 +357,7 @@ def plan(
     planned: set[tuple[int, tuple[str, ...]]] = set()
 
     def op(env: dict[str, Any], action: str, summary: str, statements: list[str], **record: Any) -> None:
-        # A drop first switches to the environment's target database, which differs between environments on one
-        # connection, so the key leaves that out.
-        key = (env["connection_id"], tuple(s for s in statements if not s.startswith("use ")))
+        key = (env["connection_id"], tuple(statements))
         if key in planned:
             return
         planned.add(key)
@@ -411,9 +409,7 @@ def plan(
                         env,
                         "drop_database",
                         f"Drop database {d['name']}",
-                        # MotherDuck won't drop the database a session is using, which a token's default
-                        # database (my_db) is, so the drop moves to the target database first.
-                        [f"use {quote(env['target_database'])}", f"drop database {quote(d['name'])}"],
+                        [f"drop database {quote(d['name'])}"],
                         record_table="environment_databases",
                         record_id=d["id"],
                     )

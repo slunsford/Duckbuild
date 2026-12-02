@@ -496,10 +496,27 @@ def test_each_motherduck_account_gets_its_own_duckdb_instance(monkeypatch, tmp_p
     from duckbuild.worker import motherduck
 
     opened = []
-    monkeypatch.setattr(motherduck.duckdb, "connect", lambda path, config: opened.append((path, config)))
+    real_connect = motherduck.duckdb.connect
+
+    def fake(path, config):
+        opened.append((path, config))
+        return real_connect()
+
+    monkeypatch.setattr(motherduck.duckdb, "connect", fake)
     for token in ("md_flights_token", "md_prod_token", "md_flights_token"):
-        motherduck.connect(token, tmp_path)
+        motherduck.connect(token, tmp_path).close()
     paths = [path for path, _ in opened]
     assert paths[0] != paths[1] and paths[0] == paths[2]
     assert all(path.startswith("md:?session_name=") and "token" not in path for path in paths)
     assert opened[1][1]["motherduck_token"] == "md_prod_token"
+
+
+def test_a_motherduck_session_never_relies_on_a_default_database(monkeypatch, tmp_path):
+    # `md:` starts in the account's my_db. An account without one starts in no catalog, and every query fails
+    # with `Catalog "" does not exist`, so each session works in a local catalog of its own.
+    from duckbuild.worker import motherduck
+
+    real_connect = motherduck.duckdb.connect
+    monkeypatch.setattr(motherduck.duckdb, "connect", lambda path, config: real_connect())
+    with motherduck.connect("md_flights_token", tmp_path) as conn:
+        assert conn.execute("select current_database()").fetchone() == (motherduck.LOCAL,)

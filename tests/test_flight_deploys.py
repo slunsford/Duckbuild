@@ -247,6 +247,7 @@ def test_a_pull_request_runs_its_changed_flights_against_a_clone(worker, sql, ke
     log = log_text(sql, run_id)
     assert run_row(sql, run_id)["status"] == "success", log
     assert "orders: Changes main.py; runs once deployed" in log
+    assert "TARGET_DATABASE=ingest (runs here write to ingest_pr_7)" in log
     assert "Cloned ingest as ingest_pr_7" in log
     assert "Deployed orders as pr-7-orders, writing to ingest_pr_7" in log
     assert account.clones == [("ingest", "ingest_pr_7")]
