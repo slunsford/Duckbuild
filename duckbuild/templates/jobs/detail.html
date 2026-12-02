@@ -33,7 +33,11 @@
       {%- elif job.on_flights_landed %}
         {%- set names %}{% for name in landed %}<code>{{ name }}</code>{{ " and " if loop.revindex == 2 else ", " if not loop.last }}{% endfor %}{% endset -%}
         {%- set wait = job.landed_wait_minutes ~ " minute" ~ ("s" if job.landed_wait_minutes != 1 else "") -%}
-        {%- if job.on_flights_landed == "each" -%}
+        {%- if job.landed_all_flights and job.on_flights_landed == "each" -%}
+        After any flight lands, including ones deployed later{% if job.landed_wait_minutes %}, once nothing else has landed for {{ wait }}{% endif %}
+        {%- elif job.landed_all_flights -%}
+        Once all flights have landed, including ones deployed later{% if job.landed_wait_minutes %}, and nothing else has for {{ wait }}{% endif %}
+        {%- elif job.on_flights_landed == "each" -%}
         After {{ "each of " if landed|length > 1 }}{{ names }} lands{% if job.landed_wait_minutes %}, once nothing else has landed for {{ wait }}{% endif %}
         {%- else -%}
         Once all of {{ names }} have landed{% if job.landed_wait_minutes %} and nothing else has for {{ wait }}{% endif %}

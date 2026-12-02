@@ -42,6 +42,9 @@ body:has(option[data-git-kind="merge"]:checked) .job-types li:has(> [data-kind="
 fieldset.schedule-form:has(input[name="add_schedule"]):not(:has(input[name="add_schedule"]:checked)) .schedule-fields { display: none; }
 fieldset.schedule-form .schedule-fields { margin-top: 1rem; }
 
+/* While All is ticked, each flight is ticked and locked, and looks it. */
+.landed-trigger .check:has(input[name="landed_flights"]:disabled) { opacity: 0.6; }
+
 /* A flights landed job's schedule: the window applies only with them, and replaces waiting all day for all. */
 .landed-pace {
   &:not(.is-paced, :has(input[name="add_schedule"]:checked)) .landed-window:not(:has(.has-error)) { display: none; }

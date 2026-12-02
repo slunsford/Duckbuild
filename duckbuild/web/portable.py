@@ -15,7 +15,7 @@ from typing import Any
 
 from psycopg import sql
 
-from duckbuild import audit, connections, ingest, reconcile, schedules, semantic, steps
+from duckbuild import audit, connections, ingest, operations, reconcile, schedules, semantic, steps
 from duckbuild.db import Conn
 from duckbuild.schedules import DAY_SETS, ScheduleError
 from duckbuild.web import routes_environments as environments
@@ -38,6 +38,7 @@ JOB_FIELDS = (
     "landed_wait_minutes",
     "landed_deadline_hours",
     "landed_window_minutes",
+    "landed_all_flights",
 )
 
 
@@ -509,6 +510,7 @@ def _check_job(check: _Checker, j: dict[str, Any], env_where: str) -> dict[str, 
         if isinstance(j.get("landed_window_minutes"), int) and 0 <= j["landed_window_minutes"] <= 1440
         else 120,
         "landed_flights": [check.text(n) for n in check.items(j, "landed_flights", where)],
+        "landed_all_flights": j.get("landed_all_flights") is True,
     }
     if values["on_pull_request"] + values["on_merges_and_releases"] + bool(values["on_flights_landed"]) > 1:
         check.problem(
@@ -717,6 +719,8 @@ def apply_import(conn: Conn, settings, user_id: int, plan: dict[str, Any]) -> di
                 "connections_reused": [c["name"] for c in plan["connections"] if c["existing"]],
             },
         )
+    # A job watching all flights watches every one its new environment reads that's deployed already.
+    operations.watch_all_flights(conn)
     return {"project": project, "added": added, "warnings": warnings}
 
 
@@ -776,8 +780,8 @@ def _fill_environment(conn: Conn, env: dict[str, Any], env_ids: dict[str, int]) 
         created = conn.execute(
             "insert into jobs (environment_id, name, steps, defer_environment_id, enabled, schedules_paused,"
             " on_pull_request, pr_isolation, diff_samples, on_merges_and_releases, on_flights_landed,"
-            " landed_wait_minutes, landed_deadline_hours, landed_window_minutes)"
-            " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id",
+            " landed_wait_minutes, landed_deadline_hours, landed_window_minutes, landed_all_flights)"
+            " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id",
             (
                 row["id"],
                 v["name"],
@@ -793,6 +797,7 @@ def _fill_environment(conn: Conn, env: dict[str, Any], env_ids: dict[str, int]) 
                 v["landed_wait_minutes"],
                 v["landed_deadline_hours"],
                 v["landed_window_minutes"],
+                v["landed_all_flights"],
             ),
         ).fetchone()
         assert created is not None

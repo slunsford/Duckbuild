@@ -211,7 +211,13 @@ def test_the_job_form_sets_the_flights_trigger(app, admin, sql, keys, worker, re
     ).fetchone()["id"]
 
     page = browser.get("/main/prod/jobs/new?type=flights").text
-    assert "Flights landed" in page and "Flights of Ingest" in page and 'value="orders"' not in page
+    assert (
+        "Flights landed" in page
+        and 'id="landed-flights-label">Flights</p>' in page
+        and 'value="orders"' not in page
+    )
+    # Waiting for all of them comes first, and is the default.
+    assert page.index('value="all" checked') < page.index('value="each"')
     bad = browser.post(
         "/main/prod/jobs",
         data={"name": "Landed", "steps": ["build"], "enabled": "on", "on_flights_landed": "on"},
@@ -241,6 +247,62 @@ def test_the_job_form_sets_the_flights_trigger(app, admin, sql, keys, worker, re
     assert "fa-plane-arrival" in page
 
 
+def test_a_job_can_watch_all_flights_including_later_ones(app, admin, sql):
+    from duckbuild import operations
+    from tests.test_api import agent, call, make_token
+    from tests.test_environments import ENV
+    from tests.test_ingest import FLIGHTS, add_connection
+
+    browser, _ = admin
+    add_connection(browser)
+    browser.post("/projects/main/environments", data=FLIGHTS)
+    browser.post("/projects/main/environments", data=ENV)
+    ingest = sql.execute("select id from environments where slug = 'ingest'").fetchone()["id"]
+
+    def add_flight(name):
+        return sql.execute(
+            "insert into flights (environment_id, name, path, flight_id) values (%s, %s, %s, gen_random_uuid())"
+            " returning id",
+            (ingest, name, f"flights/{name}"),
+        ).fetchone()["id"]
+
+    orders = add_flight("orders")
+    page = browser.get("/main/prod/jobs/new?type=flights").text
+    assert "All, including flights deployed later" in page
+    created = browser.post(
+        "/main/prod/jobs",
+        data={
+            "name": "Landed",
+            "steps": ["build"],
+            "enabled": "on",
+            "on_flights_landed": "on",
+            "landed_mode": "all",
+            "landed_all_flights": "on",
+        },
+        follow_redirects=False,
+    )
+    assert created.status_code == 303, created.text
+    job = sql.execute("select id, landed_all_flights from jobs").fetchone()
+    assert job["landed_all_flights"]
+    assert [r["flight_id"] for r in sql.execute("select flight_id from job_flights")] == [orders]
+    assert (
+        "Once all flights have landed, including ones deployed later"
+        in browser.get(f"/jobs/{job['id']}").text
+    )
+
+    # A flight deployed later is watched too, as a deploy would leave it.
+    events = add_flight("events")
+    operations.watch_all_flights(sql)
+    assert {r["flight_id"] for r in sql.execute("select flight_id from job_flights")} == {orders, events}
+
+    client = agent(app, make_token(browser, scope="admin"))
+    done = call(
+        client, "update_job", job_id=job["id"], landed_all_flights=False, landed_flights=["orders"]
+    ).json()
+    assert done["triggers"]["flights_landed"]["all_flights"] is False
+    assert done["triggers"]["flights_landed"]["flights"] == ["orders"]
+
+
 def test_the_api_sets_the_flights_trigger_by_flight_name(app, admin, sql):
     from tests.test_api import agent, call, make_token, setup, with_raw_data
 
@@ -261,6 +323,7 @@ def test_the_api_sets_the_flights_trigger_by_flight_name(app, admin, sql):
         "wait_minutes": 2,
         "start_anyway_after_hours": 3,
         "window_minutes": 120,
+        "all_flights": False,
     }
     assert any("landed flights" in c for c in done["changed"])
     # Changing something else keeps the flights it watches.

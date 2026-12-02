@@ -23,3 +23,21 @@
     }
   });
 })();
+
+// A flights landed job's All box: while it's ticked, every flight is ticked and can't be unticked, and unticking it
+// gives back the choice there was before.
+(() => {
+  const all = document.querySelector('input[name="landed_all_flights"]');
+  if (!all) return;
+  const flights = [...document.querySelectorAll('input[name="landed_flights"]')];
+  let chosen = flights.map((box) => box.checked);
+  const follow = () => {
+    if (all.checked) chosen = flights.map((box) => box.checked);
+    flights.forEach((box, i) => {
+      box.checked = all.checked || chosen[i];
+      box.disabled = all.checked;
+    });
+  };
+  all.addEventListener("change", follow);
+  if (all.checked) follow();
+})();

@@ -515,6 +515,7 @@ def get_job(call: Call) -> dict[str, Any]:
             "flights_landed": {
                 "start": job["on_flights_landed"],
                 "flights": operations.job_flight_names(call.conn, job["id"]),
+                "all_flights": job["landed_all_flights"],
                 "wait_minutes": job["landed_wait_minutes"],
                 "start_anyway_after_hours": job["landed_deadline_hours"]
                 if job["on_flights_landed"] == "all"
@@ -1315,12 +1316,18 @@ JOB_PROPERTIES = {
     "on_flights_landed": {
         "type": ["string", "null"],
         "enum": ["each", "all", None],
-        "description": "Run when flights land: after each watched flight lands, once all have, or null for never.",
+        "description": "Run when flights land: once all watched flights have landed, after each one lands, or"
+        " null for never. Default all.",
     },
     "landed_flights": {
         "type": "array",
         "items": {"type": "string"},
         "description": "The flights it watches, by name, from the flights environment its environment reads.",
+    },
+    "landed_all_flights": {
+        "type": "boolean",
+        "description": "Watch every flight of the flights environment its environment reads, including flights"
+        " deployed later, instead of landed_flights.",
     },
     "landed_deadline_hours": {
         "type": ["integer", "null"],
@@ -1413,6 +1420,8 @@ def _job_form(call: Call, current: dict[str, Any], environment_id: int, project_
             )
         ids = [by_name[n] for n in names]
     pairs += [("landed_flights", str(i)) for i in ids]
+    if get("landed_all_flights", current.get("landed_all_flights", False)):
+        pairs.append(("landed_all_flights", "on"))
     for key, column in (
         ("enabled", "enabled"),
         ("on_pull_request", "on_pull_request"),

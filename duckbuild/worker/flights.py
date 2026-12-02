@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from psycopg.types.json import Jsonb
 
-from duckbuild import alerts, audit, flights, landings
+from duckbuild import alerts, audit, flights, landings, operations
 from duckbuild.db import Conn
 from duckbuild.worker import process
 from duckbuild.worker.errors import RunError
@@ -264,6 +264,8 @@ def _deploy(
             continue
         _record(conn, env, run, setup, plan)
         pushed.append(plan)
+    # A job watching all flights watches the new ones too.
+    operations.watch_all_flights(conn)
 
     ok = _grants(api, pushed, log_writer) and ok
     verified = _verify(api, pushed, log_writer)

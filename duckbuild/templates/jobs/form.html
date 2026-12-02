@@ -106,7 +106,9 @@
     <input type="hidden" name="on_flights_landed" value="on">
     {% if flights_source and landable %}
     <div class="choice-group {% if errors.get('landed_flights') %}has-error{% endif %}" role="group" aria-labelledby="landed-flights-label">
-      <p class="choice-label" id="landed-flights-label">Flights of {{ flights_source.name }}</p>
+      <p class="choice-label" id="landed-flights-label">Flights</p>
+      {#- All keeps the job watching every flight there, including ones deployed later; the others step aside. #}
+      <label class="check landed-all"><input type="checkbox" name="landed_all_flights" {% if values.get('landed_all_flights') %}checked{% endif %}> All, including flights deployed later</label>
       {% for f in landable %}
       <label class="check"><input type="checkbox" name="landed_flights" value="{{ f.id }}" {% if f.id in values.get('landed_flights', []) %}checked{% endif %}> {{ f.name }}{% if f.missing_since %} <span class="muted">(not in the repository)</span>{% endif %}</label>
       {% endfor %}
@@ -114,8 +116,8 @@
     </div>
     <div class="choice-group" role="radiogroup" aria-labelledby="landed-mode-label">
       <p class="choice-label" id="landed-mode-label">Start</p>
-      <label class="check"><input type="radio" name="landed_mode" value="each" {% if values.get('on_flights_landed') != 'all' %}checked{% endif %}> After each one lands</label>
-      <label class="check"><input type="radio" name="landed_mode" value="all" {% if values.get('on_flights_landed') == 'all' %}checked{% endif %}> Once all of them have landed</label>
+      <label class="check"><input type="radio" name="landed_mode" value="all" {% if values.get('on_flights_landed') != 'each' %}checked{% endif %}> Once all of them have landed</label>
+      <label class="check"><input type="radio" name="landed_mode" value="each" {% if values.get('on_flights_landed') == 'each' %}checked{% endif %}> After each one lands</label>
     </div>
     <div class="landed-deadline">{{ field("landed_deadline_hours", "Start anyway after", values, errors, type="number", hint="Hours after the first landing. If a flight still hasn't landed by then, for example because it keeps failing, the run builds what has. Leave empty to wait as long as it takes.", attrs='min="1" max="168"') }}</div>
     {{ field("landed_wait_minutes", "Wait for more landings", values, errors, type="number", hint="Minutes without another landing before it starts, so flights that land close together start one run.", attrs='min="0" max="1440"') }}

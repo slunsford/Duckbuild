@@ -432,6 +432,8 @@ def saved(conn: Conn, env: dict[str, Any], project_id: int) -> None:
     # A dbt environment reading from another project's flights environment changes that project's grants.
     if flights := ingest.reads_from(conn, env):
         reconcile.supersede(conn, flights["project_id"])
+    # A job watching all flights follows what its environment reads from now.
+    operations.watch_all_flights(conn)
 
 
 def _resolve_connection(
@@ -788,6 +790,8 @@ def delete_environment(project: str, slug: str, ctx: Admin, confirm: Annotated[s
     # Removes Duckbuild's record only. Databases and shares in MotherDuck are left alone.
     # The connection stays: other environments may use it.
     ctx.conn.execute("delete from environments where id = %s", (env["id"],))
+    # With one flights environment fewer, another may be the one an environment reads from by default.
+    operations.watch_all_flights(ctx.conn)
     audit.record(ctx.conn, ctx.user["id"], "environment.delete", "environment", slug)
     return RedirectResponse(ctx.environments_path(project), status_code=303)
 

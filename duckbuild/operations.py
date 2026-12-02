@@ -7,7 +7,7 @@ e.g. {"via": "api", "token": "Claude Code", "tool": "run_job"}, so an agent's ch
 from datetime import UTC, datetime
 from typing import Any
 
-from duckbuild import audit, diffs, job_types, runs, schedules
+from duckbuild import audit, diffs, ingest, job_types, runs, schedules
 from duckbuild.db import Conn
 
 
@@ -228,6 +228,7 @@ JOB_FIELDS = (
     "landed_wait_minutes",
     "landed_deadline_hours",
     "landed_window_minutes",
+    "landed_all_flights",
 )
 
 
@@ -246,7 +247,7 @@ def create_job(
         tuple(values[k] for k in JOB_FIELDS),
     ).fetchone()
     assert job is not None
-    set_job_flights(conn, job["id"], values.get("landed_flights") or [])
+    set_job_flights(conn, job["id"], _watching(conn, values))
     if schedule is not None:
         conn.execute(
             "insert into job_schedules (job_id, cron, timezone, next_run_at) values (%s, %s, %s, %s)",
@@ -289,7 +290,7 @@ def update_job(
     if values["on_flights_landed"] is None:
         conn.execute("delete from flight_landings where job_id = %s and run_id is null", (job["id"],))
     before = job_flight_names(conn, job["id"])
-    if set_job_flights(conn, job["id"], values.get("landed_flights") or []):
+    if set_job_flights(conn, job["id"], _watching(conn, values)):
         changed["landed_flights"] = {"from": before, "to": job_flight_names(conn, job["id"])}
     if changed:
         record(conn, actor_id, "job.update", "job", job["id"], changed, via)
@@ -304,6 +305,33 @@ def job_flight_names(conn: Conn, job_id: int) -> list[str]:
             (job_id,),
         ).fetchall()
     ]
+
+
+def all_flight_ids(conn: Conn, environment_id: int | None) -> list[int]:
+    """Every flight of the flights environment a job's environment reads from."""
+    env = conn.execute("select * from environments where id = %s", (environment_id,)).fetchone()
+    source = ingest.reads_from(conn, env) if env else None
+    if source is None:
+        return []
+    return [
+        r["id"] for r in conn.execute("select id from flights where environment_id = %s", (source["id"],))
+    ]
+
+
+def _watching(conn: Conn, values: dict[str, Any]) -> list[int]:
+    """The flights a job's values watch: all of them, or those chosen."""
+    if values.get("on_flights_landed") and values.get("landed_all_flights"):
+        return all_flight_ids(conn, values["environment_id"])
+    return values.get("landed_flights") or []
+
+
+def watch_all_flights(conn: Conn) -> None:
+    """Keep each job that watches all flights watching every one there is now: after a deploy adds one, or when
+    the environment it reads from changes."""
+    for job in conn.execute(
+        "select id, environment_id from jobs where landed_all_flights and on_flights_landed is not null"
+    ).fetchall():
+        set_job_flights(conn, job["id"], all_flight_ids(conn, job["environment_id"]))
 
 
 def set_job_flights(conn: Conn, job_id: int, flight_ids: list[int]) -> bool:

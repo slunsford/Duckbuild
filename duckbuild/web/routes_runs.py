@@ -139,7 +139,7 @@ def landable_flights(
 
 def check_landed_flights(conn: Conn, values: dict[str, Any], errs: dict[str, Any]) -> None:
     """A job can only watch flights its environment reads the data of."""
-    if not values["landed_flights"]:
+    if not values["landed_flights"] or values.get("landed_all_flights"):
         return
     _, flights = landable_flights(conn, values["environment_id"])
     if not set(values["landed_flights"]) <= {f["id"] for f in flights}:
@@ -157,7 +157,7 @@ def validate_job(form, default_environment_id: int) -> tuple[dict[str, Any], dic
         "on_pull_request": form.get("on_pull_request") == "on",
         "on_merges_and_releases": form.get("on_merges_and_releases") == "on",
         "on_flights_landed": (
-            form.get("landed_mode") if form.get("landed_mode") in ("each", "all") else "each"
+            form.get("landed_mode") if form.get("landed_mode") in ("each", "all") else "all"
         )
         if form.get("on_flights_landed") == "on"
         else None,
@@ -165,6 +165,7 @@ def validate_job(form, default_environment_id: int) -> tuple[dict[str, Any], dic
         "landed_deadline_hours": str(form.get("landed_deadline_hours", "3")).strip(),
         "landed_window_minutes": str(form.get("landed_window_minutes", "120")).strip(),
         "landed_flights": [int(v) for v in form.getlist("landed_flights") if str(v).isdigit()],
+        "landed_all_flights": form.get("landed_all_flights") == "on",
         "pr_isolation": "schema" if form.get("pr_isolation") == "schema" else "database",
         "diff_samples": str(form.get("diff_samples", "20")).strip(),
         "defer_environment_id": int(form["defer_environment_id"])
@@ -213,7 +214,7 @@ def validate_job(form, default_environment_id: int) -> tuple[dict[str, Any], dic
         values["diff_samples"] = 20
         if values["on_pull_request"]:
             errs["diff_samples"] = "A number of rows, from 0 to 100."
-    if values["on_flights_landed"] and not values["landed_flights"]:
+    if values["on_flights_landed"] and not values["landed_flights"] and not values["landed_all_flights"]:
         errs["landed_flights"] = "Choose at least one flight."
     if not job_steps:
         errs["steps"] = "Add at least one step."

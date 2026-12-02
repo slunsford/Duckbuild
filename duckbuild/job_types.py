@@ -77,7 +77,7 @@ def starting_values(kind: str, env: dict[str, Any]) -> dict[str, Any]:
             "defer_environment_id": env["id"],
         }
     if kind == FLIGHTS:
-        return {**base, "on_flights_landed": "each"}
+        return {**base, "on_flights_landed": "all"}
     return base
 
 
