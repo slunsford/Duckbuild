@@ -105,6 +105,10 @@ ENVIRONMENT = obj(
         " Null for a guides environment, which owns none.",
     ),
     schema=field("string?", "The schema dbt builds into. Null for dbt's default, main."),
+    production=field(
+        "boolean",
+        "dbt environments only: whether it's the project's production, of which there is at most one.",
+    ),
     for_viewers=field(
         "boolean", "dbt environments only: whether viewers see its jobs' health and freshness."
     ),

@@ -1,7 +1,8 @@
 {% extends "base.html" %}
-{% block title %}{{ env.name }} docs{% endblock %}
+{% from "docs/_docs.html" import site_title with context %}
+{% block title %}{{ site_title() }}{% endblock %}
 {% block content %}
-<header class="page-header"><h1>{{ env.name }} docs{% if docs_row.pr_number %} · pull request #{{ docs_row.pr_number }}{% endif %}</h1></header>
+<header class="page-header"><h1>{{ site_title() }}</h1></header>
 <section class="empty-state">
   <h2>These docs need rebuilding</h2>
   <p>They were built by an earlier version of Duckbuild. The next run that builds or parses {{ "the pull request" if docs_row.pr_number else "this environment" }} rebuilds them.</p>

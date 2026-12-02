@@ -2,7 +2,6 @@
 {% from "_macros.html" import field, breadcrumbs %}
 {% block title %}{% if project %}{{ project.name }}{% else %}New project{% endif %}{% endblock %}
 {% block content %}
-{% include "admin/_settings_header.html" %}
 {% if project %}
 {{ breadcrumbs([(project.name, "/admin/projects/" ~ project.slug), ("Edit", None)]) }}
 <header class="page-header"><h1>Edit {{ project.name }}</h1></header>
@@ -23,7 +22,7 @@
       <label for="semantic_environment_id">Environment</label>
       <select id="semantic_environment_id" name="semantic_environment_id">
         <option value="">None: no semantic layer</option>
-        {% for e in semantic_environments %}<option value="{{ e.id }}" {% if values.get('semantic_environment_id') == e.id %}selected{% endif %}>{{ e.name }}</option>{% endfor %}
+        {% for e in semantic_environments %}<option value="{{ e.id }}" {% if values.get('semantic_environment_id') == e.id %}selected{% endif %}>{{ e.name }}{% if e.production %} (production){% endif %}</option>{% endfor %}
       </select>
       {% if errors.get('semantic_environment_id') %}<p class="field-error">{{ errors.semantic_environment_id }}</p>
       {% elif not semantic_environments %}<p class="field-hint">This project has no dbt environment yet.</p>

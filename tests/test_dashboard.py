@@ -49,19 +49,25 @@ def test_jobs_page_lists_every_environment(app, admin, sql):
 def test_settings_area_is_for_admins(app, admin):
     browser, _ = admin
     assert browser.get("/admin", follow_redirects=False).headers["location"] == "/admin/projects"
-    for path in (
-        "/admin/projects",
-        "/admin/connections",
-        "/admin/users",
-        "/admin/email",
-        "/admin/branding",
-        "/admin/audit",
+    for path, label in (
+        ("/admin/projects", "Projects"),
+        ("/admin/connections", "Connections"),
+        ("/admin/users", "People"),
+        ("/admin/email", "Email"),
+        ("/admin/branding", "Branding"),
+        ("/admin/audit", "Audit log"),
     ):
         page = browser.get(path).text
-        assert (
-            '<nav class="tabs" aria-label="Settings">' in page
-            and f'href="{path}" aria-current="page"' in page
-        )
+        # Settings take over the sidebar with their sections, the current one marked and heading the page.
+        nav = page[
+            page.index('class="section-nav"') : page.index("</nav>", page.index('class="section-nav"'))
+        ]
+        assert f'href="{path}" aria-current="page"' in nav and nav.count("<li>") == 9
+        assert 'class="has-sidebar has-section"' in page and "data-drawer-toggle" in page
+        assert f"<h1>{label}</h1>" in page and 'class="tabs"' not in page
+    # A section's inner pages are marked under it, with their own heading.
+    page = browser.get("/admin/connections/new").text
+    assert 'href="/admin/connections" aria-current="page"' in page and "<h1>New connection</h1>" in page
     assert (
         'href="/admin/projects" title="Settings" aria-current="page"><i class="fa-solid fa-gear" aria-hidden="true"></i><span>Settings</span>'
         in " ".join(browser.get("/admin/users").text.split())

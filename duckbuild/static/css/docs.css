@@ -1,16 +1,5 @@
-/* The docs: each environment's site, as pages of the app. Tab pages carry the site's header and tabs; a model's,
-   metric's or hand-written page has a trail back to the site. */
-
-/* How many a tab lists, quiet beside its name and on its baseline (a tab centers its contents, which would sit the
-   smaller count off the line). */
-.docs-tabs a { align-items: baseline; }
-.tabs .tab-count {
-  margin-left: 0.1rem;
-  font-size: 0.78rem;
-  font-weight: 500;
-  color: var(--text-faint);
-  font-variant-numeric: tabular-nums;
-}
+/* The docs: each environment's site, as pages of the app. The overview carries the site's header; every other page
+   has a trail back to the site. The site's navigation is in the sidebar (section-nav.css). */
 
 /* The other environments' docs. */
 .docs-picker {
@@ -85,7 +74,7 @@
   .docs-picker ul { right: auto; left: 0; }
 }
 
-/* The overview leads with marts and metrics, as cards; everything else is a row of counts below them. */
+/* The overview leads with the hand-written pages, then marts and metrics, as cards. */
 .docs-featured {
   margin-bottom: 2rem;
 }
@@ -99,9 +88,13 @@
   a { font-size: 0.9rem; font-weight: 500; }
 }
 
+/* Cards in a grid are all one height, each clamped to a few lines with any spare room at its foot. On the layer and
+   metrics pages, where the browser can, they pack into lanes instead, each as tall as its description (up to about
+   nine lines). */
 .docs-cards {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+  grid-auto-rows: 1fr;
   gap: var(--gap);
   margin: 0;
   padding: 0;
@@ -138,8 +131,33 @@
   font-size: 0.9rem;
   color: var(--text-muted);
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+@supports (display: grid-lanes) {
+  .docs-lanes {
+    display: grid-lanes;
+    grid-auto-rows: auto;
+    .docs-card-summary { -webkit-line-clamp: 9; line-clamp: 9; }
+  }
+}
+
+/* A layer's folders and metrics' domains, each a heading over its cards; metrics are split again by their model. */
+.docs-folder {
+  margin-bottom: 2.25rem;
+  scroll-margin-top: 1.5rem;
+
+  > h2 { display: flex; align-items: baseline; gap: 0.5rem; margin-bottom: 0.9rem; }
+}
+.docs-folder-count {
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+.docs-model-group {
+  & + & { margin-top: 1.5rem; }
+  h3 { margin: 0 0 0.6rem; font-size: 0.95rem; color: var(--text-muted); overflow-wrap: anywhere; }
 }
 .docs-card-meta {
   font-size: 0.8rem;
@@ -158,28 +176,6 @@
   &.status-danger { background: var(--danger); }
 }
 
-.docs-counts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-
-  a {
-    display: inline-flex;
-    align-items: baseline;
-    gap: 0.45rem;
-    padding: 0.5rem 0.9rem;
-    color: var(--text-muted);
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    &:hover { text-decoration: none; color: var(--text); border-color: var(--border-strong); }
-  }
-  .docs-count-number { font-weight: 650; color: var(--text); font-variant-numeric: tabular-nums; }
-}
-
 .docs-failing {
   border-color: color-mix(in oklab, var(--danger), transparent 60%);
   h2 { color: var(--danger); }
@@ -192,8 +188,7 @@
 .plain-list > li[data-filter-row]:not(:has(~ li:not([hidden]))) { border-bottom: 0; }
 tr[data-filter-row]:not(:has(~ tr:not([hidden]))) > td { border-bottom: 0; }
 
-/* Hand-written pages: the page, with its contents and the tree of pages beside it. On narrow screens the contents
-   come first and the tree last. */
+/* Hand-written pages: the page, with its "On this page" list beside it, or above it on narrow screens. */
 .docs-pages.has-aside {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 15rem;
@@ -203,12 +198,10 @@ tr[data-filter-row]:not(:has(~ tr:not([hidden]))) > td { border-bottom: 0; }
 .docs-pages-aside {
   position: sticky;
   top: 1.5rem;
-  display: grid;
-  gap: 1.5rem;
   max-height: calc(100dvh - 3rem);
   overflow-y: auto;
 }
-.docs-pages-nav, .docs-contents {
+.docs-contents {
   font-size: 0.9rem;
 
   a {
@@ -217,64 +210,28 @@ tr[data-filter-row]:not(:has(~ tr:not([hidden]))) > td { border-bottom: 0; }
     color: var(--text-muted);
     border-radius: var(--radius-sm);
     &:hover { color: var(--text); background: var(--hover); text-decoration: none; }
-    &[aria-current] { color: var(--text); font-weight: 550; background: var(--accent-soft); }
   }
-  .docs-pages-home { margin-bottom: 0.25rem; font-weight: 550; color: var(--text); }
-  ul, ol { margin: 0; padding: 0; list-style: none; }
-}
-/* The guide to writing pages, for operators, after the list. */
-.docs-pages-nav .docs-pages-guide {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  margin-top: 0.75rem;
-  i { font-size: 0.85em; color: var(--text-faint); }
-}
-.docs-contents h2 {
-  margin: 0 0 0.35rem;
-  padding: 0 0.6rem;
-  font-size: 0.75rem;
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  color: var(--text-faint);
+  ol { margin: 0; padding: 0; list-style: none; }
+  h2 {
+    margin: 0 0 0.35rem;
+    padding: 0 0.6rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--text-faint);
+  }
 }
 @media (width < 56rem) {
   .docs-pages.has-aside { grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
-  .docs-pages-aside { display: contents; }
+  .docs-pages-aside { position: static; max-height: none; order: -1; }
   .docs-contents {
-    order: -1;
     padding: 0.75rem 0.5rem;
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
   }
-  .docs-pages-nav { padding-top: 1.25rem; border-top: 1px solid var(--border); }
 }
-
-/* Folders of hand-written pages open where the current page is, and indent their pages. */
-.docs-tree {
-  display: grid;
-  gap: 0.1rem;
-
-  .docs-tree { margin-left: 0.75rem; padding-left: 0.4rem; border-left: 1px solid var(--border); }
-  summary {
-    display: flex;
-    align-items: center;
-    padding: 0.35rem 0.6rem;
-    color: var(--text-muted);
-    border-radius: var(--radius-sm);
-    cursor: pointer;
-    list-style: none;
-    &::-webkit-details-marker { display: none; }
-    &::after { content: "\f054"; margin-left: auto; font: var(--fa-font-solid); font-size: 0.65em; color: var(--text-faint); transition: rotate 120ms; }
-    &:hover { color: var(--text); background: var(--hover); }
-    /* A folder with its own page: the link fills the row, and the chevron stays beside it. */
-    a { flex: 1; margin: -0.35rem 0 -0.35rem -0.6rem; }
-  }
-  details[open] > summary::after { rotate: 90deg; }
-}
-
 
 /* A resource's kind beside its name: quiet, so the name leads. */
 .docs-kind {

@@ -232,7 +232,7 @@ def test_runs_jobs_and_environments_are_tabs_of_the_deploy_page(admin):
     for path in ("/prod", "/prod/edit", "/prod/edit/databases", "/prod/edit/alerts"):
         page = browser.get(path).text
         assert 'href="/runs" title="Deploy" aria-current="page"' in page, path
-        assert 'aria-label="Settings"' not in page, path
+        assert 'class="section-nav"' not in page, path
 
     # A project's settings page counts its environments and links to the tab.
     page = browser.get("/admin/projects/main").text

@@ -31,7 +31,7 @@ def _run(conn: Conn, run_id: int) -> dict[str, Any] | None:
     return conn.execute(
         "select r.id, r.kind, r.trigger, r.status::text as status, r.git_sha, r.git_ref, r.pr_number, r.job_id,"
         " r.environment_id, r.github_deployment_id, r.error, j.name as job_name, e.name as environment_name,"
-        " e.slug, e.kind as environment_kind, e.github_deployments, e.for_viewers, p.slug as project_slug,"
+        " e.slug, e.kind as environment_kind, e.github_deployments, e.production, p.slug as project_slug,"
         " p.name as project_name, p.repo_url,"
         " (select count(*) from projects) as projects,"
         " (select count(*) from projects x where x.repo_url = p.repo_url) as sharing_repo"
@@ -98,7 +98,7 @@ def started(conn: Conn, app: github.GitHubApp, run_id: int, base_url: str) -> st
                 # A deployment of a commit whose checks haven't all passed is still what ran.
                 "required_contexts": [],
                 "auto_merge": False,
-                "production_environment": bool(run["for_viewers"]),
+                "production_environment": bool(run["production"]),
                 "payload": {"run_id": run["id"]},
             },
         )

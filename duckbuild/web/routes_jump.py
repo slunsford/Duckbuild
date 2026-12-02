@@ -4,7 +4,7 @@ from fastapi import APIRouter
 from fastapi.responses import Response
 
 from duckbuild.web.context import Ctx, Viewer
-from duckbuild.web.routes_docs import jump_entries, readable_sites, site_url
+from duckbuild.web.routes_docs import docs_title, jump_entries, readable_sites, site_url
 from duckbuild.web.settings_sections import SETTINGS_SECTIONS
 
 router = APIRouter()
@@ -41,7 +41,7 @@ def _docs_pages(ctx: Ctx) -> list[tuple[str, str, str, str]]:
     return [
         (
             site_url(len(ctx.projects), s["project_slug"], s["environment_slug"]),
-            f"{s['environment_name']} docs",
+            docs_title(s["project_name"], s["environment_name"], s["production"]),
             "fa-solid fa-book",
             f"documentation models metrics sources {s['project_name'] if several else ''}".strip(),
         )

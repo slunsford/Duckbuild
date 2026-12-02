@@ -20,6 +20,12 @@
 {%- set in_deploy = path.startswith(('/jobs', '/runs', '/tasks', '/environments', '/projects/'))
     or (ctx is defined and ctx and path.split('/')[1] in ctx.projects|map(attribute='slug')) -%}
 {#- The project switcher: in the sidebar on wide screens, on the right of the top bar on narrow ones. #}
+{#- Settings and a docs site take over the sidebar with their own navigation (see section-nav.css). #}
+{%- set section_nav = 'settings' if user and user.role == 'admin' and path.startswith('/admin')
+    else 'docs' if site is defined and site and site_nav is defined else none -%}
+{%- macro drawer_button(place) %}
+<button class="drawer-button {{ place }}" type="button" data-drawer-toggle aria-controls="section-nav" aria-expanded="false" aria-label="Menu" data-tip="Menu"><i class="fa-solid fa-bars" aria-hidden="true"></i></button>
+{%- endmacro -%}
 {%- macro project_picker(place) %}
 {%- if ctx and ctx.projects|length > 1 %}
 <details class="project-picker {{ place }}">
@@ -35,7 +41,10 @@
 {%- endmacro -%}
 <!doctype html>
 {#- is-loading holds off transitions until the page has loaded (nav.js takes it off); see base.css. #}
-<html lang="en" class="is-loading{% if request.cookies.get("duckbuild_rail") == "1" %} rail{% endif %}">
+{#- Settings and a docs site are always the rail, with their links pinned beside it (section-nav.css). #}
+{#- Arriving at or leaving Settings or a docs site, their column comes or goes (web/section_motion.py). -#}
+{%- set motion = section_motion(request, section_nav, user) -%}
+<html lang="en" class="is-loading{% if section_nav or request.cookies.get("duckbuild_rail") == "1" %} rail{% endif %}{% if motion %} {{ motion }}{% endif %}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -85,33 +94,27 @@
   <script src="{{ asset('js/relative-time.js') }}" defer></script>
   <script src="{{ asset('js/run-live.js') }}" defer></script>
 </head>
-<body class="{{ 'has-sidebar' if user else 'no-sidebar' }}">
+<body class="{{ 'has-sidebar' if user else 'no-sidebar' }}{{ ' has-section' if section_nav }}">
   {% if user %}
   {#- Phones and narrow windows get a top bar (brand, project, search) and a tab bar along the bottom in place of the
       sidebar. Wide screens show the sidebar. #}
   <header class="topbar">
+    {% if section_nav %}{{ drawer_button('topbar-drawer-button') }}{% endif %}
     {{ brand_link(false) }}
     {{ project_picker('topbar-picker') }}
     <button class="jump-button" type="button" data-jump-open aria-label="Go to…"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i></button>
   </header>
   <aside class="sidebar" id="sidebar" aria-label="Main menu">
     <div class="sidebar-head">
+      {% if section_nav %}{{ drawer_button('rail-drawer-button') }}{% endif %}
       {{ brand_link(true) }}
     </div>
     <button class="jump-field" type="button" data-jump-open data-tip="Go to…"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><span>Go to…</span><kbd class="jump-shortcut"></kbd></button>
     {{ project_picker('sidebar-picker') }}
+    {#- Between the pinned top (brand, Go to, project) and foot (collapse, account), the rest scrolls. #}
+    <div class="sidebar-middle">
     <nav class="site-nav" aria-label="Main">
       <a href="/" data-tip="Dashboard" {% if path == '/' %}aria-current="page"{% endif %}><i class="fa-solid fa-gauge-high" aria-hidden="true"></i><span>Dashboard</span></a>
-      <a href="/docs" data-tip="Docs" {% if path.startswith('/docs') %}aria-current="page"{% endif %}><i class="fa-solid fa-book" aria-hidden="true"></i><span>Docs</span></a>
-      {#- Each environment's docs site, once there's more than one to choose from; previews stay on the Docs page. #}
-      {%- set docs_sites = ctx.docs_nav() if ctx else [] %}
-      {% if docs_sites|length > 1 %}
-      <div class="site-subnav">
-        {% for href, label in docs_sites %}
-        <a href="{{ href }}" {% if path.startswith(href) and not path[href|length:].startswith('pr-') %}aria-current="page"{% endif %}>{{ label }}</a>
-        {% endfor %}
-      </div>
-      {% endif %}
       {% if user.role != "viewer" %}
       <a href="/runs" data-tip="Deploy" {% if in_deploy %}aria-current="page"{% endif %}><i class="fa-solid fa-rocket" aria-hidden="true"></i><span>Deploy</span></a>
       {#- Its tabs, indented beneath it in the expanded sidebar; the rail hides them. #}
@@ -122,10 +125,24 @@
         {% endfor %}
       </div>
       {% endif %}
+      <a href="/docs" data-tip="Docs" {% if path.startswith('/docs') %}aria-current="page"{% endif %}><i class="fa-solid fa-book" aria-hidden="true"></i><span>Docs</span></a>
+      {#- Each environment's docs site, once there's more than one to choose from; previews stay on the Docs page. #}
+      {%- set docs_sites = ctx.docs_nav() if ctx else [] %}
+      {% if docs_sites|length > 1 %}
+      <div class="site-subnav">
+        {% for href, label in docs_sites %}
+        <a href="{{ href }}" {% if path.startswith(href) and not path[href|length:].startswith('pr-') %}aria-current="page"{% endif %}>{{ label }}</a>
+        {% endfor %}
+      </div>
+      {% endif %}
       {% if user.role == "admin" %}
       <a href="/admin/projects" data-tip="Settings" {% if path.startswith('/admin') %}aria-current="page"{% endif %}><i class="fa-solid fa-gear" aria-hidden="true"></i><span>Settings</span></a>
       {% endif %}
     </nav>
+    {% if section_nav == 'settings' %}{% include "admin/_settings_nav.html" %}
+    {% elif section_nav == 'docs' %}{% include "docs/_docs_nav.html" %}{% endif %}
+    </div>
+    {% if section_nav %}<div class="drawer-scrim" data-drawer-close></div>{% endif %}
     <button class="rail-toggle" type="button" data-rail-toggle data-tip="Expand"><i class="fa-solid fa-angles-left" aria-hidden="true"></i><span>Collapse</span></button>
     <div class="account-menu">
       <a class="account-link" href="/account" data-tip="{{ user.display_name }}" {% if path.startswith('/account') %}aria-current="page"{% endif %}>
@@ -136,8 +153,8 @@
   </aside>
   <nav class="tab-bar" aria-label="Main">
     <a href="/" title="Dashboard" {% if path == '/' %}aria-current="page"{% endif %}><i class="fa-solid fa-gauge-high" aria-hidden="true"></i><span>Dashboard</span></a>
-      <a href="/docs" title="Docs" {% if path.startswith('/docs') %}aria-current="page"{% endif %}><i class="fa-solid fa-book" aria-hidden="true"></i><span>Docs</span></a>
     {% if user.role != "viewer" %}<a href="/runs" title="Deploy" {% if in_deploy %}aria-current="page"{% endif %}><i class="fa-solid fa-rocket" aria-hidden="true"></i><span>Deploy</span></a>{% endif %}
+    <a href="/docs" title="Docs" {% if path.startswith('/docs') %}aria-current="page"{% endif %}><i class="fa-solid fa-book" aria-hidden="true"></i><span>Docs</span></a>
     {% if user.role == "admin" %}
     <a href="/admin/projects" title="Settings" {% if path.startswith('/admin') %}aria-current="page"{% endif %}><i class="fa-solid fa-gear" aria-hidden="true"></i><span>Settings</span></a>
     {% endif %}

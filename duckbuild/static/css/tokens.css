@@ -12,6 +12,8 @@
   --sidebar-bg: color-mix(in oklab, #efefec, var(--accent) 7%);
   /* Raised things in the sidebar (the current page, the Go to field) keep a touch of the same tint. */
   --sidebar-raised: color-mix(in oklab, var(--surface), var(--accent) 5%);
+  /* The current page in the sidebar: a flat tint of the accent, unlike the raised controls (pickers, Go to). */
+  --sidebar-current: var(--accent-soft);
   --surface: #ffffff;
   --surface-sunken: #fafaf8;
   --hover: color-mix(in oklab, var(--text), transparent 95%);
@@ -31,9 +33,12 @@
   --radius-sm: 6px;
   --radius: 8px;
   --radius-lg: 12px;
+  /* The page beside the sidebar, and the drawer inset like it. */
+  --page-radius: 20px;
   --gap: 1rem;
   --page-width: 72rem;
-  --sidebar-width: 15rem;
+  --sidebar-full-width: 15rem;
+  --sidebar-width: var(--sidebar-full-width);
   --gutter: 1rem;
 
   --shadow-sm: 0 1px 2px rgb(24 24 20 / 0.05);

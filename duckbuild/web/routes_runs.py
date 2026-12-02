@@ -80,7 +80,7 @@ def _other_environments(conn: Conn, project_id: int) -> list[dict[str, Any]]:
     return conn.execute(
         "select e.id, e.slug, p.slug as project_slug, e.name, e.ref_kind::text as ref_kind, e.ref_name"
         " from environments e join projects p on p.id = e.project_id"
-        " where e.project_id = %s and e.kind = 'dbt' order by e.name",
+        " where e.project_id = %s and e.kind = 'dbt' order by e.production desc, e.name",
         (project_id,),
     ).fetchall()
 
@@ -313,10 +313,11 @@ def list_jobs(ctx: Operator, environment: str | None = None) -> Response:
 
 @router.get("/jobs/new")
 def new_job_anywhere(ctx: Admin, environment: str | None = None) -> Response:
-    """The Deploy page's New job button: the form, starting on the filtered environment or the first one."""
+    """The Deploy page's New job button: the form, starting on the filtered environment, else production, else the
+    first one."""
     row = ctx.conn.execute(
         "select slug from environments where project_id = %s and kind = 'dbt'"
-        " order by (slug = %s) desc, name limit 1",
+        " order by (slug = %s) desc, production desc, name limit 1",
         (ctx.project_id, environment),
     ).fetchone()
     if row is None or ctx.project is None:

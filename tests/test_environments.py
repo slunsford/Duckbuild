@@ -283,3 +283,27 @@ def test_an_environments_slug_is_fixed_once_created(admin, sql):
     assert (row["slug"], row["name"]) == ("prod", "Live")
     form = browser.get("/prod/edit").text
     assert '<input id="slug" value="prod" readonly' in form and 'name="slug"' not in form
+
+
+def test_a_project_has_one_production_and_marking_another_moves_it(admin, sql):
+    browser, _ = admin
+    new = browser.get("/projects/main/environments/new").text
+    assert 'name="production" checked' in new  # The project has none yet.
+    browser.post("/projects/main/environments", data={**ENV, "production": "on"})
+    assert 'name="production" checked' not in browser.get("/projects/main/environments/new").text
+    staging = {**ENV, "name": "Staging", "slug": "staging", "target_database": "analytics_staging"}
+    browser.post("/projects/main/environments", data=staging)
+    edit = browser.get("/main/staging/edit").text
+    assert "Production is production now; this moves it here." in edit
+    browser.post("/main/staging", data={**staging, "production": "on"})
+    rows = sql.execute("select slug from environments where production").fetchall()
+    assert rows == [{"slug": "staging"}]
+    # Only a dbt environment can be production.
+    browser.post(
+        "/projects/main/environments",
+        data={"kind": "local", "name": "Local", "slug": "local", "production": "on", "ref_kind": "release"},
+    )
+    assert sql.execute("select production from environments where slug = 'local'").fetchone() in (
+        None,
+        {"production": False},
+    )

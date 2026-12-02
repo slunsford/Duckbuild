@@ -59,6 +59,7 @@ SAVED = (
     *FIELDS,
     "reads_from_id",
     "reads_nothing",
+    "production",
     "for_viewers",
     "github_deployments",
     "deploy_without_snapshot",
@@ -108,6 +109,8 @@ def validate(form: dict[str, str], kind: str) -> tuple[dict[str, Any], dict[str,
     values: dict[str, Any] = {k: (form.get(k) or "").strip() for k in FIELDS}
     # Only a dbt environment's jobs build what BI reads, so only it can be shown to viewers.
     values["for_viewers"] = kind == "dbt" and form.get("for_viewers") in ("on", "true")
+    # So only a dbt environment can be the project's production.
+    values["production"] = kind == "dbt" and form.get("production") in ("on", "true")
     # A local environment ships nothing, so there's nothing to report.
     values["github_deployments"] = kind != "local" and form.get("github_deployments") in ("on", "true")
     errs: dict[str, str] = {}
@@ -377,12 +380,31 @@ def _connections(conn: Conn) -> list[dict[str, Any]]:
     ).fetchall()
 
 
+def take_production(conn: Conn, project_id: int, env_id: int | None, production: bool) -> None:
+    """Before an environment is saved as its project's production, the one that was production stops being it."""
+    if production:
+        conn.execute(
+            "update environments set production = false"
+            " where project_id = %s and production and id is distinct from %s",
+            (project_id, env_id),
+        )
+
+
+def production_of(conn: Conn, project_id: int) -> dict[str, Any] | None:
+    """A project's production environment, if it has one."""
+    return conn.execute(
+        "select id, slug, name from environments where project_id = %s and production", (project_id,)
+    ).fetchone()
+
+
 def _form_page(
     ctx: Ctx, env: dict[str, Any] | None, values: dict[str, Any], errs: dict[str, str], status: int = 200
 ) -> Response:
+    assert ctx.project is not None
     return ctx.render(
         "environments/form.html",
         env=env,
+        production=production_of(ctx.conn, env["project_id"] if env else ctx.project["id"]),
         tab="environment",
         values=values,
         errors=errs,
@@ -523,7 +545,7 @@ def project_environments(ctx: Ctx, project_id: int) -> dict[str, Any]:
         " c.token_secret_id is not null as has_token, p.slug as project_slug"
         " from environments e left join connections c on c.id = e.connection_id"
         " join projects p on p.id = e.project_id"
-        " where e.project_id = %s order by e.kind = 'flights' desc, e.kind = 'guides', e.kind = 'local', e.name",
+        " where e.project_id = %s order by e.production desc, e.kind = 'flights' desc, e.kind = 'guides', e.kind = 'local', e.name",
         (project_id,),
     ).fetchall()
     for env in envs:
@@ -556,6 +578,8 @@ def new_environment(project: str, ctx: Admin) -> Response:
     }
     if defaults["kind"] == "local":
         defaults.update(name="Local development", slug="local", target_database="dbt_dev")
+    # A project's first dbt environment is its production until another is marked.
+    defaults["production"] = production_of(ctx.conn, ctx.project["id"]) is None if ctx.project else False
     return _form_page(ctx, None, defaults, {})
 
 
@@ -579,6 +603,7 @@ async def create_environment(project: str, ctx: Admin) -> Response:
             with ctx.conn.transaction():
                 connection_id = _connection_id(ctx, picked, form, errs)
                 if connection_id is not None or kind == "local":
+                    take_production(ctx.conn, current["id"], None, values["production"])
                     columns = (*SAVED, "kind", "project_id", "connection_id")
                     env = ctx.conn.execute(
                         f"insert into environments ({', '.join(columns)})"
@@ -743,6 +768,7 @@ async def update_environment(project: str, slug: str, ctx: Admin) -> Response:
             with ctx.conn.transaction():
                 connection_id = _connection_id(ctx, picked, form, errs)
                 if connection_id is not None or env["kind"] == "local":
+                    take_production(ctx.conn, env["project_id"], env["id"], values["production"])
                     ctx.conn.execute(
                         f"update environments set {', '.join(f'{k} = %s' for k in SAVED)},"
                         " connection_id = %s, updated_at = now() where id = %s",

@@ -1,9 +1,9 @@
 {% extends "base.html" %}
-{% from "docs/_docs.html" import site_header, site_title, lineage_graph with context %}
+{% from "docs/_docs.html" import item_header, site_title, lineage_graph with context %}
 {% block title %}Lineage · {{ site_title() }}{% endblock %}
 {% block page_class %}docs-page{% endblock %}
 {% block content %}
-{{ site_header() }}
+{{ item_header("Lineage") }}
 <p class="page-intro">Each model, source, seed and snapshot, with what it's built from on its left.</p>
 <section class="panel docs-lineage-page">{{ lineage_graph(v) }}</section>
 {% endblock %}

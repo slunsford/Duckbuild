@@ -21,7 +21,9 @@ def statuses(fake):
 
 
 def test_a_run_that_ships_code_is_a_deployment(worker, sql, keys, repo, hub, github_setup):  # noqa: F811
-    env = make_env(sql, keys, for_viewers=True)
+    env = make_env(sql, keys)
+    # GitHub is told it's a deployment to production because it's the project's production.
+    sql.execute("update environments set production = true where id = %s", (env,))
     job = make_job(sql, env, name="Deploy Prod")
     run_id = run(worker, sql, job, "git")
 

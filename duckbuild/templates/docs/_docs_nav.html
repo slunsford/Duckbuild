@@ -1,0 +1,76 @@
+{#- A docs site's navigation, in the sidebar (or its drawer): see base.html. Rendered `with context` from a docs
+    page, so it has `link`, `here`, `r`, `site` and `site_nav`. -#}
+{%- from "docs/_docs.html" import site_title, page_tree, picker with context %}
+{%- set current = r if r is defined and r else none %}
+{%- macro item(path, label, count=None, glyph=None, within=False) -%}
+<a href="{{ link(path) }}"{% if here == path %} aria-current="page"{% elif within %} aria-current="true"{% endif %}>
+  {%- if glyph %}<i class="{{ glyph }}" aria-hidden="true"></i>{% endif %}<span>{{ label }}</span>{% if count %}<span class="section-count">{{ count }}</span>{% endif %}</a>
+{%- endmacro %}
+<nav class="section-nav docs-nav" id="section-nav" aria-labelledby="section-nav-title">
+  <div class="section-nav-head">
+    {%- if pickers|length > 1 or docs_row.pr_number %}
+    <span class="visually-hidden" id="section-nav-title">{{ site_title() }}</span>
+    {{ picker() }}
+    {%- else %}
+    <span class="section-nav-title" id="section-nav-title">{{ site_title() }}</span>
+    {%- endif %}
+    <button class="section-nav-close" type="button" data-drawer-close aria-label="Close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+  </div>
+  <div class="section-nav-body">
+    <ul class="section-links">
+      <li>{{ item("", "Overview", glyph=glyphs.overview) }}</li>
+      {%- if "lineage/" in site.views %}
+      <li>{{ item("lineage/", "Lineage", glyph=glyphs.lineage) }}</li>
+      {%- endif %}
+    </ul>
+
+    {%- if site.data.tree %}
+    <section class="section-group">
+      <h2 class="section-group-title">{% if "pages/" in site.views %}{{ item("pages/", site.views["pages/"].title, glyph=glyphs.page) }}{% else %}<span><i class="{{ glyphs.page }}" aria-hidden="true"></i>Pages</span>{% endif %}</h2>
+      {{ page_tree(site.data.tree) }}
+      {%- if ctx.can("operator") %}
+      <a class="docs-nav-guide" href="/writing-pages"><i class="fa-solid fa-pen-nib" aria-hidden="true"></i>Writing pages</a>
+      {%- endif %}
+    </section>
+    {%- endif %}
+
+    {%- for g in site_nav.groups %}
+    {%- set in_group = current and (here == g.path or (current.kind == "metric" and g.path == "metrics/") or (current.kind == "model" and g.path == layer_paths.get(current.layer))) %}
+    <section class="section-group">
+      <h2 class="section-group-title">{{ item(g.path, g.title, g.count, glyph=g.glyph, within=in_group) }}</h2>
+      {%- if g.loose or g.folders %}
+      <ul class="docs-tree docs-models">
+        {%- for row in g.loose %}
+        <li><a class="docs-leaf" href="{{ link(row.path) }}" title="{{ row.title }}"{% if here == row.path %} aria-current="page"{% endif %}>{{ row.title }}</a></li>
+        {%- endfor %}
+        {%- for f in g.folders %}
+        {%- set in_folder = in_group and f.rows|selectattr("path", "equalto", here)|list %}
+        <li>
+          {%- if g.open %}
+          <details{% if in_folder %} open{% endif %}>
+            <summary><span>{{ f.title }}</span><span class="section-count">{{ f.rows|length }}</span></summary>
+            <ul class="docs-tree">
+              {%- for row in f.rows %}
+              <li><a class="docs-leaf" href="{{ link(row.path) }}" title="{{ row.title }}"{% if here == row.path %} aria-current="page"{% endif %}>{{ row.title }}</a></li>
+              {%- endfor %}
+            </ul>
+          </details>
+          {%- else %}
+          <a href="{{ link(g.path) }}#{{ f.id }}"{% if in_folder %} aria-current="true"{% endif %}><span>{{ f.title }}</span><span class="section-count">{{ f.rows|length }}</span></a>
+          {%- endif %}
+        </li>
+        {%- endfor %}
+      </ul>
+      {%- endif %}
+    </section>
+    {%- endfor %}
+
+    {%- if site_nav.more %}
+    <ul class="section-links section-more">
+      {%- for path, label, count, glyph in site_nav.more %}
+      <li>{{ item(path, label, count, glyph=glyph, within=current and current.kind ~ "s/" == path) }}</li>
+      {%- endfor %}
+    </ul>
+    {%- endif %}
+  </div>
+</nav>

@@ -425,6 +425,7 @@ def test_a_cancelled_run_leaves_the_docs_alone(worker, sql, keys, repo):
 def served(app, admin, worker, sql, keys, repo):
     """Production (marked for viewers) and Staging, each with a rendered site, and a preview of Staging."""
     run_with_manifest(worker, sql, keys, repo, slug="prod", for_viewers=True)
+    sql.execute("update environments set production = true where slug = 'prod'")
     staging = make_env(sql, keys, slug="staging")
     runs.enqueue_job(sql, make_job(sql, staging), "manual")
     worker.run_once()
@@ -470,30 +471,88 @@ def test_pages_are_rendered_in_the_app_with_a_strict_policy(served):
     assert served.get("/docs/prod/site.json").status_code == 404
 
 
+def section_nav(page: str) -> str:
+    start = page.index('class="section-nav docs-nav"')
+    return page[start : page.index("</nav>", start)]
+
+
 def test_the_overview_leads_with_marts_and_metrics(served):
     page = served.get("/docs/prod/").text
-    assert page.index('id="docs-marts"') < page.index('id="docs-metrics"') < page.index("Also documented")
+    assert page.index('id="docs-marts"') < page.index('id="docs-metrics"')
     assert 'href="/docs/prod/model/orders/"' in page and 'href="/docs/prod/metric/revenue/"' in page
-    tabs = page[
-        page.index('<nav class="tabs docs-tabs"') : page.index(
-            "</nav>", page.index('<nav class="tabs docs-tabs"')
-        )
+    assert "Also documented" not in page and 'class="tabs' not in page
+
+
+def test_the_sidebar_lists_the_site_with_marts_and_metrics_down_to_each_one(served):
+    nav = section_nav(served.get("/docs/prod/model/orders/").text)
+    order = [
+        'href="/docs/prod/"',
+        "/docs/prod/lineage/",
+        "/docs/prod/pages/guides/",
+        "/docs/prod/marts/",
+        "/docs/prod/metrics/",
+        "/docs/prod/sources/",
+        "/docs/prod/macros/",
     ]
-    assert [
-        t for t in ("Overview", "Metrics", "Models", "Sources", "Macros", "Lineage", "Pages") if t in tabs
+    assert [nav.index(o) for o in order] == sorted(nav.index(o) for o in order)
+    # Marts and metrics go down to each one; the current page is marked, and its group with it.
+    assert 'href="/docs/prod/model/orders/" title="orders" aria-current="page"' in nav
+    assert 'href="/docs/prod/marts/" aria-current="true"' in nav
+    # Metrics have just the one domain, so they're listed under Metrics without it.
+    metrics = nav[nav.index("/docs/prod/metrics/") :]
+    assert 'href="/docs/prod/metric/revenue/"' in metrics and "<summary><span>Finance</span>" not in nav
+    assert "Writing pages" in nav  # For operators and admins
+    assert nav.index('class="docs-picker"') < nav.index('href="/docs/prod/"')  # The picker heads it
+
+
+def test_each_layer_and_the_metrics_have_a_page_of_cards_and_there_is_no_page_of_all_models(served):
+    marts = served.get("/docs/prod/marts/").text
+    assert 'class="docs-cards docs-lanes"' in marts and 'href="/docs/prod/model/orders/"' in marts
+    assert "One row per order." in marts  # The description, which the card clamps
+    metrics = served.get("/docs/prod/metrics/").text
+    assert 'id="folder-finance"' in metrics and "<h3>orders</h3>" in metrics  # By domain, then by model
+    assert served.get("/docs/prod/models/").status_code == 404
+    assert "<th>Status</th>" not in served.get("/docs/prod/sources/").text  # No source has a result
+    assert served.get("/docs/prod/staging/").status_code == 404  # Nothing to list
+    for path in ("sources/", "macros/", "lineage/", "pages/", "pages/guides/metrics/"):
+        assert served.get(f"/docs/prod/{path}").status_code == 200, path
+
+
+def test_intermediate_and_staging_list_only_their_folders():
+    from duckbuild.docs.site import Site
+
+    def model(name, layer, folder):
+        return {"kind": "model", "layer": layer, "folder": folder, "title": name, "path": f"model/{name}/"}
+
+    resources = [
+        model("int_loose", "intermediate", ""),
+        model("int_a", "intermediate", "finance"),
+        model("int_b", "intermediate", "sales"),
+        model("stg_one", "staging", "hubspot"),
+        model("orders", "mart", ""),
     ]
-    assert tabs.index("Metrics") < tabs.index("Models") < tabs.index("Sources")
-    assert "Marts" not in tabs  # They head the models tab instead.
-    models = served.get("/docs/prod/models/").text
-    assert 'id="mart"' in models
-    assert served.get("/docs/prod/marts/").status_code == 404
-    for tab in ("metrics/", "sources/", "macros/", "lineage/", "pages/", "pages/guides/metrics/"):
-        assert served.get(f"/docs/prod/{tab}").status_code == 200, tab
+    groups = {g["title"]: g for g in Site({}, resources, {}, {}).nav["groups"]}
+    assert groups["Intermediate"]["loose"] == [] and len(groups["Intermediate"]["folders"]) == 2
+    assert (
+        groups["Staging"]["loose"] == [] and groups["Staging"]["folders"] == []
+    )  # One folder: just the group
+    assert [r["title"] for r in groups["Marts"]["loose"]] == ["orders"]
+
+
+def test_folders_are_headed_and_anchored_by_name():
+    from duckbuild.docs.site import folder_id, folder_title, folders
+
+    assert folder_title("finance/job_cost") == "Finance / Job Cost" and folder_title("HubSpot") == "HubSpot"
+    assert folder_id("finance/job_cost") == "folder-finance-job-cost"
+    rows = [{"title": "b", "folder": "x"}, {"title": "a", "folder": ""}, {"title": "c", "folder": "Other"}]
+    grouped = folders(rows, "folder", last="Other")
+    assert [r["title"] for r in grouped["loose"]] == ["a"]
+    assert [f["name"] for f in grouped["folders"]] == ["x", "Other"]
 
 
 def test_the_jump_menu_lists_the_sites_marts_and_metrics_first(served):
     menu = served.get("/jump", params={"docs": "/docs/prod/model/orders/"}).text
-    docs = menu[menu.index("Prod docs") : menu.index("</section>")]
+    docs = menu[menu.index("Main Docs") : menu.index("</section>")]
     assert (
         docs.index("/docs/prod/model/")
         < docs.index("/docs/prod/metric/revenue/")
@@ -501,7 +560,7 @@ def test_the_jump_menu_lists_the_sites_marts_and_metrics_first(served):
     )
     assert "/docs/prod/pages/guides/" in docs
     everywhere = served.get("/jump").text
-    assert 'aria-label="Prod docs"' not in everywhere  # Only the site's overview, under Pages.
+    assert 'aria-label="Main Docs"' not in everywhere  # Only the site's overview, under Pages.
     assert 'href="/docs/prod/"' in everywhere and "/docs/prod/model/" not in everywhere
     assert 'data-src="/jump?docs=/docs/prod/"' in served.get("/docs/prod/").text
 
@@ -536,10 +595,17 @@ def test_viewers_read_only_the_docs_of_environments_marked_for_them(app, served)
     assert operator.get("/docs/staging/pr-3/model/orders/").status_code == 200
 
 
-def test_the_docs_list_and_the_environment_picker(served):
-    listing = served.get("/docs").text
-    assert 'href="/docs/prod/"' in listing and 'href="/docs/staging/"' in listing
-    assert 'href="/docs/staging/pr-3/">#3 Change</a>' in listing
+def test_docs_opens_production_and_the_picker_has_the_rest(served, sql):
+    assert served.get("/docs", follow_redirects=False).headers["location"] == "/docs/prod/"
+    # Production is named by the project alone, the others by their environment too, previews by number.
+    assert "<title>orders · Main Docs · Duckbuild</title>" in served.get("/docs/prod/model/orders/").text
+    assert "<title>Main Docs · Staging · Duckbuild</title>" in served.get("/docs/staging/").text
+    # Marked elsewhere, production moves, and Docs follows it.
+    sql.execute("update environments set production = false")
+    sql.execute("update environments set production = true where slug = 'staging'")
+    assert served.get("/docs", follow_redirects=False).headers["location"] == "/docs/staging/"
+    sql.execute("update environments set production = false")
+    sql.execute("update environments set production = true where slug = 'prod'")
     page = served.get("/docs/prod/model/orders/").text
     picker = page[
         page.index('class="docs-picker"') : page.index("</details>", page.index('class="docs-picker"'))
@@ -550,7 +616,7 @@ def test_the_docs_list_and_the_environment_picker(served):
     assert '<li class="docs-picker-group" role="presentation">Pull requests</li>' in picker
     assert 'href="/docs/staging/pr-3/model/orders/" title="Change">#3</a>' in picker
     preview = served.get("/docs/staging/pr-3/").text
-    assert "Staging docs · pull request #3" in preview
+    assert "Main Docs · #3" in preview
     assert 'aria-current="page" title="Change">#3<' in preview
 
 
@@ -560,7 +626,7 @@ def test_viewers_and_closed_pull_requests_are_left_out_of_the_picker(app, served
     assert "pr-3" not in viewer.get("/docs/", follow_redirects=True).text
     sql.execute("update pull_requests set state = 'closed'")
     assert "Pull requests" not in served.get("/docs/prod/").text
-    assert "pr-3" not in served.get("/docs").text
+    assert "pr-3" not in served.get("/docs/", follow_redirects=True).text
 
 
 def test_the_pages_directory_is_a_project_setting(admin, sql):
@@ -726,9 +792,47 @@ def test_operators_read_the_guide_to_writing_pages(app, served):
     assert make_viewer(app, served).get("/writing-pages", follow_redirects=False).status_code == 403
 
 
-def test_pages_lead_the_overview_and_their_tab_comes_after_it(served):
+def test_pages_lead_the_overview_and_the_sidebar(served):
     overview = served.get("/docs/prod/").text
     assert overview.index('id="docs-pages"') < overview.index('id="docs-marts"')
-    assert 'href="pages/guides/"' in overview or "pages/guides/" in overview
-    tabs = overview[overview.index('class="tabs docs-tabs"') :]
-    assert tabs.index(">Overview<") < tabs.index("Pages<") < tabs.index("Models<")
+    page = served.get("/docs/prod/pages/guides/metrics/").text
+    nav = section_nav(page)
+    assert nav.index("/docs/prod/pages/guides/metrics/") < nav.index("/docs/prod/marts/")
+    assert 'href="/docs/prod/pages/guides/metrics/" aria-current="page"' in nav
+    assert "<details open>" in nav  # Its folder opens to it
+    assert "docs-pages-nav" not in page  # The tree is in the sidebar, not beside the page
+
+
+def test_the_sidebar_column_slides_out_only_arriving_from_a_page_without_it(served):
+    def opening(came_from):
+        page = served.get("/docs/prod/model/orders/", headers={"referer": came_from}).text
+        return (
+            "section-opening" in page[: page.index("<head")]
+            or "section-from-expanded" in page[: page.index("<head")]
+        )
+
+    assert opening("http://testserver/runs")
+    # From the expanded sidebar it fades in instead, and from the rail it slides.
+    assert (
+        "section-from-expanded"
+        in served.get("/docs/prod/", headers={"referer": "http://testserver/runs"}).text
+    )
+    served.cookies.set("duckbuild_rail", "1")
+    assert (
+        'rail section-opening"'
+        in served.get("/docs/prod/", headers={"referer": "http://testserver/runs"}).text
+    )
+    assert not opening("http://testserver/docs/prod/")  # The column was already out.
+    assert not opening("http://testserver/admin/projects")
+    assert not opening("https://elsewhere.example/runs")
+    assert "section-opening" not in served.get("/runs", headers={"referer": "http://testserver/"}).text
+    # A reload sends the first visit's Referer again, but the page was already the last one shown: nothing moves.
+    served.cookies.set("duckbuild_page", "/docs/prod/")
+    assert (
+        "section-opening" not in served.get("/docs/prod/", headers={"referer": "http://testserver/runs"}).text
+    )
+    served.cookies.delete("duckbuild_page")
+    # Leaving for a page without it, it slides back.
+    runs = served.get("/runs", headers={"referer": "http://testserver/docs/prod/"}).text
+    assert "section-closing" in runs[: runs.index("<head")]
+    assert "section-closing" not in served.get("/runs", headers={"referer": "http://testserver/jobs"}).text

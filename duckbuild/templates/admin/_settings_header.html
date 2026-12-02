@@ -1,6 +1,6 @@
-<header class="page-header"><h1>Settings</h1></header>
-<nav class="tabs" aria-label="Settings">
-  {% for href, label, glyph, _ in settings_sections %}
-  <a href="{{ href }}" {% if path.startswith(href) or settings_section == href %}aria-current="page"{% endif %}><i class="{{ glyph }}" aria-hidden="true"></i>{{ label }}</a>
-  {% endfor %}
-</nav>
+{#- A settings section's own page is headed by its name; the sidebar lists the others. #}
+{%- for href, label, _, _ in settings_sections if path.startswith(href) or settings_section == href %}
+{%- if loop.first %}
+<header class="page-header"><h1>{{ label }}</h1></header>
+{%- endif %}
+{%- endfor %}

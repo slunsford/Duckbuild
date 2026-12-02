@@ -20,7 +20,16 @@ from fastapi.responses import FileResponse, RedirectResponse, Response
 from duckbuild import tasks
 from duckbuild.db import Conn
 from duckbuild.docs import site as docs_site
-from duckbuild.docs.site import GLYPHS, LAYER_FROM, TITLES, Site, layer_rank
+from duckbuild.docs.site import (
+    GLYPHS,
+    LAYER_FROM,
+    LAYER_PATHS,
+    TITLES,
+    Site,
+    folder_title,
+    folders,
+    layer_rank,
+)
 from duckbuild.web.context import Ctx, LoginRequired, NotFound, Operator, Public, Viewer
 
 router = APIRouter()
@@ -47,20 +56,31 @@ def docs_root(ctx: Ctx) -> Path:
     return ctx.settings.artifacts_dir / "docs"
 
 
+def docs_title(
+    project_name: str, environment_name: str, production: bool, pr_number: int | None = None
+) -> str:
+    """A site's name: the project's alone for its production ("Atlas Docs"), with the environment for the others
+    ("Atlas Docs · Staging"), and a pull request's preview by its number ("Atlas Docs · #3")."""
+    if pr_number:
+        return f"{project_name} Docs · #{pr_number}"
+    return f"{project_name} Docs" if production else f"{project_name} Docs · {environment_name}"
+
+
 def site_url(projects: int, project_slug: str, environment_slug: str) -> str:
     return f"/docs/{environment_slug}/" if projects == 1 else f"/docs/{project_slug}/{environment_slug}/"
 
 
 def readable_sites(conn: Conn, user: dict[str, Any], project_id: int | None = None) -> list[dict[str, Any]]:
-    """The environments' own sites this person may read, newest render first within each project."""
+    """The environments' own sites this person may read: within each project, its production first, then those
+    marked for viewers, then by name."""
     viewer = user["role"] == "viewer"
     return conn.execute(
-        "select d.*, e.slug as environment_slug, e.name as environment_name, e.for_viewers,"
+        "select d.*, e.slug as environment_slug, e.name as environment_name, e.for_viewers, e.production,"
         " p.id as project_id, p.slug as project_slug, p.name as project_name"
         " from docs_sites d join environments e on e.id = d.environment_id join projects p on p.id = e.project_id"
         " where d.pr_number is null and (not %s or e.for_viewers)"
         " and (%s::bigint is null or p.id = %s::bigint)"
-        " order by lower(p.name), e.for_viewers desc, lower(e.name)",
+        " order by lower(p.name), e.production desc, e.for_viewers desc, lower(e.name)",
         (viewer, project_id, project_id),
     ).fetchall()
 
@@ -201,54 +221,53 @@ def _pickers(ctx: Ctx, row: dict[str, Any], env: dict[str, Any], rest: str) -> l
     return out
 
 
-def _sections(site: Site, tab: str) -> tuple[str, list[dict[str, Any]]]:
-    """A tab's title and its sections, each a heading and the resources under it."""
-
-    def by(rows: list[dict[str, Any]], key: str, last: str | None = None) -> list[dict[str, Any]]:
-        groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
-        for r in rows:
-            groups[r[key] or ""].append(r)
-        order = sorted(groups, key=lambda g: (g == last, g.lower()))
-        return [{"title": g, "code": key == "group", "rows": groups[g]} for g in order]
-
-    if tab == "models/":
-        sections = []
-        for layer in ("mart", "intermediate", "staging"):
-            rows = site.of_layer(layer)
-            if rows:
-                sections.append(
-                    {
-                        "title": TITLES[layer],
-                        "id": layer,
-                        "rows": rows,
-                        "folders": any(r["folder"] for r in rows),
-                    }
-                )
-        return "Models", sections
-    if tab == "metrics/":
-        return "Metrics", by(site.of_kind("metric"), "domain", last="Other")
-    kind = tab.removesuffix("s/")
-    if kind in ("source", "seed", "snapshot", "macro"):
-        return TITLES[kind], by(site.of_kind(kind), "group")
-    raise NotFound()
+def _list(site: Site, path: str) -> dict[str, Any]:
+    """A list page: its title, and its sections, each a heading and what's under it. A layer's sections are its
+    folders and metrics' their domains, each split by the model the metrics are built on; both are shown as cards.
+    The other kinds are tables, by their group."""
+    layer = next((layer for layer, p in LAYER_PATHS.items() if p == path), None)
+    if layer:
+        return {"title": TITLES[layer], "cards": True} | folders(site.of_layer(layer), "folder")
+    if path == "metrics/":
+        # Every metric has a domain ("Other" when its meta names none), so none are loose.
+        grouped = folders(site.of_kind("metric"), "domain", last="Other")
+        for section in grouped["folders"]:
+            by_model: dict[str, list[dict[str, Any]]] = {}
+            for m in section["rows"]:
+                model = site.views.get(m["path"], {}).get("model") or {}
+                by_model.setdefault(model.get("title") or "", []).append(m)
+            section["models"] = [
+                {"title": t, "rows": by_model[t]}
+                for t in sorted(by_model, key=lambda t: (t == "", t.lower()))
+            ]
+        return {"title": TITLES["metric"], "cards": True, "metrics": True} | grouped
+    kind = path.removesuffix("s/")
+    if kind not in ("source", "seed", "snapshot", "macro"):
+        raise NotFound()
+    groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for r in site.of_kind(kind):
+        groups[r["group"] or ""].append(r)
+    return {
+        "title": TITLES[kind],
+        "cards": False,
+        "tables": [{"title": g, "rows": groups[g]} for g in sorted(groups, key=str.lower)],
+    }
 
 
 @router.get("/docs")
 @router.get("/docs/")
 def docs_home(ctx: Viewer) -> Response:
-    """Every docs site this person may read, and open pull requests' previews; with just one site, straight to it."""
+    """Docs opens a site: the current project's production, else the first this person may read there, else the
+    first anywhere. The others, and open pull requests' previews, are in each site's picker."""
     assert ctx.user is not None
-    several = len(ctx.projects)
     sites = readable_sites(ctx.conn, ctx.user)
-    for s in sites:
-        s["url"] = site_url(several, s["project_slug"], s["environment_slug"])
-    # Open pull requests' previews, for operators and admins.
-    previews = open_previews(ctx.conn) if ctx.can("operator") else []
-    for p in previews:
-        p["url"] = site_url(several, p["project_slug"], p["environment_slug"]) + f"pr-{p['pr_number']}/"
-    if len(sites) == 1 and not previews:
-        return RedirectResponse(sites[0]["url"], status_code=303)
-    return ctx.render("docs_home.html", sites=sites, previews=previews)
+    here = [s for s in sites if ctx.project and s["project_id"] == ctx.project["id"]]
+    site = (here or sites or [None])[0]
+    if site is None:
+        return ctx.render("docs_home.html")
+    return RedirectResponse(
+        site_url(len(ctx.projects), site["project_slug"], site["environment_slug"]), status_code=303
+    )
 
 
 def jump_entries(ctx: Ctx, docs_path: str) -> dict[str, Any] | None:
@@ -268,7 +287,7 @@ def jump_entries(ctx: Ctx, docs_path: str) -> dict[str, Any] | None:
     for path, view in site.views.items():
         if view["view"] == "page":
             entries.append((base + path, view["title"], GLYPHS["page"], "page", ""))
-    title = f"{env['name']} docs" + (f" · pull request #{row['pr_number']}" if row["pr_number"] else "")
+    title = docs_title(env["project_name"], env["name"], env["production"], row["pr_number"])
     return {"title": title, "entries": entries}
 
 
@@ -321,9 +340,10 @@ def docs_page(path: str, ctx: Public) -> Response:
         "site": site,
         "docs_base": base,
         "link": lambda p: base + (p or ""),
-        "tabs": site.tabs(),
-        "tab": rest,
         "here": rest,
+        "site_nav": site.nav,
+        "layer_paths": LAYER_PATHS,
+        "glyphs": GLYPHS,
         "pickers": _pickers(ctx, row, env, rest),
         "layer_from": LAYER_FROM,
         "graph_color": ctx.request.cookies.get(GRAPH_COLOR_COOKIE),
@@ -332,10 +352,6 @@ def docs_page(path: str, ctx: Public) -> Response:
         resources = site.resources
         marts = site.of_layer("mart")
         metrics = site.of_kind("metric")
-        counts = [
-            (f"models/#{layer}", TITLES[layer], len(site.of_layer(layer)))
-            for layer in ("intermediate", "staging")
-        ] + [(f"{k}s/", TITLES[k], len(site.of_kind(k))) for k in ("source", "seed", "snapshot", "macro")]
         # The hand-written pages lead: the top of their tree, as the pages' own navigation orders it.
         pages = [
             {
@@ -360,20 +376,14 @@ def docs_page(path: str, ctx: Public) -> Response:
                 metrics, key=lambda m: (m["domain"] == "Other", m["domain"].lower(), m["title"].lower())
             )[:FEATURED],
             metric_count=len(metrics),
-            counts=[c for c in counts if c[2]],
         )
-    elif rest in {t[0] for t in site.tabs()} and rest not in site.views:
-        title, sections = _sections(site, rest)
-        response = ctx.render("docs/list.html", **common, title=title, sections=sections, list_kind=rest)
+    elif rest in site.lists() and rest not in site.views:
+        page = _list(site, rest)
+        template = "docs/cards.html" if page["cards"] else "docs/list.html"
+        response = ctx.render(template, **common, page=page, list_kind=rest, folder_title=folder_title)
     elif rest in site.views:
         view = site.views[rest]
         r = site.by_path.get(rest)
-        if view["view"] == "page":
-            common["tab"] = "pages/"
-        elif r and r["kind"] == "model":
-            common["tab"] = "models/"
-        elif r:
-            common["tab"] = f"{r['kind']}s/"
         trail = [(c["title"], base + c["path"]) for c in view.get("crumbs") or []]
         response = ctx.render(f"docs/{view['view']}.html", **common, r=r, v=view, trail=trail)
     else:

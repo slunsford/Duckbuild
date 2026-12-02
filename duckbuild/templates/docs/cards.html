@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% from "docs/_docs.html" import item_header, site_title with context %}
+{% block title %}{{ page.title }} · {{ site_title() }}{% endblock %}
+{% block page_class %}docs-page{% endblock %}
+{#- A model or metric as a card: its last build, its name, its description and, for a metric with a label, its dbt
+    name. -#}
+{% macro card(r) -%}
+<li>
+  <a class="docs-card" href="{{ link(r.path) }}">
+    <span class="docs-card-title">{% if r.status %}<span class="docs-dot status-{{ r.status }}" title="{{ r.result.status }}"></span>{% endif %}<span>{{ r.title|breakable }}</span></span>
+    {% if r.description %}<span class="docs-card-summary">{{ r.description }}</span>{% endif %}
+    {% if r.label %}<span class="docs-card-meta"><code>{{ r.name }}</code></span>{% endif %}
+  </a>
+</li>
+{%- endmacro %}
+{% macro cards(rows) -%}
+<ul class="docs-cards docs-lanes">
+  {%- for r in rows %}
+  {{ card(r) }}
+  {%- endfor %}
+</ul>
+{%- endmacro %}
+{#- Metrics under a domain, split by the model they're built on. -#}
+{% macro by_model(section) -%}
+{%- for m in section.models %}
+<section class="docs-model-group">
+  {% if m.title %}<h3>{{ m.title|breakable }}</h3>{% elif section.models|length > 1 %}<h3>No model</h3>{% endif %}
+  {{ cards(m.rows) }}
+</section>
+{%- endfor %}
+{%- endmacro %}
+{% block content %}
+{{ item_header(page.title) }}
+{% if page.loose %}
+<section class="docs-folder">
+  {{ cards(page.loose) }}
+</section>
+{% endif %}
+{% for f in page.folders %}
+<section class="docs-folder" id="{{ f.id }}">
+  <h2>{{ f.title }} <span class="docs-folder-count">{{ f.rows|length }}</span></h2>
+  {% if page.metrics %}{{ by_model(f) }}{% else %}{{ cards(f.rows) }}{% endif %}
+</section>
+{% endfor %}
+{% endblock %}

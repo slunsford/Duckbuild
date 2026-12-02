@@ -61,13 +61,13 @@ class Ctx:
 
     def docs_nav(self) -> list[tuple[str, str]]:
         """The current project's docs sites this person may read, as (url, environment name), for the sidebar.
-        Pull request previews are left out. Matches the Docs page's own list and its addresses."""
+        Pull request previews are left out. In the docs' own order: production, then those marked for viewers."""
         if self.user is None or self.project is None:
             return []
         rows = self.conn.execute(
             "select e.slug, e.name from docs_sites d join environments e on e.id = d.environment_id"
             " where d.pr_number is null and e.project_id = %s and (not %s or e.for_viewers)"
-            " order by e.for_viewers desc, lower(e.name)",
+            " order by e.production desc, e.for_viewers desc, lower(e.name)",
             (self.project["id"], self.user["role"] == "viewer"),
         ).fetchall()
         prefix = "/docs/" if len(self.projects) == 1 else f"/docs/{self.project['slug']}/"

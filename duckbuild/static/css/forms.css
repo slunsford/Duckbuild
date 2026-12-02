@@ -595,13 +595,16 @@ details.rotate {
 /* The `/` hint and the × sit in the same place at the field's right end: the hint while it's empty, the × once
    there's something to clear. */
 .filter-box-hint {
-  /* A square key, centered where the × goes. */
+  /* A square key, as far from the field's right edge as from its top and bottom, and centered where the × goes.
+     (Each pulls back over the field by its own width, the box's gap, and the space it leaves at the edge, and keeps
+     that space on its right, so the row still ends where the field does.) */
   flex: none;
   display: grid;
   place-items: center;
   width: 1.4rem;
   height: 1.4rem;
-  margin-left: -2.35rem;
+  margin-left: calc(-1.4rem - 0.75rem - 0.55rem);
+  margin-right: 0.55rem;
   padding: 0;
   font-size: 0.75rem;
   line-height: 1;
@@ -614,7 +617,8 @@ details.rotate {
   flex: none;
   width: 1.75rem;
   height: 1.75rem;
-  margin-left: -2.5rem;
+  margin-left: calc(-1.75rem - 0.75rem - 0.375rem);
+  margin-right: 0.375rem;
   padding: 0;
   color: var(--text-muted);
   background: none;

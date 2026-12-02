@@ -69,8 +69,8 @@ def settings_for(conn: Conn, project_id: int) -> dict[str, Any]:
 def environment_choices(conn: Conn, project_id: int) -> list[dict[str, Any]]:
     """The environments a project's semantic layer can serve: its dbt environments."""
     return conn.execute(
-        "select id, slug, name, connection_id from environments where project_id = %s and kind = 'dbt'"
-        " order by lower(name)",
+        "select id, slug, name, connection_id, production from environments where project_id = %s and kind = 'dbt'"
+        " order by production desc, lower(name)",
         (project_id,),
     ).fetchall()
 

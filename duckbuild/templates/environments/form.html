@@ -50,6 +50,10 @@
     {{ field("slug", "Slug", values, errors, required=True, hint="Used in URLs, e.g. prod. Follows the name until you set your own, and can't change once the environment is created.", attrs='data-slug-from="name"') }}
     {% endif %}
     <div class="field" data-for="dbt">
+      <label class="check"><input type="checkbox" name="production" {% if values.get('production') %}checked{% endif %}> Production</label>
+      <p class="field-hint">The project's main environment: Docs opens its site, titled by the project alone, and it's listed first and chosen by default.{% if production and (not env or production.id != env.id) %} {{ production.name }} is production now; this moves it here.{% endif %}</p>
+    </div>
+    <div class="field" data-for="dbt">
       <label class="check"><input type="checkbox" name="for_viewers" {% if values.get('for_viewers') %}checked{% endif %}> Visible to viewers</label>
       <p class="field-hint">Viewers see its jobs' health and when its data was last built, never logs, results or settings.</p>
     </div>

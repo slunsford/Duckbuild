@@ -1,0 +1,434 @@
+/* Section sidebars: Settings and a docs site take over the sidebar with their own navigation (base.html).
+
+   - Wide: the sidebar is always the rail on these pages (base.html), with no collapse button, and the section's
+     links are pinned open in a column beside it.
+   - A tablet in portrait (a rail, without room for that column): a menu button takes the brand's place at the top of
+     the rail and opens the links in a drawer that slides out from under it.
+   - A phone: the menu button is at the left of the top bar, before the brand, and the drawer opens from the left
+     edge. The tab bar stays.
+
+   The drawer is the default below; the pinned column undoes it. */
+
+.drawer-button {
+  display: none;
+  place-items: center;
+  flex: none;
+  width: 2.25rem;
+  height: 2.25rem;
+  padding: 0;
+  color: var(--text-muted);
+  background: none;
+  border: 0;
+  border-radius: var(--radius);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+
+  i { font-size: 1.05rem; }
+  &:hover { color: var(--text); background: var(--hover); }
+  &:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+}
+.topbar .topbar-drawer-button { margin-left: -0.5rem; }
+/* In the rail it is a 2.5rem square in the brand's place, its icon centred where the nav's icons are. */
+.rail-drawer-button { flex: none; width: 2.5rem; height: 2.5rem; }
+
+/* The drawer. */
+.section-nav {
+  position: fixed;
+  z-index: 60;
+  top: var(--drawer-inset, 0);
+  bottom: var(--drawer-inset, 0);
+  left: var(--drawer-left, 0);
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  width: min(19rem, 86vw);
+  padding: calc(0.75rem + env(safe-area-inset-top)) 0.5rem 0 calc(0.5rem + env(safe-area-inset-left));
+  font-size: 0.9rem;
+  background: var(--sidebar-bg);
+  border: 1px solid var(--border);
+  border-left: 0;
+  border-radius: 0 var(--drawer-radius, 0) var(--drawer-radius, 0) 0;
+  box-shadow: var(--shadow-float);
+  translate: calc(-100% - var(--drawer-left, 0px) - 1rem) 0;
+  visibility: hidden;
+  transition: translate 240ms cubic-bezier(0.3, 0.7, 0.3, 1), visibility 0s linear 240ms;
+}
+:root.drawer-open .section-nav {
+  translate: 0 0;
+  visibility: visible;
+  transition: translate 240ms cubic-bezier(0.3, 0.7, 0.3, 1);
+}
+.section-nav-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: calc(1rem + env(safe-area-inset-bottom));
+}
+.drawer-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  background: rgb(0 0 0 / 0.3);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 200ms;
+}
+:root.drawer-open .drawer-scrim { opacity: 1; pointer-events: auto; }
+/* While the drawer is open the page under it holds still: it doesn't scroll, and a drag on the scrim doesn't move it. */
+:root.drawer-open, :root.drawer-open body { overflow: hidden; }
+.drawer-scrim { touch-action: none; overscroll-behavior: contain; }
+
+.section-nav-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-height: 2rem;
+  padding-left: 0.625rem;
+}
+.section-nav-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.72rem;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+/* A docs site's picker of the project's other environments (and pull request previews) heads its links, as one
+   more row: the icon in the icons' column, the site's name where their names start. */
+.section-nav-head:has(.docs-picker) { padding-left: 0; }
+.section-nav-head .docs-picker {
+  flex: 1;
+  min-width: 0;
+
+  summary {
+    gap: 0.6rem;
+    height: 2.5rem;
+    padding: 0 0.65rem 0 calc(0.625rem - 1px);
+    background: var(--sidebar-raised);
+    > .fa-layer-group { flex: none; width: 1.25rem; text-align: center; font-size: 1em; color: var(--accent); }
+    > .fa-chevron-down { flex: none; margin-left: auto; }
+  }
+  .section-nav-title {
+    flex: 1 1 auto;
+    font-size: inherit;
+    font-weight: 550;
+    letter-spacing: normal;
+    text-transform: none;
+    color: var(--text);
+  }
+  ul { left: 0; right: auto; max-width: min(22rem, calc(100vw - 1rem)); }
+}
+.section-nav-close {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  color: var(--text-muted);
+  background: none;
+  border: 0;
+  border-radius: var(--radius);
+  cursor: pointer;
+  &:hover { color: var(--text); background: var(--hover); }
+  &:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+}
+
+/* Rows of links, each with an icon and, in the docs, a count at its end: Settings' sections, and the docs' pages and
+   groups (Marts, Metrics…) with their trees beneath them. */
+.section-links {
+  display: grid;
+  gap: 0.1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.section-group { margin-top: 0.4rem; }
+.section-group-title { margin: 0; font-size: inherit; font-weight: inherit; }
+:is(.section-links a, .section-group-title > a, .section-group-title > span) {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 2.25rem;
+  padding: 0.3rem 0.625rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  border-radius: var(--radius);
+  text-decoration: none;
+  transition: color 120ms, background-color 120ms;
+
+  i { flex: none; width: 1.25rem; text-align: center; }
+  &:is(a):hover { color: var(--text); background: var(--hover); }
+  &:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  &[aria-current="true"] { color: var(--text); i { color: var(--accent); } }
+  &[aria-current="page"] {
+    color: var(--text);
+    background: var(--sidebar-current);
+    box-shadow: none;
+    i { color: var(--accent); }
+  }
+}
+.section-count {
+  margin-left: auto;
+  padding-left: 0.5rem;
+  font-size: 0.78rem;
+  font-weight: 400;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.section-more { margin-top: 0.5rem; padding-top: 0.5rem; border-top: 1px solid var(--border); }
+
+/* A tree beneath a group: folders open where the current page is. A folder's chevron sits in the icons' column, so
+   folders' and pages' names line up with the group's, and a folder's contents hang from a line beneath its
+   chevron. */
+.docs-tree {
+  display: grid;
+  /* No wider than the column, so a long name is cut short rather than widening the tree. */
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.05rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  a, summary {
+    display: flex;
+    align-items: baseline;
+    gap: 0.6rem;
+    padding: 0.3rem 0.625rem;
+    color: var(--text-muted);
+    border-radius: var(--radius-sm);
+    overflow-wrap: anywhere;
+    text-decoration: none;
+  }
+  a:hover, summary:hover { color: var(--text); background: var(--hover); }
+  a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  a[aria-current="true"] { color: var(--text); }
+  a[aria-current="page"] { color: var(--text); font-weight: 550; background: var(--accent-soft); }
+  > li > a { padding-left: calc(0.625rem + 1.85rem); }
+
+  summary {
+    cursor: pointer;
+    list-style: none;
+    &::-webkit-details-marker { display: none; }
+    &::before {
+      content: "\f054";
+      flex: none;
+      width: 1.25rem;
+      font: var(--fa-font-solid);
+      font-size: 0.6rem;
+      text-align: center;
+      color: var(--accent);
+      transition: rotate 120ms;
+    }
+    /* A folder with its own page: its name is the link, and the rest of the row opens it. */
+    a { flex: 1; margin: -0.3rem 0; padding: 0.3rem 0; background: none; }
+  }
+  details[open] > summary::before { rotate: 90deg; }
+  details:has([aria-current="page"]) > summary { color: var(--text); }
+  .docs-tree { margin-left: 1.25rem; border-left: 1px solid var(--border); }
+  .docs-tree > li > a { padding-left: 1.225rem; }
+}
+/* Models' and metrics' names are smaller than their folders', and one line each, cut short with an ellipsis (the
+   whole name is their tooltip).
+   */
+.docs-tree .docs-leaf {
+  display: block;
+  font-size: 0.82rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The guide to writing pages, for operators, after the pages. */
+.docs-nav-guide {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 0.1rem;
+  padding: 0.3rem 0.625rem;
+  color: var(--text-muted);
+  border-radius: var(--radius-sm);
+  &:hover { color: var(--text); background: var(--hover); text-decoration: none; }
+  /* In the chevrons' column, so its name lines up with the pages'. */
+  i { flex: none; width: 1.25rem; font-size: 0.85em; text-align: center; color: var(--text-faint); }
+}
+
+/* Where the sidebar shows (wide, or a tablet in portrait), the drawer comes out from under it, inset like the page.
+   The sidebar is its own stacking layer: the drawer (and the scrim) sit at the bottom of it, and a copy of the
+   sidebar's background above them, so the rail covers the drawer until it has slid clear. */
+@media (width >= 64rem), (width >= 40rem) and (height >= 40rem) {
+  :root {
+    --drawer-left: var(--sidebar-width);
+    --drawer-inset: 0.5rem;
+    --drawer-radius: var(--page-radius);
+  }
+  .has-section .sidebar::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: var(--sidebar-bg);
+  }
+  .section-nav { z-index: -2; padding-top: 0.75rem; translate: -100% 0; }
+  .drawer-scrim { z-index: -3; }
+}
+
+/* A tablet in portrait: on a section page the menu button takes the brand's place at the top of the rail, so
+   nothing below it moves. */
+@media (40rem <= width < 64rem) and (height >= 40rem) {
+  .has-section .sidebar-head {
+    .brand { display: none; }
+    .rail-drawer-button { display: grid; margin-left: -0.375rem; }
+  }
+}
+
+/* Wide: there's room for the section's links, so they are pinned open in a column beside the rail, and the page
+   moves over. The rail stays a rail here, so there's no collapse button. */
+@media (width >= 64rem) {
+  :root.rail .has-section {
+    --section-width: 16rem;
+    .drawer-scrim, .section-nav-close, .rail-toggle { display: none; }
+    .rail-toggle + .account-menu { margin-top: auto; }
+    .section-nav {
+      top: 0;
+      bottom: 0;
+      width: var(--section-width);
+      padding: 1rem 0.375rem 0 0.25rem;
+      border: 0;
+      border-radius: 0;
+      box-shadow: none;
+      translate: none;
+      visibility: visible;
+      transition: none;
+    }
+    .section-nav-head { min-height: 2.5rem; }
+    .page {
+      margin-left: calc(var(--sidebar-width) + var(--section-width));
+      padding-inline: max(var(--gutter), (100vw - var(--sidebar-width) - var(--section-width) - var(--inset) - var(--page-width)) / 2);
+    }
+  }
+}
+
+/* A phone: the sidebar's other parts stay hidden, and only the drawer (with its scrim) is drawn from it. */
+@media (width < 40rem), (width < 64rem) and (height < 40rem) {
+  .has-section .topbar-drawer-button { display: grid; }
+  .has-section .sidebar, .has-section .sidebar-middle { display: contents; }
+  .has-section .sidebar > :not(.sidebar-middle, .drawer-scrim),
+  .has-section .sidebar-middle > :not(.section-nav) { display: none; }
+}
+
+/* Arriving from a page without it (base.html), the column slides out from under the rail and the page moves over
+   with it. */
+@media (width >= 64rem) and (prefers-reduced-motion: no-preference) {
+  :root.rail.section-opening .has-section {
+    .section-nav { animation: section-slide-out 280ms cubic-bezier(0.3, 0.7, 0.3, 1) both; }
+    .page { animation: section-page-over 280ms cubic-bezier(0.3, 0.7, 0.3, 1) both; }
+  }
+}
+/* Arriving with the sidebar expanded, it becomes the rail: the sublinks fold away so the icons below slide up, the
+   column's edge moves out from where the sidebar's was with the page, and its links fade in where the labels were. */
+@media (width >= 64rem) and (prefers-reduced-motion: no-preference) {
+  :root.rail.section-from-expanded .has-section {
+    --from-expanded: calc(var(--sidebar-full-width) - var(--sidebar-width) - var(--section-width));
+    .section-nav { animation: section-edge-out 280ms cubic-bezier(0.3, 0.7, 0.3, 1) both; }
+    /* The links wait until Go to and the project picker have narrowed out of their way. */
+    .section-nav > * { animation: section-links-in 160ms ease-out 150ms both; }
+    .page { animation: section-page-from-expanded 280ms cubic-bezier(0.3, 0.7, 0.3, 1) both; }
+    /* Go to and the project picker narrow to the rail's squares as their names fade, quickly, so they're out of the
+       way before the column's links appear. */
+    .sidebar :is(.jump-field, .project-picker summary) {
+      animation: section-field-narrow 170ms cubic-bezier(0.3, 0.7, 0.3, 1) both;
+    }
+    .sidebar :is(.brand-name, .brand-logo, .jump-field > span, .jump-field kbd, .project-picker-name) {
+      animation: section-label-out 110ms ease-out both;
+    }
+    .site-subnav {
+      animation: section-subnav-fold 220ms cubic-bezier(0.3, 0.7, 0.3, 1) both;
+      a { animation: section-sublink-fold 220ms cubic-bezier(0.3, 0.7, 0.3, 1) both; }
+    }
+  }
+}
+@keyframes section-edge-out { from { clip-path: inset(0 calc(-1 * var(--from-expanded)) 0 0); } }
+@keyframes section-links-in { from { opacity: 0; } }
+@keyframes section-label-out { from { opacity: 1; } }
+/* The sidebar's width less its padding, to the rail's square, and back. */
+@keyframes section-field-narrow {
+  from { width: calc(var(--sidebar-full-width) - 0.75rem); }
+  to { width: 2.5rem; }
+}
+@keyframes section-field-widen {
+  from { width: 2.5rem; }
+  to { width: calc(var(--sidebar-full-width) - 0.75rem); }
+}
+@keyframes section-page-from-expanded { from { translate: var(--from-expanded) 0; } }
+@keyframes section-subnav-fold { from { gap: 0.1rem; margin-top: 0; visibility: visible; } }
+/* Faded already: the rail is too narrow for their names, which would show as slivers at its edge. */
+@keyframes section-sublink-fold { from { height: 2rem; } }
+
+/* Leaving for a page without it (base.html), the column slides back under the rail and the page follows it. That
+   page has no column, so a stand-in the column's colour slides back in its place. With the sidebar expanded there,
+   the page moves back over to where it starts. */
+@media (width >= 64rem) and (prefers-reduced-motion: no-preference) {
+  :root.rail.section-closing .has-sidebar {
+    .sidebar::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--sidebar-bg); }
+    .sidebar::after {
+      content: "";
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 100%;
+      z-index: -2;
+      width: 16rem;
+      background: var(--sidebar-bg);
+      translate: -100% 0;
+      animation: section-slide-back 280ms cubic-bezier(0.3, 0.7, 0.3, 1) both;
+    }
+    .page { animation: section-page-back 280ms cubic-bezier(0.3, 0.7, 0.3, 1) both; }
+  }
+  /* Back to the expanded sidebar: the column's edge moves in to the sidebar's with the page, the labels fade back in,
+     and the sublinks unfold so the icons below slide down. */
+  :root.section-closing:not(.rail) .has-sidebar {
+    --to-expanded: calc(3.25rem + 16rem - var(--sidebar-full-width));
+    .sidebar::after {
+      content: "";
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 100%;
+      width: 0;
+      background: var(--sidebar-bg);
+      animation: section-edge-in 280ms cubic-bezier(0.3, 0.7, 0.3, 1) both;
+    }
+    .page { animation: section-page-back-expanded 280ms cubic-bezier(0.3, 0.7, 0.3, 1) both; }
+    .sidebar :is(.jump-field, .project-picker summary) {
+      animation: section-field-widen 280ms cubic-bezier(0.3, 0.7, 0.3, 1) both;
+    }
+    .sidebar :is(.brand-name, .brand-logo, .jump-field > span, .jump-field kbd, .project-picker-name, .site-nav a > span,
+        .rail-toggle > span, .account-name) {
+      animation: section-links-in 280ms ease-out both;
+    }
+    .site-subnav {
+      animation: section-subnav-unfold 220ms cubic-bezier(0.3, 0.7, 0.3, 1) both;
+      a { animation: section-sublink-unfold 220ms cubic-bezier(0.3, 0.7, 0.3, 1) both; }
+    }
+  }
+}
+@keyframes section-slide-out { from { translate: -100% 0; } }
+@keyframes section-page-over { from { translate: calc(-1 * var(--section-width)) 0; } }
+@keyframes section-slide-back { from { translate: 0 0; } }
+@keyframes section-page-back { from { translate: 16rem 0; } }
+@keyframes section-page-back-expanded { from { translate: var(--to-expanded) 0; } }
+@keyframes section-edge-in { from { width: var(--to-expanded); } }
+@keyframes section-subnav-unfold { from { gap: 0; margin-top: -0.2rem; } }
+@keyframes section-sublink-unfold { from { height: 0; opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .section-nav, .drawer-scrim { transition: none !important; }
+}

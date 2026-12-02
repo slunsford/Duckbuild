@@ -2,7 +2,6 @@
 {% from "_macros.html" import field, secret_status %}
 {% block title %}{% if connection %}{{ connection.name }}{% else %}New connection{% endif %}{% endblock %}
 {% block content %}
-{% include "admin/_settings_header.html" %}
 <header class="page-header"><h1>{% if connection %}Edit {{ connection.name }}{% else %}New connection{% endif %}</h1></header>
 <form class="form" method="post" action="{% if connection %}/admin/connections/{{ connection.id }}{% else %}/admin/connections{% endif %}">
   {{ field("name", "Name", values, errors, required=True, hint="Shown when choosing a connection, e.g. Acme prod writer.") }}

@@ -2,7 +2,6 @@
 {% from "_macros.html" import breadcrumbs %}
 {% block title %}Imported {{ project.name }}{% endblock %}
 {% block content %}
-{% set settings_section = "/admin/projects" %}{% include "admin/_settings_header.html" %}
 {{ breadcrumbs([(project.name, "/admin/projects/" ~ project.slug), ("Imported", None)]) }}
 <p class="flash" role="status">Imported {{ project.name }}, with {{ environment_count }} environment{{ "s" if environment_count != 1 }} and {{ job_count }} job{{ "s" if job_count != 1 }}.</p>
 

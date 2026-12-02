@@ -8,7 +8,8 @@
   width: 100%;
   height: 2.5rem;
   margin-left: 0;
-  padding: 0 0.45rem 0 calc(0.625rem - 1px);
+  /* On the right, the key cap sits as far from the edge as from the top and bottom. */
+  padding: 0 calc(0.6rem - 1px) 0 calc(0.625rem - 1px);
   overflow: hidden;
   white-space: nowrap;
   font: inherit;
@@ -66,7 +67,17 @@ kbd {
   cursor: pointer;
   &:hover { color: var(--text); background: var(--hover); }
 }
-.topbar .jump-button { margin-left: auto; margin-right: -0.5rem; }
+/* On a phone it's a bordered square the size of the project picker beside it (its 1.6rem tile, 0.2rem padding and
+   border), like it in every way. */
+.topbar .jump-button {
+  width: calc(2rem + 2px);
+  height: calc(2rem + 2px);
+  margin-left: auto;
+  color: var(--text);
+  background: color-mix(in oklab, var(--surface), transparent 30%);
+  border: 1px solid var(--border);
+  i { font-size: 0.95rem; }
+}
 .topbar .topbar-picker ~ .jump-button { margin-left: 0; }
 
 .jump {

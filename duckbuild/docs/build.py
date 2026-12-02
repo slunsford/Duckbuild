@@ -24,7 +24,7 @@ from urllib.parse import unquote, urlsplit
 
 from duckbuild.docs import content, graph
 
-FORMAT = 1
+FORMAT = 2
 KINDS = ("model", "source", "seed", "snapshot", "metric", "macro")
 # What the project's lineage page shows. Metrics hang off semantic models and have their own graphs.
 LINEAGE_KINDS = ("model", "source", "seed", "snapshot")
@@ -761,6 +761,8 @@ def build_site(inputs: Inputs, out_dir: Path) -> Built:
                 "layer_from": r.layer_from,
                 "domain": _domain(r.node) if r.kind == "metric" else None,
                 "summary": content.plain(r.node.get("description") or "", 160),
+                # Longer, for the cards on the layer and metrics pages, which clamp it to a few lines.
+                "description": content.plain(r.node.get("description") or "", 1200),
                 "result": _result(inputs.results.get(r.unique_id)),
             }
             for r in all_resources

@@ -1,15 +1,17 @@
 {#- Pieces every docs page shares. Import them `with context`: they use `link`, `site`, `env` and `docs_row`. -#}
 {% from "_macros.html" import breadcrumbs, datetime %}
 
+{#- The site's name, on its pages and in the browser's tab: "Atlas Docs" for the project's production, "Atlas Docs ·
+    Staging" for another environment, "Atlas Docs · #3" for a pull request's preview. -#}
 {%- macro site_title() -%}
-{{ env.name }} docs{% if docs_row.pr_number %} · pull request #{{ docs_row.pr_number }}{% endif %}
+{{ docs_title(env.project_name, env.name, env.production, docs_row.pr_number) }}
 {%- endmacro %}
 
-{# The other environments' docs, at this same page where they have it. #}
+{# The other environments' docs, at this same page where they have it: at the head of the docs sidebar. #}
 {% macro picker() -%}
 {%- if pickers|length > 1 or docs_row.pr_number %}
 <details class="docs-picker">
-  <summary><i class="fa-solid fa-layer-group" aria-hidden="true"></i><span>{{ env.name }}{% if docs_row.pr_number %} · #{{ docs_row.pr_number }}{% endif %}</span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></summary>
+  <summary><i class="fa-solid fa-layer-group" aria-hidden="true"></i><span class="section-nav-title">{{ env.name }}{% if docs_row.pr_number %} · #{{ docs_row.pr_number }}{% endif %}</span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></summary>
   <ul>
     {%- for p in pickers %}
     {%- if p.group and p.group != loop.previtem.group|default(none) %}
@@ -22,24 +24,17 @@
 {%- endif %}
 {%- endmacro %}
 
-{# A tab's page: the site's title, where it was built from, and its tabs. #}
+{# The overview's header: the site's title, and where it was built from. #}
 {% macro site_header() -%}
 <header class="page-header">
   <div>
     <h1>{{ site_title() }}</h1>
     <p class="page-subtitle">
-      {%- if ctx.projects|length > 1 %}{{ env.project_name }} · {% endif -%}
       {%- if site.data.git_sha %}Built from <code>{{ site.data.git_sha[:8] }}</code>{% if site.data.git_ref %} on {{ site.data.git_ref }}{% endif %} · {% endif -%}
       {{ datetime(site.rendered_at) }}
     </p>
   </div>
-  <div class="header-actions">{{ picker() }}</div>
 </header>
-<nav class="tabs docs-tabs" aria-label="Docs">
-  {%- for path, label, glyph, count in tabs %}
-  <a href="{{ link(path) }}" {% if tab == path %}aria-current="page"{% endif %}><i class="{{ glyph }}" aria-hidden="true"></i>{{ label }}{% if count %}<span class="tab-count">{{ count }}</span>{% endif %}</a>
-  {%- endfor %}
-</nav>
 {%- endmacro %}
 
 {# A page of the site: its trail back to the site and the pages above it, then its title. #}
@@ -50,7 +45,6 @@
     <h1>{{ title }}{% if kind %} <span class="docs-kind">{{ kind }}</span>{% endif %}</h1>
     {% if subtitle %}<p class="page-subtitle">{{ subtitle }}</p>{% endif %}
   </div>
-  <div class="header-actions">{{ picker() }}</div>
 </header>
 {%- endmacro %}
 

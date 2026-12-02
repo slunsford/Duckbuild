@@ -1,21 +1,23 @@
 {% extends "base.html" %}
-{% from "docs/_docs.html" import site_header, site_title, result_chip with context %}
-{% block title %}{{ title }} · {{ site_title() }}{% endblock %}
+{% from "docs/_docs.html" import item_header, site_title, result_chip with context %}
+{% block title %}{{ page.title }} · {{ site_title() }}{% endblock %}
 {% block page_class %}docs-page{% endblock %}
 {% block content %}
-{{ site_header() }}
-{% for section in sections %}
-<section class="panel docs-group"{% if section.id %} id="{{ section.id }}"{% endif %}>
-  {% if section.title %}<h2>{% if section.code %}<code>{{ section.title }}</code>{% else %}{{ section.title }}{% endif %}</h2>{% endif %}
+{{ item_header(page.title) }}
+{% for section in page.tables %}
+{#- Status is each one's latest result: a source's comes only from `dbt source freshness`, so a list where nothing
+    has one leaves the column out. #}
+{%- set with_status = list_kind != "macros/" and section.rows|selectattr("result")|list %}
+<section class="panel docs-group">
+  {% if section.title %}<h2><code>{{ section.title }}</code></h2>{% endif %}
   <table class="data-table docs-list">
-    <thead><tr><th>Name</th>{% if section.folders %}<th>Folder</th>{% endif %}<th>Description</th>{% if list_kind not in ("metrics/", "macros/") %}<th>Status</th>{% endif %}</tr></thead>
+    <thead><tr><th>Name</th><th>Description</th>{% if with_status %}<th>Status</th>{% endif %}</tr></thead>
     <tbody>
       {%- for r in section.rows %}
       <tr>
         <td data-label="Name"><a href="{{ link(r.path) }}">{{ r.title }}</a>{% if r.label %} <code class="docs-name">{{ r.name }}</code>{% endif %}</td>
-        {% if section.folders %}<td data-label="Folder">{% if r.folder %}<code class="docs-name">{{ r.folder }}</code>{% endif %}</td>{% endif %}
         <td data-label="Description" class="docs-summary">{{ r.summary }}</td>
-        {% if list_kind not in ("metrics/", "macros/") %}<td data-label="Status">{{ result_chip(r.result) }}</td>{% endif %}
+        {% if with_status %}<td data-label="Status">{{ result_chip(r.result) }}</td>{% endif %}
       </tr>
       {%- endfor %}
     </tbody>

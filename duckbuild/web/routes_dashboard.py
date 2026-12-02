@@ -115,7 +115,7 @@ def dashboard(ctx: Viewer, range: int = 30, environment: str | None = None) -> R
         " left join lateral (select finished_at from runs where environment_id = e.id and status = 'success'"
         "   order by id desc limit 1) ok on true"
         # A local environment is never run, so it has no runs to show.
-        " where e.project_id = %(p)s and e.kind <> 'local' order by e.name",
+        " where e.project_id = %(p)s and e.kind <> 'local' order by e.production desc, e.name",
         pid,
     ).fetchall()
     recent = conn.execute(

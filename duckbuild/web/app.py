@@ -45,6 +45,7 @@ from duckbuild.web import (
     routes_tasks,
     routes_updates,
     routes_webhooks,
+    section_motion,
     settings_sections,
     trends,
 )
@@ -169,6 +170,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.templates.env.globals["commit_url"] = github.commit_url
     app.state.templates.env.globals["env_url"] = _env_url
     app.state.templates.env.globals["settings_sections"] = settings_sections.SETTINGS_SECTIONS
+    app.state.templates.env.globals["docs_title"] = routes_docs.docs_title
+    app.state.templates.env.globals["section_motion"] = section_motion.section_motion
     app.state.templates.env.globals["sso_name"] = oidc.provider_name
     app.state.templates.env.globals["asset"] = lambda path: f"/static/{path}?v={asset_version()}"
     app.add_middleware(SameOriginMiddleware, origin=settings.origin)

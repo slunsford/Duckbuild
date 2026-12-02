@@ -11,7 +11,7 @@
     <h2 id="docs-pages">Pages</h2>
     {% if page_count > pages|length %}<a href="{{ link('pages/') }}">All {{ page_count }} pages</a>{% endif %}
   </div>
-  <ul class="docs-cards">
+  <ul class="docs-cards docs-lanes">
     {%- for p in pages %}
     <li>
       <a class="docs-card" href="{{ link(p.path) }}">
@@ -40,14 +40,14 @@
 <section class="docs-featured" aria-labelledby="docs-marts">
   <div class="docs-featured-head">
     <h2 id="docs-marts">Marts</h2>
-    {% if mart_count > marts|length %}<a href="{{ link('models/#mart') }}">All {{ mart_count }} marts</a>{% endif %}
+    {% if mart_count > marts|length %}<a href="{{ link('marts/') }}">All {{ mart_count }} marts</a>{% endif %}
   </div>
-  <ul class="docs-cards">
+  <ul class="docs-cards docs-lanes">
     {%- for r in marts %}
     <li>
       <a class="docs-card" href="{{ link(r.path) }}">
         <span class="docs-card-title">{% if r.status %}<span class="docs-dot status-{{ r.status }}" title="{{ r.result.status }}"></span>{% endif %}<span>{{ r.title|breakable }}</span></span>
-        {% if r.summary %}<span class="docs-card-summary">{{ r.summary }}</span>{% endif %}
+        {% if r.description or r.summary %}<span class="docs-card-summary">{{ r.description or r.summary }}</span>{% endif %}
         {% if r.folder %}<span class="docs-card-meta">{{ r.folder }}</span>{% endif %}
       </a>
     </li>
@@ -62,12 +62,12 @@
     <h2 id="docs-metrics">Metrics</h2>
     {% if metric_count > metrics|length %}<a href="{{ link('metrics/') }}">All {{ metric_count }} metrics</a>{% endif %}
   </div>
-  <ul class="docs-cards">
+  <ul class="docs-cards docs-lanes">
     {%- for m in metrics %}
     <li>
       <a class="docs-card" href="{{ link(m.path) }}">
         <span class="docs-card-title"><span>{{ m.title|breakable }}</span></span>
-        {% if m.summary %}<span class="docs-card-summary">{{ m.summary }}</span>{% endif %}
+        {% if m.description or m.summary %}<span class="docs-card-summary">{{ m.description or m.summary }}</span>{% endif %}
         {%- set meta = [m.domain] if m.domain != "Other" else [] %}
         {% if meta or m.label %}<span class="docs-card-meta">{{ meta|join }}{% if meta and m.label %} · {% endif %}{% if m.label %}<code>{{ m.name }}</code>{% endif %}</span>{% endif %}
       </a>
@@ -77,18 +77,7 @@
 </section>
 {% endif %}
 
-{% if counts %}
-<section class="docs-featured" aria-labelledby="docs-more">
-  <div class="docs-featured-head"><h2 id="docs-more">Also documented</h2></div>
-  <ul class="docs-counts">
-    {%- for path, label, count in counts %}
-    <li><a href="{{ link(path) }}"><span class="docs-count-number">{{ count }}</span>{{ label }}</a></li>
-    {%- endfor %}
-  </ul>
-</section>
-{% endif %}
-
-{% if not pages and not marts and not metrics and not counts %}
+{% if not pages and not marts and not metrics %}
 <section class="empty-state">
   <h2>Nothing documented yet</h2>
   <p>This environment's manifest has no models, sources or metrics.</p>

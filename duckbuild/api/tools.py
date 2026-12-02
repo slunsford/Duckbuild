@@ -273,6 +273,7 @@ def get_environment(call: Call) -> dict[str, Any]:
         out |= {
             "dbt_target": env["dbt_target"],
             "dbt_version": env["dbt_version"] or "newest MotherDuck supports",
+            "production": env["production"],
             "for_viewers": env["for_viewers"],
             "github_deployments": env["github_deployments"],
         }
@@ -1640,6 +1641,11 @@ ENVIRONMENT_CHANGES = {
         },
     },
     "remove_attachments": {"type": "array", "items": {"type": "string"}, "description": "Aliases."},
+    "production": {
+        "type": "boolean",
+        "description": "dbt environments: whether it's the project's production. Marking one moves the mark from the"
+        " environment that had it.",
+    },
     "for_viewers": {
         "type": "boolean",
         "description": "dbt environments: whether viewers see its jobs' health and when its data was last built.",
@@ -1725,6 +1731,7 @@ def update_environment(call: Call) -> dict[str, Any]:
         "reads_from": _reads_from(call, env)
         if "reads_from" in a
         else ("none" if env["reads_nothing"] else str(env["reads_from_id"] or "")),
+        "production": "on" if a.get("production", env["production"]) else "",
         "for_viewers": "on" if a.get("for_viewers", env["for_viewers"]) else "",
         "github_deployments": "on" if a.get("github_deployments", env["github_deployments"]) else "",
         "flight_database_key": (a["flight_database_key"] or "")
@@ -1744,6 +1751,7 @@ def update_environment(call: Call) -> dict[str, Any]:
     changes = [f"{k.replace('_', ' ')}: {v['from']} → {v['to']}" for k, v in changed.items()]
     before = ingest.reads_from(call.conn, env)
     if changed:
+        environments.take_production(call.conn, env["project_id"], env["id"], values["production"])
         call.conn.execute(
             f"update environments set {', '.join(f'{k} = %s' for k in environments.SAVED)}, updated_at = now()"
             " where id = %s",

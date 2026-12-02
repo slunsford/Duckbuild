@@ -100,6 +100,7 @@ def export(conn: Conn, project_id: int) -> dict[str, Any]:
 
 def _export_environment(conn: Conn, env: dict[str, Any], slugs: dict[int, str]) -> dict[str, Any]:
     out: dict[str, Any] = {"kind": env["kind"], **{k: env[k] for k in ENVIRONMENT_FIELDS}}
+    out["production"] = env["production"]
     out["for_viewers"] = env["for_viewers"]
     out["github_deployments"] = env["github_deployments"]
     out["connection"] = env["connection_name"]
@@ -351,6 +352,7 @@ def _check_environment(
     values, errs = environments.validate(
         {
             **{k: check.text(e.get(k)) for k in ENVIRONMENT_FIELDS},
+            "production": "on" if e.get("production") is True else "",
             "for_viewers": "on" if e.get("for_viewers") is True else "",
             # On unless the file says otherwise, as for a new environment; older exports don't have it.
             "github_deployments": "" if e.get("github_deployments") is False else "on",
@@ -646,11 +648,15 @@ def apply_import(conn: Conn, settings, user_id: int, plan: dict[str, Any]) -> di
             added.append(row)
 
         env_ids: dict[str, int] = {}
+        marked = False
         for env in plan["environments"]:
             v = env["values"]
+            # A project has one production: a file that marks several gets the first.
+            v["production"], marked = v["production"] and not marked, marked or v["production"]
             columns = (
                 *environments.FIELDS,
                 "reads_nothing",
+                "production",
                 "for_viewers",
                 "github_deployments",
                 "deploy_without_snapshot",
@@ -664,6 +670,7 @@ def apply_import(conn: Conn, settings, user_id: int, plan: dict[str, Any]) -> di
                 [
                     *(v[k] for k in environments.FIELDS),
                     v["reads_nothing"],
+                    v["production"],
                     v["for_viewers"],
                     v["github_deployments"],
                     v["deploy_without_snapshot"],
