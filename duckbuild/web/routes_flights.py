@@ -107,7 +107,7 @@ def _flight_schedules(conn: Conn, flight_id: int) -> list[dict[str, Any]]:
 
 
 def _in_motherduck(rows: list[dict[str, Any]], editing: int | None) -> dict[str, Any] | None:
-    """The schedule that runs in MotherDuck, unless it's the one being edited, so the box is off on the others."""
+    """The schedule in MotherDuck, unless it's the one being edited, so the box is off on the others."""
     return next((s for s in rows if s["in_motherduck"] and s["id"] != editing), None)
 
 
@@ -212,7 +212,7 @@ def _placed(
 
 @scoped.post("/{slug}/flights/{name}/schedules/convert")
 async def convert_flight_schedule(project: str, slug: str, name: str, ctx: Operator) -> Response:
-    """The picker again after Run in MotherDuck is checked or unchecked: in UTC once checked, and back in the zone
+    """The picker again after Schedule in MotherDuck is checked or unchecked: in UTC once checked, and back in the zone
     it was converted from once unchecked, if the times weren't changed in between."""
     flight = _flight(ctx.conn, project, slug, name)
     data = await ctx.request.form()

@@ -1,4 +1,5 @@
--- A flight's schedule can run in MotherDuck, as the flight's own cron, instead of on Duckbuild's clock.
+-- A flight's schedule can be in MotherDuck, as the flight's own cron, instead of on Duckbuild's clock. Either way
+-- the flight runs in MotherDuck; this is only which clock starts it.
 
 -- At most one per flight, since MotherDuck holds one cron, and always in UTC, since that's all it reads.
 -- from_cron and from_timezone are the schedule it was converted from, to give back if it moves to Duckbuild

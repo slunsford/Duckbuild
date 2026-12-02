@@ -671,7 +671,7 @@ details.rotate {
   &:has([aria-expanded="true"]) .info-tip-text { visibility: visible; opacity: 1; translate: 0 0; }
 }
 
-/* A flight schedule's Run in MotherDuck box, with its ⓘ beside the label. */
+/* A flight schedule's Schedule in MotherDuck box, with its ⓘ beside the label. */
 .schedule-form .motherduck-choice {
   display: flex;
   align-items: center;

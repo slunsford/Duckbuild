@@ -28,34 +28,12 @@
   </dl>
 </section>
 
-<section class="panel" id="flight-runs" {% if active %}hx-get="{{ url }}" hx-trigger="every 5s" hx-select="#flight-runs" hx-target="this" hx-swap="outerHTML"{% endif %}>
-  <h2>Runs</h2>
-  {% if runs %}
-  <table class="data-table">
-    <thead><tr><th>Run</th><th>Status</th><th>Started</th><th>Took</th><th>Version</th></tr></thead>
-    <tbody>
-      {% for r in runs %}
-      <tr>
-        <td class="card-head"><a href="{{ url }}/runs/{{ r.id }}">{% if r.run_number %}#{{ r.run_number }}{% else %}Starting{% endif %}</a></td>
-        <td class="card-head">{{ flight_status(r.status) }}</td>
-        <td data-label="Started">{{ flight_trigger(r) }} {{ datetime(r.started_at or r.created_at) }}</td>
-        <td data-label="Took">{% if r.started_at and r.ended_at %}{{ (r.ended_at - r.started_at).total_seconds()|duration }}{% else %}—{% endif %}</td>
-        <td data-label="Version">{{ r.flight_version or "—" }}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  {% else %}
-  <p class="muted">No runs yet.</p>
-  {% endif %}
-</section>
-
 <section class="panel" id="schedules">
   <h2>Schedules</h2>
-  <p class="panel-intro">Duckbuild starts the flight at these times, in their time zones, and skips a time while a run of the flight is still going. A schedule marked MotherDuck is the flight's own cron there, in UTC.</p>
+  <p class="panel-intro">Duckbuild's scheduler starts the flight at these times, in their time zones, and skips a time while a run of the flight is still going. A schedule in MotherDuck is the flight's own cron there, in UTC.</p>
   {% if schedules %}
   <table class="data-table">
-    <thead><tr><th>When</th><th>Runs in</th><th>Next run</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+    <thead><tr><th>When</th><th>Scheduled by</th><th>Next run</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
     <tbody>
       {% for s in schedules %}
       {% if s.id == editing %}
@@ -75,7 +53,7 @@
       {% else %}
       <tr {% if not s.enabled %}class="is-disabled"{% endif %}>
         <td class="card-head">{{ s.description }} <span class="muted">({{ s.timezone|zone }})</span><br><code class="muted">{{ s.cron }}</code></td>
-        <td data-label="Runs in">{% if s.in_motherduck %}MotherDuck{% else %}Duckbuild{% endif %}</td>
+        <td data-label="Scheduled by">{% if s.in_motherduck %}MotherDuck{% else %}Duckbuild{% endif %}</td>
         <td data-label="Next run">{% if s.next_at %}{{ datetime(s.next_at) }}{% else %}Paused{% endif %}</td>
         <td class="row-actions">
           {% if ctx.can("operator") %}
@@ -109,7 +87,7 @@
   {% endif %}
 </section>
 
-{% set blackout_intro = "Schedules don't start this flight inside these windows. Runs started by hand, and a schedule that runs in MotherDuck, still go ahead." %}
+{% set blackout_intro = "Schedules don't start this flight inside these windows. Runs started by hand, and a schedule in MotherDuck, still go ahead." %}
 {% set blackouts_url = url ~ "/blackouts" %}
 {% set blackout_delete_url = url ~ "/blackouts" %}
 {% include "_blackouts.html" %}
@@ -123,4 +101,26 @@
 {% set project_slug = flight.project_slug %}
 {% set recipients_url = url ~ "/recipients" %}
 {% include "_recipients.html" %}
+
+<section class="panel" id="flight-runs" {% if active %}hx-get="{{ url }}" hx-trigger="every 5s" hx-select="#flight-runs" hx-target="this" hx-swap="outerHTML"{% endif %}>
+  <h2>Runs</h2>
+  {% if runs %}
+  <table class="data-table">
+    <thead><tr><th>Run</th><th>Status</th><th>Started</th><th>Took</th><th>Version</th></tr></thead>
+    <tbody>
+      {% for r in runs %}
+      <tr>
+        <td class="card-head"><a href="{{ url }}/runs/{{ r.id }}">{% if r.run_number %}#{{ r.run_number }}{% else %}Starting{% endif %}</a></td>
+        <td class="card-head">{{ flight_status(r.status) }}</td>
+        <td data-label="Started">{{ flight_trigger(r) }} {{ datetime(r.started_at or r.created_at) }}</td>
+        <td data-label="Took">{% if r.started_at and r.ended_at %}{{ (r.ended_at - r.started_at).total_seconds()|duration }}{% else %}—{% endif %}</td>
+        <td data-label="Version">{{ r.flight_version or "—" }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">No runs yet.</p>
+  {% endif %}
+</section>
 {% endblock %}

@@ -231,7 +231,7 @@ def test_a_schedule_moves_to_motherduck_and_back(app, admin, sql, settings):
     browser, _ = admin
     fid = _flight_page_setup(browser, sql)
     page = browser.get("/main/ingest/flights/orders").text
-    assert f"https://app.motherduck.com/flights/flight-{fid}" in page and "Run in MotherDuck" in page
+    assert f"https://app.motherduck.com/flights/flight-{fid}" in page and "Schedule in MotherDuck" in page
 
     # Checking the box converts the picker to UTC, and remembers where it came from.
     picker = browser.post(
@@ -264,7 +264,7 @@ def test_a_schedule_moves_to_motherduck_and_back(app, admin, sql, settings):
     ).text
     assert (
         "a day not every month has" in refused
-        and "checked" not in refused.split("Run in MotherDuck")[0][-200:]
+        and "checked" not in refused.split("Schedule in MotherDuck")[0][-200:]
     )
 
     # Saved without the page's script, the server converts it itself.
@@ -286,12 +286,12 @@ def test_a_schedule_moves_to_motherduck_and_back(app, admin, sql, settings):
 
     # Only one can run there: the box is off on another, and the server refuses it too.
     page = browser.get("/main/ingest/flights/orders").text
-    assert "already does" in page and "MotherDuck" in page
+    assert "already is" in page and "MotherDuck" in page
     second = browser.post(
         "/main/ingest/flights/orders/schedules",
         data={"every": "daily", "at": "06:00", "timezone": "UTC", "in_motherduck": "1"},
     )
-    assert second.status_code == 422 and "Only one schedule can run in MotherDuck" in second.text
+    assert second.status_code == 422 and "Only one schedule can be in MotherDuck" in second.text
 
     # Its edit form holds it in UTC with the box checked; saved unchecked and unchanged, it gets its zone back.
     edit = browser.get(f"/main/ingest/flights/orders?edit={md['id']}").text

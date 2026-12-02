@@ -446,14 +446,14 @@ def _check_motherduck(
     if not in_motherduck:
         return
     if timezone != "UTC":
-        raise schedules.ScheduleError("A schedule that runs in MotherDuck is in UTC.")
+        raise schedules.ScheduleError("A schedule in MotherDuck is in UTC.")
     other = conn.execute(
         "select cron from flight_schedules where flight_id = %s and in_motherduck and id is distinct from %s",
         (flight_id, schedule_id),
     ).fetchone()
     if other:
         raise schedules.ScheduleError(
-            f"Only one schedule can run in MotherDuck, and {schedules.describe(other['cron'])} UTC already does."
+            f"Only one schedule can be in MotherDuck, and {schedules.describe(other['cron'])} UTC already is."
         )
 
 
