@@ -73,7 +73,7 @@ class FlightAPI:
         found: list[dict[str, Any]] = []
         while True:
             page = self._rows(
-                "select flight_id, flight_name, current_version from MD_LIST_FLIGHTS("
+                "select flight_id, flight_name, current_version, schedule_cron, schedule_status from MD_LIST_FLIGHTS("
                 f'"LIMIT" := {PAGE}, "OFFSET" := {len(found)}, owner_only := true)'
             )
             found += page
@@ -98,6 +98,12 @@ class FlightAPI:
         return self._rows(
             f"select flight_id, current_version from MD_UPDATE_FLIGHT(flight_id := {_uuid(flight_id)}, {args})"
         )[0]
+
+    def set_schedule(self, flight_id: Any, cron: str) -> None:
+        """Set the flight's cron, or clear it with "". Only the schedule changes, so no new version is made."""
+        self._rows(
+            f"select flight_id from MD_UPDATE_FLIGHT(flight_id := {_uuid(flight_id)}, schedule_cron := {text(cron)})"
+        )
 
     def delete(self, flight_id: Any) -> None:
         self._rows(f"call MD_DELETE_FLIGHT(flight_id := {_uuid(flight_id)})")

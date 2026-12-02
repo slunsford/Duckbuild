@@ -37,6 +37,9 @@ PR_PREFIX = "pr-{number}-"
 PR_CONFIG = "DUCKBUILD_PULL_REQUEST"
 # What's left of a long log once a run has finished.
 LOG_LINES = 2000
+# The MotherDuck app's page for a flight, or one of its runs. The part before the id is only a label for people,
+# so the CLI's own links use "flight", and so do these.
+APP_URL = "https://app.motherduck.com/flights/flight-{id}"
 
 FINISHED = ("succeeded", "failed", "interrupted", "cancelled", "error")
 FAILING = ("failed", "interrupted")
@@ -62,6 +65,11 @@ class Flight:
     run_on_deploy: bool = True
     run_on_pull_request: bool = True
     notes: list[str] = field(default_factory=list)
+
+
+def app_url(flight_id: Any, run_number: int | None = None) -> str:
+    url = APP_URL.format(id=flight_id)
+    return f"{url}/runs/{run_number}" if run_number else url
 
 
 def scan(checkout: Path, flights_dir: str) -> tuple[list[Flight], list[str]]:

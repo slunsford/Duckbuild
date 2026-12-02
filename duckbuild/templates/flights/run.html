@@ -16,11 +16,14 @@
     <h1>{{ label }} {{ flight_status(run.status) }}</h1>
     <p class="page-subtitle">{{ flight_started(run) }}</p>
   </div>
-  {% if not finished and ctx.can("operator") %}
-  <form method="post" action="{{ url }}/runs/{{ run.id }}/cancel">
-    <button class="button button-danger" {% if run.cancel_requested %}disabled{% endif %}>{% if run.cancel_requested %}Cancelling…{% else %}<i class="fa-solid fa-stop" aria-hidden="true"></i>Cancel run{% endif %}</button>
-  </form>
-  {% endif %}
+  <div class="header-actions">
+    {% if motherduck_url %}<a class="button" href="{{ motherduck_url }}" target="_blank" rel="noopener"><i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>Open in MotherDuck</a>{% endif %}
+    {% if not finished and ctx.can("operator") %}
+    <form method="post" action="{{ url }}/runs/{{ run.id }}/cancel">
+      <button class="button button-danger" {% if run.cancel_requested %}disabled{% endif %}>{% if run.cancel_requested %}Cancelling…{% else %}<i class="fa-solid fa-stop" aria-hidden="true"></i>Cancel run{% endif %}</button>
+    </form>
+    {% endif %}
+  </div>
 </header>
 
 {% if run.error %}<p class="form-error run-error" role="alert">{{ run.error }}</p>{% endif %}

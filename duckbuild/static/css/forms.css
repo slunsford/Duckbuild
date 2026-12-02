@@ -627,3 +627,56 @@ details.rotate {
 }
 .filter-box-count { font-size: 0.85rem; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .filter-box-empty { margin: -0.75rem 0 1.5rem; }
+
+/* An ⓘ beside a control that opens a short note on hover, keyboard focus, or a tap (info-tip.js). */
+.info-tip {
+  position: relative;
+  display: inline-flex;
+
+  .info-tip-button {
+    display: inline-flex;
+    padding: 0.2rem;
+    border: 0;
+    background: none;
+    color: var(--text-muted);
+    font-size: 0.95rem;
+    cursor: pointer;
+    &:hover, &[aria-expanded="true"] { color: var(--text); }
+  }
+
+  .info-tip-text {
+    position: absolute;
+    z-index: 30;
+    top: calc(100% + 0.35rem);
+    left: -0.5rem;
+    display: grid;
+    gap: 0.35rem;
+    width: max-content;
+    max-width: min(22rem, 80vw);
+    padding: 0.6rem 0.75rem;
+    border-radius: var(--radius);
+    font-size: 0.85rem;
+    line-height: 1.4;
+    color: var(--text);
+    background: var(--surface);
+    box-shadow: var(--shadow-float), inset 0 0 0 1px var(--border);
+    visibility: hidden;
+    opacity: 0;
+    translate: 0 -0.25rem;
+    transition: opacity 100ms, translate 100ms, visibility 100ms;
+  }
+
+  &:hover .info-tip-text,
+  &:has(.info-tip-button:focus-visible) .info-tip-text,
+  &:has([aria-expanded="true"]) .info-tip-text { visibility: visible; opacity: 1; translate: 0 0; }
+}
+
+/* A flight schedule's Run in MotherDuck box, with its ⓘ beside the label. */
+.schedule-form .motherduck-choice {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-bottom: 1rem;
+  .check { margin: 0; }
+  ~ .field-hint { margin: -0.5rem 0 1rem; }
+}

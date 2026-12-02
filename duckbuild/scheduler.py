@@ -63,7 +63,7 @@ class Scheduler:
         with conn.transaction():
             due = conn.execute(
                 "select s.*, f.name, f.missing_since from flight_schedules s join flights f on f.id = s.flight_id"
-                " where s.enabled and s.next_run_at <= %s order by s.next_run_at for update of s skip locked",
+                " where s.enabled and not s.in_motherduck and s.next_run_at <= %s order by s.next_run_at for update of s skip locked",
                 (now,),
             ).fetchall()
             for schedule in due:

@@ -1,0 +1,27 @@
+{# A flight's frequency picker, with where the schedule runs. Checking or unchecking Run in MotherDuck asks the
+   server for the picker again, converted to UTC or back. #}
+<div class="schedule-picker">
+  {% include "jobs/_schedule_fields.html" %}
+  <div class="motherduck-choice">
+    <label class="check"><input type="checkbox" name="in_motherduck" value="1"
+      {% if form.get("in_motherduck") %}checked{% endif %}
+      {% if motherduck_taken %}disabled{% endif %}
+      hx-post="{{ url }}/schedules/convert" hx-include="closest form" hx-target="closest .schedule-picker" hx-swap="outerHTML"> Run in MotherDuck</label>
+    <span class="info-tip">
+      <button type="button" class="info-tip-button" aria-expanded="false" aria-label="How running in MotherDuck differs"><i class="fa-solid fa-circle-info" aria-hidden="true"></i></button>
+      <span class="info-tip-text" role="tooltip">
+        <span>MotherDuck runs it as the flight's own cron, so it keeps running while Duckbuild is down. But:</span>
+        <span>It's in UTC only, and doesn't follow daylight saving.</span>
+        <span>A flight has one schedule in MotherDuck.</span>
+        <span>It ignores blackout windows.</span>
+        <span>It doesn't skip a time while a run is still going.</span>
+        <span>Its times aren't in Duckbuild's log.</span>
+      </span>
+    </span>
+  </div>
+  {% if motherduck_taken %}<p class="field-hint">Only one schedule can run in MotherDuck, and {{ motherduck_taken.description }} UTC already does.</p>{% endif %}
+  {% if conversion_note %}<p class="field-hint">{{ conversion_note }}</p>{% endif %}
+  {% if conversion_error %}<p class="form-error" role="alert">{{ conversion_error }}</p>{% endif %}
+  {% if form.get("from_cron") %}<input type="hidden" name="from_cron" value="{{ form.from_cron }}"><input type="hidden" name="from_timezone" value="{{ form.from_timezone }}">{% endif %}
+  {% if editing %}<input type="hidden" name="editing" value="{{ editing }}">{% endif %}
+</div>

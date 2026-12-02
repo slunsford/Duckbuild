@@ -411,3 +411,41 @@ def test_a_stored_alias_stays_chosen(app, admin, sql):
     page = browser.get(f"/jobs/{job}/edit/schedule?edit={schedule}").text
     assert '<option value="US/Eastern" selected>US/Eastern</option>' in page
     assert 'data-text="America/New York" data-short="E' in page
+
+
+# Moving a schedule to MotherDuck's UTC cron
+
+WINTER = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
+
+
+def test_to_utc_moves_times_and_days():
+    note = schedules.to_utc("0 6 * * *", "America/New_York", WINTER)[1]
+    assert schedules.to_utc("0 6 * * *", "America/New_York", WINTER)[0] == "0 11 * * *"
+    assert note and "UTC−5" in note and "an hour later by New York's clocks" in note
+    # Past midnight, weekdays move a day with it.
+    assert schedules.to_utc("0 20 * * 1-5", "America/New_York", WINTER)[0] == "0 1 * * 2-6"
+    assert schedules.to_utc("*/15 9-17 * * 1-5", "America/New_York", WINTER)[0] == "*/15 14-22 * * 1-5"
+    assert schedules.to_utc("0 20 1 * *", "America/New_York", WINTER)[0] == "0 1 2 * *"
+    # Every day, hours may wrap past midnight unevenly.
+    assert schedules.to_utc("0 18-23 * * *", "America/New_York", WINTER)[0] == "0 0-4,23 * * *"
+    # A half-hour zone moves the minutes, and has no daylight saving to note.
+    assert schedules.to_utc("30 9 * * *", "Asia/Kolkata", WINTER) == ("0 4 * * *", None)
+    assert schedules.to_utc("*/15 * * * *", "Asia/Kolkata", WINTER) == ("*/15 * * * *", None)
+    # In summer New York is an hour nearer UTC, and the note says the other way.
+    summer = schedules.to_utc("0 6 * * *", "America/New_York", datetime(2026, 7, 1, tzinfo=UTC))
+    assert summer[0] == "0 10 * * *" and "an hour earlier" in (summer[1] or "")
+    assert schedules.to_utc("0 6 * * 1", "UTC", WINTER) == ("0 6 * * 1", None)
+
+
+@pytest.mark.parametrize(
+    ("cron", "timezone", "why"),
+    [
+        ("0 20 31 * *", "America/New_York", "a day not every month has"),
+        ("0 18-23 * * 1-5", "America/New_York", "cross midnight in UTC partway through"),
+        ("*/15 9-17 * * *", "Asia/Kolkata", "a half hour off UTC"),
+        ("0 0 * 1 *", "Europe/Berlin", "chosen months"),
+    ],
+)
+def test_to_utc_refuses_what_utc_cant_say(cron, timezone, why):
+    with pytest.raises(schedules.ScheduleError, match=why):
+        schedules.to_utc(cron, timezone, WINTER)

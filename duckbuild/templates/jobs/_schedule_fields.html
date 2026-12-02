@@ -51,7 +51,9 @@
   </div>
   <div class="field">
     <label for="schedule-timezone">Time zone</label>
-    {{ timezone_select("schedule-timezone", "timezone", timezones, form.get("timezone", "UTC")) }}
+    {#- A flight's schedule in MotherDuck is in UTC, the only zone its cron reads. #}
+    {% if form.get("in_motherduck") %}<input id="schedule-timezone" value="UTC" readonly><input type="hidden" name="timezone" value="UTC">
+    {% else %}{{ timezone_select("schedule-timezone", "timezone", timezones, form.get("timezone", "UTC")) }}{% endif %}
   </div>
 </div>
 <fieldset class="day-picker when-minutes when-hourly when-weekly">

@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from psycopg.types.json import Jsonb
 
-from duckbuild import alerts, flights, landings
+from duckbuild import alerts, audit, flights, landings
 from duckbuild.db import Conn
 from duckbuild.worker import process
 from duckbuild.worker.errors import RunError
@@ -25,6 +25,10 @@ BUSY_SECONDS = 5.0
 IDLE_SECONDS = 60.0
 # How many of a flight's newest runs each check reads.
 RUNS_READ = 20
+# The cron a flight's schedules want in MotherDuck: its MotherDuck schedule's, unless that's paused.
+WANTED_CRON = (
+    "select s.cron from flight_schedules s where s.flight_id = f.id and s.in_motherduck and s.enabled"
+)
 # Keeps two workers from following one environment at once.
 LOCK_SPACE = 0x0F1167
 
@@ -294,6 +298,8 @@ def _record(conn: Conn, env: dict[str, Any], run: dict[str, Any], setup: Setup, 
         " on conflict (environment_id, name) do update set path = excluded.path,"
         " override_keys = excluded.override_keys,"
         " flight_id = excluded.flight_id, version = excluded.version, missing_since = null,"
+        " motherduck_cron = case when flights.flight_id <> excluded.flight_id then null"
+        "   else flights.motherduck_cron end,"
         " deployed_sha = case when %(changed)s or flights.flight_id <> excluded.flight_id"
         "   then excluded.deployed_sha else flights.deployed_sha end,"
         " deployed_at = case when %(changed)s or flights.flight_id <> excluded.flight_id"
@@ -760,7 +766,9 @@ def follow(worker: Worker) -> None:
             "select e.id, e.name, s.sealed,"
             " exists (select 1 from flight_runs r join flights f on f.id = r.flight_id"
             "   where f.environment_id = e.id and (r.status in ('requested', 'pending', 'running')"
-            "   or r.cancel_requested)) as busy"
+            "   or r.cancel_requested)"
+            "   or exists (select 1 from flights f where f.environment_id = e.id"
+            f"   and f.motherduck_cron is distinct from ({WANTED_CRON}))) as busy"
             " from environments e join connections c on c.id = e.connection_id"
             " left join secrets s on s.id = c.token_secret_id"
             " where e.kind = 'flights' and exists (select 1 from flights f where f.environment_id = e.id)"
@@ -827,6 +835,11 @@ def follow_environment(worker: Worker, conn: Conn, env: dict[str, Any]) -> None:
                 log.info("Couldn't cancel flight run %s: %s", cancel["id"], e)
             conn.execute("update flight_runs set cancel_requested = false where id = %s", (cancel["id"],))
 
+        try:
+            sync_schedules(conn, api, env)
+        except RunError as e:
+            log.warning("Couldn't keep the schedules of %s in step with MotherDuck: %s", env["name"], e)
+
         for flight in conn.execute(
             "select * from flights where environment_id = %s order by name", (env["id"],)
         ).fetchall():
@@ -834,6 +847,91 @@ def follow_environment(worker: Worker, conn: Conn, env: dict[str, Any]) -> None:
                 read_runs(worker, conn, api, flight, token)
             except RunError as e:
                 log.warning("Couldn't read the runs of flight %s: %s", flight["name"], e)
+
+
+def sync_schedules(conn: Conn, api: Any, env: dict[str, Any]) -> None:
+    """Keep each flight's cron in MotherDuck in step with its MotherDuck schedule here.
+
+    Three crons are compared: what MotherDuck fires now (none while its schedule is disabled there), what the
+    schedules here want (none while paused), and what the two last agreed on. Whichever side moved from the
+    agreed one wins: a change here is written to MotherDuck, and one made in MotherDuck is taken in.
+    """
+    found = {str(f["flight_id"]): f for f in api.list_flights()}
+    for flight in conn.execute(
+        f"select f.id, f.name, f.flight_id, f.motherduck_cron, ({WANTED_CRON}) as wanted from flights f"
+        " where f.environment_id = %s order by f.id",
+        (env["id"],),
+    ).fetchall():
+        there = found.get(str(flight["flight_id"]))
+        if there is None:
+            continue  # Not in the account; a deploy brings it back, and its cron with it.
+        cron = there.get("schedule_cron") or None
+        disabled = str(there.get("schedule_status") or "").upper() == "DISABLED"
+        fires = None if disabled else cron
+        agreed, wanted = flight["motherduck_cron"], flight["wanted"]
+        if fires == wanted:
+            pass
+        elif fires != agreed:
+            _take_in(conn, flight, cron, fires)
+        else:
+            try:
+                if cron and (disabled or wanted is None):
+                    # Clearing is the only way to stop it; setting a cron again after that starts it afresh.
+                    api.set_schedule(flight["flight_id"], "")
+                if wanted:
+                    api.set_schedule(flight["flight_id"], wanted)
+            except RunError as e:
+                log.warning("Couldn't set the schedule of flight %s in MotherDuck: %s", flight["name"], e)
+                continue
+            fires = wanted
+        conn.execute("update flights set motherduck_cron = %s where id = %s", (fires, flight["id"]))
+
+
+def _take_in(conn: Conn, flight: dict[str, Any], cron: str | None, fires: str | None) -> None:
+    """Take in a change made to the flight's cron in MotherDuck: a new one becomes its MotherDuck schedule, a changed
+    one replaces its times, and a cleared or disabled one pauses it. Recorded in the audit log under no one."""
+    schedule = conn.execute(
+        "select * from flight_schedules where flight_id = %s and in_motherduck", (flight["id"],)
+    ).fetchone()
+    if schedule is None:
+        if cron is None:
+            return
+        row = conn.execute(
+            "insert into flight_schedules (flight_id, cron, timezone, enabled, in_motherduck)"
+            " values (%s, %s, 'UTC', %s, true) returning id",
+            (flight["id"], cron, fires is not None),
+        ).fetchone()
+        assert row is not None
+        audit.record(
+            conn,
+            None,
+            "flight.schedule.take_in",
+            "flight",
+            flight["id"],
+            {"schedule": row["id"], "cron": cron, "enabled": fires is not None, "via": "motherduck"},
+        )
+        return
+    new_cron = cron or schedule["cron"]
+    edited = new_cron != schedule["cron"]
+    conn.execute(
+        "update flight_schedules set cron = %s, enabled = %s,"
+        " from_cron = case when %s then null else from_cron end,"
+        " from_timezone = case when %s then null else from_timezone end where id = %s",
+        (new_cron, fires is not None, edited, edited, schedule["id"]),
+    )
+    audit.record(
+        conn,
+        None,
+        "flight.schedule.take_in",
+        "flight",
+        flight["id"],
+        {
+            "schedule": schedule["id"],
+            "from": {"cron": schedule["cron"], "enabled": schedule["enabled"]},
+            "to": {"cron": new_cron, "enabled": fires is not None},
+            "via": "motherduck",
+        },
+    )
 
 
 def run_values(row: dict[str, Any]) -> dict[str, Any]:

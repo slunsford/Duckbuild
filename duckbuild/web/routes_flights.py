@@ -1,5 +1,6 @@
 """A flights environment's flights: deploying them, their pages, and their runs in MotherDuck."""
 
+from datetime import UTC, datetime
 from typing import Annotated, Any
 from urllib.parse import quote
 
@@ -91,49 +92,163 @@ def preview(project: str, slug: str, ctx: Operator) -> Response:
 
 
 def _flight_schedules(conn: Conn, flight_id: int) -> list[dict[str, Any]]:
+    now = datetime.now(UTC)
     return [
         {
             **s,
             "description": schedules.describe(s["cron"]),
-            "next_at": s["next_run_at"] if s["enabled"] else None,
+            # Duckbuild's scheduler keeps its next time; MotherDuck's is worked out the same way, in UTC.
+            "next_at": (schedules.next_run(s["cron"], "UTC", now) if s["in_motherduck"] else s["next_run_at"])
+            if s["enabled"]
+            else None,
         }
         for s in conn.execute("select * from flight_schedules where flight_id = %s order by id", (flight_id,))
     ]
 
 
+def _in_motherduck(rows: list[dict[str, Any]], editing: int | None) -> dict[str, Any] | None:
+    """The schedule that runs in MotherDuck, unless it's the one being edited, so the box is off on the others."""
+    return next((s for s in rows if s["in_motherduck"] and s["id"] != editing), None)
+
+
 @scoped.get("/{slug}/flights/{name}")
-def show_flight(project: str, slug: str, name: str, ctx: Operator) -> Response:
-    return _flight_page(ctx, project, slug, name)
+def show_flight(project: str, slug: str, name: str, ctx: Operator, edit: int | None = None) -> Response:
+    """The flight's page. With edit, that schedule becomes its form, to change it in place."""
+    if edit is None:
+        return _flight_page(ctx, project, slug, name)
+    _, schedule = _flight_schedule(ctx, project, slug, name, edit)
+    return _flight_page(ctx, project, slug, name, editing=edit, form=_schedule_form(schedule))
+
+
+def _schedule_form(schedule: dict[str, Any]) -> dict[str, Any]:
+    """A stored schedule as the picker's choices, with where it runs and what it was converted from."""
+    form = schedules.form_for(schedule["cron"], schedule["timezone"])
+    if schedule["in_motherduck"]:
+        form["in_motherduck"] = "1"
+        if schedule["from_cron"]:
+            form |= {"from_cron": schedule["from_cron"], "from_timezone": schedule["from_timezone"]}
+    return form
 
 
 def _flight_page(
-    ctx: Ctx, project: str, slug: str, name: str, *, form=None, errors=None, status: int = 200
+    ctx: Ctx,
+    project: str,
+    slug: str,
+    name: str,
+    *,
+    editing: int | None = None,
+    form=None,
+    errors=None,
+    status: int = 200,
 ) -> Response:
     flight = _flight(ctx.conn, project, slug, name)
     recent = ctx.conn.execute(
         "select * from flight_runs where flight_id = %s order by run_number desc nulls first, id desc limit 50",
         (flight["id"],),
     ).fetchall()
+    rows = _flight_schedules(ctx.conn, flight["id"])
     return ctx.render(
         "flights/detail.html",
         flight=flight,
         runs=recent,
         url=flight_url(flight, ctx.env_path(flight["project_slug"], flight["slug"])),
+        motherduck_url=flights.app_url(flight["flight_id"]),
         active=any(r["status"] in flights.ACTIVE for r in recent),
         recipients=recipients_for(ctx.conn, flight_id=flight["id"]),
         inherited_recipients=recipients_for(ctx.conn, environment_id=flight["environment_id"]),
         project_recipients=recipients_for(ctx.conn, project_id=flight["project_id"]),
-        schedules=_flight_schedules(ctx.conn, flight["id"]),
+        schedules=rows,
+        editing=editing,
+        motherduck_taken=_in_motherduck(rows, editing),
         blackouts=blackouts_for(ctx.conn, "flight_blackouts", "flight_id", flight["id"]),
-        day_sets=schedules.DAY_SETS,
+        **_picker_choices(),
         form=form or {},
         errors=errors or {},
         status_code=status,
-        weekdays=schedules.WEEKDAYS,
-        frequencies=schedules.FREQUENCIES,
-        hour_steps=schedules.HOUR_STEPS,
-        minute_steps=schedules.MINUTE_STEPS,
-        timezones=schedules.timezones(),
+    )
+
+
+def _picker_choices() -> dict[str, Any]:
+    return {
+        "day_sets": schedules.DAY_SETS,
+        "weekdays": schedules.WEEKDAYS,
+        "frequencies": schedules.FREQUENCIES,
+        "hour_steps": schedules.HOUR_STEPS,
+        "minute_steps": schedules.MINUTE_STEPS,
+        "timezones": schedules.timezones(),
+    }
+
+
+def _came_from(form: dict[str, Any], cron: str) -> tuple[str, str] | None:
+    """The schedule a UTC one was converted from, if the form carries one and the times weren't changed since."""
+    from_cron, from_timezone = form.get("from_cron", ""), form.get("from_timezone", "")
+    if not (from_cron and from_timezone):
+        return None
+    try:
+        return (from_cron, from_timezone) if schedules.to_utc(from_cron, from_timezone)[0] == cron else None
+    except ScheduleError:
+        return None
+
+
+def _placed(
+    form: dict[str, Any], cron: str, timezone: str, schedule: dict[str, Any] | None = None
+) -> tuple[str, str, bool, tuple[str, str] | None]:
+    """Where a submitted schedule runs, and its cron and zone there: one for MotherDuck is converted to UTC if the
+    page's script didn't already, and one moved back to Duckbuild unchanged gets its own zone and times again."""
+    if form.get("in_motherduck"):
+        if timezone != "UTC":
+            utc, _ = schedules.to_utc(cron, timezone)
+            return utc, "UTC", True, (cron, timezone)
+        return cron, timezone, True, _came_from(form, cron)
+    if (
+        schedule
+        and schedule["in_motherduck"]
+        and schedule["from_cron"]
+        and (cron, timezone) == (schedule["cron"], schedule["timezone"])
+    ):
+        return schedule["from_cron"], schedule["from_timezone"], False, None
+    return cron, timezone, False, None
+
+
+@scoped.post("/{slug}/flights/{name}/schedules/convert")
+async def convert_flight_schedule(project: str, slug: str, name: str, ctx: Operator) -> Response:
+    """The picker again after Run in MotherDuck is checked or unchecked: in UTC once checked, and back in the zone
+    it was converted from once unchecked, if the times weren't changed in between."""
+    flight = _flight(ctx.conn, project, slug, name)
+    data = await ctx.request.form()
+    form: dict[str, Any] = {k: str(v) for k, v in data.items() if k != "days"}
+    days = [str(d) for d in data.getlist("days")]
+    editing = int(form["editing"]) if form.get("editing", "").isdigit() else None
+    note = error = None
+    try:
+        cron = schedules.build_cron(form, days)
+        timezone = form.get("timezone", "UTC").strip() or "UTC"
+        if form.get("in_motherduck"):
+            if timezone != "UTC":
+                utc, note = schedules.to_utc(cron, timezone)
+                form = schedules.form_for(utc, "UTC") | {
+                    "in_motherduck": "1",
+                    "from_cron": cron,
+                    "from_timezone": timezone,
+                }
+        elif came_from := _came_from(form, cron):
+            form = schedules.form_for(*came_from)
+        else:
+            form = {k: v for k, v in form.items() if k not in ("from_cron", "from_timezone")}
+    except ScheduleError as e:
+        error = str(e)
+        form = {**form, "in_motherduck": ""}
+    form.setdefault("days", days)
+    rows = _flight_schedules(ctx.conn, flight["id"])
+    return ctx.render(
+        "flights/_schedule_picker.html",
+        url=flight_url(flight, ctx.env_path(flight["project_slug"], flight["slug"])),
+        form=form,
+        editing=editing,
+        motherduck_taken=_in_motherduck(rows, editing),
+        conversion_note=note,
+        conversion_error=error,
+        **_picker_choices(),
     )
 
 
@@ -141,14 +256,54 @@ def _flight_page(
 async def add_flight_schedule(project: str, slug: str, name: str, ctx: Operator) -> Response:
     flight = _flight(ctx.conn, project, slug, name)
     form_state, result = await _posted_schedule(ctx)
-    if isinstance(result, ScheduleError):
-        return _flight_page(
-            ctx, project, slug, name, form=form_state, errors={"schedule": str(result)}, status=422
-        )
-    cron, timezone, _ = result
-    assert ctx.user is not None
-    operations.add_flight_schedule(ctx.conn, flight, cron, timezone, ctx.user["id"])
     url = flight_url(flight, ctx.env_path(flight["project_slug"], flight["slug"]))
+    try:
+        if isinstance(result, ScheduleError):
+            raise result
+        cron, timezone, in_motherduck, came_from = _placed(form_state, result[0], result[1])
+        assert ctx.user is not None
+        operations.add_flight_schedule(
+            ctx.conn, flight, cron, timezone, ctx.user["id"], in_motherduck=in_motherduck, came_from=came_from
+        )
+    except ScheduleError as e:
+        return _flight_page(
+            ctx, project, slug, name, form=form_state, errors={"schedule": str(e)}, status=422
+        )
+    return RedirectResponse(f"{url}#schedules", status_code=303)
+
+
+@scoped.post("/{slug}/flights/{name}/schedules/{schedule_id}")
+async def update_flight_schedule(
+    project: str, slug: str, name: str, schedule_id: int, ctx: Operator
+) -> Response:
+    flight, schedule = _flight_schedule(ctx, project, slug, name, schedule_id)
+    form_state, result = await _posted_schedule(ctx)
+    url = flight_url(flight, ctx.env_path(flight["project_slug"], flight["slug"]))
+    try:
+        if isinstance(result, ScheduleError):
+            raise result
+        cron, timezone, in_motherduck, came_from = _placed(form_state, result[0], result[1], schedule)
+        assert ctx.user is not None
+        operations.update_flight_schedule(
+            ctx.conn,
+            schedule,
+            cron,
+            timezone,
+            ctx.user["id"],
+            in_motherduck=in_motherduck,
+            came_from=came_from,
+        )
+    except ScheduleError as e:
+        return _flight_page(
+            ctx,
+            project,
+            slug,
+            name,
+            editing=schedule_id,
+            form=form_state,
+            errors={"schedule": str(e)},
+            status=422,
+        )
     return RedirectResponse(f"{url}#schedules", status_code=303)
 
 
@@ -198,6 +353,7 @@ def show_flight_run(project: str, slug: str, name: str, run_id: int, ctx: Operat
         flight=flight,
         run=run,
         url=flight_url(flight, ctx.env_path(flight["project_slug"], flight["slug"])),
+        motherduck_url=flights.app_url(flight["flight_id"], run["run_number"]) if run["run_number"] else None,
         finished=run["status"] in flights.FINISHED,
         log_lines=flights.LOG_LINES,
         steps=flights.progress(run["log"]),

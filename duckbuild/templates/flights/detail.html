@@ -9,11 +9,14 @@
     <h1>{{ flight.name }}{% if flight.last_status %} {{ flight_status(flight.last_status) }}{% endif %}</h1>
     <p class="page-subtitle"><code>{{ flight.path }}</code></p>
   </div>
-  {% if ctx.can("operator") %}
-  <form method="post" action="{{ url }}/run">
-    <button class="button"><i class="fa-solid fa-play" aria-hidden="true"></i>Run now</button>
-  </form>
-  {% endif %}
+  <div class="header-actions">
+    <a class="button" href="{{ motherduck_url }}" target="_blank" rel="noopener"><i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>Open in MotherDuck</a>
+    {% if ctx.can("operator") %}
+    <form method="post" action="{{ url }}/run">
+      <button class="button"><i class="fa-solid fa-play" aria-hidden="true"></i>Run now</button>
+    </form>
+    {% endif %}
+  </div>
 </header>
 
 <section class="panel">
@@ -49,35 +52,53 @@
 
 <section class="panel" id="schedules">
   <h2>Schedules</h2>
-  <p class="panel-intro">Duckbuild starts the flight at these times, in their time zones. A time is skipped while a run of the flight is still going. A schedule set in MotherDuck runs as well, on UTC.</p>
+  <p class="panel-intro">Duckbuild starts the flight at these times, in their time zones, and skips a time while a run of the flight is still going. A schedule marked MotherDuck is the flight's own cron there, in UTC.</p>
   {% if schedules %}
   <table class="data-table">
-    <thead><tr><th>When</th><th>Next run</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+    <thead><tr><th>When</th><th>Runs in</th><th>Next run</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
     <tbody>
       {% for s in schedules %}
+      {% if s.id == editing %}
+      {#- The schedule being edited becomes its form, in its place in the list. #}
+      <tr class="editing-row">
+        <td colspan="4">
+          <form class="form schedule-form" id="schedule-form" method="post" action="{{ url }}/schedules/{{ s.id }}">
+            <h3>Edit schedule</h3>
+            {% include "flights/_schedule_picker.html" %}
+            {% if errors.schedule %}<p class="form-error" role="alert">{{ errors.schedule }}</p>{% endif %}
+            <div class="form-actions">
+              <button class="button button-primary">Save schedule</button><a class="button" href="{{ url }}#schedules">Cancel</a>
+            </div>
+          </form>
+        </td>
+      </tr>
+      {% else %}
       <tr {% if not s.enabled %}class="is-disabled"{% endif %}>
-        <td>{{ s.description }} <span class="muted">({{ s.timezone|zone }})</span><br><code class="muted">{{ s.cron }}</code></td>
+        <td class="card-head">{{ s.description }} <span class="muted">({{ s.timezone|zone }})</span><br><code class="muted">{{ s.cron }}</code></td>
+        <td data-label="Runs in">{% if s.in_motherduck %}MotherDuck{% else %}Duckbuild{% endif %}</td>
         <td data-label="Next run">{% if s.next_at %}{{ datetime(s.next_at) }}{% else %}Paused{% endif %}</td>
         <td class="row-actions">
           {% if ctx.can("operator") %}
+          <a class="link-button" href="{{ url }}?edit={{ s.id }}#schedule-form">Edit</a>
           <form method="post" action="{{ url }}/schedules/{{ s.id }}/toggle"><button class="link-button">{{ "Pause" if s.enabled else "Resume" }}</button></form>
           <form method="post" action="{{ url }}/schedules/{{ s.id }}/delete"><button class="link-button danger">Delete</button></form>
           {% endif %}
         </td>
       </tr>
+      {% endif %}
       {% endfor %}
     </tbody>
   </table>
   {% else %}
-  <p class="muted">No schedules in Duckbuild.</p>
+  <p class="muted">No schedules yet. The flight runs only when started by hand.</p>
   {% endif %}
-  {% if ctx.can("operator") %}
+  {% if ctx.can("operator") and not editing %}
   {#- Closed until asked for, so its fields aren't mistaken for a schedule that already exists. #}
   <details class="add-item add-schedule"{% if errors.schedule %} open{% endif %}>
     <summary class="button"><i class="fa-solid fa-plus" aria-hidden="true"></i>Add a schedule</summary>
     <form class="form schedule-form" id="schedule-form" method="post" action="{{ url }}/schedules">
       <h3>Add a schedule</h3>
-      {% include "jobs/_schedule_fields.html" %}
+      {% include "flights/_schedule_picker.html" %}
       {% if errors.schedule %}<p class="form-error" role="alert">{{ errors.schedule }}</p>{% endif %}
       <div class="form-actions">
         <button class="button button-primary">Add schedule</button>
@@ -88,7 +109,7 @@
   {% endif %}
 </section>
 
-{% set blackout_intro = "Duckbuild's schedules don't start this flight inside these windows. Runs started by hand, and a schedule set in MotherDuck, still go ahead." %}
+{% set blackout_intro = "Schedules don't start this flight inside these windows. Runs started by hand, and a schedule that runs in MotherDuck, still go ahead." %}
 {% set blackouts_url = url ~ "/blackouts" %}
 {% set blackout_delete_url = url ~ "/blackouts" %}
 {% include "_blackouts.html" %}

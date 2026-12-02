@@ -38,6 +38,8 @@ class FakeAccount:
         self.deleted: list[str] = []
         self.dropped: list[str] = []
         self.clones: list[tuple[str, str]] = []
+        self.crons: dict[str, tuple[str, str]] = {}  # flight id -> (cron, ACTIVE or DISABLED)
+        self.cron_writes: list[tuple[str, str]] = []
 
     @contextlib.contextmanager
     def open(self, token, work_dir):
@@ -48,7 +50,13 @@ class FakeAccount:
 
     def list_flights(self):
         return [
-            {"flight_id": fid, "flight_name": name, "current_version": len(self.versions[fid])}
+            {
+                "flight_id": fid,
+                "flight_name": name,
+                "current_version": len(self.versions[fid]),
+                "schedule_cron": self.crons.get(fid, (None, None))[0],
+                "schedule_status": self.crons.get(fid, (None, None))[1],
+            }
             for name, fid in self.flights.items()
         ]
 
@@ -78,6 +86,15 @@ class FakeAccount:
             else:
                 version[key] = value
         return version
+
+    def set_schedule(self, flight_id, cron):
+        self.cron_writes.append((str(flight_id), cron))
+        if cron:
+            self.crons[str(flight_id)] = (cron, "ACTIVE")
+        elif str(flight_id) in self.crons:
+            del self.crons[str(flight_id)]
+        else:
+            raise RunError("The flight has no schedule to clear.")
 
     def database_exists(self, name):
         return name in self.databases
