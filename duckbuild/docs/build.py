@@ -24,7 +24,7 @@ from urllib.parse import unquote, urlsplit
 
 from duckbuild.docs import content, graph
 
-FORMAT = 2
+FORMAT = 3
 KINDS = ("model", "source", "seed", "snapshot", "metric", "macro")
 # What the project's lineage page shows. Metrics hang off semantic models and have their own graphs.
 LINEAGE_KINDS = ("model", "source", "seed", "snapshot")
@@ -163,11 +163,27 @@ def _safe_segment(name: str) -> str:
     return re.sub(r"[^\w.-]", "_", name) or "_"
 
 
-def _domain(metric: dict[str, Any]) -> str:
+def folder_title(folder: str) -> str:
+    """A folder's name as a heading: finance/job_cost is Finance / Job Cost. A name with capitals is kept as it is."""
+    return " / ".join(
+        part if part != part.lower() else " ".join(w.capitalize() for w in re.split(r"[_\-\s]+", part) if w)
+        for part in folder.split("/")
+    )
+
+
+def _folder(r: Resource) -> str:
+    """Where a resource sits below its layer's own folder: "finance" for marts/finance, nothing for marts itself."""
+    parts = r.group.split("/")
+    return "/".join(parts[1:] if r.layer and parts[0].lower() in LAYER_FOLDERS else parts)
+
+
+def _domain(metric: dict[str, Any], model: Resource | None) -> str:
+    """A metric's domain: the one its meta sets, else the folder of the model it's built on, else Other."""
     for meta in ((metric.get("config") or {}).get("meta") or {}, metric.get("meta") or {}):
         if isinstance(meta.get("domain"), str) and meta["domain"].strip():
             return meta["domain"].strip()
-    return "Other"
+    folder = _folder(model) if model else ""
+    return folder_title(folder) if folder else "Other"
 
 
 def _test_label(test: dict[str, Any], by_uid: dict[str, Resource]) -> str:
@@ -495,6 +511,14 @@ def build_site(inputs: Inputs, out_dir: Path) -> Built:
         for sm in sms:
             for measure in sm.get("measures") or []:
                 measure_models.setdefault(measure.get("name"), parent)
+
+    def metric_model(node: dict[str, Any]) -> str | None:
+        """The model a metric is built on: the one whose semantic model has its measures."""
+        return next((measure_models[m] for m in _metric_measures(node) if m in measure_models), None)
+
+    def domain_of(node: dict[str, Any]) -> str:
+        return _domain(node, by_uid.get(metric_model(node) or ""))
+
     catalog_nodes = {
         **((inputs.catalog or {}).get("nodes") or {}),
         **((inputs.catalog or {}).get("sources") or {}),
@@ -665,7 +689,7 @@ def build_site(inputs: Inputs, out_dir: Path) -> Built:
             }
         elif r.kind == "metric":
             measures = _metric_measures(node)
-            model_uid = next((measure_models[m] for m in measures if m in measure_models), None)
+            model_uid = metric_model(node)
             dims = []
             if model_uid:
                 for sm in semantic.get(model_uid, []):
@@ -678,7 +702,7 @@ def build_site(inputs: Inputs, out_dir: Path) -> Built:
                 "view": "metric",
                 **common,
                 "type": node.get("type"),
-                "domain": _domain(node),
+                "domain": domain_of(node),
                 "measures": measures,
                 "model": ref(by_uid[model_uid]) if model_uid in by_uid else None,
                 "dimensions": dims,
@@ -750,16 +774,11 @@ def build_site(inputs: Inputs, out_dir: Path) -> Built:
                 "title": r.title,
                 "path": r.path,
                 "group": r.group,
-                # Below the layer's own folder: "finance" for marts/finance, nothing for marts itself.
-                "folder": "/".join(
-                    r.group.split("/")[1:]
-                    if r.layer and r.group.split("/")[0].lower() in LAYER_FOLDERS
-                    else r.group.split("/")
-                ),
+                "folder": _folder(r),
                 "package": r.package,
                 "layer": r.layer,
                 "layer_from": r.layer_from,
-                "domain": _domain(r.node) if r.kind == "metric" else None,
+                "domain": domain_of(r.node) if r.kind == "metric" else None,
                 "summary": content.plain(r.node.get("description") or "", 160),
                 # Longer, for the cards on the layer and metrics pages, which clamp it to a few lines.
                 "description": content.plain(r.node.get("description") or "", 1200),

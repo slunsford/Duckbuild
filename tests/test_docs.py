@@ -518,6 +518,18 @@ def test_each_layer_and_the_metrics_have_a_page_of_cards_and_there_is_no_page_of
         assert served.get(f"/docs/prod/{path}").status_code == 200, path
 
 
+def test_a_metric_without_a_domain_takes_its_models_folder():
+    from types import SimpleNamespace
+
+    from duckbuild.docs.build import _domain
+
+    mart = SimpleNamespace(group="marts/job_cost", layer="mart")
+    assert _domain({}, mart) == "Job Cost"
+    assert _domain({"config": {"meta": {"domain": "Finance"}}}, mart) == "Finance"  # Its own meta wins
+    assert _domain({}, SimpleNamespace(group="marts", layer="mart")) == "Other"  # The model's in no folder
+    assert _domain({}, None) == "Other"
+
+
 def test_intermediate_and_staging_list_only_their_folders():
     from duckbuild.docs.site import Site
 

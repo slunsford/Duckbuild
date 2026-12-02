@@ -14,7 +14,7 @@ from typing import Any
 
 from markupsafe import Markup
 
-from duckbuild.docs.build import FORMAT, LAYERS, status_class
+from duckbuild.docs.build import FORMAT, LAYERS, folder_title, status_class
 
 CACHED_SITES = 8
 TITLES = {
@@ -126,14 +126,6 @@ class Site:
             if not g["open"]:
                 g["loose"] = []
         return {"groups": groups, "more": [m for m in more if m[2]]}
-
-
-def folder_title(folder: str) -> str:
-    """A folder's name as a heading: finance/job_cost is Finance / Job Cost. A name with capitals is kept as it is."""
-    return " / ".join(
-        part if part != part.lower() else " ".join(w.capitalize() for w in re.split(r"[_\-\s]+", part) if w)
-        for part in folder.split("/")
-    )
 
 
 def folder_id(folder: str) -> str:

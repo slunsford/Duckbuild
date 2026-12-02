@@ -353,7 +353,7 @@ Duckbuild serves the project's documentation site, at **Docs** in the main navig
 
 - An overview: the hand-written pages, anything failing, then marts and metrics as cards
 - A page per layer (marts, intermediate, staging), with a heading for each folder below the layer's own (a domain for marts and intermediate, a source for staging) that the sidebar links to; there is no page of all models
-- A metrics page, grouped by domain and then by the model each metric is built on
+- A metrics page, grouped by domain and then by the model each metric is built on. A metric's domain is the one its `meta` sets, else the folder of the model it's built on (in title case, as for the layers' folders), else Other; the semantic layer reports only the one `meta` sets
 - Pages for sources, seeds, snapshots and macros, the lineage graph and hand-written pages
 - Models and metrics on the overview, the layer pages and the metrics page are cards, each with its full description up to about nine lines. Where the browser has `display: grid-lanes`, the cards pack into lanes at their own heights; elsewhere they sit in a plain grid at one height, clamped to about three lines, with any spare room at the bottom of a card rather than between cards
 - A page per model, source, seed, snapshot, macro and metric, with descriptions, columns, tests and lineage
