@@ -37,7 +37,7 @@
     <input type="checkbox" id="confirm-{{ o.id }}" name="confirm" value="{{ o.id }}" form="apply-plan">
   {% endif %}
   <div class="operation-body">
-    <label {% if not applying and o.confirm and not o.kept %}for="confirm-{{ o.id }}"{% endif %}><i class="{{ icons[o.action] }}" aria-hidden="true"></i>{{ o.summary }}</label>
+    <label {% if not applying and o.confirm and not o.kept %}for="confirm-{{ o.id }}"{% endif %}><i class="{{ icons[o.action] }}" aria-hidden="true"></i><span>{{ o.summary }}</span></label>
     <span class="muted">{{ o.environment }} · as {{ o.connection }}</span>
     {% if o.error %}<p class="form-error">{{ o.error }}</p>{% endif %}
     <details class="operation-sql"><summary>SQL</summary><pre><code>{{ o.statements|join(";\n") }};</code></pre></details>
