@@ -57,16 +57,16 @@
 {# Filters the page's tables and lists as you type (docs.js), so it's shown only once that has loaded. `/` focuses
    it. #}
 {% macro filter_box(placeholder) -%}
-<div class="docs-filter" data-docs-filter role="search" hidden>
-  <label class="docs-filter-field">
+<div class="filter-box" data-docs-filter role="search" hidden>
+  <label class="filter-box-field">
     <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
     <input type="search" placeholder="{{ placeholder }}" aria-label="{{ placeholder }}" autocomplete="off" spellcheck="false">
   </label>
-  <kbd class="docs-filter-hint" aria-hidden="true">/</kbd>
-  <button class="docs-filter-clear" type="button" aria-label="Clear the filter" hidden><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
-  <span class="docs-filter-count" aria-live="polite"></span>
+  <kbd class="filter-box-hint" aria-hidden="true">/</kbd>
+  <button class="filter-box-clear" type="button" aria-label="Clear the filter" hidden><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+  <span class="filter-box-count" aria-live="polite"></span>
 </div>
-<p class="docs-filter-empty muted" hidden>Nothing on this page matches.</p>
+<p class="filter-box-empty muted" hidden>Nothing on this page matches.</p>
 {%- endmacro %}
 
 {# A lineage graph, with a choice of coloring it by each node's last build or by its layer, and a legend for

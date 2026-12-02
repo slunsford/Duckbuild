@@ -20,12 +20,9 @@
     <dd><ul class="plain-list">{% for t in profile.targets %}<li><code>{{ t.name }}</code>: {{ t.where }}{% if t.default %} <span class="muted">(default)</span>{% endif %}</li>{% endfor %}</ul></dd>
     <dt>Threads</dt><dd>{{ env.threads }}</dd>
     <dt>dbt version</dt><dd>{{ env.dbt_version or "What the deployed environments use" }}</dd>
-    <dt>Reads raw data from</dt>
-    <dd>{% if reads %}<a href="{{ env_url(reads.flights.project_slug, reads.flights.slug) }}">{{ reads.flights.name }}</a>{% if reads.flights.project_slug != env.project_slug %} <span class="muted">in {{ reads.flights.project_name }}</span>{% endif %}: share <code>{{ reads.source[3:] }}</code> attached as <code>{{ reads.alias }}</code>{% elif reads_from %}{{ reads_from.name }} <span class="muted">(it has no share yet)</span>{% else %}Nothing{% endif %}</dd>
+    {% include "environments/_reads.html" %}
     <dt>Developers</dt>
     <dd>{% if developers %}{% for d in developers %}{{ d.grantee_type }} <code>{{ d.grantee }}</code>{{ ", " if not loop.last }}{% endfor %}{% else %}<span class="status status-warn">None yet.</span> {% if ctx.can("admin") %}<a href="{{ env_url(env.project_slug, env.slug) }}/edit/databases">Add their MotherDuck users or roles</a>{% else %}An admin adds their MotherDuck users or roles{% endif %} so they're granted the raw data.{% endif %}</dd>
-    <dt>Attached</dt>
-    <dd>{% if attachments %}<ul class="plain-list">{% for a in attachments %}<li><code>{{ a.alias }}</code> <span class="muted">from</span> <code>{{ a.source }}</code></li>{% endfor %}</ul>{% else %}Nothing{% endif %}</dd>
   </dl>
 </section>
 

@@ -119,17 +119,7 @@
     .field { margin: 0; }
     .button { justify-self: start; }
   }
-  /* A New share button, and the form under it once it's pressed. */
   .add-share {
-    margin-top: 1rem;
-
-    > summary {
-      list-style: none;
-      width: fit-content;
-      cursor: pointer;
-      &::-webkit-details-marker { display: none; }
-    }
-    &[open] > summary { display: none; }
     &[open] { padding-top: 1rem; border-top: 1px solid var(--border); }
     .field-hint { margin-top: 0.5rem; }
   }

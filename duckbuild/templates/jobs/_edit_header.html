@@ -9,8 +9,8 @@
 </header>
 <nav class="tabs" aria-label="Job settings">
   {% if ctx.can("admin") %}<a href="/jobs/{{ job.id }}/edit" {% if tab == "job" %}aria-current="page"{% endif %}>Job</a>{% endif %}
-  {# A merge or CI job starts from git, so its Schedule tab shows only while it has schedules to manage. #}
-  {% if tab == "schedule" or not (job.on_pull_request or job.on_merges_and_releases) or job.schedule_total %}<a href="/jobs/{{ job.id }}/edit/schedule" {% if tab == "schedule" %}aria-current="page"{% endif %}>Schedule</a>{% endif %}
+  {#- A merge or CI job starts from git, so it has no Schedule tab. #}
+  {% if job_takes_schedules(job) %}<a href="/jobs/{{ job.id }}/edit/schedule" {% if tab == "schedule" %}aria-current="page"{% endif %}>Schedule</a>{% endif %}
   <a href="/jobs/{{ job.id }}/edit/alerts" {% if tab == "alerts" %}aria-current="page"{% endif %}>Alerts</a>
   <a href="/jobs/{{ job.id }}/edit/webhooks" {% if tab == "webhooks" %}aria-current="page"{% endif %}>Webhooks</a>
 </nav>

@@ -28,7 +28,7 @@
   };
 
   // Higher is better: the whole label starting with the query, a word in it starting so, the query anywhere in the
-  // terms, then the label's initials ("nb" for Nightly build). Zero means no match.
+  // terms, then the label's initials ("nb" for Nightly Build). Zero means no match.
   const score = (item, q) => {
     if (!q) return 1;
     const label = item.querySelector(".jump-label").textContent.toLowerCase();

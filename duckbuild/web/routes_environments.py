@@ -619,7 +619,7 @@ def show_environment(project: str, slug: str, ctx: Operator) -> Response:
         (env["id"],),
     ).fetchall()
     recent = ctx.conn.execute(
-        "select r.id, r.kind, r.status::text as status, r.queued_at, r.git_sha,"
+        "select r.id, r.kind, r.status::text as status, r.queued_at, r.started_at, r.finished_at, r.git_sha,"
         " (select array_to_string(s.args, ' ') from run_steps s where s.run_id = r.id and s.position = 1)"
         " as first_step,"
         " j.name as job_name, p.repo_url from runs r left join jobs j on j.id = r.job_id"

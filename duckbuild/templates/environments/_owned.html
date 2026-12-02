@@ -58,14 +58,17 @@
         {% endfor %}
       </tbody>
     </table>
+    <details class="add-item"{% if error and error_in == "databases" %} open{% endif %}>
+    <summary class="button"><i class="fa-solid fa-plus" aria-hidden="true"></i>Add a database</summary>
     <form class="inline-form" method="post" action="{{ base }}/databases" hx-post="{{ base }}/databases" hx-target="#owned" hx-swap="outerHTML">
       <div class="field">
-        <label for="database_name">Another database</label>
+        <label for="database_name">Name</label>
         <input id="database_name" name="name" required value="{{ form.get('database_name', '') }}" placeholder="analytics_marts">
       </div>
-      <button class="button"><i class="fa-solid fa-plus" aria-hidden="true"></i>Add</button>
+      <div class="form-actions"><button class="button button-primary">Add database</button><button type="button" class="button" data-close-details>Cancel</button></div>
     </form>
     {% if error and error_in == "databases" %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
+    </details>
   </section>
 
   {% if owned.kept_relations %}
@@ -148,8 +151,10 @@
       {% else %}
       <p class="muted">Not granted to anyone yet.</p>
       {% endif %}
+      {% set mine = form.get("grant_share") == s.id %}
+      <details class="add-item"{% if mine and error %} open{% endif %}>
+      <summary class="button button-small"><i class="fa-solid fa-plus" aria-hidden="true"></i>Grant access</summary>
       <form class="inline-form" method="post" action="{{ base }}/shares/{{ s.id }}/grants" hx-post="{{ base }}/shares/{{ s.id }}/grants" hx-target="#owned" hx-swap="outerHTML">
-        {% set mine = form.get("grant_share") == s.id %}
         <div class="field field-narrow">
           <label for="grantee_type_{{ s.id }}">Grant to</label>
           <select id="grantee_type_{{ s.id }}" name="grantee_type">
@@ -161,8 +166,9 @@
           <label for="grantee_{{ s.id }}">Name</label>
           <input id="grantee_{{ s.id }}" name="grantee" required value="{{ form.grantee if mine else '' }}" placeholder="analysts">
         </div>
-        <button class="button">Grant</button>
+        <div class="form-actions"><button class="button button-primary">Grant</button><button type="button" class="button" data-close-details>Cancel</button></div>
       </form>
+      </details>
       {% endif %}
       {% if not s.managed %}
       <details class="share-settings">
@@ -183,7 +189,7 @@
     {#- Closed until asked for, so the form isn't mistaken for a share that already exists. #}
     {% set adding = error and error_in == "shares" and "share_name" in form %}
     {% set databases = [env.target_database] + owned.databases|rejectattr("removed")|map(attribute="name")|list %}
-    <details class="add-share"{% if adding %} open{% endif %}>
+    <details class="add-item add-share"{% if adding %} open{% endif %}>
       <summary class="button"><i class="fa-solid fa-plus" aria-hidden="true"></i>New share</summary>
       <form class="inline-form new-share" method="post" action="{{ base }}/shares" hx-post="{{ base }}/shares" hx-target="#owned" hx-swap="outerHTML">
         <div class="field">

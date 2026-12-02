@@ -7,10 +7,10 @@
   const filter = document.querySelector("[data-docs-filter]");
   if (filter) {
     const input = filter.querySelector("input");
-    const count = filter.querySelector(".docs-filter-count");
-    const empty = document.querySelector(".docs-filter-empty");
-    const clear = filter.querySelector(".docs-filter-clear");
-    const hint = filter.querySelector(".docs-filter-hint");
+    const count = filter.querySelector(".filter-box-count");
+    const empty = document.querySelector(".filter-box-empty");
+    const clear = filter.querySelector(".filter-box-clear");
+    const hint = filter.querySelector(".filter-box-hint");
     const rows = [...document.querySelectorAll("[data-filter-row]")];
     const groups = [...document.querySelectorAll("[data-filter-group]")].reverse(); // Inner groups first
     const text = new Map(rows.map((row) => [row, row.textContent.toLowerCase().replace(/\s+/g, " ")]));

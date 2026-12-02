@@ -41,7 +41,7 @@ def show_job(job_id: int, ctx: Operator) -> Response:
         (job_id,),
     ).fetchall()
     recent = ctx.conn.execute(
-        "select r.id, r.status::text as status, r.trigger, r.pr_number, r.queued_at, r.finished_at, r.git_sha,"
+        "select r.id, r.status::text as status, r.trigger, r.pr_number, r.queued_at, r.started_at, r.finished_at, r.git_sha,"
         " p.repo_url, u.display_name as triggered_by_name, e.ref_kind::text as ref_kind, e.ref_name, r.git_ref"
         " from runs r join environments e on e.id = r.environment_id join projects p on p.id = e.project_id"
         " left join users u on u.id = r.triggered_by"
@@ -145,7 +145,10 @@ async def add_schedule(job_id: int, ctx: Operator) -> Response:
         return _schedule_tab(ctx, job_id, errors={"schedule": str(result)}, form=form_state, status=422)
     cron, timezone, _ = result
     assert ctx.user is not None
-    operations.add_schedule(ctx.conn, job_id, cron, timezone, ctx.user["id"])
+    try:
+        operations.add_schedule(ctx.conn, job_id, cron, timezone, ctx.user["id"])
+    except ScheduleError as e:
+        return _schedule_tab(ctx, job_id, errors={"schedule": str(e)}, form=form_state, status=422)
     return RedirectResponse(f"/jobs/{job_id}/edit/schedule", status_code=303)
 
 

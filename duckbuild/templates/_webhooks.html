@@ -36,6 +36,8 @@
   <p class="muted">No webhooks.</p>
   {% endif %}
 
+  <details class="add-item"{% if errors %} open{% endif %}>
+  <summary class="button"><i class="fa-solid fa-plus" aria-hidden="true"></i>Add a webhook</summary>
   <form class="inline-form" method="post" action="{{ add_url }}">
     <div class="field {% if errors.get('name') %}has-error{% endif %}">
       <label for="webhook-name">Name</label>
@@ -51,11 +53,12 @@
         {% for value, label in when.items() %}<option value="{{ value }}" {% if form.get('fires_on', 'success') == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
       </select>
     </div>
-    <button class="button">Add webhook</button>
+    <div class="form-actions"><button class="button button-primary">Add webhook</button><button type="button" class="button" data-close-details>Cancel</button></div>
   </form>
   {#- Errors sit below the row, so a message under one field doesn't push the others out of line. #}
   {% if errors %}<div class="webhook-errors" role="alert">{% for message in errors.values() %}<p class="form-error">{{ message }}</p>{% endfor %}</div>{% endif %}
   <p class="field-hint webhook-hint">The URL is sealed, so only the worker can read it, since a deploy hook's URL is its key. Its body is JSON describing the run: its status, link, commit and times, with its job, environment and project.</p>
+  </details>
 </section>
 
 <section class="panel">

@@ -236,8 +236,7 @@ def test_the_job_form_sets_the_flights_trigger(app, admin, sql, keys, worker, re
     assert sql.execute("select flight_id from job_flights").fetchone()["flight_id"] == orders
     page = browser.get(f"/jobs/{job['id']}").text
     assert (
-        "Runs once all of <code>orders</code> have landed and nothing else has for 3 minutes. If one still"
-        in page
+        "Once all of <code>orders</code> have landed and nothing else has for 3 minutes. If one still" in page
     )
     assert "fa-plane-arrival" in page
 
@@ -261,6 +260,7 @@ def test_the_api_sets_the_flights_trigger_by_flight_name(app, admin, sql):
         "flights": ["orders"],
         "wait_minutes": 2,
         "start_anyway_after_hours": 3,
+        "window_minutes": 120,
     }
     assert any("landed flights" in c for c in done["changed"])
     # Changing something else keeps the flights it watches.
@@ -283,6 +283,66 @@ def test_all_starts_anyway_after_its_deadline(worker, sql, keys, repo):
     assert landings.fire_due(sql, now + timedelta(hours=3, minutes=1)) == 1
     reason = sql.execute("select reason from trigger_log where job_id = %s", (job_id,)).fetchone()["reason"]
     assert reason == "orders landed; events hasn't landed in 3 hours, so building what has."
+
+
+def test_a_schedule_paces_a_flights_job(worker, sql, keys, repo):
+    account, _, job_id = landed_setup(worker, sql, keys, repo, watch=["orders", "events"])
+    now = datetime.now(UTC).replace(second=0, microsecond=0)
+    cutoff = now + timedelta(hours=5)
+    schedule = sql.execute(
+        "insert into job_schedules (job_id, cron, timezone, next_run_at) values (%s, %s, 'UTC', %s) returning id",
+        (job_id, f"{cutoff.minute} {cutoff.hour} * * *", cutoff),
+    ).fetchone()["id"]
+
+    def next_time():
+        return sql.execute("select next_run_at from job_schedules where id = %s", (schedule,)).fetchone()[
+            "next_run_at"
+        ]
+
+    account.add_run("orders", "SUCCEEDED", exit_code=0)
+    follow(worker)
+    assert landings.fire_due(sql, now + timedelta(minutes=1)) == 0  # Before the window: it waits.
+
+    # Inside the window, but a flight it watches is still going.
+    events = sql.execute("select id from flights where name = 'events'").fetchone()["id"]
+    going = sql.execute(
+        "insert into flight_runs (flight_id, trigger, started_by, status) values (%s, 'manual', 'x', 'running')"
+        " returning id",
+        (events,),
+    ).fetchone()["id"]
+    assert landings.fire_due(sql, cutoff - timedelta(hours=1)) == 0
+    sql.execute("update flight_runs set status = 'failed' where id = %s", (going,))
+    assert landings.fire_due(sql, cutoff - timedelta(hours=1)) == 1
+    first = sql.execute("select id from runs where job_id = %s", (job_id,)).fetchone()["id"]
+    reason = sql.execute("select reason from trigger_log where run_id = %s", (first,)).fetchone()["reason"]
+    assert reason.startswith("orders landed, within the window before its time at")
+    assert next_time() == cutoff + timedelta(days=1)  # That time is used.
+    sql.execute("update runs set status = 'success' where id = %s", (first,))
+
+    # A landing now waits for the next day's window.
+    account.add_run("orders", "SUCCEEDED", exit_code=0)
+    follow(worker)
+    assert landings.fire_due(sql, cutoff - timedelta(minutes=30)) == 0
+
+    # At the time itself it builds what has landed, without the flight that hasn't.
+    later = next_time()
+    Scheduler(worker.settings, now=lambda: later + timedelta(seconds=30)).tick(sql)
+    second = sql.execute("select max(id) as id from runs where job_id = %s", (job_id,)).fetchone()["id"]
+    assert second != first
+    reason = sql.execute("select reason from trigger_log where run_id = %s", (second,)).fetchone()["reason"]
+    assert reason.endswith("came: orders landed; building without events, which hasn't landed yet.")
+    sql.execute("update runs set status = 'success' where id = %s", (second,))
+
+    # With nothing new, the time is skipped.
+    last = next_time()
+    Scheduler(worker.settings, now=lambda: last + timedelta(seconds=30)).tick(sql)
+    assert sql.execute("select count(*) as n from runs where job_id = %s", (job_id,)).fetchone()["n"] == 2
+    assert sql.execute(
+        "select outcome, reason from trigger_log where schedule_id = %s order by id desc limit 1", (schedule,)
+    ).fetchone() == {
+        "outcome": "skipped",
+        "reason": "Nothing has landed since its last run, so there's nothing new to build.",
+    }
 
 
 def test_a_failed_runs_landings_go_to_the_next_run(worker, sql, keys, repo):
@@ -331,3 +391,24 @@ def test_a_full_build_covers_what_has_landed(worker, sql, keys, repo):
         sql.execute("select count(*) as n from flight_landings where run_id = %s", (run_id,)).fetchone()["n"]
         == 2
     )
+
+
+def test_a_refused_flights_job_says_why_even_with_no_flights_to_choose(admin, sql, keys):
+    # The environment reads from no flights environment, so there are no flight boxes to put the error beside.
+    browser, _ = admin
+    make_env(sql, keys)
+    response = browser.post(
+        "/main/prod/jobs",
+        data={
+            "job_type": "flights",
+            "name": "Deploy",
+            "steps": "build",
+            "on_flights_landed": "on",
+            "landed_mode": "each",
+        },
+    )
+    assert response.status_code == 422
+    assert '<p class="form-error" role="alert">Choose at least one flight.</p>' in response.text
+    # The page is the one it was sent from: the type cards are still there.
+    assert 'aria-label="Type"' in response.text
+    assert 'data-kind="flights" href="/prod/jobs/new?type=flights" aria-current="true"' in response.text

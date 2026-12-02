@@ -29,7 +29,7 @@
     <label for="day_of_month">On day</label>
     <input id="day_of_month" name="day_of_month" type="number" min="1" max="28" value="{{ form.get('day_of_month', '1') }}">
   </div>
-  <div class="field when-daily when-weekdays when-weekly when-monthly">
+  <div class="field when-daily when-weekdays when-weekends when-weekly when-monthly">
     <label for="at">At</label>
     <input id="at" name="at" type="time" value="{{ form.get('at', '06:00') }}">
   </div>

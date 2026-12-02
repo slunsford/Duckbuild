@@ -2,7 +2,9 @@
 // options under it. Every word typed has to appear in an option, in any order, so "new york" or "+5:30"
 // finds a time zone. The select stays in the form, hidden, and holds the value that's submitted.
 // An option's data-text is what it shows, if not its own text, and data-detail a note shown beside it,
-// such as a time zone's offset.
+// such as a time zone's offset. data-short is a short name shown before that note (a zone's abbreviation, IST),
+// and data-shorts every short name it goes by: a word typed that is one of an option's short names finds
+// only the options with it, so "est" finds the zones on Eastern time and not Budapest.
 (() => {
   // Lower case, with the separators people don't type (underscores, slashes, a typographic minus) as plain ones.
   const plain = (text) => text.toLowerCase().replaceAll("−", "-").replace(/[_/]/g, " ");
@@ -53,19 +55,26 @@
       item.setAttribute("role", "option");
       const text = option.dataset.text ?? option.text;
       const detail = option.dataset.detail ?? "";
+      const short = option.dataset.short ?? "";
       const name = document.createElement("span");
       name.textContent = text;
       item.append(name);
-      if (detail) {
+      if (detail || short) {
         const note = document.createElement("span");
         note.className = "select-filter-detail";
-        note.textContent = detail;
+        if (short) {
+          const abbreviation = document.createElement("abbr");
+          abbreviation.textContent = short;
+          note.append(abbreviation, detail ? " " : "");
+        }
+        note.append(detail);
         item.append(note);
       }
       item.dataset.value = option.value;
       item.dataset.text = text;
       item.dataset.search = plain(`${text} ${option.value} ${detail}`);
       item.dataset.detail = plain(detail);
+      item.dataset.shorts = ` ${plain(option.dataset.shorts ?? short)} `;
       list.append(item);
       return item;
     });
@@ -96,9 +105,14 @@
       return item.dataset.search.includes(word);
     }
 
+    // Short names every option goes by, to tell a typed abbreviation from part of a name.
+    const shortNames = new Set(items.flatMap((item) => item.dataset.shorts.split(" ").filter(Boolean)));
+
     function filter(text) {
       const words = plain(text).split(/\s+/).filter(Boolean);
-      for (const item of items) item.hidden = !words.every((word) => matches(item, word));
+      const test = (item, word) =>
+        shortNames.has(word) ? item.dataset.shorts.includes(` ${word} `) : matches(item, word);
+      for (const item of items) item.hidden = !words.every((word) => test(item, word));
       empty.hidden = shown().length > 0;
       setActive(shown()[0] || null);
     }

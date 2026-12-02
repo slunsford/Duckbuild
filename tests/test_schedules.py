@@ -27,6 +27,7 @@ def test_schedule_builder():
     build = schedules.build_cron
     assert build({"every": "daily", "at": "06:30"}, []) == "30 6 * * *"
     assert build({"every": "weekdays", "at": "07:00"}, []) == "0 7 * * 1-5"
+    assert build({"every": "weekends", "at": "09:30"}, []) == "30 9 * * 0,6"
     assert build({"every": "weekly", "at": "09:15"}, ["0", "1", "6"]) == "15 9 * * 1,6,0"
     assert build({"every": "monthly", "at": "02:00", "day_of_month": "1"}, []) == "0 2 1 * *"
     assert build({"every": "hourly", "hour_step": "1", "minute": "5"}, every_day) == "5 * * * *"
@@ -60,6 +61,8 @@ def test_editing_reads_a_schedule_back_into_the_builder():
     cases = {
         "30 6 * * *": {"every": "daily", "at": "06:30"},
         "0 7 * * 1-5": {"every": "weekdays", "at": "07:00"},
+        "30 9 * * 0,6": {"every": "weekends", "at": "09:30"},
+        "30 9 * * 6,0": {"every": "weekends", "at": "09:30"},
         "15 9 * * 1,6,0": {"every": "weekly", "at": "09:15", "days": ["1", "6", "0"]},
         "0 2 14 * *": {"every": "monthly", "at": "02:00", "day_of_month": "14"},
         "5 * * * *": {"every": "hourly", "minute": "5", "hour_step": "1", "days": every_day},
@@ -87,10 +90,10 @@ def test_time_zone_and_daylight_saving():
 
 def test_timezones_run_west_to_east():
     winter = schedules.timezones(datetime(2026, 1, 10, tzinfo=UTC))
-    names = [name for name, _, _ in winter]
+    names = [z.name for z in winter]
     assert names.index("Pacific/Honolulu") < names.index("America/New_York") < names.index("UTC")
     assert names.index("UTC") < names.index("Asia/Kolkata") < names.index("Pacific/Auckland")
-    labels = {name: (label, offset) for name, label, offset in winter}
+    labels = {z.name: (z.label, z.offset) for z in winter}
     assert labels["America/New_York"] == ("America/New York", "−5")
     assert labels["Asia/Kolkata"] == ("Asia/Kolkata", "+5:30")
     assert labels["UTC"] == ("UTC", "+0")
@@ -99,8 +102,21 @@ def test_timezones_run_west_to_east():
         names
     )
     # Daylight saving moves a zone: New York is an hour further east in summer.
-    summer = {name: offset for name, _, offset in schedules.timezones(datetime(2026, 7, 10, tzinfo=UTC))}
-    assert summer["America/New_York"] == "−4"
+    summer = {z.name: z for z in schedules.timezones(datetime(2026, 7, 10, tzinfo=UTC))}
+    assert summer["America/New_York"].offset == "−4"
+
+
+def test_timezones_carry_their_abbreviations():
+    winter = {z.name: z for z in schedules.timezones(datetime(2026, 1, 10, tzinfo=UTC))}
+    summer = {z.name: z for z in schedules.timezones(datetime(2026, 7, 10, tzinfo=UTC))}
+    assert (
+        winter["America/New_York"].abbreviation == "EST" and summer["America/New_York"].abbreviation == "EDT"
+    )
+    # Both of the year's, so EST still finds New York in July.
+    assert {"EST", "EDT"} <= set(summer["America/New_York"].abbreviations)
+    assert winter["Asia/Kolkata"].abbreviation == "IST"
+    # A zone tzdata names only by its offset (+04) has no abbreviation to show.
+    assert winter["Asia/Dubai"].abbreviation == "" and winter["Asia/Dubai"].abbreviations == ()
 
 
 def test_cron_validation():
@@ -263,7 +279,7 @@ def test_schedule_management(app, admin, sql):
     assert sql.execute("select cron from job_schedules").fetchone()["cron"] == "0 6 * * 1-5"
     page = browser.get(f"/jobs/{job}").text
     # The job page only shows the schedule; editing it is on the Schedule tab.
-    assert "At 06:00" in page and "(America/New_York)" in page and 'action="/schedules/' not in page
+    assert "At 06:00" in page and "(America/New York)" in page and 'action="/schedules/' not in page
     # The next run is a moment the browser shows as a relative date; without script it reads in UTC.
     assert re.search(r'next <time datetime="[^"]+">[^<]+ UTC</time>', page)
     assert 'action="/schedules/' in browser.get(f"/jobs/{job}/edit/schedule").text
@@ -394,4 +410,4 @@ def test_a_stored_alias_stays_chosen(app, admin, sql):
     sql.execute("update job_schedules set timezone = 'US/Eastern' where id = %s", (schedule,))
     page = browser.get(f"/jobs/{job}/edit/schedule?edit={schedule}").text
     assert '<option value="US/Eastern" selected>US/Eastern</option>' in page
-    assert 'data-text="America/New York" data-detail="' in page
+    assert 'data-text="America/New York" data-short="E' in page

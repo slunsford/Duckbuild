@@ -34,7 +34,7 @@ from duckbuild.docs import content as docs_content
 from duckbuild.schedules import ScheduleError
 from duckbuild.web import ansi, results
 from duckbuild.web import routes_environments as environments
-from duckbuild.web.routes_runs import check_job, landable_flights, validate_job
+from duckbuild.web.routes_runs import check_job, check_schedules_allowed, landable_flights, validate_job
 from duckbuild.web.routes_webhooks import job_webhook_names, webhooks_for
 
 PROJECT = {
@@ -436,7 +436,7 @@ def list_jobs(call: Call) -> dict[str, Any]:
             "id": j["id"],
             "name": j["name"],
             "environment": j["environment_slug"],
-            "type": job_types.label(j) or "Custom",
+            "type": job_types.label(j) or "Scheduled",
             "enabled": j["enabled"],
             "failing": j["alert_state"] == "failing",
             "next_run_at": j["next_run_at"] if j["enabled"] else None,
@@ -503,7 +503,7 @@ def get_job(call: Call) -> dict[str, Any]:
         "name": job["name"],
         "environment": job["environment_slug"],
         "project": job["project_slug"],
-        "type": job_types.label(job) or "Custom",
+        "type": job_types.label(job) or "Scheduled",
         "enabled": job["enabled"],
         "steps": [f"dbt {s}" for s in job["steps"]],
         "defers_to": job["defer_slug"],
@@ -519,6 +519,7 @@ def get_job(call: Call) -> dict[str, Any]:
                 "start_anyway_after_hours": job["landed_deadline_hours"]
                 if job["on_flights_landed"] == "all"
                 else None,
+                "window_minutes": job["landed_window_minutes"],
             }
             if job["on_flights_landed"]
             else None,
@@ -1289,7 +1290,7 @@ def resume_schedule(call: Call) -> dict[str, Any]:
 # Changing jobs and environments (admin)
 
 JOB_PROPERTIES = {
-    "name": {"type": "string", "description": "Up to 80 characters.", "examples": ["Nightly build"]},
+    "name": {"type": "string", "description": "Up to 80 characters.", "examples": ["Nightly Build"]},
     "steps": {
         "type": "array",
         "items": {"type": "string"},
@@ -1301,7 +1302,11 @@ JOB_PROPERTIES = {
         "type": ["string", "null"],
         "description": "An environment's slug in the same project, or null.",
     },
-    "on_pull_request": {"type": "boolean", "description": "Run on pull requests (CI)."},
+    "on_pull_request": {
+        "type": "boolean",
+        "description": "Run on pull requests (CI). A job starts one way: at most one of on_pull_request,"
+        " on_merges_and_releases and on_flights_landed, and a job with either of the first two has no schedules.",
+    },
     "pull_request_builds_into": {"type": "string", "enum": ["database", "schema"]},
     "diff_sample_rows": {
         "type": "integer",
@@ -1325,6 +1330,11 @@ JOB_PROPERTIES = {
     "landed_wait_minutes": {
         "type": "integer",
         "description": "Minutes without another landing before it starts, 0 to 1440. Default 2.",
+    },
+    "landed_window_minutes": {
+        "type": "integer",
+        "description": "With schedules, which make a flights landed job run at most once per scheduled time:"
+        " minutes before each time when landings can start it, 0 to 1440. Default 120.",
     },
     "on_merges_and_releases": {
         "type": "boolean",
@@ -1369,6 +1379,12 @@ def _job_form(call: Call, current: dict[str, Any], environment_id: int, project_
         pairs += [("on_flights_landed", "on"), ("landed_mode", str(landed))]
     pairs.append(
         ("landed_wait_minutes", str(get("landed_wait_minutes", current.get("landed_wait_minutes", 2))))
+    )
+    pairs.append(
+        (
+            "landed_window_minutes",
+            str(get("landed_window_minutes", current.get("landed_window_minutes", 120))),
+        )
     )
     deadline = get("landed_deadline_hours", current.get("landed_deadline_hours", 3) if current else 3)
     pairs.append(("landed_deadline_hours", "" if deadline is None else str(deadline)))
@@ -1508,6 +1524,7 @@ def update_job(call: Call) -> dict[str, Any]:
         _job_form(call, job, environment_id, job["project_id"]), job["environment_id"]
     )
     check_job(call.conn, job["project_id"], values, errs)
+    check_schedules_allowed(call.conn, job["id"], values, errs, call.args.get("remove_schedules"))
     if errs:
         raise _form_errors(errs)
     changes: list[str] = []

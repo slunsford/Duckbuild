@@ -563,21 +563,31 @@ def test_new_job_form_offers_ci_and_merge_types_that_build_only_what_changed(adm
     env_id = make_env(sql, keys, slug="ci")
     make_env(sql, keys, slug="prod")
 
-    # Custom is the blank form: both triggers are offered, as checkboxes, and nothing is chosen.
-    custom = browser.get("/main/ci/jobs/new").text
-    assert "<strong>CI</strong>" in custom and "<strong>Merge/Release</strong>" in custom
-    assert 'value="build"' in custom
-    assert _section(custom, "Merges and releases") and _section(custom, "Pull requests")
+    # Scheduled is the default: no trigger, an optional schedule, and no name filled in.
+    scheduled = browser.get("/main/ci/jobs/new").text
     assert (
-        'type="checkbox" name="on_pull_request"' in custom
-        and 'type="checkbox" name="on_merges_and_releases"' in custom
+        "<strong>CI</strong>" in scheduled
+        and "<strong>Merge</strong>" in scheduled
+        and "<strong>Release</strong>" in scheduled
     )
-    assert 'name="on_pull_request" checked' not in custom
+    assert "<strong>Scheduled</strong>" in scheduled and 'value="build"' in scheduled
+    assert (
+        not _section(scheduled, "Merges")
+        and not _section(scheduled, "Releases")
+        and not _section(scheduled, "Pull requests")
+    )
+    assert 'name="on_pull_request"' not in scheduled and 'name="add_schedule"' in scheduled
+    # The environment comes before the type, since a merge type depends on it.
+    assert scheduled.index('name="environment_id"') < scheduled.index('<h2 class="job-types-title">Type</h2>')
 
     # CI builds what changed in pull requests, so it shows only the pull request settings, always on.
     ci_form = browser.get("/main/ci/jobs/new?type=ci").text
-    assert 'value="build --select state:modified+"' in ci_form and 'value="Pull request CI"' in ci_form
-    assert _section(ci_form, "Pull requests") and not _section(ci_form, "Merges and releases")
+    assert 'value="build --select state:modified+"' in ci_form and 'value="CI Job"' in ci_form
+    assert (
+        _section(ci_form, "Pull requests")
+        and not _section(ci_form, "Merges")
+        and not _section(ci_form, "Releases")
+    )
     assert '<input type="hidden" name="on_pull_request" value="on">' in ci_form
     assert 'name="on_merges_and_releases"' not in ci_form
     # Its environment is the default to defer to, even with another environment to choose from.
@@ -585,8 +595,8 @@ def test_new_job_form_offers_ci_and_merge_types_that_build_only_what_changed(adm
 
     # Merge shows only the ref-move settings, and also defers to its own environment.
     merge = browser.get("/main/ci/jobs/new?type=merge").text
-    assert 'value="build --select state:modified+"' in merge and 'value="Merge build"' in merge
-    assert _section(merge, "Merges and releases") and not _section(merge, "Pull requests")
+    assert 'value="build --select state:modified+"' in merge and 'value="Merge Job"' in merge
+    assert _section(merge, "Merges") and not _section(merge, "Pull requests")
     assert (
         '<input type="hidden" name="on_merges_and_releases" value="on">' in merge
         and 'name="on_pull_request"' not in merge
@@ -616,7 +626,7 @@ def test_new_job_form_offers_ci_and_merge_types_that_build_only_what_changed(adm
         and job["defer_environment_id"] == env_id
     )
 
-    # An unknown type is just a custom job.
+    # An unknown type is just a scheduled job.
     assert 'value="build"' in browser.get("/main/ci/jobs/new?type=nonsense").text
 
 
@@ -629,8 +639,13 @@ def test_a_failed_create_keeps_the_type_and_its_settings(admin, sql, keys):
         data={"job_type": "ci", "name": "", "steps": "build", "on_pull_request": "on"},
     )
     assert response.status_code == 422
-    assert _section(response.text, "Pull requests") and not _section(response.text, "Merges and releases")
-    assert "Start from" not in response.text
+    assert (
+        _section(response.text, "Pull requests")
+        and not _section(response.text, "Merges")
+        and not _section(response.text, "Releases")
+    )
+    # The type cards stay, with the type it was sent as still chosen.
+    assert 'data-kind="ci"' in response.text and 'aria-current="true"' in response.text
 
 
 def test_a_saved_job_is_edited_as_the_type_its_trigger_says(admin, sql, keys):
@@ -639,17 +654,30 @@ def test_a_saved_job_is_edited_as_the_type_its_trigger_says(admin, sql, keys):
     pull = make_job(sql, env_id, name="PR", on_pull_request=True)
     merge = make_job(sql, env_id, name="Merge", on_merges_and_releases=True)
     scheduled = make_job(sql, env_id, name="Nightly")
-    both = make_job(sql, env_id, name="Both", on_pull_request=True, on_merges_and_releases=True)
 
     pr_page = browser.get(f"/jobs/{pull}/edit").text
-    assert _section(pr_page, "Pull requests") and not _section(pr_page, "Merges and releases")
+    assert (
+        _section(pr_page, "Pull requests")
+        and not _section(pr_page, "Merges")
+        and not _section(pr_page, "Releases")
+    )
     merge_page = browser.get(f"/jobs/{merge}/edit").text
-    assert _section(merge_page, "Merges and releases") and not _section(merge_page, "Pull requests")
-    # A job with neither trigger, or both, keeps every setting available.
-    for job_id in (scheduled, both):
-        page = browser.get(f"/jobs/{job_id}/edit").text
-        assert _section(page, "Merges and releases") and _section(page, "Pull requests")
-    assert "Start from" not in pr_page
+    assert _section(merge_page, "Merges") and not _section(merge_page, "Pull requests")
+    # A scheduled job has no trigger to set: its schedules are on its Schedule tab.
+    page = browser.get(f"/jobs/{scheduled}/edit").text
+    assert (
+        not _section(page, "Merges")
+        and not _section(page, "Releases")
+        and not _section(page, "Pull requests")
+    )
+    assert '<h2 class="job-types-title">' not in pr_page
+
+    # A job starts one way.
+    both = browser.post(
+        f"/jobs/{scheduled}",
+        data={"name": "Nightly", "steps": "build", "on_pull_request": "on", "on_merges_and_releases": "on"},
+    )
+    assert both.status_code == 422 and "A job starts one way" in both.text
 
     # Saving a CI job leaves its other trigger off.
     browser.post(
@@ -666,8 +694,13 @@ def test_a_saved_job_is_edited_as_the_type_its_trigger_says(admin, sql, keys):
 def test_a_release_following_environment_names_its_merge_job_a_release_build(admin, sql, keys):
     browser, _ = admin
     env_id = make_env(sql, keys, slug="prod", ref_kind="release", ref_name=None)
+    # A merge asked for on an environment that gets releases is a release job.
     page = browser.get("/main/prod/jobs/new?type=merge").text
-    assert 'value="Release build"' in page and "a release being published" in page
+    assert (
+        'value="Release Job"' in page
+        and 'data-kind="release" href="/prod/jobs/new?type=release" aria-current="true"' in page
+    )
+    assert "<legend>Releases</legend>" in page
     assert f'<option value="{env_id}" selected>' in page
 
 
@@ -808,7 +841,7 @@ def test_a_job_can_be_set_to_run_on_merges_and_releases(admin, sql, keys):
     assert response.status_code == 303, response.text
     assert sql.execute("select on_merges_and_releases from jobs").fetchone()["on_merges_and_releases"] is True
     page = browser.get(response.headers["location"])
-    assert "Runs after a merge to main" in page.text
+    assert "After a merge to main" in page.text
 
 
 # Reading a private repository
@@ -911,12 +944,12 @@ def test_new_job_form_can_add_a_schedule(admin, sql, keys):
     browser, _ = admin
     make_env(sql, keys, slug="ci")
     page = browser.get("/main/ci/jobs/new").text
-    # Custom jobs open on the Schedule tab; the Triggers tab is there too.
-    assert 'id="when-schedule" value="schedule" checked' in page and 'name="add_schedule"' in page
-    # A CI or merge job starts from git, so its form has no Schedule tab.
+    # A scheduled job can be given its first schedule as it's made.
+    assert 'name="add_schedule"' in page
+    # A CI or merge job starts from git, so its form has no schedule.
     for kind in ("ci", "merge"):
         typed = browser.get(f"/main/ci/jobs/new?type={kind}").text
-        assert 'name="add_schedule"' not in typed and 'id="when-schedule"' not in typed
+        assert 'name="add_schedule"' not in typed
 
     base = {"name": "Nightly", "steps": "build", "enabled": "on"}
     # Without the box ticked no schedule is made, even though the picker's fields are posted.
@@ -965,8 +998,7 @@ def test_a_job_is_made_in_the_environment_picked_on_the_form_and_can_move(admin,
     form = browser.get("/main/ci/jobs/new").text
     assert (
         'name="environment_id"' in form
-        and f'<option value="{ci_id}" data-path="/ci" data-merge-name="Merge build" data-merge-word="Merge" selected>'
-        in form
+        and f'<option value="{ci_id}" data-path="/ci" data-git-kind="merge"' in form
     )
 
     created = browser.post(
@@ -1021,12 +1053,11 @@ def test_merge_and_ci_jobs_are_marked_and_have_no_schedule_tab(admin, sql, keys)
     assert "/edit/schedule" not in browser.get(f"/jobs/{ids['Checks']}/edit").text
     assert "/edit/schedule" not in browser.get(f"/jobs/{ids['Release']}/edit").text
     assert "/edit/schedule" in browser.get(f"/jobs/{ids['Nightly']}/edit").text
-    # With schedules already on it, the tab stays so they can still be managed.
-    sql.execute(
-        "insert into job_schedules (job_id, cron, timezone, next_run_at) values (%s, '0 6 * * *', 'UTC', now())",
-        (ids["Checks"],),
+    # Nor can one be given a schedule another way.
+    added = browser.post(
+        f"/jobs/{ids['Checks']}/schedules", data={"every": "daily", "at": "06:00", "timezone": "UTC"}
     )
-    assert "/edit/schedule" in browser.get(f"/jobs/{ids['Checks']}/edit").text
+    assert added.status_code == 422 and "starts from git" in added.text
 
 
 def test_moving_a_job_moves_its_deferral_when_it_pointed_at_its_own_environment(admin, sql, keys):
@@ -1072,10 +1103,10 @@ def test_a_merge_job_is_named_and_badged_for_what_its_environment_follows(admin,
     make_env(sql, keys, slug="ci")
     sql.execute("update environments set ref_kind = 'release', ref_name = null where slug = 'ci'")
     page = browser.get("/main/ci/jobs/new?type=merge").text
-    assert 'value="Release build"' in page and "</i>Release</span>" in page
+    assert 'value="Release Job"' in page and "</i>Release</span>" in page
     assert '<i class="fa-solid fa-tag"' in page
-    # Each environment's name and badge word ride on its option, for the picker to apply.
-    assert 'data-merge-name="Release build" data-merge-word="Release"' in page
+    # Each environment's option says which of Merge and Release it gets, for the page to hide the other card.
+    assert 'data-git-kind="release"' in page
     browser.post("/main/ci/jobs", data={"name": "R", "steps": "build", "on_merges_and_releases": "on"})
     jid = sql.execute("select id from jobs").fetchone()["id"]
     assert "</i>Release</span>" in browser.get(f"/jobs/{jid}").text

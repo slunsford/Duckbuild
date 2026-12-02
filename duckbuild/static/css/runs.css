@@ -279,3 +279,31 @@
   h3 { margin: 1.25rem 0 0.5rem; }
   &.reconcile-plan > .form-actions { align-items: center; margin: 1.25rem 0 0; }
 }
+
+/* The runs list's environment chips, then the status, then the filter box at the right, all in one row where they
+   fit, with the space between the status and the filter box. Where they don't, the status and the filter box wrap
+   below the chips together, the status at the left and the filter box at the right; narrower still, the filter box
+   wraps below the status and fills the width. All by wrapping, no breakpoints. */
+.runs-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+
+  /* Only its vertical margin: on phones its sideways margin lets it scroll edge to edge. */
+  .filter-bar { margin-block: 0; min-width: 0; }
+}
+.runs-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  /* Fills the rest of the chips' row, or a row of its own below them. */
+  flex: 1 1 auto;
+
+  /* Sized for its longest choice and the chevron, which a select's own width would put over the text. */
+  select { flex: none; width: 9.5rem; }
+  .filter-box { flex: 1 1 14rem; max-width: 26rem; min-width: 0; margin: 0 0 0 auto; }
+  .filter-box-field { max-width: none; min-width: 0; }
+}

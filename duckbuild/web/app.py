@@ -15,7 +15,7 @@ from jinja2 import pass_context
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.routing import Route
 
-from duckbuild import auth, checks, db, diffs, github, job_types, oidc
+from duckbuild import auth, checks, db, diffs, github, job_types, oidc, schedules
 from duckbuild.api import http as api_http
 from duckbuild.api import mcp_server
 from duckbuild.api import reference as api_reference
@@ -152,6 +152,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.templates = Jinja2Templates(directory=PACKAGE / "templates")
     app.state.templates.env.filters["duration"] = trends.duration
     app.state.templates.env.filters["utc"] = trends.utc
+    app.state.templates.env.filters["zone"] = schedules.zone_label
     app.state.templates.env.filters["log_line"] = ansi.log_line
     app.state.templates.env.filters["run_name"] = trends.run_name
     app.state.templates.env.filters["prose"] = api_reference.prose
@@ -160,11 +161,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.templates.env.filters["docs_status"] = docs_build.status_class
     app.state.templates.env.filters["breakable"] = docs_site.breakable
     app.state.templates.env.globals["job_type_label"] = job_types.label
+    app.state.templates.env.globals["job_takes_schedules"] = job_types.takes_schedules
     app.state.templates.env.filters["connection_check"] = checks.connection_state
     app.state.templates.env.filters["github_check"] = checks.github_state
     app.state.templates.env.globals["commit_url"] = github.commit_url
-    app.state.templates.env.globals["merge_name"] = job_types.merge_name
-    app.state.templates.env.globals["merge_word"] = job_types.merge_word
     app.state.templates.env.globals["env_url"] = _env_url
     app.state.templates.env.globals["settings_sections"] = settings_sections.SETTINGS_SECTIONS
     app.state.templates.env.globals["sso_name"] = oidc.provider_name

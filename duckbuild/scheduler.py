@@ -45,7 +45,7 @@ class Scheduler:
         handled = 0
         with conn.transaction():
             due = conn.execute(
-                "select s.*, j.enabled as job_enabled, j.name as job_name"
+                "select s.*, j.enabled as job_enabled, j.name as job_name, j.on_flights_landed"
                 " from job_schedules s join jobs j on j.id = s.job_id"
                 " where s.enabled and not j.schedules_paused and s.next_run_at <= %s"
                 " order by s.next_run_at for update of s skip locked",
@@ -149,6 +149,9 @@ class Scheduler:
             (schedule["job_id"],),
         ).fetchone():
             outcome, reason = "skipped", f"The previous run, #{active['id']}, is still {active['status']}."
+        elif schedule["on_flights_landed"]:
+            # A flights landed job's time is a cutoff: it builds what has landed, if anything has.
+            outcome, reason, run_id = landings.fire_cutoff(conn, {"id": schedule["job_id"]}, due_at)
         else:
             run_id = runs.enqueue_job(conn, schedule["job_id"], "schedule")
 

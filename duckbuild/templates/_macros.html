@@ -36,12 +36,34 @@
 {%- endmacro %}
 
 {# A time zone picker, west to east, of each place's zone (no aliases). Typing in it filters the zones (select-filter.js); without script it's a plain dropdown. #}
+{# A small pen after a fact's value, to the tab that edits it, for those whose role can. #}
+{% macro fact_edit(href, label, role="operator") -%}
+{% if ctx.can(role) %}<a class="fact-edit" href="{{ href }}" title="{{ label }}"><i class="fa-solid fa-pen" aria-hidden="true"></i><span class="visually-hidden">{{ label }}</span></a>{% endif %}
+{%- endmacro %}
+
+{# Who gets an item's alerts: its own recipients, then those it inherits, each marked with where it's from.
+   `sources` is a list of (recipients, where) pairs, nearest first; `where` is markup, such as a link to that page.
+   `edit` (markup, such as an edit link) follows the first of them, or stands alone when there are none. #}
+{% macro alert_recipients(own, sources, edit="") -%}
+{%- set seen = namespace(emails=own|map(attribute="email")|list, rows=[]) -%}
+{%- for recipients, where in sources %}{% for r in recipients if r.email not in seen.emails -%}
+  {%- set seen.emails = seen.emails + [r.email] %}{% set seen.rows = seen.rows + [(r.email, where)] -%}
+{%- endfor %}{% endfor -%}
+{%- if own or seen.rows -%}
+<ul class="plain-list">
+  {%- for r in own %}<li>{{ r.email }}{% if loop.first %}{{ edit }}{% endif %}</li>{% endfor -%}
+  {%- for email, where in seen.rows %}<li>{{ email }} <span class="muted">(inherited from {{ where }})</span>{% if loop.first and not own %}{{ edit }}{% endif %}</li>{% endfor -%}
+</ul>
+{%- else %}{{ edit }}{% endif -%}
+{%- endmacro %}
+
 {% macro timezone_select(id, name, timezones, selected, attrs="") -%}
 <select id="{{ id }}" name="{{ name }}" {{ attrs|safe }} data-filterable data-filter-empty="No time zone matches">
   {#- A zone saved before the list left out aliases stays chosen. #}
-  {%- if selected and selected not in timezones|map("first") %}<option value="{{ selected }}" selected>{{ selected }}</option>{% endif %}
-  {#- The offset is a detail beside the name in the filtered list; a plain dropdown shows it in brackets. #}
-  {%- for tz, label, offset in timezones %}<option value="{{ tz }}" data-text="{{ label }}" data-detail="{{ offset }}" {% if tz == selected %}selected{% endif %}>{{ label }} ({{ offset }})</option>{% endfor -%}
+  {%- if selected and selected not in timezones|map("first") %}<option value="{{ selected }}" selected>{{ selected|zone }}</option>{% endif %}
+  {#- The abbreviation and offset sit beside the name in the filtered list, where typing an abbreviation (IST, EST)
+      finds the zones that use it; a plain dropdown shows them in brackets. #}
+  {%- for z in timezones %}<option value="{{ z.name }}" data-text="{{ z.label }}" data-short="{{ z.abbreviation }}" data-shorts="{{ z.abbreviations|join(' ') }}" data-detail="{{ z.offset }}" {% if z.name == selected %}selected{% endif %}>{{ z.label }} ({% if z.abbreviation %}{{ z.abbreviation }}, {% endif %}{{ z.offset }})</option>{% endfor -%}
 </select>
 {%- endmacro %}
 

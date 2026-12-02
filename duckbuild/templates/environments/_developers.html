@@ -16,6 +16,8 @@
   {% else %}
   <p class="muted">No one yet.</p>
   {% endif %}
+  <details class="add-item"{% if error %} open{% endif %}>
+  <summary class="button"><i class="fa-solid fa-plus" aria-hidden="true"></i>Add a developer</summary>
   <form class="inline-form" method="post" action="{{ base }}" hx-post="{{ base }}" hx-target="#developers" hx-swap="outerHTML">
     <div class="field field-narrow">
       <label for="developer-type">Type</label>
@@ -27,7 +29,8 @@
       <label for="developer-name">MotherDuck name</label>
       <input id="developer-name" name="grantee" required value="{{ (form or {}).get('grantee', '') }}" placeholder="developers">
     </div>
-    <button class="button">Add</button>
+    <div class="form-actions"><button class="button button-primary">Add developer</button><button type="button" class="button" data-close-details>Cancel</button></div>
   </form>
   {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
+  </details>
 </div>

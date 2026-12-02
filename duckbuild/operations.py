@@ -7,7 +7,7 @@ e.g. {"via": "api", "token": "Claude Code", "tool": "run_job"}, so an agent's ch
 from datetime import UTC, datetime
 from typing import Any
 
-from duckbuild import audit, diffs, runs, schedules
+from duckbuild import audit, diffs, job_types, runs, schedules
 from duckbuild.db import Conn
 
 
@@ -138,7 +138,11 @@ def add_schedule(
     """Add a schedule to a job. Raises ScheduleError if the cron or time zone isn't valid."""
     cron = schedules.validate_cron(cron)
     schedules.zone(timezone)
-    paused = conn.execute("select schedules_paused from jobs where id = %s", (job_id,)).fetchone()
+    paused = conn.execute("select * from jobs where id = %s", (job_id,)).fetchone()
+    if paused and not job_types.takes_schedules(paused):
+        raise schedules.ScheduleError(
+            "A job that runs on pull requests or merges starts from git, not a schedule."
+        )
     next_at = schedules.next_run(cron, timezone, datetime.now(UTC))
     if next_at is None:
         raise schedules.ScheduleError("That schedule never runs.")
@@ -223,6 +227,7 @@ JOB_FIELDS = (
     "on_flights_landed",
     "landed_wait_minutes",
     "landed_deadline_hours",
+    "landed_window_minutes",
 )
 
 

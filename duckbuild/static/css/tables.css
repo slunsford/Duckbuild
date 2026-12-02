@@ -26,7 +26,9 @@
   tbody tr { transition: background-color 100ms; }
   tbody tr:hover td { background: color-mix(in oklab, var(--text), transparent 98%); }
   tr.is-disabled td { color: var(--text-muted); }
-  tr.is-editing td { background: var(--accent-soft); }
+  /* A row being edited is its form, across the whole row. */
+  tr.editing-row td { padding-block: 1.25rem; color: inherit; }
+  tbody tr.editing-row:hover td { background: none; }
   td > a:first-child:not(.button, .link-button) { font-weight: 550; }
   /* Times and short codes stay whole; a long code (a repository URL) still breaks rather than widen the table. */
   time { white-space: nowrap; }
@@ -164,8 +166,6 @@
       border-radius: var(--radius-lg);
       box-shadow: var(--shadow);
     }
-    tr.is-editing { background: var(--accent-soft); }
-    tr.is-editing td { background: none; }
   }
 
   /* In a panel they're rows of a list, divided by rules. */

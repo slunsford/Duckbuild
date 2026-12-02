@@ -25,11 +25,15 @@
   <p class="muted">Also emailed, for everything in {% if ctx.can("admin") and project_slug %}<a href="/admin/projects/{{ project_slug }}#project-alerts">{{ project_name }}</a>{% else %}{{ project_name }}{% endif %}: {{ project_recipients|map(attribute="email")|join(", ") }}.</p>
   {% endif %}
   {% if ctx.can("operator") %}
+  {% set recipient_error = request.query_params.get("recipient_error") and request.query_params.get("in", "alerts") == section_id %}
+  <details class="add-item"{% if recipient_error %} open{% endif %}>
+  <summary class="button"><i class="fa-solid fa-plus" aria-hidden="true"></i>Add a recipient</summary>
   <form class="inline-form" method="post" action="{{ recipients_url }}">
     {% if back %}<input type="hidden" name="back" value="{{ back }}">{% endif %}
     <div class="field field-wide"><label for="{{ section_id }}-email">Email address</label><input id="{{ section_id }}-email" name="email" type="email" required></div>
-    <button class="button">Add recipient</button>
+    <div class="form-actions"><button class="button button-primary">Add recipient</button><button type="button" class="button" data-close-details>Cancel</button></div>
   </form>
-  {% if request.query_params.get("recipient_error") and request.query_params.get("in", "alerts") == section_id %}<p class="form-error" role="alert">That isn't a valid email address.</p>{% endif %}
+  {% if recipient_error %}<p class="form-error" role="alert">That isn't a valid email address.</p>{% endif %}
+  </details>
   {% endif %}
 </section>

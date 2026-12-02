@@ -601,9 +601,9 @@ def test_graphs_are_colored_by_status_or_by_layer_as_the_reader_last_chose(app, 
 
 def test_the_filters_hint_gives_way_to_a_clear_button(served):
     page = served.get("/docs/prod/model/orders/").text
-    box = page[page.index("data-docs-filter") : page.index("docs-filter-empty")]
-    assert '<kbd class="docs-filter-hint" aria-hidden="true">/</kbd>' in box
-    assert 'class="docs-filter-clear" type="button" aria-label="Clear the filter" hidden' in box
+    box = page[page.index("data-docs-filter") : page.index("filter-box-empty")]
+    assert '<kbd class="filter-box-hint" aria-hidden="true">/</kbd>' in box
+    assert 'class="filter-box-clear" type="button" aria-label="Clear the filter" hidden' in box
 
 
 def test_a_node_skipped_after_an_upstream_failure_keeps_its_last_real_result(sql, keys):

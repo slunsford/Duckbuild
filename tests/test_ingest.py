@@ -92,7 +92,7 @@ def test_a_dbt_environment_reads_the_projects_flights_environment(admin, sql):
         "Read by" in browser.get("/ingest").text and "prod_sa" in browser.get("/ingest/edit/databases").text
     )
     page = browser.get("/prod").text
-    assert "attached as <code>ingest</code>" in page
+    assert "Reads data from" in page and "share <code>ingest</code></li>" in page
 
     # The alias belongs to the raw data, so it can't also be attached by hand.
     clash = browser.post("/prod", data={**ENV, "attach_alias": "ingest", "attach_source": "md:other"})

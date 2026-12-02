@@ -1,4 +1,5 @@
 import json
+import re
 import threading
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -123,7 +124,11 @@ def test_project_recipients_are_edited_on_the_project_page_and_a_jobs_alerts_tab
     ).fetchone() == {"action": "alert_recipient.add", "target_type": "project", "target_id": "main"}
 
     # Shown wherever the alerts go, beside the job's and the environment's own.
-    assert "for everything in" in browser.get(f"/jobs/{job}").text
+    job_page = browser.get(f"/jobs/{job}").text
+    assert (
+        'lead@example.com <span class="muted">(inherited from <a href="/admin/projects/main#project-alerts">'
+        in job_page
+    )
     assert 'href="/admin/projects/main#project-alerts"' in browser.get("/main/prod/edit/alerts").text
 
     # Operators can't open the project's page, so they edit them on a job's alerts tab.
@@ -367,8 +372,10 @@ def test_email_settings_and_recipients(app, admin, sql, keys):
     assert "No recipients for this job alone." in alerts_tab
     assert "Also emailed, for every job in" in alerts_tab and "team@example.com" in alerts_tab
     job_page = " ".join(browser.get(f"/jobs/{job_id}").text.split())
-    assert "No one for this job alone" in job_page
-    assert "Also team@example.com, for every job in Production." in job_page
+    assert re.search(
+        r'<li>team@example.com <span class="muted">\(inherited from <a href="[^"]+">Production</a>\)</span>',
+        job_page,
+    )
 
     viewer = make_viewer(app, browser)
     assert viewer.post("/main/prod/recipients", data={"email": "x@example.com"}).status_code == 403

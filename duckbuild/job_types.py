@@ -9,47 +9,48 @@ from typing import Any
 
 CHANGED_ONLY = "build --select state:modified+"
 
-CUSTOM, CI, MERGE, FLIGHTS = "custom", "ci", "merge", "flights"
-KINDS = (CUSTOM, CI, MERGE, FLIGHTS)
+# A job starts one way: on its schedules (or by hand), on pull requests, on merges, on releases, or when flights
+# land. Any job can also be started by hand. Merge and release jobs share one trigger, a move of the environment's
+# ref, so which one a job is follows from its environment: a merge for a branch, a release for a tag or release.
+SCHEDULED, CI, MERGE, RELEASE, FLIGHTS = "scheduled", "ci", "merge", "release", "flights"
+KINDS = (SCHEDULED, CI, MERGE, RELEASE, FLIGHTS)
+
+CHOICES = [
+    {
+        "kind": SCHEDULED,
+        "title": "Scheduled",
+        "text": "Runs at the times you set, or only when started by hand.",
+    },
+    {"kind": CI, "title": "CI", "text": "Builds what changed in each pull request and reports on it."},
+    {
+        "kind": MERGE,
+        "title": "Merge",
+        "text": "Builds what changed after each merge to the environment's branch.",
+    },
+    {"kind": RELEASE, "title": "Release", "text": "Builds what changed when a release is published."},
+    {
+        "kind": FLIGHTS,
+        "title": "Flights landed",
+        "text": "Builds what reads the data flights just loaded, after each landing or on a schedule.",
+    },
+]
 
 
-def _follows(env: dict[str, Any]) -> str:
-    match env["ref_kind"]:
-        case "branch":
-            return f"a merge to {env['ref_name']}"
-        case "tag":
-            return f"{env['ref_name']} being pushed"
-        case "release":
-            return "a release being published"
-        case _:
-            return "a release or prerelease being published"
+def git_kind(env: dict[str, Any] | None) -> str | None:
+    """Which of merge and release an environment gets: a merge for a branch, a release for anything else.
+    None when it isn't known, such as a row without its environment."""
+    if not env or not env.get("ref_kind"):
+        return None
+    return MERGE if env["ref_kind"] == "branch" else RELEASE
 
 
-def choices(env: dict[str, Any]) -> list[dict[str, str]]:
-    """What the form offers, in order, each with a line saying what it sets up."""
-    return [
-        {
-            "kind": CUSTOM,
-            "title": "Custom",
-            "text": "Choose the steps and triggers yourself, e.g. a scheduled build.",
-        },
-        {"kind": CI, "title": "CI", "text": "Builds what changed in each pull request and reports on it."},
-        {"kind": MERGE, "title": "Merge/Release", "text": f"Builds what changed after {_follows(env)}."},
-        {
-            "kind": FLIGHTS,
-            "title": "Flights landed",
-            "text": "Builds what reads the data flights just loaded.",
-        },
-    ]
-
-
-def merge_name(env: dict[str, Any]) -> str:
-    """A merge job's default name: a merge build when the environment follows a branch, a release build otherwise."""
-    return f"{merge_word(env)} build"
+def fitting(kind: str, env: dict[str, Any]) -> str:
+    """The type to offer: a merge asked for on an environment that gets releases is a release, and the other way."""
+    return (git_kind(env) or kind) if kind in (MERGE, RELEASE) else kind
 
 
 def starting_values(kind: str, env: dict[str, Any]) -> dict[str, Any]:
-    """The New job form's values for a type. An unknown type is a custom job."""
+    """The New job form's values for a type. An unknown type is a scheduled job."""
     base: dict[str, Any] = {
         "steps": ["build"],
         "enabled": True,
@@ -57,44 +58,37 @@ def starting_values(kind: str, env: dict[str, Any]) -> dict[str, Any]:
         "diff_samples": 20,
         "landed_wait_minutes": 2,
         "landed_deadline_hours": 3,
+        "landed_window_minutes": 120,
     }
     if kind == CI:
         return {
             **base,
-            "name": "Pull request CI",
+            "name": "CI Job",
             "steps": [CHANGED_ONLY],
             "on_pull_request": True,
             "defer_environment_id": env["id"],
         }
-    if kind == MERGE:
+    if kind in (MERGE, RELEASE):
         return {
             **base,
-            "name": merge_name(env),
+            "name": "Merge Job" if fitting(kind, env) == MERGE else "Release Job",
             "steps": [CHANGED_ONLY],
             "on_merges_and_releases": True,
             "defer_environment_id": env["id"],
         }
     if kind == FLIGHTS:
-        return {**base, "name": "Flights landed build", "on_flights_landed": "each"}
+        return {**base, "on_flights_landed": "each"}
     return base
 
 
-def merge_word(env: dict[str, Any] | None) -> str:
-    """What a merge job is called where it runs: a merge for a branch, a release for anything else.
-    Unknown, such as a list row without its environment, stays general."""
-    if not env or not env.get("ref_kind"):
-        return "Merge/Release"
-    return "Merge" if env["ref_kind"] == "branch" else "Release"
-
-
 def label(job: dict[str, Any]) -> str | None:
-    """A saved job's type as shown on badges, or None for a custom job."""
+    """A saved job's type as shown on badges, or None for a scheduled job."""
     kind = kind_of(job)
     if kind == CI:
         return "CI"
     if kind == FLIGHTS:
         return "Flights"
-    return merge_word(job) if kind == MERGE else None
+    return {MERGE: "Merge", RELEASE: "Release"}.get(kind)
 
 
 def has_triggers(job: dict[str, Any]) -> bool:
@@ -104,21 +98,22 @@ def has_triggers(job: dict[str, Any]) -> bool:
 
 
 def normalize(kind: str | None) -> str:
-    return kind if kind in KINDS else CUSTOM
+    return kind if kind in KINDS else SCHEDULED
+
+
+def takes_schedules(job: dict[str, Any]) -> bool:
+    """Whether a job can have schedules: a scheduled job runs on them, and a flights landed job is paced by them.
+    A CI or merge job starts from git."""
+    return not (job.get("on_pull_request") or job.get("on_merges_and_releases"))
 
 
 def kind_of(job: dict[str, Any]) -> str:
-    """The type a saved job is edited as, from its triggers: one trigger is CI, merge or flights landed, anything
-    else custom."""
-    pull, ref, landed = (
-        bool(job.get("on_pull_request")),
-        bool(job.get("on_merges_and_releases")),
-        bool(job.get("on_flights_landed")),
-    )
-    if pull and not ref and not landed:
+    """A saved job's type, from its trigger (a job has at most one) and, for a merge or release, its environment's
+    ref_kind. Without that it says only that it starts from git, as a merge."""
+    if job.get("on_pull_request"):
         return CI
-    if ref and not pull and not landed:
-        return MERGE
-    if landed and not pull and not ref:
+    if job.get("on_merges_and_releases"):
+        return git_kind(job) or MERGE
+    if job.get("on_flights_landed"):
         return FLIGHTS
-    return CUSTOM
+    return SCHEDULED

@@ -184,6 +184,8 @@
   </table>
   {% endif %}
 
+  <details class="add-item"{% if token_errors %} open{% endif %}>
+  <summary class="button"><i class="fa-solid fa-plus" aria-hidden="true"></i>Make a token</summary>
   <form class="token-form" method="post" action="/account/tokens#api-tokens">
     <div class="field {% if token_errors.get('label') %}has-error{% endif %}">
       <label for="token-label">Name</label>
@@ -229,8 +231,9 @@
       {% else %}<p class="field-hint">A token limited to some projects sees nothing of the others.</p>{% endif %}
     </fieldset>
     {% endif %}
-    <button class="button"><i class="fa-solid fa-plus" aria-hidden="true"></i>Make a token</button>
+    <div class="form-actions"><button class="button button-primary">Make token</button><button type="button" class="button" data-close-details>Cancel</button></div>
   </form>
+  </details>
 </section>
 
 {#- Developing the current project on your own machine: the profiles.yml its local environments generate. #}

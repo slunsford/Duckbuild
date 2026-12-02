@@ -90,6 +90,22 @@ def check_job(conn: Conn, project_id: int, values: dict[str, Any], errs: dict[st
         check_landed_flights(conn, values, errs)
 
 
+def check_schedules_allowed(
+    conn: Conn, job_id: int, values: dict[str, Any], errs: dict[str, Any], removing: list[int] | None = None
+) -> None:
+    """A CI or merge job starts from git, so one that has schedules can't become one until they're deleted.
+    `removing` are schedules the same change deletes."""
+    if job_types.takes_schedules(values):
+        return
+    if conn.execute(
+        "select 1 from job_schedules where job_id = %s and not (id = any(%s)) limit 1",
+        (job_id, [int(i) for i in removing or [] if isinstance(i, int)]),
+    ).fetchone():
+        errs["triggers"] = (
+            "Delete its schedules first: a job that runs on pull requests or merges starts from git."
+        )
+
+
 def check_same_project(conn: Conn, project_id: int, values: dict[str, Any], errs: dict[str, Any]) -> None:
     """A job's environment and the one it defers to must be in its project: state and refs are per repository."""
     for key, message in (
@@ -147,6 +163,7 @@ def validate_job(form, default_environment_id: int) -> tuple[dict[str, Any], dic
         else None,
         "landed_wait_minutes": str(form.get("landed_wait_minutes", "2")).strip(),
         "landed_deadline_hours": str(form.get("landed_deadline_hours", "3")).strip(),
+        "landed_window_minutes": str(form.get("landed_window_minutes", "120")).strip(),
         "landed_flights": [int(v) for v in form.getlist("landed_flights") if str(v).isdigit()],
         "pr_isolation": "schema" if form.get("pr_isolation") == "schema" else "database",
         "diff_samples": str(form.get("diff_samples", "20")).strip(),
@@ -177,6 +194,18 @@ def validate_job(form, default_environment_id: int) -> tuple[dict[str, Any], dic
             errs["landed_deadline_hours"] = (
                 "A number of hours from 1 to 168, or empty to wait as long as it takes."
             )
+    window = values["landed_window_minutes"]
+    if window.isdigit() and 0 <= int(window) <= 1440:
+        values["landed_window_minutes"] = int(window)
+    else:
+        values["landed_window_minutes"] = 120
+        if values["on_flights_landed"]:
+            errs["landed_window_minutes"] = "A number of minutes, from 0 to 1440."
+    if values["on_pull_request"] + values["on_merges_and_releases"] + bool(values["on_flights_landed"]) > 1:
+        errs["triggers"] = (
+            "A job starts one way: on pull requests, on merges and releases, or when flights land. Make another"
+            " job for each."
+        )
     samples = values["diff_samples"]
     if samples.isdigit() and int(samples) <= 100:
         values["diff_samples"] = int(samples)
@@ -206,8 +235,13 @@ def _job_form(
     schedule_form: dict[str, Any] | None = None,
 ):
     """The job form. `kind` decides which trigger it shows; a saved job's comes from its triggers.
-    `choose` offers the type cards, only on a fresh form, since a link would discard what was typed."""
-    kind = kind or (job_types.kind_of(job) if job else job_types.CUSTOM)
+    `choose` offers the type cards, on the New job form, before and after an error alike; picking another type
+    starts that type's form afresh."""
+    environments = _other_environments(ctx.conn, env["project_id"])
+    chosen = next((e for e in environments if e["id"] == (values.get("environment_id") or env["id"])), env)
+    kind = kind or (
+        job_types.kind_of({**job, "ref_kind": chosen["ref_kind"]}) if job else job_types.SCHEDULED
+    )
     source, flights = landable_flights(ctx.conn, values.get("environment_id") or env["id"])
     if job and "landed_flights" not in values:
         values = {
@@ -223,12 +257,12 @@ def _job_form(
         job=job,
         tab="job",
         job_kind=kind,
-        job_choices=job_types.choices(env) if choose else [],
+        job_choices=job_types.CHOICES if choose else [],
         values=values,
         form=schedule_form or {},
         errors=errs,
         examples=STEP_EXAMPLES,
-        environments=_other_environments(ctx.conn, env["project_id"]),
+        environments=environments,
         job_environment=values.get("environment_id") or env["id"],
         flights_source=source,
         landable=flights,
@@ -290,7 +324,7 @@ def new_job_anywhere(ctx: Admin, environment: str | None = None) -> Response:
 @scoped.get("/{slug}/jobs/new")
 def new_job(project: str, slug: str, ctx: Admin, type: str | None = None) -> Response:
     env = _environment(ctx.conn, project, slug, for_jobs=True)
-    kind = job_types.normalize(type)
+    kind = job_types.fitting(job_types.normalize(type), env)
     values = job_types.starting_values(kind, env)
     return _job_form(ctx, env, None, values, {}, kind=kind, choose=True)
 
@@ -301,13 +335,22 @@ async def create_job(project: str, slug: str, ctx: Admin) -> Response:
     form = await ctx.request.form()
     values, errs = validate_job(form, env["id"])
     check_job(ctx.conn, env["project_id"], values, errs)
-    kind = job_types.normalize(str(form.get("job_type", "")))
+    # A merge or release is whichever the chosen environment gets, so the form shows that one again.
+    chosen = ctx.conn.execute(
+        "select ref_kind::text as ref_kind from environments where id = %s",
+        (values.get("environment_id") or env["id"],),
+    ).fetchone()
+    kind = (
+        job_types.kind_of({**values, "ref_kind": chosen["ref_kind"] if chosen else env["ref_kind"]})
+        if job_types.has_triggers(values)
+        else job_types.normalize(str(form.get("job_type", "")))
+    )
     # What the schedule picker posted, to show again if the form has errors; its days are a list.
     days = [str(d) for d in form.getlist("days")]
     picked = {k: str(v) for k, v in form.items() if k != "days"}
     schedule_form: dict[str, Any] = {**picked, "days": days}
     schedule = None
-    if form.get("add_schedule") == "on":
+    if form.get("add_schedule") == "on" and job_types.takes_schedules(values):
         try:
             cron = schedules.build_cron(picked, days)
             timezone = picked.get("timezone", "").strip()
@@ -331,7 +374,9 @@ async def create_job(project: str, slug: str, ctx: Admin) -> Response:
         except errors.ForeignKeyViolation:
             errs["environment_id"] = "Choose an environment."
     if errs:
-        return _job_form(ctx, env, None, values, errs, 422, kind=kind, schedule_form=schedule_form)
+        return _job_form(
+            ctx, env, None, values, errs, 422, kind=kind, choose=True, schedule_form=schedule_form
+        )
     return RedirectResponse(f"/jobs/{job_id}", status_code=303)
 
 
@@ -347,6 +392,7 @@ async def update_job(job_id: int, ctx: Admin) -> Response:
     env = _environment(ctx.conn, job["project_slug"], job["slug"])
     values, errs = validate_job(await ctx.request.form(), job["environment_id"])
     check_job(ctx.conn, env["project_id"], values, errs)
+    check_schedules_allowed(ctx.conn, job["id"], values, errs)
     if not errs:
         assert ctx.user is not None
         try:
@@ -399,14 +445,45 @@ RUN_FROM = (
 )
 
 
+RUN_STATUSES = {
+    "queued": "Queued",
+    "running": "Running",
+    "success": "Succeeded",
+    "failed": "Failed",
+    "error": "Error",
+    "cancelled": "Cancelled",
+    "blocked": "Blocked",
+}
+
+# What the filter on the runs list matches each word against: the run's number (with or without #), its pull
+# request's, its job, environment, first step and kind, the commit it built or its ref, and who started it.
+RUN_MATCHES = (
+    "(ltrim(w, '#') in (r.id::text, r.pr_number::text)"
+    " or j.name ilike '%%' || w || '%%' or e.name ilike '%%' || w || '%%'"
+    " or (select array_to_string(s.args, ' ') from run_steps s where s.run_id = r.id and s.position = 1)"
+    "  ilike '%%' || w || '%%'"
+    " or r.kind ilike '%%' || w || '%%' or r.git_sha ilike w || '%%' or r.git_ref ilike '%%' || w || '%%'"
+    " or u.display_name ilike '%%' || w || '%%')"
+)
+
+
 @router.get("/runs")
-def list_runs(ctx: Operator, environment: str | None = None, before: int | None = None) -> Response:
+def list_runs(
+    ctx: Operator, environment: str | None = None, before: int | None = None, q: str = "", status: str = ""
+) -> Response:
+    """The project's runs, newest first, 50 at a time: in one environment, with a status, or whose number, job,
+    environment, commit or starter has every word typed in the filter."""
+    words = q.split()
+    status = status if status in RUN_STATUSES else ""
     rows = ctx.conn.execute(
         f"select {RUN_COLUMNS} {RUN_FROM}"
         " where (%(env)s::text is null or e.slug = %(env)s) and e.project_id = %(project)s"
         " and (%(before)s::bigint is null or r.id < %(before)s)"
+        " and (%(status)s = '' or r.status::text = %(status)s)"
+        # A run without a pull request, a commit or a starter has nulls there, which must count as no match.
+        f" and not exists (select 1 from unnest(%(words)s::text[]) w where not coalesce({RUN_MATCHES}, false))"
         " order by r.id desc limit 50",
-        {"env": environment, "before": before, "project": ctx.project_id},
+        {"env": environment, "before": before, "project": ctx.project_id, "status": status, "words": words},
     ).fetchall()
     older = rows[-1]["id"] if len(rows) == 50 else None
     # Every environment that runs: dbt ones, and the flights ones whose runs come later. A local one never runs.
@@ -415,7 +492,14 @@ def list_runs(ctx: Operator, environment: str | None = None, before: int | None 
         (ctx.project_id,),
     ).fetchall()
     return ctx.render(
-        "runs/list.html", runs=rows, environment=environment, environments=environments, older=older
+        "runs/list.html",
+        runs=rows,
+        environment=environment,
+        environments=environments,
+        older=older,
+        q=q,
+        status=status,
+        statuses=RUN_STATUSES,
     )
 
 

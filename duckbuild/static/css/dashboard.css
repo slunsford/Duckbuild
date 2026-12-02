@@ -24,9 +24,9 @@
   .is-done { color: var(--text-muted); text-decoration: line-through; }
 }
 
+/* Like the tabs, the pills scroll sideways when they don't fit, rather than wrapping (layout.css). */
 .filter-bar {
   display: flex;
-  flex-wrap: wrap;
   gap: 0.4rem;
   margin-bottom: 1rem;
 

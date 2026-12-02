@@ -37,6 +37,7 @@ JOB_FIELDS = (
     "on_flights_landed",
     "landed_wait_minutes",
     "landed_deadline_hours",
+    "landed_window_minutes",
 )
 
 
@@ -502,8 +503,15 @@ def _check_job(check: _Checker, j: dict[str, Any], env_where: str) -> dict[str, 
         "landed_wait_minutes": j["landed_wait_minutes"]
         if isinstance(j.get("landed_wait_minutes"), int) and 0 <= j["landed_wait_minutes"] <= 1440
         else 2,
+        "landed_window_minutes": j["landed_window_minutes"]
+        if isinstance(j.get("landed_window_minutes"), int) and 0 <= j["landed_window_minutes"] <= 1440
+        else 120,
         "landed_flights": [check.text(n) for n in check.items(j, "landed_flights", where)],
     }
+    if values["on_pull_request"] + values["on_merges_and_releases"] + bool(values["on_flights_landed"]) > 1:
+        check.problem(
+            where, "it starts more than one way; a job runs on pull requests, merges, or flights landing."
+        )
     found = []
     for s in check.items(j, "schedules", where):
         s = check.obj(s, f"{where}, schedule")
@@ -515,6 +523,10 @@ def _check_job(check: _Checker, j: dict[str, Any], env_where: str) -> dict[str, 
             check.problem(where, f"schedule {s.get('cron')!r}: {err}")
             continue
         found.append({"cron": cron, "timezone": timezone, "enabled": s.get("enabled", True) is True})
+    if found and (values["on_pull_request"] or values["on_merges_and_releases"]):
+        check.problem(
+            where, "it runs on pull requests or merges, which start it from git, so it can't have schedules."
+        )
     blackouts = []
     for b in check.items(j, "blackouts", where):
         b = check.obj(b, f"{where}, blackout")
@@ -762,8 +774,8 @@ def _fill_environment(conn: Conn, env: dict[str, Any], env_ids: dict[str, int]) 
         created = conn.execute(
             "insert into jobs (environment_id, name, steps, defer_environment_id, enabled, schedules_paused,"
             " on_pull_request, pr_isolation, diff_samples, on_merges_and_releases, on_flights_landed,"
-            " landed_wait_minutes, landed_deadline_hours)"
-            " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id",
+            " landed_wait_minutes, landed_deadline_hours, landed_window_minutes)"
+            " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id",
             (
                 row["id"],
                 v["name"],
@@ -778,6 +790,7 @@ def _fill_environment(conn: Conn, env: dict[str, Any], env_ids: dict[str, int]) 
                 v["on_flights_landed"],
                 v["landed_wait_minutes"],
                 v["landed_deadline_hours"],
+                v["landed_window_minutes"],
             ),
         ).fetchone()
         assert created is not None

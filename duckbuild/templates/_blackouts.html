@@ -12,8 +12,12 @@
     </li>
     {% endfor %}
   </ul>
+  {% else %}
+  <p class="muted">No blackout windows.</p>
   {% endif %}
   {% if ctx.can("operator") %}
+  <details class="add-item"{% if errors.blackout %} open{% endif %}>
+  <summary class="button"><i class="fa-solid fa-plus" aria-hidden="true"></i>Add a window</summary>
   <form class="inline-form" method="post" action="{{ blackouts_url }}">
     <div class="field"><label for="starts_at">From</label><input id="starts_at" name="starts_at" type="time" required value="{{ form.get('starts_at', '') }}"></div>
     <div class="field"><label for="ends_at">Until</label><input id="ends_at" name="ends_at" type="time" required value="{{ form.get('ends_at', '') }}"></div>
@@ -24,8 +28,9 @@
         {% for key, label in day_sets.items() %}<option value="{{ key }}" {% if form.get("days") == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
       </select>
     </div>
-    <button class="button">Add window</button>
+    <div class="form-actions"><button class="button button-primary">Add window</button><button type="button" class="button" data-close-details>Cancel</button></div>
   </form>
-  {% endif %}
   {% if errors.blackout %}<p class="form-error" role="alert">{{ errors.blackout }}</p>{% endif %}
+  </details>
+  {% endif %}
 </section>

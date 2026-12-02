@@ -1,12 +1,9 @@
 {% extends "base.html" %}
-{% from "_macros.html" import commit, datetime, job_breadcrumbs with context %}
+{% from "_macros.html" import alert_recipients, commit, datetime, fact_edit, job_breadcrumbs with context %}
 {% from "_status.html" import run_status, run_trigger, job_type %}
 {% block title %}{{ job.name }}{% endblock %}
 {# A small pen after a fact's value (after the first line, for a list), straight to the tab that edits it;
    operators and admins edit both. #}
-{% macro fact_edit(href, label) -%}
-{% if ctx.can("operator") %}<a class="fact-edit" href="{{ href }}" title="{{ label }}"><i class="fa-solid fa-pen" aria-hidden="true"></i><span class="visually-hidden">{{ label }}</span></a>{% endif %}
-{%- endmacro %}
 {% block content %}
 {{ job_breadcrumbs(job) }}
 <header class="page-header">
@@ -20,7 +17,7 @@
   </div>
 </header>
 
-<section class="panel job-facts">
+<section class="panel facts">
   <dl class="details">
     <dt>Steps</dt>
     <dd>
@@ -28,41 +25,52 @@
         {% for step in job.steps %}<li><code>dbt {{ step }}</code></li>{% endfor %}
       </ol>
     </dd>
-    <dt>Pull requests</dt><dd>{% if job.on_pull_request %}Runs on each pull request's latest commit, in its own {{ job.pr_isolation }}{% else %}Doesn't run{% endif %}</dd>
-    <dt>Git</dt><dd>{% if job.on_merges_and_releases %}{{ {"branch": "Runs after a merge to " ~ (job.ref_name or "its branch"), "tag": "Runs when the tag " ~ (job.ref_name or "") ~ " is pushed", "release": "Runs when a release is published", "prerelease": "Runs when a release or prerelease is published"}[job.ref_kind] }}{% else %}Doesn't run on merges or releases{% endif %}</dd>
-    {% if job.on_flights_landed or landed %}<dt>Flights</dt><dd>{% if job.on_flights_landed %}
-      {%- set names %}{% for name in landed %}<code>{{ name }}</code>{{ " and " if loop.revindex == 2 else ", " if not loop.last }}{% endfor %}{% endset -%}
-      {%- set wait = job.landed_wait_minutes ~ " minute" ~ ("s" if job.landed_wait_minutes != 1 else "") -%}
-      {%- if job.on_flights_landed == "each" -%}
-      Runs after {{ "each of " if landed|length > 1 }}{{ names }} lands{% if job.landed_wait_minutes %}, once nothing else has landed for {{ wait }}{% endif %}.
-      {%- else -%}
-      Runs once all of {{ names }} have landed{% if job.landed_wait_minutes %} and nothing else has for {{ wait }}{% endif %}.
-      {%- if job.landed_deadline_hours %} If one still hasn't landed {{ job.landed_deadline_hours }} hour{{ "s" if job.landed_deadline_hours != 1 }} after the first, it builds what has.{% else %} It waits as long as that takes.{% endif %}
-      {%- endif %}
-    {%- else %}Doesn't run when flights land{% endif %}</dd>{% endif %}
-    <dt>Defers to</dt><dd>{{ job.defer_name or "Nothing" }}</dd>
-    <dt>Schedule</dt>
+    {#- A job starts one way, set by its type; any job can also be started by hand. #}
+    <dt>Runs</dt>
     <dd>
-      {% if schedules %}
+      {% if job.on_pull_request %}On each pull request's latest commit, in its own {{ job.pr_isolation }}
+      {%- elif job.on_merges_and_releases %}{{ {"branch": "After a merge to " ~ (job.ref_name or "its branch"), "tag": "When the tag " ~ (job.ref_name or "") ~ " is pushed", "release": "When a release is published", "prerelease": "When a release or prerelease is published"}[job.ref_kind] }}
+      {%- elif job.on_flights_landed %}
+        {%- set names %}{% for name in landed %}<code>{{ name }}</code>{{ " and " if loop.revindex == 2 else ", " if not loop.last }}{% endfor %}{% endset -%}
+        {%- set wait = job.landed_wait_minutes ~ " minute" ~ ("s" if job.landed_wait_minutes != 1 else "") -%}
+        {%- if job.on_flights_landed == "each" -%}
+        After {{ "each of " if landed|length > 1 }}{{ names }} lands{% if job.landed_wait_minutes %}, once nothing else has landed for {{ wait }}{% endif %}
+        {%- else -%}
+        Once all of {{ names }} have landed{% if job.landed_wait_minutes %} and nothing else has for {{ wait }}{% endif %}
+        {%- endif -%}
+        {%- if schedules %}, at most once per time below.
+        <ul class="plain-list">
+          {% for s in schedules %}
+          <li {% if not s.enabled %}class="muted"{% endif %}>{% if s.description.startswith("At ") %}By {{ s.description[3:] }}{% else %}{{ s.description }}, as the time to be done by{% endif %} <span class="muted">({{ s.timezone|zone }})</span>, from {{ job.landed_window_minutes }} minutes before
+            · {% if s.enabled and not job.schedules_paused %}next {{ datetime(s.next_run_at) }}{% else %}paused{% endif %}
+            {%- if loop.first %}{{ fact_edit("/jobs/%d/edit/schedule"|format(job.id), "Edit schedule") }}{% endif %}</li>
+          {% endfor %}
+        </ul>
+        <span class="fact-note">It skips a time if nothing has landed since its last run.</span>
+        {%- else -%}
+        .{% if job.on_flights_landed == "all" %}{% if job.landed_deadline_hours %} If one still hasn't landed {{ job.landed_deadline_hours }} hour{{ "s" if job.landed_deadline_hours != 1 }} after the first, it builds what has.{% else %} It waits as long as that takes.{% endif %}{% endif %}{{ fact_edit("/jobs/%d/edit/schedule"|format(job.id), "Add a schedule") }}
+        {%- endif %}
+      {%- elif schedules %}
       <ul class="plain-list">
         {% for s in schedules %}
-        <li {% if not s.enabled %}class="muted"{% endif %}>{{ s.description }} <span class="muted">({{ s.timezone }})</span>
+        <li {% if not s.enabled %}class="muted"{% endif %}>{{ s.description }} <span class="muted">({{ s.timezone|zone }})</span>
           · {% if s.enabled and not job.schedules_paused %}next {{ datetime(s.next_run_at) }}{% else %}paused{% endif %}
           {%- if loop.first %}{{ fact_edit("/jobs/%d/edit/schedule"|format(job.id), "Edit schedule") }}{% endif %}</li>
         {% endfor %}
       </ul>
-      {% else %}{{ "None" if job.on_pull_request or job.on_merges_and_releases or job.on_flights_landed else "Only when started by hand" }}{{ fact_edit("/jobs/%d/edit/schedule"|format(job.id), "Edit schedule") }}{% endif %}
-      {% if job.schedules_paused %}<span class="fact-note">All paused, so the scheduler won't start this job.</span>{% endif %}
+      {%- else %}Only when started by hand{{ fact_edit("/jobs/%d/edit/schedule"|format(job.id), "Edit schedule") }}{% endif %}
+      {% if job.schedules_paused and schedules %}<span class="fact-note">All paused, so the scheduler won't start this job.</span>{% endif %}
     </dd>
+    <dt>Defers to</dt><dd>{{ job.defer_name or "Nothing" }}</dd>
     {% if blackouts %}
     <dt>Blackouts</dt>
     <dd><ul class="plain-list">{% for b in blackouts %}<li>{{ b.label }}</li>{% endfor %}</ul></dd>
     {% endif %}
     <dt>Alerts</dt>
     <dd>
-      {{ recipients|map(attribute="email")|join(", ") or "No one for this job alone" }}{{ fact_edit("/jobs/%d/edit/alerts"|format(job.id), "Edit alerts") }}
-      <span class="fact-note">{% if inherited_recipients %}Also {{ inherited_recipients|map(attribute="email")|join(", ") }}, for every job in {{ job.environment_name }}.{% else %}{{ job.environment_name }} has no recipients for all its jobs.{% endif %}
-        {% if project_recipients %}Also {{ project_recipients|map(attribute="email")|join(", ") }}, for everything in {{ job.project_name }}.{% endif %}</span>
+      {% set env_link %}<a href="{{ env_url(job.project_slug, job.slug) }}">{{ job.environment_name }}</a>{% endset %}
+      {% set project_link %}{% if ctx.can("admin") %}<a href="/admin/projects/{{ job.project_slug }}#project-alerts">{{ job.project_name }}</a>{% else %}{{ job.project_name }}{% endif %}{% endset %}
+      {{ alert_recipients(recipients, [(inherited_recipients or [], env_link), (project_recipients or [], project_link)], fact_edit("/jobs/%d/edit/alerts"|format(job.id), "Edit alerts")) }}
     </dd>
     <dt>Webhooks</dt>
     <dd>
@@ -77,7 +85,7 @@
   <h2>Runs</h2>
   {% if recent_runs %}
   <table class="data-table">
-    <thead><tr><th>Run</th><th>Status</th><th>Commit</th><th>Queued</th></tr></thead>
+    <thead><tr><th>Run</th><th>Status</th><th>Commit</th><th>Queued</th><th>Duration</th></tr></thead>
     <tbody>
       {% for r in recent_runs %}
       <tr>
@@ -85,6 +93,7 @@
         <td class="card-head">{{ run_status(r.status) }}</td>
         <td data-label="Commit">{% if r.git_sha %}{{ commit(r) }}{% endif %}</td>
         <td data-label="Queued">{{ run_trigger(r) }} {{ datetime(r.queued_at) }}</td>
+        <td data-label="Duration">{% if r.started_at and r.finished_at %}{{ (r.finished_at - r.started_at).total_seconds()|duration }}{% endif %}</td>
       </tr>
       {% endfor %}
     </tbody>

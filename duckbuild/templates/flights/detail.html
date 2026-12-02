@@ -56,7 +56,7 @@
     <tbody>
       {% for s in schedules %}
       <tr {% if not s.enabled %}class="is-disabled"{% endif %}>
-        <td>{{ s.description }} <span class="muted">({{ s.timezone }})</span><br><code class="muted">{{ s.cron }}</code></td>
+        <td>{{ s.description }} <span class="muted">({{ s.timezone|zone }})</span><br><code class="muted">{{ s.cron }}</code></td>
         <td data-label="Next run">{% if s.next_at %}{{ datetime(s.next_at) }}{% else %}Paused{% endif %}</td>
         <td class="row-actions">
           {% if ctx.can("operator") %}
@@ -72,12 +72,19 @@
   <p class="muted">No schedules in Duckbuild.</p>
   {% endif %}
   {% if ctx.can("operator") %}
-  <form class="form schedule-form" id="schedule-form" method="post" action="{{ url }}/schedules">
-    <h3>Add a schedule</h3>
-    {% include "jobs/_schedule_fields.html" %}
-    {% if errors.schedule %}<p class="form-error" role="alert">{{ errors.schedule }}</p>{% endif %}
-    <div class="form-actions"><button class="button button-primary">Add schedule</button></div>
-  </form>
+  {#- Closed until asked for, so its fields aren't mistaken for a schedule that already exists. #}
+  <details class="add-item add-schedule"{% if errors.schedule %} open{% endif %}>
+    <summary class="button"><i class="fa-solid fa-plus" aria-hidden="true"></i>Add a schedule</summary>
+    <form class="form schedule-form" id="schedule-form" method="post" action="{{ url }}/schedules">
+      <h3>Add a schedule</h3>
+      {% include "jobs/_schedule_fields.html" %}
+      {% if errors.schedule %}<p class="form-error" role="alert">{{ errors.schedule }}</p>{% endif %}
+      <div class="form-actions">
+        <button class="button button-primary">Add schedule</button>
+        <button type="button" class="button" data-close-details>Cancel</button>
+      </div>
+    </form>
+  </details>
   {% endif %}
 </section>
 

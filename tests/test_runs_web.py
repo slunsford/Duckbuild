@@ -1,8 +1,10 @@
 import re
 
+from duckbuild import runs
 from tests.authenticator import Authenticator
 from tests.conftest import ORIGIN
 from tests.test_environments import ENV
+from tests.test_worker import make_env, make_job
 
 
 def make_viewer(app, admin_browser, role="viewer"):
@@ -168,5 +170,32 @@ def test_a_merge_or_release_run_says_which(admin, sql):
     listed = browser.get("/runs").text
     assert 'title="Started by a merge to main"><i class="fa-solid fa-code-merge"' in listed
     assert 'title="Started by release v1.4.0"><i class="fa-solid fa-tag"' in listed
-    assert "Runs when a release is published" in browser.get(f"/jobs/{jobs['prod']}").text
-    assert "Runs after a merge to main" in browser.get(f"/jobs/{jobs['staging']}").text
+    assert "When a release is published" in browser.get(f"/jobs/{jobs['prod']}").text
+    assert "After a merge to main" in browser.get(f"/jobs/{jobs['staging']}").text
+
+
+def test_the_runs_list_filters_by_words_and_status(admin, sql, keys):
+    browser, _ = admin
+    env = make_env(sql, keys)
+    nightly = make_job(sql, env, name="Nightly")
+    hourly = make_job(sql, env, name="Hourly")
+    first = runs.enqueue_job(sql, nightly, "manual")
+    second = runs.enqueue_job(sql, hourly, "manual")
+    sql.execute("update runs set status = 'failed', git_sha = 'abc1234def' where id = %s", (second,))
+
+    def listed(query):
+        page = browser.get(f"/runs?{query}").text
+        return {int(n) for n in re.findall(r'<a href="/runs/(\d+)">#', page)}
+
+    assert listed("") == {first, second}
+    assert listed("q=night") == {first}
+    assert listed(f"q=%23{second}") == {second}
+    assert listed("q=abc123") == {second}
+    assert listed("q=prod+hourly") == {second}
+    assert listed("q=prod+weekly") == set()
+    assert listed("status=failed") == {second}
+    assert listed("status=failed&q=nightly") == set()
+    # An unknown status is no filter.
+    assert listed("status=nope") == {first, second}
+    page = browser.get("/runs?q=night&status=failed").text
+    assert "No runs match." in page and 'value="night"' in page and '<option value="failed" selected>' in page

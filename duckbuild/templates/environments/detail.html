@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import breadcrumbs, commit, datetime, secret_status with context %}
+{% from "_macros.html" import alert_recipients, breadcrumbs, fact_edit, commit, datetime, secret_status with context %}
 {% from "_status.html" import flight_status, run_status %}
 {% block title %}{{ env.name }}{% endblock %}
 {% block content %}
@@ -13,7 +13,7 @@
 </header>
 {% if reconcile_project %}{% include "environments/_reconcile_prompt.html" %}{% endif %}
 
-<section class="panel">
+<section class="panel facts">
   <h2>Settings</h2>
   <dl class="details">
     <dt>Follows</dt><dd>{{ ref_kinds[env.ref_kind] }}{% if env.ref_name %} <code>{{ env.ref_name }}</code>{% endif %}</dd>
@@ -35,19 +35,16 @@
     <dt>Builds into</dt><dd><code>{{ env.target_database }}.{{ env.dbt_schema or "main" }}</code>{% if not env.dbt_schema %} <span class="muted">(dbt's default schema)</span>{% endif %}</dd>
     <dt>dbt target</dt><dd><code>{{ env.dbt_target }}</code></dd>
     <dt>dbt version</dt><dd>{% if env.dbt_version %}{{ env.dbt_version }} <span class="muted">(pinned)</span>{% elif dbt_instance %}{{ dbt_instance }} <span class="muted">(default)</span>{% else %}Default{% endif %}</dd>
-    <dt>Reads raw data from</dt>
-    <dd>{% if reads %}<a href="{{ env_url(reads.flights.project_slug, reads.flights.slug) }}">{{ reads.flights.name }}</a>{% if reads.flights.project_slug != env.project_slug %} <span class="muted">in {{ reads.flights.project_name }}</span>{% endif %}: share <code>{{ reads.source[3:] }}</code> attached as <code>{{ reads.alias }}</code>{% elif reads_from %}{{ reads_from.name }} <span class="muted">(it has no share yet)</span>{% else %}Nothing{% endif %}</dd>
+    {% include "environments/_reads.html" %}
     {% endif %}
     <dt>Token</dt>
     <dd>{% if env.token_hint is not none %}{{ secret_status(env.token_set_at, env.token_hint) }}
       {% else %}<span class="status status-warn">Not set. Runs can't start until one is.</span>{% endif %}</dd>
-    {% if env.kind != "guides" %}
-    <dt>Attached</dt>
-    <dd>{% if attachments %}<ul class="plain-list">{% for a in attachments %}<li><code>{{ a.alias }}</code> <span class="muted">from</span> <code>{{ a.source }}</code></li>{% endfor %}</ul>{% else %}Nothing{% endif %}</dd>
-    {% endif %}
+    {% if recipients or project_recipients or ctx.can("admin") %}
     <dt>{{ {"flights": "Alerts for every flight", "guides": "Alerts about publishing"}.get(env.kind, "Alerts for every job") }}</dt>
-    <dd>{{ recipients|map(attribute="email")|join(", ") or "No one" }}
-      {% if project_recipients %}<span class="fact-note">Also {{ project_recipients|map(attribute="email")|join(", ") }}, for everything in {% if ctx.can("admin") %}<a href="/admin/projects/{{ env.project_slug }}#project-alerts">{{ env.project_name }}</a>{% else %}{{ env.project_name }}{% endif %}.</span>{% endif %}</dd>
+    <dd>{% set project_link %}{% if ctx.can("admin") %}<a href="/admin/projects/{{ env.project_slug }}#project-alerts">{{ env.project_name }}</a>{% else %}{{ env.project_name }}{% endif %}{% endset %}
+      {{ alert_recipients(recipients, [(project_recipients or [], project_link)], fact_edit(env_url(env.project_slug, env.slug) ~ "/edit/alerts", "Edit alerts", "admin")) }}</dd>
+    {% endif %}
   </dl>
 </section>
 
@@ -154,6 +151,7 @@
         <td>{{ r|run_name }}</td>
         <td data-label="Commit">{% if r.git_sha %}{{ commit(r) }}{% endif %}</td>
         <td data-label="Queued">{{ datetime(r.queued_at) }}</td>
+        <td data-label="Duration">{% if r.started_at and r.finished_at %}{{ (r.finished_at - r.started_at).total_seconds()|duration }}{% endif %}</td>
       </tr>
       {% endfor %}
     </tbody>

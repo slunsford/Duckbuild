@@ -6,16 +6,20 @@ watching it. The scheduler starts the job once the landings have settled: after 
 them have landed, and only when no new landing has arrived for the job's wait. The run then narrows its build,
 run and test steps to the dbt sources reading the tables those flights wrote, and what's downstream of them.
 When it can't tell which tables were written, or which sources read them, it builds everything the job builds.
+
+A job with schedules runs at most once per scheduled time. Each time is a cutoff, with a window before it: inside
+the window the job starts once its landings have settled and none of its flights is still running; at the time
+itself it starts with whatever has landed since its last run, or skips the time if nothing has.
 """
 
 import json
 import logging
 import re
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from duckbuild import runs
+from duckbuild import runs, schedules
 from duckbuild.db import Conn
 
 log = logging.getLogger(__name__)
@@ -122,6 +126,10 @@ def fire_due(conn: Conn, now: datetime) -> int:
     with conn.transaction():
         jobs = conn.execute(
             "select j.id, j.name, j.on_flights_landed, j.landed_wait_minutes, j.landed_deadline_hours,"
+            " j.landed_window_minutes,"
+            " exists (select 1 from job_schedules s where s.job_id = j.id) as paced,"
+            " (select s.id from job_schedules s where s.job_id = j.id and s.enabled and not j.schedules_paused"
+            "   and s.next_run_at is not null order by s.next_run_at limit 1) as cutoff_schedule,"
             " (select max(l.landed_at) from flight_landings l where l.job_id = j.id and l.run_id is null)"
             "   as last_landed,"
             " (select min(l.landed_at) from flight_landings l where l.job_id = j.id and l.run_id is null)"
@@ -136,8 +144,28 @@ def fire_due(conn: Conn, now: datetime) -> int:
         for job in jobs:
             if (now - job["last_landed"]).total_seconds() < job["landed_wait_minutes"] * 60:
                 continue  # Another landing may follow; wait for things to settle.
+            cutoff = None
+            if job["paced"]:
+                # Only inside the window before the next scheduled time, once every flight it waits for is in.
+                # The time itself is the scheduler's (see fire_cutoff).
+                if job["cutoff_schedule"] is None:
+                    continue
+                cutoff = conn.execute(
+                    "select * from job_schedules where id = %s", (job["cutoff_schedule"],)
+                ).fetchone()
+                assert cutoff is not None
+                if now < cutoff["next_run_at"] - timedelta(minutes=job["landed_window_minutes"]):
+                    continue
+                if running(conn, job["id"]) or (
+                    job["on_flights_landed"] == "all" and len(job["landed"]) < job["watching"]
+                ):
+                    continue
             missing: list[str] = []
-            if job["on_flights_landed"] == "all" and len(job["landed"]) < job["watching"]:
+            if (
+                not job["paced"]
+                and job["on_flights_landed"] == "all"
+                and len(job["landed"]) < job["watching"]
+            ):
                 deadline = job["landed_deadline_hours"]
                 if deadline is None or (now - job["first_landed"]).total_seconds() < deadline * 3600:
                     continue
@@ -158,6 +186,8 @@ def fire_due(conn: Conn, now: datetime) -> int:
                 ).fetchall()
             ]
             what = f"{_names(names)} landed"
+            if cutoff is not None:
+                what += f", within the window before its time at {_fmt(cutoff['next_run_at'])}"
             if missing:
                 hours = job["landed_deadline_hours"]
                 what += (
@@ -180,10 +210,22 @@ def fire_due(conn: Conn, now: datetime) -> int:
             ).fetchone()
             run_id = waiting["id"] if waiting else runs.enqueue_job(conn, job["id"], "flights")
             take(conn, job["id"], run_id)
+            if cutoff is not None:
+                # This time is used: the next landings wait for the next one's window.
+                conn.execute(
+                    "update job_schedules set next_run_at = %s, last_fired_at = %s where id = %s",
+                    (
+                        schedules.next_run(cutoff["cron"], cutoff["timezone"], cutoff["next_run_at"]),
+                        now,
+                        cutoff["id"],
+                    ),
+                )
             conn.execute(
-                "insert into trigger_log (job_id, kind, outcome, reason, run_id) values (%s, 'flights', %s, %s, %s)",
+                "insert into trigger_log (job_id, schedule_id, kind, outcome, reason, run_id)"
+                " values (%s, %s, 'flights', %s, %s, %s)",
                 (
                     job["id"],
+                    cutoff["id"] if cutoff is not None else None,
                     "skipped" if waiting else "queued",
                     f"{what}. Run #{run_id} hasn't started yet, so it builds these too."
                     if waiting
@@ -193,6 +235,58 @@ def fire_due(conn: Conn, now: datetime) -> int:
             )
             handled += 1
     return handled
+
+
+def running(conn: Conn, job_id: int) -> list[str]:
+    """The flights a job watches that are starting or running now."""
+    return [
+        r["name"]
+        for r in conn.execute(
+            "select distinct f.name from job_flights w join flights f on f.id = w.flight_id"
+            " join flight_runs r on r.flight_id = f.id"
+            " where w.job_id = %s and r.status in ('requested', 'pending', 'running') order by f.name",
+            (job_id,),
+        ).fetchall()
+    ]
+
+
+def fire_cutoff(conn: Conn, job: dict[str, Any], due_at: datetime) -> tuple[str, str, int | None]:
+    """A flights landed job's scheduled time: it runs with whatever has landed since its last run, even if some
+    of its flights haven't landed or are still running, and skips the time if nothing has. Returns the outcome,
+    the reason and the run."""
+    landed = [
+        r["name"]
+        for r in conn.execute(
+            "select distinct f.name from flight_landings l join flights f on f.id = l.flight_id"
+            f" where l.job_id = %(job)s and (l.run_id is null or l.run_id in ({UNBUILT})) order by f.name",
+            {"job": job["id"]},
+        ).fetchall()
+    ]
+    if not landed:
+        return "skipped", "Nothing has landed since its last run, so there's nothing new to build.", None
+    without = sorted(
+        set(running(conn, job["id"]))
+        | {
+            r["name"]
+            for r in conn.execute(
+                "select f.name from job_flights w join flights f on f.id = w.flight_id where w.job_id = %(job)s"
+                " and not exists (select 1 from flight_landings l where l.job_id = %(job)s and l.flight_id = f.id"
+                f"   and (l.run_id is null or l.run_id in ({UNBUILT})))",
+                {"job": job["id"]},
+            ).fetchall()
+        }
+        - set(landed)
+    )
+    reason = f"Its time at {_fmt(due_at)} came: {_names(landed)} landed"
+    if without:
+        reason += f"; building without {_names(without)}, which {'has' if len(without) == 1 else 'have'}n't landed yet"
+    run_id = runs.enqueue_job(conn, job["id"], "flights")
+    take(conn, job["id"], run_id)
+    return "queued", reason + ".", run_id
+
+
+def _fmt(moment: datetime) -> str:
+    return moment.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
 
 
 def take(conn: Conn, job_id: int, run_id: int) -> list[str]:

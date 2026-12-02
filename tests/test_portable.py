@@ -31,7 +31,6 @@ def build_project(browser, sql) -> None:
         name="PR checks",
         steps=["build --select state:modified+", "test"],
         defer_environment_id=envs["prod"],
-        on_pull_request=True,
         pr_isolation="schema",
     )
     browser.post(

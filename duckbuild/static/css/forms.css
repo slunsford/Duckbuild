@@ -192,6 +192,12 @@ input[type="radio"] { width: 1rem; height: 1rem; margin: 0; accent-color: var(--
   .field-wide { flex-basis: 20rem; }
 }
 
+/* A row of fields lines up their boxes along the bottom, which an error under one would push up out of line:
+   while one shows, they line up along the top instead, since their labels are one line each. */
+:is(.inline-form, .schedule-row):has(> .field > .field-error) { align-items: start; }
+/* A message the page adds as a field is changed wraps within the field rather than widening it in a row. */
+.field-error[data-field-check] { width: 0; min-width: 100%; }
+
 .form-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; }
 
 .form-error {
@@ -519,3 +525,105 @@ details.rotate {
   .check { margin-bottom: 0.4rem; }
   .field-error { margin-top: 0.25rem; }
 }
+
+/* An "Add …" button that opens the form for adding one more of what's listed above it. Closed until pressed,
+   so empty fields aren't read as one that's already there. Cancel inside closes it (data-close-details). */
+.add-item {
+  margin-top: 1rem;
+
+  > summary {
+    list-style: none;
+    width: fit-content;
+    cursor: pointer;
+    &::-webkit-details-marker { display: none; }
+  }
+  &[open] > summary { display: none; }
+  > .form-error { margin-top: 0.75rem; }
+}
+
+/* A filter over a page's table or list: a search field with a magnifying glass, the `/` that focuses it and the ×
+   that clears it in the same place, and how many rows are left. The docs pages and the runs list use it. */
+/* It sits at the right, with how many rows are left before it, and fills the width when that's less than its own. */
+.filter-box {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  margin-bottom: 1.5rem;
+  &[hidden] { display: none; }
+}
+.filter-box-count { order: -1; }
+.filter-box-field {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex: 1 1 auto;
+  max-width: 26rem;
+  height: 2.5rem;
+  padding: 0 0.5rem 0 0.8rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+  cursor: text;
+  transition: border-color 120ms;
+
+  > i { font-size: 0.85em; color: var(--text-faint); }
+  /* The field draws the border and focus ring, so the input inside sheds the ones every text field has, in every
+     state (forms.css styles :focus too, more specifically than this). */
+  input[type="search"] {
+    &, &:hover, &:focus, &:focus-visible {
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      height: 100%;
+      padding: 0;
+      font: inherit;
+      color: var(--text);
+      background: none;
+      border: 0;
+      border-radius: 0;
+      outline: none;
+      box-shadow: none;
+      appearance: none;
+    }
+    &::-webkit-search-cancel-button { display: none; }
+  }
+  &:hover { border-color: var(--border-strong); }
+  &:focus-within { border-color: var(--accent); box-shadow: var(--focus-ring); }
+}
+/* The `/` hint and the × sit in the same place at the field's right end: the hint while it's empty, the × once
+   there's something to clear. */
+.filter-box-hint {
+  /* A square key, centered where the × goes. */
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 1.4rem;
+  height: 1.4rem;
+  margin-left: -2.35rem;
+  padding: 0;
+  font-size: 0.75rem;
+  line-height: 1;
+  pointer-events: none;
+  &[hidden] { display: none; }
+}
+.filter-box-clear {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 1.75rem;
+  height: 1.75rem;
+  margin-left: -2.5rem;
+  padding: 0;
+  color: var(--text-muted);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  &[hidden] { display: none; }
+  &:hover { color: var(--text); background: var(--hover); }
+  &:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+}
+.filter-box-count { font-size: 0.85rem; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.filter-box-empty { margin: -0.75rem 0 1.5rem; }

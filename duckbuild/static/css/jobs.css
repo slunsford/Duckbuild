@@ -33,41 +33,28 @@
   }
 }
 
-/* "When it runs" on the New job form: Triggers and Schedule share one box, one panel showing at a time. */
-.when-tabs {
-  .when-tab-strip {
-    display: flex;
-    gap: 0.25rem;
-    margin-bottom: 1rem;
-    border-bottom: 1px solid var(--border);
+/* Merge and release jobs start the same way, on a move of the environment's ref, so only the one the chosen
+   environment gets is offered. */
+body:has(option[data-git-kind="release"]:checked) .job-types li:has(> [data-kind="merge"]),
+body:has(option[data-git-kind="merge"]:checked) .job-types li:has(> [data-kind="release"]) { display: none; }
 
-    input { position: absolute; opacity: 0; pointer-events: none; }
+/* On the New job form a schedule's fields show once its box is ticked. */
+fieldset.schedule-form:has(input[name="add_schedule"]):not(:has(input[name="add_schedule"]:checked)) .schedule-fields { display: none; }
+fieldset.schedule-form .schedule-fields { margin-top: 1rem; }
 
-    label {
-      padding: 0.5rem 0.85rem;
-      margin-bottom: -1px;
-      font-weight: 500;
-      color: var(--text-muted);
-      border-bottom: 2px solid transparent;
-      cursor: pointer;
+/* A flights landed job's schedule: the window applies only with them, and replaces waiting all day for all. */
+.landed-pace {
+  &:not(.is-paced, :has(input[name="add_schedule"]:checked)) .landed-window:not(:has(.has-error)) { display: none; }
+  .landed-window input { width: 8rem; }
+}
+/* A hidden field still shows when it has an error, so a refused form always says why. */
+.form:has(.landed-pace.is-paced, .landed-pace input[name="add_schedule"]:checked) .landed-deadline:not(:has(.has-error)) { display: none; }
 
-      &:hover { color: var(--text); }
-    }
+.editing-row .schedule-form { margin: 0; padding: 0; border: 0; }
 
-    &:has(#when-triggers:checked) label[for="when-triggers"],
-    &:has(#when-schedule:checked) label[for="when-schedule"] { color: var(--text); border-bottom-color: var(--accent); }
-    input:focus-visible + label { outline: 2px solid var(--accent); outline-offset: -2px; }
-  }
-
-  .tab-panel { display: none; }
-  &:has(#when-triggers:checked) [data-panel="triggers"],
-  &:has(#when-schedule:checked) [data-panel="schedule"] { display: block; }
-
-  /* Inside a tab the nested fieldsets lose their own box, and the picker its rule above. */
-  [data-panel="schedule"] .field-hint { margin-bottom: 1rem; }
-  [data-panel="triggers"] > fieldset { padding: 0; border: 0; background: none; }
-  [data-panel="triggers"] > fieldset + fieldset { margin-top: 1.5rem; }
-  [data-panel="schedule"].schedule-form { margin: 0; padding: 0; border: 0; }
+.add-schedule {
+  margin-top: 1.5rem;
+  > .schedule-form { margin-top: 0; }
 }
 
 .schedule-form {
@@ -88,6 +75,8 @@
     .field { margin: 0; flex: 0 1 auto; }
     .field-grow { flex: 1 1 14rem; }
     #minute, #day_of_month { width: 5.5rem; }
+    /* Sized for their longest hour and the chevron: a select's own width leaves the chevron over the minutes. */
+    #from_hour, #to_hour { width: 6.5rem; }
   }
 
   .day-picker {
@@ -115,11 +104,12 @@
   }
 
   /* Each frequency shows only its own options. Hidden fields still submit; the server reads only the ones that apply. */
-  .when-minutes, .when-hourly, .when-daily, .when-weekdays, .when-weekly, .when-monthly, .when-cron { display: none; }
+  .when-minutes, .when-hourly, .when-daily, .when-weekdays, .when-weekends, .when-weekly, .when-monthly, .when-cron { display: none; }
   &:has(#every option[value="minutes"]:checked) .when-minutes,
   &:has(#every option[value="hourly"]:checked) .when-hourly,
   &:has(#every option[value="daily"]:checked) .when-daily,
   &:has(#every option[value="weekdays"]:checked) .when-weekdays,
+  &:has(#every option[value="weekends"]:checked) .when-weekends,
   &:has(#every option[value="weekly"]:checked) .when-weekly,
   &:has(#every option[value="monthly"]:checked) .when-monthly,
   &:has(#every option[value="cron"]:checked) .when-cron { display: revert; }
@@ -127,6 +117,7 @@
   &:has(#every option[value="hourly"]:checked) :is(.field, .day-picker).when-hourly,
   &:has(#every option[value="daily"]:checked) .field.when-daily,
   &:has(#every option[value="weekdays"]:checked) .field.when-weekdays,
+  &:has(#every option[value="weekends"]:checked) .field.when-weekends,
   &:has(#every option[value="weekly"]:checked) :is(.field, .day-picker).when-weekly,
   &:has(#every option[value="monthly"]:checked) .field.when-monthly,
   &:has(#every option[value="cron"]:checked) .field.when-cron { display: grid; }
@@ -135,7 +126,8 @@
   &:has(#every option[value="weekly"]:checked) .day-picker.when-weekly { display: flex; }
 }
 
-.job-facts {
+/* A page's facts (a job's, an environment's): a list of labels and values. */
+.facts {
   /* A small pen just after a fact's value, to the tab that edits it. */
   .fact-edit {
     margin-left: 0.4rem;

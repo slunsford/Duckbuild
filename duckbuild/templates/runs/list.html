@@ -4,12 +4,37 @@
 {% block title %}Runs{% endblock %}
 {% block content %}
 {{ deploy_header("/runs") }}
+{#- The filter keeps the environment, and the environment links keep the filter. #}
+{%- set kept = {"q": q, "status": status}|dictsort|selectattr(1)|list %}
+<div class="runs-toolbar">
 {% if environments|length > 1 %}
-<nav class="filter-bar" aria-label="Filter by environment">
-  <a href="/runs" {% if not environment %}aria-current="page"{% endif %}>All</a>
-  {% for e in environments %}<a href="/runs?environment={{ e.slug }}" {% if e.slug == environment %}aria-current="page"{% endif %}>{{ e.name }}</a>{% endfor %}
+<nav class="filter-bar" id="runs-environments" aria-label="Filter by environment">
+  <a href="/runs{% if kept %}?{{ kept|urlencode }}{% endif %}" {% if not environment %}aria-current="page"{% endif %}>All</a>
+  {% for e in environments %}<a href="/runs?{{ ([("environment", e.slug)] + kept)|urlencode }}" {% if e.slug == environment %}aria-current="page"{% endif %}>{{ e.name }}</a>{% endfor %}
 </nav>
 {% endif %}
+
+{#- Filters as you type, across every run rather than only the 50 shown (htmx swaps in the results); without script,
+    Enter sends it. #}
+<form class="runs-filter" method="get" action="/runs" role="search"
+      hx-get="/runs" hx-trigger="input delay:300ms, change, search" hx-target="#runs-results" hx-select="#runs-results" hx-swap="outerHTML" hx-select-oob="#runs-environments" hx-push-url="true">
+  {% if environment %}<input type="hidden" name="environment" value="{{ environment }}">{% endif %}
+  <select name="status" aria-label="Status">
+    <option value="">Any status</option>
+    {% for key, label in statuses.items() %}<option value="{{ key }}" {% if key == status %}selected{% endif %}>{{ label }}</option>{% endfor %}
+  </select>
+  <div class="filter-box" data-filter-field>
+    <label class="filter-box-field">
+      <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+      <input type="search" name="q" value="{{ q }}" placeholder="Filter runs" title="By number, job, environment, step, commit or who started it" aria-label="Filter runs" autocomplete="off" spellcheck="false">
+    </label>
+    <kbd class="filter-box-hint" aria-hidden="true" {% if q %}hidden{% endif %}>/</kbd>
+    <button class="filter-box-clear" type="button" aria-label="Clear the filter" {% if not q %}hidden{% endif %}><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+  </div>
+</form>
+</div>
+
+<div id="runs-results">
 <table class="data-table">
   <thead><tr><th>Run</th><th>Status</th><th>Environment</th><th>Job</th><th>Commit</th><th>Queued</th><th>Duration</th></tr></thead>
   <tbody>
@@ -24,9 +49,10 @@
       <td data-label="Duration">{% if r.started_at and r.finished_at %}{{ (r.finished_at - r.started_at).total_seconds()|duration }}{% endif %}</td>
     </tr>
     {% else %}
-    <tr><td colspan="7" class="muted">No runs yet.</td></tr>
+    <tr><td colspan="7" class="muted">{% if q or status %}No runs match.{% else %}No runs yet.{% endif %}</td></tr>
     {% endfor %}
   </tbody>
 </table>
-{% if older %}<p><a class="button" href="/runs?before={{ older }}{% if environment %}&environment={{ environment }}{% endif %}">Older runs</a></p>{% endif %}
+{% if older %}<p><a class="button" href="/runs?{{ ([("before", older)] + ([("environment", environment)] if environment else []) + kept)|urlencode }}">Older runs</a></p>{% endif %}
+</div>
 {% endblock %}

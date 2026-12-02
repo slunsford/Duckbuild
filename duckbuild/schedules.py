@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 from functools import cache
 from importlib import resources
-from typing import Any
+from typing import Any, NamedTuple
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 from cronsim import CronSim, CronSimError
@@ -42,21 +42,47 @@ def _picker_names() -> list[str]:
     return sorted(names | {"UTC"})
 
 
-def timezones(now: datetime | None = None) -> list[tuple[str, str, str]]:
-    """The picker's time zones as (name, label, offset), west to east by their offset from UTC now, so
-    daylight saving counts."""
+class Zone(NamedTuple):
+    """A time zone as the picker offers it."""
+
+    name: str
+    label: str
+    offset: str
+    # Its abbreviation now (EST, IST), or "" where tzdata has only a number for it.
+    abbreviation: str
+    # Every abbreviation it uses through the year, so EST finds New York in July as well.
+    abbreviations: tuple[str, ...]
+
+
+def timezones(now: datetime | None = None) -> list[Zone]:
+    """The picker's time zones, west to east by their offset from UTC now, so daylight saving counts."""
     return _timezones((now or datetime.now(UTC)).replace(minute=0, second=0, microsecond=0))
 
 
+def _abbreviation(name: str, moment: datetime) -> str:
+    """The zone's abbreviation at that moment. tzdata gives a number (+0530) where a place has no letters in use."""
+    abbreviation = moment.astimezone(ZoneInfo(name)).tzname() or ""
+    return abbreviation if abbreviation.isalpha() else ""
+
+
 @cache
-def _timezones(hour: datetime) -> list[tuple[str, str, str]]:
+def _timezones(hour: datetime) -> list[Zone]:
     def offset(name: str) -> timedelta:
         return hour.astimezone(ZoneInfo(name)).utcoffset() or timedelta()
 
-    return [
-        (name, name.replace("_", " "), _offset_label(delta))
-        for delta, name in sorted((offset(name), name) for name in _picker_names())
-    ]
+    seasons = (hour.replace(month=1, day=15), hour.replace(month=7, day=15))
+
+    def zone_for(delta: timedelta, name: str) -> Zone:
+        now = _abbreviation(name, hour)
+        year = [a for a in (now, *(_abbreviation(name, m) for m in seasons)) if a]
+        return Zone(name, zone_label(name), _offset_label(delta), now, tuple(dict.fromkeys(year)))
+
+    return [zone_for(delta, name) for delta, name in sorted((offset(name), name) for name in _picker_names())]
+
+
+def zone_label(name: str) -> str:
+    """A zone's name as people read it: America/New York, not America/New_York."""
+    return name.replace("_", " ")
 
 
 def _offset_label(delta: timedelta) -> str:
@@ -110,6 +136,7 @@ FREQUENCIES = {
     "hourly": "Hourly",
     "daily": "Daily",
     "weekdays": "Weekdays",
+    "weekends": "Weekends",
     "weekly": "Weekly",
     "monthly": "Monthly",
     "cron": "Custom (cron)",
@@ -124,7 +151,7 @@ def build_cron(form: dict[str, str], days: list[str]) -> str:
     if every not in FREQUENCIES:
         raise ScheduleError("Choose how often.")
 
-    if every in ("daily", "weekdays", "weekly", "monthly"):
+    if every in ("daily", "weekdays", "weekends", "weekly", "monthly"):
         try:
             at = time.fromisoformat(form.get("at", ""))
         except ValueError:
@@ -133,6 +160,8 @@ def build_cron(form: dict[str, str], days: list[str]) -> str:
             return f"{at.minute} {at.hour} * * *"
         if every == "weekdays":
             return f"{at.minute} {at.hour} * * 1-5"
+        if every == "weekends":
+            return f"{at.minute} {at.hour} * * 0,6"
         if every == "monthly":
             day = _number(form.get("day_of_month", ""), 1, 28, "Choose a day of the month from 1 to 28.")
             return f"{at.minute} {at.hour} {day} * *"
@@ -190,7 +219,7 @@ def _candidates(cron: str) -> list[dict[str, Any]]:
         at = f"{int(hour):02d}:{int(minute):02d}"
         found += [
             {"every": every, "at": at, "day_of_month": dom if dom.isdigit() else "1", "days": days}
-            for every in ("daily", "weekdays", "monthly", "weekly")
+            for every in ("daily", "weekdays", "weekends", "monthly", "weekly")
         ]
     hours, _, step = hour.partition("/")
     start, _, end = hours.partition("-")
@@ -255,4 +284,6 @@ class Blackout:
         return False
 
     def label(self) -> str:
-        return f"{DAY_SETS[self.days]} {self.starts_at:%H:%M}–{self.ends_at:%H:%M} {self.timezone}"
+        return (
+            f"{DAY_SETS[self.days]} {self.starts_at:%H:%M}–{self.ends_at:%H:%M} {zone_label(self.timezone)}"
+        )
