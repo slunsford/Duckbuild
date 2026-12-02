@@ -412,6 +412,8 @@ def _check_environment(
     for d in databases:
         if not reconcile.IDENTIFIER.match(d):
             check.problem(where, f"{d or '(blank)'} isn't a database name.")
+        elif problem := reconcile.protected_problem(d):
+            check.problem(where, problem)
     if len(set(databases)) != len(databases):
         check.problem(where, "a database is listed twice.")
     shares = []

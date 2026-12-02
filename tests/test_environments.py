@@ -96,6 +96,12 @@ def test_invalid_environment_is_rejected(admin, sql):
     assert "Enter a branch or tag name." in response.text
     assert "A version such as 2.0.11." in response.text
     assert sql.execute("select count(*) as n from environments").fetchone()["n"] == 0
+    for name, what in (
+        ("my_db", "MotherDuck&#39;s default database"),
+        ("duckbuild", "where Duckbuild copies run"),
+    ):
+        protected = browser.post("/projects/main/environments", data={**ENV, "target_database": name})
+        assert protected.status_code == 422 and what in protected.text
 
 
 def test_duplicate_slug(admin):

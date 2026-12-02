@@ -163,6 +163,19 @@ def test_unrecorded_things_are_findings_never_operations():
     assert findings[2]["candidates"] == []
 
 
+def test_my_db_and_the_history_database_are_never_adopted_or_dropped():
+    e = env(databases=[("my_db", True)])
+    ops, findings, forget = plan_for(
+        [e], {"1": {"databases": ["analytics_prod", "my_db", "MY_DB", "duckbuild"], "shares": []}}
+    )
+    assert ops == []
+    assert findings == []
+    # A record of it that's been removed is forgotten, and the database left alone.
+    assert [f["table"] for f in forget] == ["environment_databases"]
+    assert reconcile.protected_problem("my_db")
+    assert reconcile.protected_problem("analytics_prod") is None
+
+
 def test_a_connection_that_cant_be_read_is_reported_once_and_planned_for_nothing():
     envs = [env(1), env(2, target="analytics_stage")]
     ops, findings, _ = plan_for(envs, {"1": {"error": "Couldn't connect"}})
@@ -279,6 +292,12 @@ def test_editing_what_an_environment_owns(admin, sql):
 
     page = browser.get("/prod/edit/databases").text
     assert "Databases it owns" in page and "analytics_marts" in page
+    protected = browser.post(f"{owned}/databases", data={"name": "my_db"})
+    assert "MotherDuck&#39;s default database" in protected.text
+    assert (
+        sql.execute("select count(*) as n from environment_databases where name = 'my_db'").fetchone()["n"]
+        == 0
+    )
 
     actions = [r["action"] for r in sql.execute("select action from audit_log order by id")]
     assert "environment.add_share" in actions and "environment.remove_database" in actions

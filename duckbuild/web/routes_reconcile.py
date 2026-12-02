@@ -259,6 +259,8 @@ def add_database(project: str, slug: str, ctx: Admin, name: Annotated[str, Form(
     form = {"database_name": name}
     if not reconcile.IDENTIFIER.match(name):
         return _owned_partial(ctx, env, "A database name: letters, digits and _.", form)
+    if problem := reconcile.protected_problem(name):
+        return _owned_partial(ctx, env, problem, form)
     if name == env["target_database"]:
         return _owned_partial(
             ctx, env, f"{name} is this environment's target database; it's owned already.", form

@@ -186,21 +186,27 @@ def read_account(token: str, work_dir: Path, username: str | None = None) -> dic
     through other roles; an account can always list its own, but None means they couldn't be read.
     """
     with connect(token, work_dir) as conn:
+        # The statement running, so a failure says which one: MotherDuck's errors rarely do.
+        statement = ""
+
+        def run(sql: str) -> duckdb.DuckDBPyConnection:
+            nonlocal statement
+            statement = sql
+            return conn.execute(sql)
+
         try:
             databases = sorted(
-                r[0] for r in conn.execute("select name from md_information_schema.databases").fetchall()
+                r[0] for r in run("select name from md_information_schema.databases").fetchall()
             )
             # Everything the account has attached, its own databases and shares from others alike, and the
             # shares others granted it, which it can attach.
             attached = sorted(
                 r[0]
-                for r in conn.execute(
-                    "select database_name from duckdb_databases() where not internal"
-                ).fetchall()
+                for r in run("select database_name from duckdb_databases() where not internal").fetchall()
             )
             shared_with_me = {
                 r[0]: r[1]
-                for r in conn.execute("select name, url from md_information_schema.shared_with_me").fetchall()
+                for r in run("select name, url from md_information_schema.shared_with_me").fetchall()
             }
             shares: list[dict[str, Any]] = [
                 {
@@ -213,7 +219,7 @@ def read_account(token: str, work_dir: Path, username: str | None = None) -> dic
                     # md:_share/<name>/<id>: how an account the share isn't attached to attaches it.
                     "url": url,
                 }
-                for name, database, access, visibility, update, url in conn.execute(
+                for name, database, access, visibility, update, url in run(
                     'select name, source_db_name, access, visibility, "update", url'
                     " from md_information_schema.owned_shares order by name"
                 ).fetchall()
@@ -221,7 +227,7 @@ def read_account(token: str, work_dir: Path, username: str | None = None) -> dic
             for share in shares:
                 if share["access"] != "restricted":
                     continue
-                cursor = conn.execute(f"show grants on share {_quote(share['name'])}")
+                cursor = run(f"show grants on share {_quote(share['name'])}")
                 columns = [d[0].lower() for d in cursor.description or []]
                 for row in cursor.fetchall():
                     grant = dict(zip(columns, row, strict=True))
@@ -229,7 +235,9 @@ def read_account(token: str, work_dir: Path, username: str | None = None) -> dic
                     share["grants"].append([kind, grant["grantee_name"]])
                 share["grants"].sort()
         except duckdb.Error as e:
-            raise RunError(f"Couldn't read the account's databases and shares: {e}") from e
+            raise RunError(
+                f"Couldn't read the account's databases and shares: {e} (running: {statement})"
+            ) from e
         roles: list[str] | None = None
         if username:
             try:

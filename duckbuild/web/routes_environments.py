@@ -155,6 +155,8 @@ def validate(form: dict[str, str], kind: str) -> tuple[dict[str, Any], dict[str,
     values["guides_dir"] = "guides"
     if not IDENTIFIER.match(values["target_database"]):
         errs["target_database"] = "A database name: letters, digits and _."
+    elif kind != "local" and (problem := reconcile.protected_problem(values["target_database"])):
+        errs["target_database"] = problem
     if kind == "local":
         _validate_local(form, values, errs)
     else:

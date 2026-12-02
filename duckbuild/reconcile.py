@@ -22,7 +22,7 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
-from duckbuild import audit, ingest, semantic
+from duckbuild import audit, history, ingest, semantic
 from duckbuild.db import Conn
 from duckbuild.runs import NOTIFY_CHANNEL
 
@@ -70,6 +70,25 @@ def settings_problem(access: str, visibility: str, update_mode: str) -> str | No
     if access == "unrestricted" and visibility != "hidden":
         return "A share anyone with the link can attach is always hidden."
     return None
+
+
+# Databases no environment may own: Duckbuild never records, targets or drops them, and the plan doesn't offer
+# them to adopt. my_db is MotherDuck's own, the account's default database, where a plain `md:` session starts and
+# that MotherDuck's UI expects; duckbuild holds the run history Duckbuild copies there (history.py).
+PROTECTED_DATABASES = {
+    "my_db": "MotherDuck's default database",
+    history.DATABASE: "where Duckbuild copies run history",
+}
+
+
+def is_protected(name: str) -> bool:
+    return name.lower() in PROTECTED_DATABASES
+
+
+def protected_problem(name: str) -> str | None:
+    """Why a database can't be one an environment owns, or None if it can."""
+    what = PROTECTED_DATABASES.get(name.lower())
+    return f"{name} is {what}, which Duckbuild leaves alone." if what else None
 
 
 def is_pr_database(name: str, targets: set[str]) -> bool:
@@ -404,6 +423,7 @@ def plan(
                 if (
                     d["name"] in have_databases
                     and d["name"] not in claimed[env["connection_id"]]["kept_databases"]
+                    and not is_protected(d["name"])
                 ):
                     op(
                         env,
@@ -554,7 +574,7 @@ def plan(
             continue
         claim = claimed[connection_id]
         for name in sorted(seen["databases"]):
-            if name in claim["databases"] or is_pr_database(name, claim["targets"]):
+            if name in claim["databases"] or is_pr_database(name, claim["targets"]) or is_protected(name):
                 continue
             findings.append(
                 {
