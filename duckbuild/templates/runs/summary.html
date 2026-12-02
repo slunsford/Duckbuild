@@ -2,6 +2,7 @@
 {% extends "base.html" %}
 {% from "_macros.html" import datetime %}
 {% from "_status.html" import run_status %}
+{% from "runs/_landed.html" import landed_rows %}
 {% block title %}Run #{{ run.id }}{% endblock %}
 {% block content %}
 <header class="page-header">
@@ -15,6 +16,7 @@
   <dl class="details">
     <dt>Started</dt><dd>{{ datetime(run.started_at, exact=True) }}</dd>
     <dt>Finished</dt><dd>{{ datetime(run.finished_at, exact=True) }}{% if run.started_at and run.finished_at %} · {{ (run.finished_at - run.started_at).total_seconds()|duration }}{% endif %}</dd>
+    {% if landed %}{{ landed_rows(landed) }}{% endif %}
     {% if summary.tests_passed or summary.tests_warned or summary.tests_failed %}
     <dt>Tests</dt><dd>{{ summary.tests_passed }} passed{% if summary.tests_warned %}, {{ summary.tests_warned }} warned{% endif %}{% if summary.tests_failed %}, <span class="node-status node-status-fail">{{ summary.tests_failed }} failed</span>{% endif %}</dd>
     {% endif %}

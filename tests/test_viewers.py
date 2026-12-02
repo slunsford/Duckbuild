@@ -98,3 +98,35 @@ def test_viewers_have_no_jobs_runs_or_environments(app, admin, sql):
     for path in ("/jobs", "/runs", "/environments", "/prod", f"/jobs/{jobs['Nightly']}"):
         assert viewer.get(path).status_code == 403, path
     assert 'title="Deploy"' not in viewer.get("/account").text
+
+
+def test_a_flights_landed_run_says_what_landed_and_what_it_built(app, admin, sql):
+    browser, _ = admin
+    jobs = setup(browser, sql)
+    from tests.test_ingest import FLIGHTS, add_connection
+
+    add_connection(browser)
+    browser.post("/projects/main/environments", data=FLIGHTS)
+    ingest = sql.execute("select id from environments where slug = 'ingest'").fetchone()["id"]
+    flight = sql.execute(
+        "insert into flights (environment_id, name, path, flight_id) values (%s, 'orders', 'flights/orders',"
+        " gen_random_uuid()) returning id",
+        (ingest,),
+    ).fetchone()["id"]
+    flight_run = sql.execute(
+        "insert into flight_runs (flight_id, run_number, status) values (%s, 7, 'succeeded') returning id",
+        (flight,),
+    ).fetchone()["id"]
+    run = finished_run(
+        sql, jobs["Nightly"], trigger="flights", landed_scope="sources", landed_sources=["shop.orders"]
+    )
+    sql.execute("insert into run_landings (run_id, flight_run_id) values (%s, %s)", (run, flight_run))
+
+    page = make_viewer(app, browser, "operator").get(f"/runs/{run}").text
+    assert '<a href="/ingest/flights/orders">orders</a>' in page
+    assert f'<a href="/ingest/flights/orders/runs/{flight_run}">#7</a>' in page
+    assert "<code>shop.orders</code>, and what's downstream" in page
+
+    # Viewers see the same, without links to flight pages they can't open.
+    page = make_viewer(app, browser).get(f"/runs/{run}").text
+    assert "orders (#7)" in page and "<code>shop.orders</code>" in page and "/ingest/flights" not in page

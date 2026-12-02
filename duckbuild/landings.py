@@ -295,10 +295,50 @@ def take(conn: Conn, job_id: int, run_id: int) -> list[str]:
     rows = conn.execute(
         "update flight_landings l set run_id = %(run)s from flights f"
         f" where f.id = l.flight_id and l.job_id = %(job)s and (l.run_id is null or l.run_id in ({UNBUILT}))"
-        " returning f.name",
+        " returning f.name, l.flight_run_id",
         {"run": run_id, "job": job_id},
     ).fetchall()
+    if rows:
+        # Kept with the run, so its page says what it took in even after a failure moves them on.
+        conn.execute(
+            "insert into run_landings (run_id, flight_run_id) select %s, unnest(%s::bigint[]) on conflict do nothing",
+            (run_id, [r["flight_run_id"] for r in rows]),
+        )
     return sorted({r["name"] for r in rows})
+
+
+def for_run(conn: Conn, run_id: int) -> dict[str, Any] | None:
+    """What a run took in for its page: each flight with its runs, and how the run chose what to build from them.
+    None when it took in no landings."""
+    rows = conn.execute(
+        "select f.name, e.slug as environment_slug, p.slug as project_slug, r.id as flight_run_id, r.run_number"
+        " from run_landings l join flight_runs r on r.id = l.flight_run_id join flights f on f.id = r.flight_id"
+        " join environments e on e.id = f.environment_id join projects p on p.id = e.project_id where l.run_id = %s order by f.name, r.run_number, r.id",
+        (run_id,),
+    ).fetchall()
+    if not rows:
+        return None
+    flights: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        flight = flights.setdefault(
+            r["name"],
+            {
+                "name": r["name"],
+                "environment_slug": r["environment_slug"],
+                "project_slug": r["project_slug"],
+                "runs": [],
+            },
+        )
+        flight["runs"].append({"id": r["flight_run_id"], "number": r["run_number"]})
+    run = conn.execute(
+        "select trigger, landed_scope, landed_sources from runs where id = %s", (run_id,)
+    ).fetchone()
+    return {
+        "flights": list(flights.values()),
+        "narrowed": run["trigger"] == "flights",
+        "scope": run["landed_scope"],
+        "sources": run["landed_sources"] or [],
+    }
 
 
 def _names(names: list[str]) -> str:

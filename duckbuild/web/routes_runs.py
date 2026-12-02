@@ -4,6 +4,7 @@ import re
 import shlex
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import APIRouter
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse, Response
@@ -15,6 +16,7 @@ from duckbuild import (
     diffs,
     ingest,
     job_types,
+    landings,
     operations,
     reconcile,
     run_artifacts,
@@ -524,6 +526,15 @@ def _diff_save(conn: Conn, run_id: int) -> dict[str, Any] | None:
     return {**row, "blocker": diffs.save_blocker(conn, run_id)}
 
 
+def _landed(ctx: Ctx, run_id: int) -> dict[str, Any] | None:
+    """What the run took in, with each flight's page for linking."""
+    landed = landings.for_run(ctx.conn, run_id)
+    for flight in landed["flights"] if landed else []:
+        env_path = ctx.env_path(flight["project_slug"], flight["environment_slug"])
+        flight["url"] = f"{env_path}/flights/{quote(flight['name'], safe='')}"
+    return landed
+
+
 def _steps(conn: Conn, run_id: int) -> list[dict[str, Any]]:
     return conn.execute(
         "select position, args, status::text as status, exit_code, started_at, finished_at from run_steps"
@@ -552,7 +563,10 @@ def show_run(run_id: int, ctx: Viewer) -> Response:
         if not health.can_see_run(ctx.conn, run_id):
             raise NotFound()
         return ctx.render(
-            "runs/summary.html", run=_run(ctx.conn, run_id), summary=health.run_summary(ctx.conn, run_id)
+            "runs/summary.html",
+            run=_run(ctx.conn, run_id),
+            summary=health.run_summary(ctx.conn, run_id),
+            landed=landings.for_run(ctx.conn, run_id),
         )
     run = _run(ctx.conn, run_id)
     lines = ctx.conn.execute(
@@ -566,6 +580,7 @@ def show_run(run_id: int, ctx: Viewer) -> Response:
         last_seq=lines[-1]["seq"] if lines else 0,
         **_results(ctx.conn, run_id, run_steps),
         steps=run_steps,
+        landed=_landed(ctx, run_id),
         # A diff holds rows of the data itself, so it's for operators and admins, not viewers.
         diff=diffs.load(ctx.conn, run_id),
         diff_save=_diff_save(ctx.conn, run_id),

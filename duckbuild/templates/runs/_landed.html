@@ -1,0 +1,17 @@
+{#- The flights a run took in and the sources it built from, as rows of a details list. Flights link only where
+    their pages exist for the reader. -#}
+{% macro landed_rows(landed) %}
+<dt>Landed</dt>
+<dd>{% for f in landed.flights %}{% if f.url %}<a href="{{ f.url }}">{{ f.name }}</a>{% else %}{{ f.name }}{% endif %} ({% for r in f.runs %}{% if f.url %}<a href="{{ f.url }}/runs/{{ r.id }}">#{{ r.number }}</a>{% else %}#{{ r.number }}{% endif %}{{ ", " if not loop.last }}{% endfor %}){{ ", " if not loop.last }}{% endfor %}</dd>
+{% if not landed.narrowed %}
+<dt>Sources</dt><dd>All: it builds everything the job builds</dd>
+{% elif landed.scope == "sources" %}
+<dt>Sources</dt><dd>{% for s in landed.sources %}<code>{{ s }}</code>{{ ", " if not loop.last }}{% endfor %}, and what's downstream of them</dd>
+{% elif landed.scope == "unknown_tables" %}
+<dt>Sources</dt><dd>All: it couldn't tell which tables the flights wrote</dd>
+{% elif landed.scope == "no_build" %}
+<dt>Sources</dt><dd>All: there's no successful build to find the sources in yet</dd>
+{% elif landed.scope == "no_sources" %}
+<dt>Sources</dt><dd>None: no dbt source reads what landed, so there was nothing to build</dd>
+{% endif %}
+{% endmacro %}

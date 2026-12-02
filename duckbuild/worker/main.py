@@ -1329,6 +1329,7 @@ class Worker:
             log_writer.write(f"Landed: {', '.join(names)}")
         if tables is None or source is None:
             log_writer.write("Couldn't tell which tables landed, so building everything the job builds.")
+            self._landed_scope(conn, run["id"], "unknown_tables")
             return run_steps
         state = conn.execute(
             "select s.run_id from environment_state s join jobs j on j.id = %s"
@@ -1350,13 +1351,18 @@ class Worker:
             log_writer.write(
                 "There's no successful build to find the sources in yet, so building everything the job builds."
             )
+            self._landed_scope(conn, run["id"], "no_build")
             return run_steps
         if not select:
             log_writer.write(
                 f"No dbt source reads {', '.join(tables) or 'what landed'}, so there's nothing to build."
             )
+            self._landed_scope(conn, run["id"], "no_sources")
             return None
         log_writer.write(f"Building what reads {', '.join(tables)}: {' '.join(select)}")
+        self._landed_scope(
+            conn, run["id"], "sources", [s.removeprefix("source:").removesuffix("+") for s in select]
+        )
         narrowed = []
         for step in run_steps:
             args = landings.narrow(step["args"], select)
@@ -1368,6 +1374,12 @@ class Worker:
                 step = {**step, "args": args}
             narrowed.append(step)
         return narrowed
+
+    def _landed_scope(self, conn: Conn, run_id: int, scope: str, sources: list[str] | None = None) -> None:
+        """Record how a flights landed run chose what to build, for its page."""
+        conn.execute(
+            "update runs set landed_scope = %s, landed_sources = %s where id = %s", (scope, sources, run_id)
+        )
 
     def _settle_steps(self, conn: Conn, run_id: int, status: str) -> None:
         """Close out steps a run won't finish: the one running takes the run's status, the rest are skipped."""

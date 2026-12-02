@@ -143,6 +143,9 @@ def test_a_watched_flight_landing_starts_a_narrowed_build(worker, sql, keys, rep
     assert run_row(sql, run["id"])["status"] == "success", log
     assert "Landed: orders" in log and "Building what reads ingest.main.orders: source:shop.orders+" in log
     assert "$ dbt build --select source:shop.orders+ --target prod" in log
+    landed = landings.for_run(sql, run["id"])
+    assert [f["name"] for f in landed["flights"]] == ["orders"] and len(landed["flights"][0]["runs"]) == 1
+    assert (landed["narrowed"], landed["scope"], landed["sources"]) == (True, "sources", ["shop.orders"])
 
     # A landing whose tables no source reads builds nothing.
     account.add_run("orders", "SUCCEEDED", exit_code=0, lines=["@flight-run load ok effect=table:main.other"])
@@ -155,6 +158,7 @@ def test_a_watched_flight_landing_starts_a_narrowed_build(worker, sql, keys, rep
         sql.execute("select status::text from run_steps where run_id = %s", (second,)).fetchone()["status"]
         == "skipped"
     )
+    assert landings.for_run(sql, second)["scope"] == "no_sources"
 
     # Unknown tables, with no query history on the plan: everything the job builds.
     account.add_run("orders", "SUCCEEDED", exit_code=0, lines=["no effects"])
@@ -164,6 +168,7 @@ def test_a_watched_flight_landing_starts_a_narrowed_build(worker, sql, keys, rep
     worker.run_once()
     assert "Couldn't tell which tables landed" in log_text(sql, third)
     assert "$ dbt build --target prod" in log_text(sql, third)
+    assert landings.for_run(sql, third)["scope"] == "unknown_tables"
 
 
 def test_landings_wait_to_settle_and_for_all(worker, sql, keys, repo):
@@ -426,6 +431,9 @@ def test_a_failed_runs_landings_go_to_the_next_run(worker, sql, keys, repo):
     assert reason == f"orders landed. It also rebuilds what run #{first} didn't."
     _, tables, _ = landings.landed_tables(sql, second)
     assert tables == ["ingest.main.items", "ingest.main.orders"]
+    # The failed run's page still says what it took in.
+    assert len(landings.for_run(sql, first)["flights"][0]["runs"]) == 1
+    assert len(landings.for_run(sql, second)["flights"][0]["runs"]) == 2
 
     # A cancelled run's landings stay with it: someone chose to stop it.
     sql.execute("update runs set status = 'cancelled' where id = %s", (second,))
@@ -443,6 +451,7 @@ def test_a_full_build_covers_what_has_landed(worker, sql, keys, repo):
     scheduled = runs.enqueue_job(sql, job_id, "schedule")
     assert worker.run_once()
     assert "This build covers what landed from orders since the last one." in log_text(sql, scheduled)
+    assert landings.for_run(sql, scheduled)["narrowed"] is False
     assert landings.fire_due(sql, datetime.now(UTC) + timedelta(hours=2)) == 0
     # Had the build failed, the next landing's run would pick them up again.
     sql.execute("update runs set status = 'failed' where id = %s", (scheduled,))
