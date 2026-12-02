@@ -17,7 +17,7 @@
 {%- set path = request.url.path -%}
 {#- The Deploy page has tabs for runs, jobs and environments, and an environment's pages sit under it:
     /<project>/<environment>/…, and /projects/<project>/environments/… for creating and reconciling them. -#}
-{%- set in_deploy = path.startswith(('/jobs', '/runs', '/environments', '/projects/'))
+{%- set in_deploy = path.startswith(('/jobs', '/runs', '/tasks', '/environments', '/projects/'))
     or (ctx is defined and ctx and path.split('/')[1] in ctx.projects|map(attribute='slug')) -%}
 {#- The project switcher: in the sidebar on wide screens, on the right of the top bar on narrow ones. #}
 {%- macro project_picker(place) %}

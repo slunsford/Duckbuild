@@ -142,7 +142,7 @@ class Worker:
     # The queue
 
     def reap_stale(self, conn: Conn) -> None:
-        """Fail runs whose worker stopped sending heartbeats."""
+        """Fail runs and tasks whose worker stopped sending heartbeats."""
         for row in conn.execute(
             "update runs set status = 'error', finished_at = now(),"
             " error = 'The worker running this stopped responding.'"
@@ -151,34 +151,65 @@ class Worker:
             log.warning("Run %s marked as errored: its worker stopped responding", row["id"])
             self._settle_steps(conn, row["id"], "error")
             self._alert(conn, row["id"])
+        for row in conn.execute(
+            "update tasks set status = 'error', finished_at = now(),"
+            " error = 'The worker running this stopped responding.'"
+            f" where status = 'running' and heartbeat_at < now() - interval '{STALE_AFTER}' returning id"
+        ).fetchall():
+            log.warning("Task %s marked as errored: its worker stopped responding", row["id"])
 
-    def claim(self, conn: Conn) -> dict[str, Any] | None:
+    def claim(self, conn: Conn) -> tuple[str, dict[str, Any]] | None:
+        """Mark the longest-waiting run or task running, as ("runs" or "tasks", its row), if one can start.
+
+        Runs and tasks share each environment's queue, one at a time across both, so a cleanup never drops what a
+        run is building. No index can keep two tables apart, so claims take turns under one lock."""
         try:
-            return conn.execute(
-                "update runs set status = 'running', started_at = now(), heartbeat_at = now(), worker = %s"
-                " where id = ("
-                "   select r.id from runs r where r.status = 'queued'"
-                # An update is waiting for running runs to finish.
-                "   and (select runs_paused_at from instance) is null"
-                "   and not exists (select 1 from runs x where x.environment_id = r.environment_id"
-                "                   and x.status = 'running')"
-                "   order by r.queued_at, r.id limit 1 for update skip locked"
-                " ) returning *",
-                (self.name,),
-            ).fetchone()
+            with conn.transaction():
+                conn.execute("select pg_advisory_xact_lock(hashtext('duckbuild.claim'))")
+                busy = (
+                    "exists (select 1 from runs x where x.environment_id = {0}.environment_id"
+                    " and x.status = 'running')"
+                    " or exists (select 1 from tasks x where x.environment_id = {0}.environment_id"
+                    " and x.status = 'running')"
+                )
+                next_up = conn.execute(
+                    # An update is waiting for running runs to finish.
+                    "select * from ("
+                    "  select 'runs' as source, r.id, r.queued_at from runs r where r.status = 'queued'"
+                    f"  and not ({busy.format('r')})"
+                    "  union all"
+                    "  select 'tasks', t.id, t.queued_at from tasks t where t.status = 'queued'"
+                    f"  and not ({busy.format('t')})"
+                    ") q where (select runs_paused_at from instance) is null"
+                    " order by queued_at, source, id limit 1"
+                ).fetchone()
+                if next_up is None:
+                    return None
+                source = "tasks" if next_up["source"] == "tasks" else "runs"
+                row = conn.execute(
+                    f"update {source} set status = 'running', started_at = now(), heartbeat_at = now(), worker = %s"
+                    " where id = %s and status = 'queued' returning *",
+                    (self.name, next_up["id"]),
+                ).fetchone()
+                return (source, row) if row else None
         except errors.UniqueViolation:
             # Another worker started a run in the same environment first.
             return None
 
     def run_once(self) -> bool:
-        """Claim and execute one run. Returns False if nothing could be claimed."""
+        """Claim and execute one run or task. Returns False if nothing could be claimed."""
         with self.connect() as conn:
             self.reap_stale(conn)
-            run = self.claim(conn)
-            if run is None:
+            claimed = self.claim(conn)
+            if claimed is None:
                 return False
-            log.info("Run %s in environment %s", run["id"], run["environment_id"])
-            self.execute(conn, run)
+            source, row = claimed
+            if source == "tasks":
+                log.info("Task %s in environment %s", row["id"], row["environment_id"])
+                self.execute_task(conn, row)
+            else:
+                log.info("Run %s in environment %s", row["id"], row["environment_id"])
+                self.execute(conn, row)
             return True
 
     def run_forever(self) -> None:
@@ -310,9 +341,6 @@ class Worker:
     # A run
 
     def execute(self, conn: Conn, run: dict[str, Any]) -> None:
-        if run["kind"] == "cleanup":
-            self.execute_cleanup(conn, run)
-            return
         if run["kind"] == "deploy":
             flight_work.deploy(self, conn, run)
             return
@@ -514,7 +542,8 @@ class Worker:
                 docs_site.publish(
                     conn,
                     self.settings.artifacts_dir,
-                    run=run,
+                    run_id=run["id"],
+                    pr_number=run["pr_number"],
                     env=env,
                     project=project,
                     checkout=checkout,
@@ -643,8 +672,11 @@ class Worker:
         project: dict[str, Any],
         log_writer: process.RunLog,
         run_dir: Path,
+        *,
+        table: str = "runs",
     ) -> tuple[str, str, Path]:
-        """Export the commit a run builds into a fresh directory, and record its ref and commit."""
+        """Export the commit a run (or a task, from `table`) builds into a fresh directory, and record its ref and
+        commit."""
         if not project["repo_url"]:
             raise RunError("Set the project's repository in Settings → Projects first.")
         repo_token = self._repo_token(conn, project["repo_url"], log_writer)
@@ -652,7 +684,7 @@ class Worker:
             log_writer.secrets.append(repo_token)
         log_writer.write(f"Fetching {project['repo_url']}")
         mirror = git.update_mirror(self.settings.work_dir, project["repo_url"], repo_token)
-        if run["pr_sha"]:
+        if run.get("pr_sha"):
             ref, sha = f"pull/{run['pr_number']}", git.verify_commit(mirror, run["pr_sha"])
         else:
             ref, sha = git.resolve(
@@ -663,17 +695,126 @@ class Worker:
                 self.release_lookup,
                 repo_token,
             )
-        conn.execute("update runs set git_ref = %s, git_sha = %s where id = %s", (ref, sha, run["id"]))
+        conn.execute(
+            f"update {'tasks' if table == 'tasks' else 'runs'} set git_ref = %s, git_sha = %s where id = %s",
+            (ref, sha, run["id"]),
+        )
         log_writer.write(f"Checking out {ref} at {sha[:12]}")
         shutil.rmtree(run_dir, ignore_errors=True)
         checkout = run_dir / "repo"
         git.export(mirror, sha, checkout)
         return ref, sha, checkout
 
+    # Maintenance tasks
+
+    def execute_task(self, conn: Conn, task: dict[str, Any]) -> None:
+        if task["kind"] == "cleanup":
+            self.execute_cleanup(conn, task)
+        else:
+            self.execute_docs(conn, task)
+
+    def execute_docs(self, conn: Conn, task: dict[str, Any]) -> None:
+        """Render an environment's docs from the commit it follows: install its packages, parse it, and build the
+        site from the manifest. Parsing connects to nothing, so it needs no token."""
+        run_dir = self.settings.work_dir / "tasks" / str(task["id"])
+        log_writer = process.RunLog(conn, task["id"], table="tasks")
+        heartbeat = process.Heartbeat(self.connect, task["id"], self.heartbeat_seconds, table="tasks")
+        heartbeat.start()
+        try:
+            env = conn.execute(ENVIRONMENT_FOR_RUN, (task["environment_id"],)).fetchone()
+            assert env is not None
+            project = conn.execute(
+                "select name, repo_url, dbt_project_dir, pages_dir from projects where id = %s",
+                (env["project_id"],),
+            ).fetchone()
+            assert project is not None
+            try:
+                supported = versions.supported_duckdb_version(self.settings.duckdb_version_url)
+            except RunError:
+                supported = None  # Parsing doesn't connect, so it can go ahead without knowing.
+            choice = self.choose_dbt(conn, env, supported, log_writer)
+            log_writer.write(f"Using dbt {choice.dbt_version} ({'pinned' if choice.pinned else 'default'})")
+            conn.execute(
+                "update tasks set dbt_version = %s, duckdb_version = %s where id = %s",
+                (choice.dbt_version, choice.duckdb_version, task["id"]),
+            )
+            ref, sha, checkout = self._checkout(conn, task, env, project, log_writer, run_dir, table="tasks")
+            project_dir = (checkout / project["dbt_project_dir"]).resolve()
+            if not project_dir.is_relative_to(checkout.resolve()):
+                raise RunError("The dbt project directory must be inside the repository.")
+            profiles_dir = run_dir / "profiles"
+            profiles_dir.mkdir(parents=True)
+            (profiles_dir / "profiles.yml").write_text(
+                profiles.render(
+                    profiles.profile_name(project_dir), env, ingest.run_attachments(conn, env), env["threads"]
+                )
+            )
+            base = [
+                "--project-dir",
+                str(project_dir),
+                "--profiles-dir",
+                str(profiles_dir),
+                "--target",
+                env["dbt_target"],
+            ]
+            commands = [["parse"]]
+            if any((project_dir / name).is_file() for name in steps.PACKAGE_FILES):
+                commands.insert(0, ["deps"])
+            child_env = self._child_env(run_dir, None)
+            for args in commands:
+                log_writer.write("$ " + shown_command(args, env["dbt_target"], []))
+                exit_code, cancelled = process.run(
+                    [str(choice.binary), *args, *base],
+                    cwd=project_dir,
+                    env=child_env,
+                    log=log_writer,
+                    should_cancel=heartbeat.cancel_requested.is_set,
+                )
+                if cancelled:
+                    self._finish(conn, task["id"], "cancelled", exit_code=exit_code, table="tasks")
+                    return
+                if exit_code != 0:
+                    error = process.killed_message(exit_code) or f"dbt {args[0]} failed."
+                    log_writer.write(error)
+                    self._finish(conn, task["id"], "failed", exit_code=exit_code, error=error, table="tasks")
+                    return
+            docs_site.publish(
+                conn,
+                self.settings.artifacts_dir,
+                task_id=task["id"],
+                env=env,
+                project=project,
+                checkout=checkout,
+                manifest_path=project_dir / "target" / "manifest.json",
+                git_sha=sha,
+                git_ref=ref,
+                write_log=log_writer.write,
+            )
+            self._finish(conn, task["id"], "success", exit_code=0, table="tasks")
+        except KeyboardInterrupt:
+            log_writer.write("Stopped: the worker was shut down.")
+            self._finish(
+                conn, task["id"], "error", error="The worker was shut down during this task.", table="tasks"
+            )
+            raise
+        except RunError as e:
+            log_writer.write(f"Stopped: {e}")
+            self._finish(conn, task["id"], "error", error=str(e), table="tasks")
+        except Exception as e:
+            log.exception("Task %s failed unexpectedly", task["id"])
+            log_writer.write("Stopped by an internal error; see the worker log.")
+            self._finish(
+                conn, task["id"], "error", error=f"Internal error: {type(e).__name__}", table="tasks"
+            )
+        finally:
+            heartbeat.stop()
+            log_writer.flush()
+            shutil.rmtree(run_dir, ignore_errors=True)
+
     def execute_cleanup(self, conn: Conn, run: dict[str, Any]) -> None:
         """Drop what a closed pull request's runs made: its database, or its schemas in the environment's."""
-        log_writer = process.RunLog(conn, run["id"])
-        heartbeat = process.Heartbeat(self.connect, run["id"], self.heartbeat_seconds)
+        log_writer = process.RunLog(conn, run["id"], table="tasks")
+        heartbeat = process.Heartbeat(self.connect, run["id"], self.heartbeat_seconds, table="tasks")
         heartbeat.start()
         try:
             env = conn.execute(ENVIRONMENT_FOR_RUN, (run["environment_id"],)).fetchone()
@@ -713,14 +854,14 @@ class Worker:
                     log_writer.write(f"Dropped schema {schema}")
                 if not dropped:
                     log_writer.write(f"There were no schemas starting with {run['schema_override']}.")
-            self._finish(conn, run["id"], "success")
+            self._finish(conn, run["id"], "success", table="tasks")
         except RunError as e:
-            log_writer.write(f"Run stopped: {e}")
-            self._finish(conn, run["id"], "error", error=str(e))
+            log_writer.write(f"Stopped: {e}")
+            self._finish(conn, run["id"], "error", error=str(e), table="tasks")
         except Exception as e:
-            log.exception("Cleanup run %s failed unexpectedly", run["id"])
-            log_writer.write("Run stopped by an internal error; see the worker log.")
-            self._finish(conn, run["id"], "error", error=f"Internal error: {type(e).__name__}")
+            log.exception("Cleanup task %s failed unexpectedly", run["id"])
+            log_writer.write("Stopped by an internal error; see the worker log.")
+            self._finish(conn, run["id"], "error", error=f"Internal error: {type(e).__name__}", table="tasks")
         finally:
             heartbeat.stop()
             log_writer.flush()
@@ -1239,11 +1380,18 @@ class Worker:
         )
 
     def _finish(
-        self, conn: Conn, run_id: int, status: str, *, exit_code: int | None = None, error: str | None = None
+        self,
+        conn: Conn,
+        run_id: int,
+        status: str,
+        *,
+        exit_code: int | None = None,
+        error: str | None = None,
+        table: str = "runs",
     ) -> None:
         conn.execute(
-            "update runs set status = %s, finished_at = now(), exit_code = %s, error = %s"
-            " where id = %s and status = 'running'",
+            f"update {'tasks' if table == 'tasks' else 'runs'} set status = %s, finished_at = now(), exit_code = %s,"
+            " error = %s where id = %s and status = 'running'",
             (status, exit_code, error, run_id),
         )
 

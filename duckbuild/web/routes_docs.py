@@ -17,7 +17,7 @@ from typing import Any
 from fastapi import APIRouter
 from fastapi.responses import FileResponse, RedirectResponse, Response
 
-from duckbuild import runs
+from duckbuild import tasks
 from duckbuild.db import Conn
 from duckbuild.docs import site as docs_site
 from duckbuild.docs.site import GLYPHS, LAYER_FROM, TITLES, Site, layer_rank
@@ -274,28 +274,13 @@ def jump_entries(ctx: Ctx, docs_path: str) -> dict[str, Any] | None:
 
 @router.post("/docs/{path:path}/rebuild")
 def rebuild(path: str, ctx: Operator) -> Response:
-    """Queue a `dbt parse` in the environment, which rebuilds its docs; a run already waiting there will."""
+    """Queue a docs refresh in the environment; a refresh or a run already waiting there will do instead."""
     assert ctx.user is not None
     row, env, rest, _ = _site(ctx, path + "/")
     if rest or row["pr_number"] is not None:
         raise NotFound()
-    waiting = ctx.conn.execute(
-        "select id from runs where environment_id = %s and status = 'queued' and kind = 'dbt'"
-        " and pr_number is null order by id limit 1",
-        (env["id"],),
-    ).fetchone()
-    run_id = (
-        waiting["id"]
-        if waiting
-        else runs.enqueue(
-            ctx.conn,
-            environment_id=env["id"],
-            steps=[["parse"]],
-            trigger="manual",
-            triggered_by=ctx.user["id"],
-        )
-    )
-    return RedirectResponse(f"/runs/{run_id}", status_code=303)
+    what, number = tasks.refresh_docs(ctx.conn, env["id"], "manual", ctx.user["id"])
+    return RedirectResponse(f"/{what}s/{number}", status_code=303)
 
 
 @router.get("/docs/{path:path}")

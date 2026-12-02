@@ -2,7 +2,7 @@
 
 A pull request run builds the PR's head commit into a database of its own, `<target database>_pr_<number>`
 (or, if the job asks, into schemas `ci_pr_<number>` and `ci_pr_<number>_<custom schema>` of the target
-database). Closing the PR queues a cleanup run in the same environment's queue, so it can never drop
+database). Closing the PR queues a cleanup task in the same environment's queue, so it can never drop
 anything under a build.
 
 Each guides environment also checks the pull request's guides, as a publish would, and lists what publishing them
@@ -18,7 +18,7 @@ import logging
 from collections.abc import Iterable
 from typing import Any
 
-from duckbuild import diffs, flights, guides, runs, steps
+from duckbuild import diffs, flights, guides, runs, steps, tasks
 from duckbuild.db import Conn
 from duckbuild.github import GitHubApp, GitHubError
 
@@ -250,22 +250,20 @@ class Dispatcher:
         queued = 0
         for env in environments:
             pending = self.conn.execute(
-                "select 1 from runs where project_id = %s and pr_number = %s and environment_id = %s"
+                "select 1 from tasks where project_id = %s and pr_number = %s and environment_id = %s"
                 " and kind = 'cleanup' and status in ('queued', 'running')",
                 (self.project_id, number, env["environment_id"]),
             ).fetchone()
             if pending:
                 continue
-            runs.enqueue(
+            tasks.enqueue(
                 self.conn,
                 environment_id=env["environment_id"],
-                steps=[],
-                trigger="ci",
                 kind="cleanup",
+                trigger="ci",
                 pr_number=number,
                 schema_override=schema_prefix(number) if env["schemas"] else None,
                 database_override=env["database"],
-                installation_id=installation,
             )
             queued += 1
         if not environments:

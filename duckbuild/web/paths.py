@@ -50,6 +50,7 @@ RESERVED_SLUGS = frozenset(
         "schedules",
         "setup",
         "static",
+        "tasks",
         "sw",
         "webhooks",
         "writing-pages",

@@ -159,4 +159,24 @@
 </section>
 {% endif %}
 
+{% if recent_tasks %}
+<section class="panel">
+  <h2>Maintenance</h2>
+  <table class="data-table">
+    <tbody>
+      {% for t in recent_tasks %}
+      <tr>
+        <td class="card-head"><a href="/tasks/{{ t.id }}">#{{ t.id }}</a></td>
+        <td class="card-head">{{ run_status(t.status) }}</td>
+        <td>{{ t|task_name }}{% if t.pr_number %} <span class="muted">· #{{ t.pr_number }}</span>{% endif %}</td>
+        <td data-label="Commit">{% if t.git_sha %}{{ commit(t) }}{% endif %}</td>
+        <td data-label="Queued">{{ datetime(t.queued_at) }}</td>
+        <td data-label="Duration">{% if t.started_at and t.finished_at %}{{ (t.finished_at - t.started_at).total_seconds()|duration }}{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
 {% endblock %}

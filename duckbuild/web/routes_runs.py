@@ -429,7 +429,8 @@ def run_job(job_id: int, ctx: Operator) -> Response:
 
 RUN_COLUMNS = (
     "r.id, r.status::text as status, r.trigger, r.git_ref, r.git_sha,"
-    " (select array_to_string(s.args, ' ') from run_steps s where s.run_id = r.id and s.position = 1)"
+    " (select array_to_string(s.args, ' ') from run_steps s where s.run_id = r.id"
+    " order by s.args[1] = 'deps', s.position limit 1)"
     " as first_step,"
     " (select count(*) from run_steps s where s.run_id = r.id) as step_count,"
     " r.queued_at, r.started_at, r.finished_at, r.exit_code, r.error, r.cancel_requested, r.defer_run_id,"

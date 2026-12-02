@@ -7,12 +7,12 @@ from pathlib import Path
 
 import pytest
 
-from duckbuild import runs
+from duckbuild import runs, tasks
 from duckbuild.docs import content, graph
 from duckbuild.docs.build import Inputs, Resource, build_site, layer_of
 from tests.conftest import git
 from tests.test_runs_web import make_viewer
-from tests.test_worker import TOKEN, log_text, make_env, make_job, run_row
+from tests.test_worker import TOKEN, log_text, make_env, make_job, run_row, task_log, task_row
 
 MANIFEST = {
     "metadata": {"project_name": "analytics"},
@@ -357,6 +357,25 @@ def test_a_run_renders_its_environments_docs(worker, sql, keys, repo):
     assert kept == sorted(builds[-2:]) and first not in kept
 
 
+def test_a_docs_refresh_task_renders_the_docs_without_a_run(worker, sql, keys, repo):
+    """A push to what an environment follows, with no job building it, refreshes its docs as a maintenance task:
+    parsed from the new commit, and numbered apart from the runs."""
+    env_id, run_id = run_with_manifest(worker, sql, keys, repo)
+    git(repo, "commit", "-q", "--allow-empty", "-m", "later")
+    task_id = tasks.refresh_docs(sql, env_id, "git")[1]
+    assert worker.run_once()
+    task = task_row(sql, task_id)
+    log = task_log(sql, task_id)
+    assert task["status"] == "success", log
+    assert task["git_sha"] == git(repo, "rev-parse", "HEAD") and task["dbt_version"]
+    assert "$ dbt parse" in log and "Updated the docs:" in log
+    site = sql.execute("select * from docs_sites where environment_id = %s", (env_id,)).fetchone()
+    assert (site["task_id"], site["run_id"]) == (task_id, None) and site["git_sha"] == task["git_sha"]
+    assert (worker.settings.artifacts_dir / "docs" / str(env_id) / site["build"] / "site.json").is_file()
+    # No run was used up: the next one follows straight on.
+    assert runs.enqueue_job(sql, make_job(sql, env_id, name="Next"), "manual") == run_id + 1
+
+
 def test_a_pull_request_run_renders_a_preview_and_cleanup_removes_it(worker, sql, keys, repo):
     env_id, _ = run_with_manifest(worker, sql, keys, repo)
     sha = git(repo, "rev-parse", "HEAD")
@@ -379,11 +398,9 @@ def test_a_pull_request_run_renders_a_preview_and_cleanup_removes_it(worker, sql
     assert set(sites) == {None, 12} and sites[12]["build"].startswith("pr12-")
     environment_build = sites[None]["build"]
 
-    cleanup = runs.enqueue(
-        sql, environment_id=env_id, steps=[], trigger="pull_request", kind="cleanup", pr_number=12
-    )
+    cleanup = tasks.enqueue(sql, environment_id=env_id, kind="cleanup", trigger="ci", pr_number=12)
     worker.run_once()
-    assert "Removed the docs preview" in log_text(sql, cleanup)
+    assert "Removed the docs preview" in task_log(sql, cleanup)
     assert [r["pr_number"] for r in sql.execute("select pr_number from docs_sites")] == [None]
     kept = [p.name for p in (worker.settings.artifacts_dir / "docs" / str(env_id)).iterdir()]
     assert kept == [environment_build]
@@ -571,15 +588,22 @@ def test_a_build_this_version_cannot_read_asks_for_a_rebuild(app, served, sql, w
     assert page.status_code == 200 and "These docs need rebuilding" in page.text
     assert served.get("/docs/prod/model/orders/", follow_redirects=False).headers["location"] == "/docs/prod/"
 
+    runs_before = sql.execute("select count(*) as n from runs").fetchone()["n"]
     rebuilt = served.post("/docs/prod/rebuild", follow_redirects=False)
-    run = sql.execute("select * from runs order by id desc limit 1").fetchone()
-    assert rebuilt.headers["location"] == f"/runs/{run['id']}" and run["trigger"] == "manual"
-    steps = sql.execute("select args from run_steps where run_id = %s", (run["id"],)).fetchall()
-    assert [s["args"] for s in steps] == [["parse"]]
-    # Asking again while that run waits doesn't queue another.
+    task = sql.execute("select * from tasks order by id desc limit 1").fetchone()
+    assert rebuilt.headers["location"] == f"/tasks/{task['id']}"
+    assert (task["kind"], task["trigger"]) == ("docs", "manual")
+    assert sql.execute("select count(*) as n from runs").fetchone()["n"] == runs_before
+    # Asking again while that refresh waits doesn't queue another.
     assert (
-        served.post("/docs/prod/rebuild", follow_redirects=False).headers["location"] == f"/runs/{run['id']}"
+        served.post("/docs/prod/rebuild", follow_redirects=False).headers["location"]
+        == f"/tasks/{task['id']}"
     )
+    assert served.get(f"/tasks/{task['id']}").status_code == 200
+    # Listed on its environment's page, under Maintenance, not with the runs.
+    env_page = served.get("/main/prod").text
+    assert "<h2>Maintenance</h2>" in env_page and f'href="/tasks/{task["id"]}"' in env_page
+    assert "Refresh docs" not in served.get("/runs").text
     assert make_viewer(app, served).post("/docs/prod/rebuild").status_code in (403, 404)
 
 

@@ -10,7 +10,7 @@ any newer commit, and another one isn't queued behind it.
 import logging
 from typing import Any, LiteralString
 
-from duckbuild import operations, runs
+from duckbuild import operations, runs, tasks
 from duckbuild.db import Conn
 
 log = logging.getLogger(__name__)
@@ -130,10 +130,10 @@ def _start(
 
 
 def _reparse(conn: Conn, project_id: int, where: LiteralString, params: tuple, building: set[int]) -> int:
-    """Queue a `dbt parse` in each dbt environment that follows what moved and has no job building it now.
+    """Queue a docs refresh in each dbt environment that follows what moved and has no job building it now.
 
-    A run that's already waiting there will check out the new commit and render the docs from it, so it covers
-    this one."""
+    A run or refresh that's already waiting there will check out the new commit and render the docs from it, so
+    it covers this one."""
     envs = conn.execute(
         "select e.id from environments e where e.kind = 'dbt' and e.project_id = %s"
         f" and {where} order by e.id",
@@ -143,12 +143,7 @@ def _reparse(conn: Conn, project_id: int, where: LiteralString, params: tuple, b
     for env in envs:
         if env["id"] in building:
             continue
-        waiting = conn.execute(
-            "select 1 from runs where environment_id = %s and status = 'queued' and kind = 'dbt'"
-            " and pr_number is null limit 1",
-            (env["id"],),
-        ).fetchone()
-        if not waiting:
-            runs.enqueue(conn, environment_id=env["id"], steps=[["parse"]], trigger="git")
+        if not tasks.docs_waiting(conn, env["id"]):
+            tasks.enqueue(conn, environment_id=env["id"], kind="docs", trigger="git")
             queued += 1
     return queued

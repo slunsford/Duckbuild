@@ -173,8 +173,8 @@ def duration(seconds: float | None) -> str:
 
 
 def run_name(run) -> str:
-    """What to call a run: its job, a flights deploy or guides publish, else the dbt command it ran, else (no
-    steps) a pull request cleanup."""
+    """What to call a run: its job, a flights deploy or guides publish, else (its job was deleted) the dbt command
+    it ran, passing over the `dbt deps` the worker puts first."""
     if run.get("kind") == "deploy":
         return "Deploy flights"
     if run.get("kind") == "publish":
@@ -187,6 +187,4 @@ def run_name(run) -> str:
         return "Save data diff"
     if run["job_name"]:
         return run["job_name"]
-    if run["first_step"]:
-        return f"dbt {run['first_step']}"
-    return "Pull request cleanup"
+    return f"dbt {run['first_step']}" if run["first_step"] else "dbt"

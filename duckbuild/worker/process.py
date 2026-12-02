@@ -9,19 +9,30 @@ import threading
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import LiteralString
 
 from duckbuild.db import Conn
 
 FLUSH_SECONDS = 0.5
 TERMINATE_GRACE_SECONDS = 15.0
+# The tables a run's or a task's log lines go in, and the column that names it there.
+LOGS: dict[str, tuple[LiteralString, LiteralString]] = {
+    "runs": ("run_logs", "run_id"),
+    "tasks": ("task_logs", "task_id"),
+}
 
 
 class Heartbeat(threading.Thread):
-    """Marks a run alive every few seconds for as long as it runs, and notices cancel requests."""
+    """Marks a run (or a task, from `table`) alive every few seconds for as long as it runs, and notices cancel
+    requests."""
 
-    def __init__(self, connect: Callable[[], Conn], run_id: int, interval: float = 10.0):
+    def __init__(
+        self, connect: Callable[[], Conn], run_id: int, interval: float = 10.0, *, table: str = "runs"
+    ):
         super().__init__(daemon=True)
+        assert table in LOGS
         self.connect = connect
+        self.table: LiteralString = "tasks" if table == "tasks" else "runs"
         self.run_id = run_id
         self.interval = interval
         self.cancel_requested = threading.Event()
@@ -32,7 +43,7 @@ class Heartbeat(threading.Thread):
             try:
                 with self.connect() as conn:
                     row = conn.execute(
-                        "update runs set heartbeat_at = now() where id = %s returning cancel_requested",
+                        f"update {self.table} set heartbeat_at = now() where id = %s returning cancel_requested",
                         (self.run_id,),
                     ).fetchone()
                 if row and row["cancel_requested"]:
@@ -45,15 +56,16 @@ class Heartbeat(threading.Thread):
 
 
 class RunLog:
-    """Writes a run's log lines to Postgres in small batches, with secrets masked."""
+    """Writes a run's (or a task's, from `table`) log lines to Postgres in small batches, with secrets masked."""
 
-    def __init__(self, conn: Conn, run_id: int, secrets: Sequence[str] = ()):
+    def __init__(self, conn: Conn, run_id: int, secrets: Sequence[str] = (), *, table: str = "runs"):
         self.conn = conn
         self.run_id = run_id
+        self.logs, self.key = LOGS[table]
         self.secrets = [s for s in secrets if s]
         self.seq = (
             conn.execute(
-                "select coalesce(max(seq), 0) as n from run_logs where run_id = %s", (run_id,)
+                f"select coalesce(max(seq), 0) as n from {self.logs} where {self.key} = %s", (run_id,)
             ).fetchone()
             or {"n": 0}
         )["n"]
@@ -78,7 +90,7 @@ class RunLog:
             rows.append((self.run_id, self.seq, line))
         self.pending = []
         with self.conn.cursor() as cur:
-            cur.executemany("insert into run_logs (run_id, seq, line) values (%s, %s, %s)", rows)
+            cur.executemany(f"insert into {self.logs} ({self.key}, seq, line) values (%s, %s, %s)", rows)
 
 
 def run(

@@ -217,7 +217,7 @@ def test_an_automatic_update_installs_and_finishes_after_the_restart(up, sql, do
 def test_an_update_waits_for_running_runs_and_holds_new_ones(up, sql, docker, keys, worker):
     env = make_env(sql, keys)
     running = runs.enqueue_job(sql, make_job(sql, env), "manual")
-    assert worker.claim(sql)["id"] == running
+    assert worker.claim(sql)[1]["id"] == running
     set_mode(sql, "auto")
     up.tick(NOON)
     assert latest(sql)["status"] == "waiting"
@@ -230,7 +230,7 @@ def test_an_update_waits_for_running_runs_and_holds_new_ones(up, sql, docker, ke
     assert latest(sql)["status"] == "installing"
     docker.replace(NEW)
     up.tick(NOON + timedelta(minutes=2))
-    assert worker.claim(sql)["id"] == queued
+    assert worker.claim(sql)[1]["id"] == queued
 
 
 def test_a_waiting_update_can_be_cancelled(up, sql, docker, keys, worker):

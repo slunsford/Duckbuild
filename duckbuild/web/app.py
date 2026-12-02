@@ -15,7 +15,7 @@ from jinja2 import pass_context
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.routing import Route
 
-from duckbuild import auth, checks, db, diffs, github, job_types, oidc, schedules
+from duckbuild import auth, checks, db, diffs, github, job_types, oidc, schedules, tasks
 from duckbuild.api import http as api_http
 from duckbuild.api import mcp_server
 from duckbuild.api import reference as api_reference
@@ -42,6 +42,7 @@ from duckbuild.web import (
     routes_runs,
     routes_schedules,
     routes_sign_in,
+    routes_tasks,
     routes_updates,
     routes_webhooks,
     settings_sections,
@@ -155,6 +156,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.templates.env.filters["zone"] = schedules.zone_label
     app.state.templates.env.filters["log_line"] = ansi.log_line
     app.state.templates.env.filters["run_name"] = trends.run_name
+    app.state.templates.env.filters["task_name"] = lambda task: tasks.NAMES[task["kind"]]
     app.state.templates.env.filters["prose"] = api_reference.prose
     app.state.templates.env.filters["diff_headline"] = diffs.headline
     app.state.templates.env.filters["diff_rows"] = diffs.rows_summary
@@ -194,6 +196,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(routes_environments.router)
     app.include_router(routes_environments.legacy)
     app.include_router(routes_runs.router)
+    app.include_router(routes_tasks.router)
     app.include_router(routes_schedules.router)
     app.include_router(routes_alerts.router)
     app.include_router(routes_webhooks.router)

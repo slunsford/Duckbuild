@@ -177,7 +177,11 @@ def history(conn: Conn, limit: int = 20) -> list[dict[str, Any]]:
 
 
 def running_runs(conn: Conn) -> int:
-    row = conn.execute("select count(*) as n from runs where status = 'running'").fetchone()
+    """Runs and maintenance tasks going now, which an update waits for."""
+    row = conn.execute(
+        "select (select count(*) from runs where status = 'running')"
+        " + (select count(*) from tasks where status = 'running') as n"
+    ).fetchone()
     assert row is not None
     return row["n"]
 

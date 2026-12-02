@@ -78,6 +78,17 @@ def log_text(sql, run_id) -> str:
     )
 
 
+def task_row(sql, task_id):
+    return sql.execute("select *, status::text as status from tasks where id = %s", (task_id,)).fetchone()
+
+
+def task_log(sql, task_id) -> str:
+    return "\n".join(
+        r["line"]
+        for r in sql.execute("select line from task_logs where task_id = %s order by seq", (task_id,))
+    )
+
+
 def test_successful_build(worker, sql, keys, repo):
     env_id = make_env(sql, keys)
     run_id = runs.enqueue_job(sql, make_job(sql, env_id, steps=["build --select tag:daily"]), "manual")
@@ -302,9 +313,9 @@ def test_one_run_at_a_time_per_environment(worker, sql, keys):
     b = runs.enqueue_job(sql, make_job(sql, prod, name="Second"), "manual")
     c = runs.enqueue_job(sql, make_job(sql, staging), "manual")
 
-    assert worker.claim(sql)["id"] == a
+    assert worker.claim(sql)[1]["id"] == a
     # b waits for a; c is in another environment, so it can start.
-    assert worker.claim(sql)["id"] == c
+    assert worker.claim(sql)[1]["id"] == c
     assert worker.claim(sql) is None
     assert run_row(sql, b)["status"] == "queued"
 

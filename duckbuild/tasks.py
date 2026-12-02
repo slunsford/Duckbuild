@@ -1,0 +1,75 @@
+"""Queueing maintenance tasks: the work Duckbuild does for itself, apart from the runs of jobs.
+
+A docs refresh parses an environment's project so its docs match the commit it follows. A cleanup drops what a
+closed pull request's runs made. Tasks go through the same worker as runs, one at a time per environment across
+both, but they're numbered on their own and listed on their environment's page, not with the runs.
+"""
+
+from duckbuild import runs
+from duckbuild.db import Conn
+
+FINISHED = runs.FINISHED
+NAMES = {"docs": "Refresh docs", "cleanup": "Pull request cleanup"}
+
+
+def enqueue(
+    conn: Conn,
+    *,
+    environment_id: int,
+    kind: str,
+    trigger: str,
+    triggered_by: int | None = None,
+    pr_number: int | None = None,
+    schema_override: str | None = None,
+    database_override: str | None = None,
+) -> int:
+    row = conn.execute(
+        "insert into tasks (environment_id, project_id, kind, trigger, triggered_by, pr_number, schema_override,"
+        " database_override)"
+        " select e.id, e.project_id, %s, %s, %s, %s, %s, %s from environments e where e.id = %s returning id",
+        (kind, trigger, triggered_by, pr_number, schema_override, database_override, environment_id),
+    ).fetchone()
+    assert row is not None
+    # Wakes an idle worker; delivered when this transaction commits.
+    conn.execute(f"notify {runs.NOTIFY_CHANNEL}")
+    return row["id"]
+
+
+def docs_waiting(conn: Conn, environment_id: int) -> tuple[str, int] | None:
+    """What will already render the environment's docs from the newest commit, if anything: a docs refresh or a
+    run there that's still waiting, as ("task" or "run", its id). A run waiting checks out the newest commit too,
+    and a dbt run writes the manifest the docs are built from."""
+    task = conn.execute(
+        "select id from tasks where environment_id = %s and kind = 'docs' and status = 'queued' order by id limit 1",
+        (environment_id,),
+    ).fetchone()
+    if task:
+        return "task", task["id"]
+    run = conn.execute(
+        "select id from runs where environment_id = %s and status = 'queued' and kind = 'dbt'"
+        " and pr_number is null order by id limit 1",
+        (environment_id,),
+    ).fetchone()
+    return ("run", run["id"]) if run else None
+
+
+def refresh_docs(
+    conn: Conn, environment_id: int, trigger: str, triggered_by: int | None = None
+) -> tuple[str, int]:
+    """Queue a docs refresh, unless something waiting already covers it. Returns what will do it."""
+    return docs_waiting(conn, environment_id) or (
+        "task",
+        enqueue(conn, environment_id=environment_id, kind="docs", trigger=trigger, triggered_by=triggered_by),
+    )
+
+
+def request_cancel(conn: Conn, task_id: int) -> str | None:
+    """Cancel a queued task now, or ask the worker to stop a running one. Returns the new status."""
+    row = conn.execute(
+        "update tasks set status = case when status = 'queued' then 'cancelled'::run_status else status end,"
+        " finished_at = case when status = 'queued' then now() else finished_at end,"
+        " cancel_requested = true"
+        " where id = %s and status in ('queued', 'running') returning status::text as status",
+        (task_id,),
+    ).fetchone()
+    return row["status"] if row else None

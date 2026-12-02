@@ -9,11 +9,11 @@ import pytest
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
-from duckbuild import ci, github, runs, sealing
+from duckbuild import ci, github, runs, sealing, tasks
 from duckbuild.worker import git as worker_git
 from duckbuild.worker.motherduck import CREATED
 from tests.conftest import git
-from tests.test_worker import log_text, make_env, make_job, run_row
+from tests.test_worker import log_text, make_env, make_job, run_row, task_log, task_row
 
 WEBHOOK_SECRET = "whsec_test_secret"
 REPO = "acme/analytics"
@@ -404,18 +404,16 @@ def test_closing_a_pull_request_drops_the_database_it_made(app, sql, keys, worke
     worker.drop_pr_database = lambda token, name, work_dir: dropped.append((token, name)) or True
     deliver(app, pull_request("closed", sha))
     worker.process_webhooks()
-    cleanup = sql.execute("select * from runs where kind = 'cleanup'").fetchone()
+    cleanup = sql.execute("select * from tasks where kind = 'cleanup'").fetchone()
     assert cleanup["environment_id"] == env_id and cleanup["pr_number"] == 7
     assert (cleanup["database_override"], cleanup["schema_override"]) == ("analytics_ci_pr_7", None)
-    assert (
-        sql.execute("select count(*) as n from run_steps where run_id = %s", (cleanup["id"],)).fetchone()["n"]
-        == 0
-    )
+    # A task, so it took no run number.
+    assert sql.execute("select count(*) as n from runs").fetchone()["n"] == 1
 
     assert worker.run_once()
-    assert run_row(sql, cleanup["id"])["status"] == "success"
+    assert task_row(sql, cleanup["id"])["status"] == "success"
     assert dropped == [("md_service_token_9f8e7d6c", "analytics_ci_pr_7")]
-    assert "Dropped database analytics_ci_pr_7" in log_text(sql, cleanup["id"])
+    assert "Dropped database analytics_ci_pr_7" in task_log(sql, cleanup["id"])
     assert sql.execute("select count(*) as n from pull_request_databases").fetchone()["n"] == 0
     assert sql.execute("select state from pull_requests").fetchone()["state"] == "closed"
 
@@ -435,9 +433,9 @@ def test_cleanup_never_drops_a_database_duckbuild_did_not_make(
     deliver(app, pull_request("closed", sha))
     worker.process_webhooks()
     assert worker.run_once()
-    cleanup = sql.execute("select id from runs where kind = 'cleanup'").fetchone()
-    assert run_row(sql, cleanup["id"])["status"] == "success"
-    assert "Left analytics_ci_pr_7 alone" in log_text(sql, cleanup["id"])
+    cleanup = sql.execute("select id from tasks where kind = 'cleanup'").fetchone()
+    assert task_row(sql, cleanup["id"])["status"] == "success"
+    assert "Left analytics_ci_pr_7 alone" in task_log(sql, cleanup["id"])
 
 
 def test_closing_a_pull_request_built_into_schemas_drops_only_its_schemas(
@@ -459,14 +457,14 @@ def test_closing_a_pull_request_built_into_schemas_drops_only_its_schemas(
     worker.drop_pr_database = lambda *a: pytest.fail("a schema run has no database to drop")
     deliver(app, pull_request("closed", sha))
     worker.process_webhooks()
-    cleanup = sql.execute("select * from runs where kind = 'cleanup'").fetchone()
+    cleanup = sql.execute("select * from tasks where kind = 'cleanup'").fetchone()
     assert cleanup["environment_id"] == env_id
     assert (cleanup["schema_override"], cleanup["database_override"]) == ("ci_pr_7", None)
 
     assert worker.run_once()
-    assert run_row(sql, cleanup["id"])["status"] == "success"
+    assert task_row(sql, cleanup["id"])["status"] == "success"
     assert dropped_in == [("md_service_token_9f8e7d6c", "analytics_ci", 7)]
-    log = log_text(sql, cleanup["id"])
+    log = task_log(sql, cleanup["id"])
     assert "Dropped schema ci_pr_7\n" in log + "\n" and "Dropped schema ci_pr_7_staging" in log
     assert "ci_pr_70" not in log
 
@@ -493,7 +491,12 @@ def test_a_cleanup_waits_for_a_running_build_in_its_environment(sql, keys, worke
         " select id, project_id, 'ci', 'running' from environments where id = %s",
         (env_id,),
     )
-    runs.enqueue(sql, environment_id=env_id, steps=[], trigger="ci", kind="cleanup", pr_number=7)
+    tasks.enqueue(sql, environment_id=env_id, kind="cleanup", trigger="ci", pr_number=7)
+    assert worker.claim(sql) is None
+    # And a run waits for a running task the same way.
+    sql.execute("update runs set status = 'success'")
+    sql.execute("update tasks set status = 'running'")
+    runs.enqueue(sql, environment_id=env_id, steps=[["build"]], trigger="manual")
     assert worker.claim(sql) is None
 
 
@@ -735,11 +738,10 @@ def test_a_merge_to_the_followed_branch_runs_the_jobs_that_ask(app, sql, keys, w
     deliver(app, push_event("refs/heads/main"), event="push")
     worker.process_webhooks()
 
-    # The environment that follows main without a job asking gets a parse, which re-renders its docs.
-    assert runs_of(sql) == [(staging, "git", "queued"), (None, "git", "queued")]
-    parse = sql.execute("select environment_id from runs where job_id is null").fetchone()
-    assert parse["environment_id"] == quiet
-    assert sql.execute("select args from run_steps where run_id = 2").fetchone()["args"] == ["parse"]
+    # The environment that follows main without a job asking gets a docs refresh: a task, not a run.
+    assert runs_of(sql) == [(staging, "git", "queued")]
+    refresh = sql.execute("select environment_id, kind, trigger from tasks").fetchall()
+    assert [(r["environment_id"], r["kind"], r["trigger"]) for r in refresh] == [(quiet, "docs", "git")]
     log = sql.execute("select kind, outcome, reason, run_id from trigger_log").fetchone()
     assert (
         (log["kind"], log["outcome"]) == ("git", "queued") and "main" in log["reason"] and log["run_id"] == 1
@@ -819,8 +821,9 @@ def test_a_disabled_job_does_not_follow_the_ref(app, sql, keys, worker, github_s
     follower(sql, keys, "staging", "branch", "main", enabled=False)
     deliver(app, push_event("refs/heads/main"), event="push")
     worker.process_webhooks()
-    # Only the parse that re-renders the environment's docs.
-    assert runs_of(sql) == [(None, "git", "queued")]
+    # Only the docs refresh, which is a task, not a run.
+    assert runs_of(sql) == []
+    assert sql.execute("select kind from tasks").fetchone()["kind"] == "docs"
 
 
 def test_a_forged_push_starts_nothing(app, sql, keys, worker, github_setup):

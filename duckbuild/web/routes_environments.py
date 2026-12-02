@@ -14,7 +14,7 @@ from psycopg import errors
 
 from duckbuild import audit, connections, dbt_versions, ingest, local, operations, reconcile, semantic
 from duckbuild.db import Conn
-from duckbuild.web import routes_flights, routes_guides
+from duckbuild.web import routes_flights, routes_guides, routes_tasks
 from duckbuild.web.context import Admin, Ctx, NotFound, Operator
 from duckbuild.web.paths import RESERVED_SLUGS
 from duckbuild.web.routes_alerts import recipients_for
@@ -624,7 +624,8 @@ def show_environment(project: str, slug: str, ctx: Operator) -> Response:
     ).fetchall()
     recent = ctx.conn.execute(
         "select r.id, r.kind, r.status::text as status, r.queued_at, r.started_at, r.finished_at, r.git_sha,"
-        " (select array_to_string(s.args, ' ') from run_steps s where s.run_id = r.id and s.position = 1)"
+        " (select array_to_string(s.args, ' ') from run_steps s where s.run_id = r.id"
+        " order by s.args[1] = 'deps', s.position limit 1)"
         " as first_step,"
         " j.name as job_name, p.repo_url from runs r left join jobs j on j.id = r.job_id"
         " join environments e on e.id = r.environment_id join projects p on p.id = e.project_id"
@@ -665,6 +666,7 @@ def show_environment(project: str, slug: str, ctx: Operator) -> Response:
         ref_kinds=REF_KINDS,
         jobs=jobs,
         recent_runs=recent,
+        recent_tasks=routes_tasks.recent(ctx.conn, env["id"]),
         env_flights=routes_flights.environment_flights(ctx.conn, env["id"])
         if env["kind"] == "flights"
         else [],

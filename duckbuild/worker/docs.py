@@ -1,7 +1,7 @@
-"""Building an environment's docs site after a run, and removing a pull request's preview.
+"""Building an environment's docs site after a run or a docs refresh, and removing a pull request's preview.
 
-A run that wrote a manifest rebuilds its environment's site (a pull request's run, its preview) from that
-manifest, the latest result of each node, and the pages directory in the run's own checkout. The site is written
+A run that wrote a manifest, or a docs refresh task, rebuilds its environment's site (a pull request's run, its
+preview) from that manifest, the latest result of each node, and the pages directory in the run's own checkout. The site is written
 to a new build directory and docs_sites is pointed at it in one update, so a reader never sees half a site. The
 build before it is kept for a reader whose page still refers to its files; older ones are removed.
 """
@@ -31,7 +31,7 @@ def site_dir(artifacts_dir: Path, environment_id: int) -> Path:
 
 
 def latest_results(
-    conn: Conn, environment_id: int, run_id: int, pr_number: int | None
+    conn: Conn, environment_id: int, run_id: int | None, pr_number: int | None
 ) -> dict[str, dict[str, Any]]:
     """Each node's latest result in the environment. A preview prefers its own run's, then the environment's.
 
@@ -50,16 +50,17 @@ def latest_results(
 
 
 def latest_catalog(
-    conn: Conn, artifacts_dir: Path, environment_id: int, run_id: int
+    conn: Conn, artifacts_dir: Path, environment_id: int, run_id: int | None
 ) -> dict[str, Any] | None:
-    """The newest catalog.json among this run and the environment's recent runs: column types from the database.
+    """The newest catalog.json among this run (if a run is building the site) and the environment's recent runs:
+    column types from the database.
 
     Only `dbt docs generate` writes one, so most runs don't, and the last one written is used until another is."""
-    candidates = [run_id] + [
+    candidates = ([run_id] if run_id is not None else []) + [
         r["id"]
         for r in conn.execute(
-            "select id from runs where environment_id = %s and kind = 'dbt' and pr_number is null and id <> %s"
-            " order by id desc limit 50",
+            "select id from runs where environment_id = %s and kind = 'dbt' and pr_number is null"
+            " and id is distinct from %s order by id desc limit 50",
             (environment_id, run_id),
         ).fetchall()
     ]
@@ -77,7 +78,9 @@ def publish(
     conn: Conn,
     artifacts_dir: Path,
     *,
-    run: dict[str, Any],
+    run_id: int | None = None,
+    task_id: int | None = None,
+    pr_number: int | None = None,
     env: dict[str, Any],
     project: dict[str, Any],
     checkout: Path,
@@ -86,24 +89,25 @@ def publish(
     git_ref: str | None,
     write_log,
 ) -> None:
-    """Build and switch to a new build of the run's site. Never raises: the docs never fail a run."""
+    """Build and switch to a new build of the site, from a run's manifest or a docs refresh task's. Never raises: the
+    docs never fail a run."""
     try:
         manifest = json.loads(manifest_path.read_text())
     except OSError, ValueError:
-        write_log("The docs weren't updated: this run's manifest couldn't be read.")
+        write_log("The docs weren't updated: the manifest couldn't be read.")
         return
-    pr_number = run.get("pr_number")
     pages_dir = (checkout / (project.get("pages_dir") or "pages")).resolve()
     if not pages_dir.is_relative_to(checkout.resolve()):
         pages_dir = None
     root = site_dir(artifacts_dir, env["id"])
-    build = f"{'pr' + str(pr_number) + '-' if pr_number else ''}{run['id']}-{secrets.token_hex(3)}"
+    source = f"{run_id}" if run_id is not None else f"t{task_id}"
+    build = f"{'pr' + str(pr_number) + '-' if pr_number else ''}{source}-{secrets.token_hex(3)}"
     try:
         rendered = build_site(
             Inputs(
                 manifest=manifest,
-                results=latest_results(conn, env["id"], run["id"], pr_number),
-                catalog=latest_catalog(conn, artifacts_dir, env["id"], run["id"]),
+                results=latest_results(conn, env["id"], run_id, pr_number),
+                catalog=latest_catalog(conn, artifacts_dir, env["id"], run_id),
                 pages_dir=pages_dir,
                 git_sha=git_sha,
                 git_ref=git_ref,
@@ -112,7 +116,9 @@ def publish(
             root / build,
         )
     except Exception:
-        log.exception("Building the docs of run %s failed", run["id"])
+        log.exception(
+            "Building the docs from %s failed", f"run {run_id}" if run_id is not None else f"task {task_id}"
+        )
         shutil.rmtree(root / build, ignore_errors=True)
         write_log("The docs weren't updated: an internal error; see the worker log.")
         return
@@ -121,12 +127,12 @@ def publish(
         (env["id"], pr_number),
     ).fetchone()
     conn.execute(
-        "insert into docs_sites (environment_id, pr_number, build, run_id, git_sha, broken_links)"
-        " values (%s, %s, %s, %s, %s, %s)"
+        "insert into docs_sites (environment_id, pr_number, build, run_id, task_id, git_sha, broken_links)"
+        " values (%s, %s, %s, %s, %s, %s, %s)"
         " on conflict (environment_id, coalesce(pr_number, 0)) do update"
-        " set build = excluded.build, run_id = excluded.run_id, git_sha = excluded.git_sha,"
-        " broken_links = excluded.broken_links, rendered_at = now()",
-        (env["id"], pr_number, build, run["id"], git_sha, Jsonb(rendered.broken_links)),
+        " set build = excluded.build, run_id = excluded.run_id, task_id = excluded.task_id,"
+        " git_sha = excluded.git_sha, broken_links = excluded.broken_links, rendered_at = now()",
+        (env["id"], pr_number, build, run_id, task_id, git_sha, Jsonb(rendered.broken_links)),
     )
     _prune(root, pr_number, keep={build, previous["build"] if previous else ""})
     write_log(f"Updated the docs: {rendered.pages} page{'s' if rendered.pages != 1 else ''}")

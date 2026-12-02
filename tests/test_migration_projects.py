@@ -68,3 +68,78 @@ def test_existing_install_becomes_one_project_with_a_connection_per_environment(
 
 def test_a_fresh_install_has_no_project(sql):
     assert sql.execute("select count(*) as n from projects").fetchone()["n"] == 0
+
+
+def test_cleanups_and_docs_refreshes_become_tasks_and_keep_their_logs(postgresql):
+    """Pull request cleanups and jobless parses move out of the runs into tasks, numbered from 1. Runs keep their
+    numbers, and a run whose job was deleted stays a run."""
+    info = postgresql.info
+    url = f"postgresql://{info.user}@{info.host}:{info.port}/{info.dbname}"
+    files = sorted(
+        (f for f in resources.files("duckbuild.migrations").iterdir() if f.name.endswith(".sql")),
+        key=lambda f: f.name,
+    )
+    with Conn.connect(url, autocommit=True, row_factory=dict_row) as conn:
+        for f in files:
+            if f.name < "0059":
+                conn.execute(f.read_bytes())
+        conn.execute(
+            "insert into projects (slug, name, repo_url) values ('p', 'P', 'https://github.com/a/b.git')"
+        )
+        conn.execute("insert into connections (name, service_account) values ('c', 'sa')")
+        conn.execute(
+            "insert into environments (project_id, connection_id, slug, name, ref_name, target_database, dbt_target)"
+            " values (1, 1, 'prod', 'Prod', 'main', 'db', 't')"
+        )
+        conn.execute(
+            "insert into pull_requests (project_id, number, title, url, head_sha, state)"
+            " values (1, 7, 't', 'u', 's', 'closed')"
+        )
+        conn.execute("insert into jobs (environment_id, name, steps) values (1, 'Nightly', '{build}')")
+
+        def run(job, kind, trigger, pr, steps):
+            row = conn.execute(
+                "insert into runs (environment_id, project_id, job_id, kind, trigger, pr_number, status)"
+                " values (1, 1, %s, %s, %s, %s, 'success') returning id",
+                (job, kind, trigger, pr),
+            ).fetchone()
+            assert row is not None
+            for i, args in enumerate(steps, start=1):
+                conn.execute(
+                    "insert into run_steps (run_id, position, args) values (%s, %s, %s)", (row["id"], i, args)
+                )
+            conn.execute(
+                "insert into run_logs (run_id, seq, line) values (%s, 1, %s)", (row["id"], f"run {row['id']}")
+            )
+            return row["id"]
+
+        build = run(1, "dbt", "schedule", None, [["deps"], ["build"]])
+        refresh = run(None, "dbt", "git", None, [["deps"], ["parse"]])
+        orphan = run(None, "dbt", "manual", None, [["deps"], ["build"]])  # Its job was deleted.
+        cleanup = run(None, "cleanup", "ci", 7, [])
+        rebuild = run(None, "dbt", "manual", None, [["parse"]])
+        conn.execute("insert into docs_sites (environment_id, build, run_id) values (1, 'b', %s)", (rebuild,))
+
+        conn.execute(next(f for f in files if f.name.startswith("0059")).read_bytes())
+
+        assert [r["id"] for r in conn.execute("select id from runs order by id")] == [build, orphan]
+        moved = conn.execute("select id, kind, trigger, pr_number from tasks order by id").fetchall()
+        assert [(t["id"], t["kind"], t["trigger"], t["pr_number"]) for t in moved] == [
+            (1, "docs", "git", None),
+            (2, "cleanup", "ci", 7),
+            (3, "docs", "manual", None),
+        ]
+        logs = conn.execute("select task_id, line from task_logs order by task_id").fetchall()
+        assert [(r["task_id"], r["line"]) for r in logs] == [
+            (1, f"run {refresh}"),
+            (2, f"run {cleanup}"),
+            (3, f"run {rebuild}"),
+        ]
+        site = conn.execute("select run_id, task_id from docs_sites").fetchone()
+        assert site == {"run_id": None, "task_id": 3}
+        assert "from_run_id" not in {
+            r["column_name"]
+            for r in conn.execute(
+                "select column_name from information_schema.columns where table_name = 'tasks'"
+            )
+        }

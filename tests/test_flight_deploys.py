@@ -3,7 +3,7 @@
 import json
 from datetime import UTC, datetime, timedelta
 
-from duckbuild import flights, operations, runs
+from duckbuild import flights, operations, runs, tasks
 from duckbuild.worker import flights as flight_work
 from tests.conftest import git
 from tests.test_ci import deliver, github_setup, hub, pem, pull_request  # noqa: F401 (fixtures)
@@ -280,14 +280,8 @@ def test_a_pull_request_runs_its_changed_flights_against_a_clone(worker, sql, ke
 
     # Closing the pull request deletes its flights and drops its clone.
     pr_flight = account.flights["pr-7-orders"]
-    runs.enqueue(
-        sql,
-        environment_id=env_id,
-        steps=[],
-        trigger="ci",
-        kind="cleanup",
-        pr_number=7,
-        database_override="ingest_pr_7",
+    tasks.enqueue(
+        sql, environment_id=env_id, kind="cleanup", trigger="ci", pr_number=7, database_override="ingest_pr_7"
     )
     dropped = []
     worker.drop_pr_database = lambda token, name, work_dir: dropped.append(name) or True

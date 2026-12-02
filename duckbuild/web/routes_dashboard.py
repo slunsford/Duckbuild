@@ -82,7 +82,8 @@ def dashboard(ctx: Viewer, range: int = 30, environment: str | None = None) -> R
     active = conn.execute(
         "select r.id, r.kind, r.status::text as status, r.queued_at, r.started_at, e.name as environment_name,"
         " e.slug, j.name as job_name, r.job_id,"
-        " (select array_to_string(s.args, ' ') from run_steps s where s.run_id = r.id and s.position = 1)"
+        " (select array_to_string(s.args, ' ') from run_steps s where s.run_id = r.id"
+        " order by s.args[1] = 'deps', s.position limit 1)"
         " as first_step"
         " from runs r join environments e on e.id = r.environment_id left join jobs j on j.id = r.job_id"
         " where r.status in ('queued', 'running') and e.project_id = %(p)s order by r.status desc, r.id",
@@ -121,7 +122,8 @@ def dashboard(ctx: Viewer, range: int = 30, environment: str | None = None) -> R
         "select r.id, r.kind, r.status::text as status, r.trigger, r.pr_number, r.finished_at, r.queued_at,"
         " e.name as environment_name, e.ref_kind::text as ref_kind, e.ref_name, r.git_ref, j.name as job_name,"
         " u.display_name as triggered_by_name,"
-        " (select array_to_string(s.args, ' ') from run_steps s where s.run_id = r.id and s.position = 1)"
+        " (select array_to_string(s.args, ' ') from run_steps s where s.run_id = r.id"
+        " order by s.args[1] = 'deps', s.position limit 1)"
         " as first_step"
         " from runs r join environments e on e.id = r.environment_id left join jobs j on j.id = r.job_id"
         " left join users u on u.id = r.triggered_by"
