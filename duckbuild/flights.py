@@ -67,6 +67,14 @@ class Flight:
     notes: list[str] = field(default_factory=list)
 
 
+GUIDE = Path(__file__).with_name("flights_guide.md")
+
+
+def guide() -> str:
+    """What Duckbuild reads from a flight, as Markdown: for agents through the API, and linked from the README."""
+    return GUIDE.read_text()
+
+
 def app_url(flight_id: Any, run_number: int | None = None) -> str:
     url = APP_URL.format(id=flight_id)
     return f"{url}/runs/{run_number}" if run_number else url

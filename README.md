@@ -60,6 +60,12 @@ The updater is the only service with the Docker socket, which amounts to root on
 
 CI runs as a GitHub App. In **Settings → GitHub**, make a webhook secret, then [create the app](https://github.com/settings/apps/new) with the page's webhook URL, that secret, these repository permissions (Checks: read and write, Contents: read-only, Deployments: read and write, Metadata: read-only, which is already set, Pull requests: read and write), and the Pull request, Push and Release events. Install it on each project's repository, then enter the app ID and its private key on the same page. Mark a job *Run on pull requests* in the environment whose build it should check. It builds each pull request into a database of its own and defers to that environment, so only what changed is built. Mark a job *Run on merges and releases* to run it after a merge to the environment's branch, a pushed tag, or a published release. Runs that ship code, and flight deploys, show on the repository as deployments to each environment; an environment's form can turn that off.
 
+## Building when flights land
+
+A *Flights landed* job runs dbt when the flights it watches succeed, once all of them have landed or after each one. It builds only the dbt sources that read the tables those flights loaded rows into, and what's downstream of them. To know which tables those are, a flight prints MotherDuck's `@flight-run` progress lines with `effect=table:…` and `rows=…`. Without them it builds everything the job builds. Each run's page lists the flights that landed for it, the sources it built from and the tables that got no rows.
+
+[Writing flights](duckbuild/flights_guide.md) explains what Duckbuild reads from a flight. Agents get the same guide from `get_flights_guide`.
+
 ## Serving metrics
 
 The semantic layer needs a MotherDuck Business or Enterprise plan, since every query runs with a read-scaling token, which only those plans can make. On a project's **Edit** page, choose the dbt environment its semantic layer serves (usually production) and the connection queries run as. The environment's own connection reads its database directly. Another reads through a share Duckbuild keeps, which the project's reconcile plan creates and grants. That share can also hold only the tables and columns the semantic models read. Queries always run with a short-lived, read-only token the worker mints. Agents and apps then list metrics and run metric queries with a token that can query metrics, which viewers can make too.

@@ -133,6 +133,26 @@ def test_a_flights_landed_run_says_what_landed_and_what_it_built(app, admin, sql
     assert "<li><code>shop.orders</code></li>" in page and "downstream" not in page
     assert "<li><code>ingest.main.refunds</code></li>" in page and "landed-list" not in page
 
+    # Agents read the same through the API, and the flight run's tables.
+    from tests.test_api import agent, call, make_token
+
+    sql.execute(
+        "update flight_runs set wrote = %s, empty = %s where id = %s",
+        (["ingest.main.orders", "ingest.main.refunds"], ["ingest.main.refunds"], flight_run),
+    )
+    client = agent(app, make_token(browser))
+    assert call(client, "get_run", run_id=run).json()["landed"] == {
+        "flights": [{"name": "orders", "runs": [7]}],
+        "scope": "sources",
+        "sources": ["shop.orders"],
+        "no_rows": ["ingest.main.refunds"],
+    }
+    got = call(client, "get_flight_run", flight_run_id=flight_run).json()
+    assert got["wrote"] == ["ingest.main.orders", "ingest.main.refunds"] and got["no_rows"] == [
+        "ingest.main.refunds"
+    ]
+    assert "rows=0" in call(client, "get_flights_guide").json()["guide"]
+
     # Viewers see the same, without links to flight pages they can't open.
     viewer = make_viewer(app, browser)
     page = viewer.get(f"/runs/{run}").text

@@ -21,6 +21,7 @@ from duckbuild import (
     diffs,
     ingest,
     job_types,
+    landings,
     local,
     operations,
     reconcile,
@@ -155,6 +156,20 @@ def _limit(call: Call) -> int:
 )
 def get_pages_guide(call: Call) -> dict[str, Any]:
     return {"guide": docs_content.pages_guide()}
+
+
+@tool(
+    "get_flights_guide",
+    "read",
+    "Get the guide to writing flights",
+    "What Duckbuild reads from a flight in the repository: its files and flight.metadata.json, the config key that"
+    " names its database, pull request runs, and the @flight-run lines that say which tables it loaded and how"
+    " many rows, which decide what a flights landed job builds. Read it before writing or changing a flight.",
+    read_only=True,
+    idempotent=True,
+)
+def get_flights_guide(call: Call) -> dict[str, Any]:
+    return {"guide": flights_module.guide()}
 
 
 # Projects, environments and connections
@@ -658,7 +673,8 @@ def _fingerprint(call: Call, run_id: int) -> tuple:
     "read",
     "Get a run",
     "A run's status, trigger, git ref and commit, dbt and DuckDB versions, timings and each step's status; a running"
-    " run reports its current step. With wait_seconds (up to 30), it waits for the run's status or a step's to change"
+    " run reports its current step, and a run that took in flights landing says which flights, how it chose what to"
+    " build, the sources and the tables that got no rows. With wait_seconds (up to 30), it waits for the run's status or a step's to change"
     " before answering, so a run can be followed without polling in a tight loop.",
     {"run_id": RUN_ID, "wait_seconds": {"type": "integer", "description": "0 to 30. Default 0."}},
     ("run_id",),
@@ -703,7 +719,21 @@ def get_run(call: Call) -> dict[str, Any]:
         "cancel_requested": run["cancel_requested"],
         "current_step": current["position"] if current else None,
         "steps": steps,
+        "landed": _landed(call, run_id),
         "url": _url(call, f"/runs/{run['id']}"),
+    }
+
+
+def _landed(call: Call, run_id: int) -> dict[str, Any] | None:
+    """What a run took in from flights landing, and how it chose what to build from it."""
+    landed = landings.for_run(call.conn, run_id)
+    if landed is None:
+        return None
+    return {
+        "flights": [{"name": f["name"], "runs": [r["number"] for r in f["runs"]]} for f in landed["flights"]],
+        "scope": landed["scope"] if landed["narrowed"] else "all",
+        "sources": landed["sources"],
+        "no_rows": landed["empty"],
     }
 
 
@@ -1956,6 +1986,8 @@ def get_flight_run(call: Call) -> dict[str, Any]:
         "finished": run["status"] in flights_module.FINISHED,
         "log": ansi.strip(run["log"]) if run["log"] is not None else None,
         "log_truncated": run["log_truncated"],
+        "wrote": run["wrote"],
+        "no_rows": run["empty"] or [],
     }
 
 

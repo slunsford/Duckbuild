@@ -304,6 +304,7 @@ FLIGHT_RUN = obj(
 
 OUTPUTS: dict[str, dict[str, Any]] = {
     "get_pages_guide": obj(guide=field("string", "The guide, as Markdown.")),
+    "get_flights_guide": obj(guide=field("string", "The guide, as Markdown.")),
     "list_projects": obj(
         projects=items(
             obj(
@@ -431,6 +432,22 @@ OUTPUTS: dict[str, dict[str, Any]] = {
         error=field("string?", "Why it stopped, when it couldn't finish."),
         cancel_requested=field("boolean"),
         current_step=field("integer?", "The step running now."),
+        landed=obj(
+            "For a run that took in flights landing: what landed and how it chose what to build. Null otherwise.",
+            null=True,
+            flights=items(
+                obj(name=field("string"), runs=items(field("integer"), "Run numbers of it taken in."))
+            ),
+            scope=field(
+                "string?",
+                "sources (only what reads them), all (everything the job builds: a run not started by landings),"
+                " unknown_tables or no_build (everything, since it couldn't tell what landed or had no build to"
+                " find the sources in), no_sources or no_rows (nothing: no source reads what landed, or nothing"
+                " got rows). Null until the run starts.",
+            ),
+            sources=items(field("string"), "The sources it built from, as source_name.table."),
+            no_rows=items(field("string"), "Tables left out because the flights said they got no rows."),
+        ),
         steps=items(
             obj(
                 position=field("integer"),
@@ -614,6 +631,15 @@ OUTPUTS: dict[str, dict[str, Any]] = {
             "finished": field("boolean"),
             "log": field("string?", "Its output, once it has finished."),
             "log_truncated": field("boolean", "Whether only the last lines were kept."),
+            "wrote": {
+                "type": ["array", "null"],
+                "items": field("string"),
+                "description": "The tables it wrote, as database.schema.table, once it has succeeded; null when"
+                " Duckbuild couldn't tell.",
+            },
+            "no_rows": items(
+                field("string"), "Those it said got no rows, which a flights landed build leaves out."
+            ),
         }
     },
     "deploy_flights": obj(

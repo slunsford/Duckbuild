@@ -607,6 +607,7 @@ def test_every_result_matches_its_output_schema(app, admin, sql, monkeypatch):
         ("get_metrics_compiled_sql", {"metrics": ["revenue"]}),
         ("list_projects", {}),
         ("get_pages_guide", {}),
+        ("get_flights_guide", {}),
         ("list_environments", {}),
         *[("get_environment", {"environment": slug}) for slug in ("prod", "ingest", "local", "guides")],
         ("get_local_profile", {"environment": "local"}),
