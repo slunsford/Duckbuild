@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% from "_macros.html" import breadcrumbs, datetime with context %}
+{% from "_status.html" import flight_status %}
+{% block title %}{{ flight_run.name }} · Run #{{ run.id }}{% endblock %}
+{% block content %}
+{{ breadcrumbs([
+  ("Environments", "/environments"),
+  (run.environment_name, env_url(run.project_slug, run.slug)),
+  ("Run #" ~ run.id, "/runs/" ~ run.id),
+  (flight_run.name, None),
+]) }}
+<div id="flight-run" data-live {% if not finished %}hx-get="/runs/{{ run.id }}/flights/{{ flight_run.id }}" hx-trigger="every 2s" hx-select="#flight-run" hx-target="this" hx-swap="outerHTML"{% endif %}>
+<header class="page-header">
+  <div>
+    <h1>{{ flight_run.name }} {{ flight_status(status) }}</h1>
+    <p class="page-subtitle">Run for pull request #{{ run.pr_number }}</p>
+  </div>
+  {% if motherduck_url %}<div class="header-actions"><a class="button" href="{{ motherduck_url }}" target="_blank" rel="noopener"><i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>Open in MotherDuck</a></div>{% endif %}
+</header>
+
+{% if flight_run.error %}<p class="form-error run-error" role="alert">{{ flight_run.error }}</p>{% endif %}
+<section class="panel">
+  <dl class="details">
+    <dt>Started</dt><dd>{{ datetime(flight_run.started_at, exact=True) }}</dd>
+    <dt>Finished</dt><dd>{{ datetime(flight_run.ended_at, exact=True) }}{% if flight_run.exit_code is not none %} · exit code {{ flight_run.exit_code }}{% endif %}</dd>
+    {% if f %}<dt>Details</dt><dd>{% include "runs/_flight_notes.html" %}</dd>{% endif %}
+  </dl>
+</section>
+
+{% if f and f.run.tables %}
+<section class="panel">
+  <h2>Tables</h2>
+  <table class="data-table">
+    <thead><tr><th>Table</th><th>Rows</th><th>Production</th></tr></thead>
+    <tbody>
+      {% for t in f.run.tables %}
+      <tr><td class="card-head"><code>{{ t.name }}</code></td><td data-label="Rows">{{ t.rows }}</td><td data-label="Production">{{ t.production }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+{% include "flights/_run_output.html" %}
+</div>
+{% endblock %}

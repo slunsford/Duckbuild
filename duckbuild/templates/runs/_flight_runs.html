@@ -1,0 +1,17 @@
+{# The flights a pull request's check ran, or whose earlier run still stands. #}
+{% from "_status.html" import flight_status %}
+<section class="panel" id="flight-runs"{% if oob %} hx-swap-oob="true"{% endif %}>
+  <h2>Flight Runs</h2>
+  <table class="data-table">
+    <thead><tr><th>Flight</th><th>Status</th><th>Details</th></tr></thead>
+    <tbody>
+      {% for f in flight_runs %}
+      <tr>
+        <td class="card-head">{% if f.url %}<a href="{{ f.url }}">{{ f.name }}</a>{% else %}{{ f.name }}{% endif %}</td>
+        <td class="card-head">{{ flight_status(f.run.status) }}</td>
+        <td data-label="Details">{% include "runs/_flight_notes.html" %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>

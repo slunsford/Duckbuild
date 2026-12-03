@@ -1928,6 +1928,7 @@ def _flight_run_summary(call: Call, env: dict[str, Any], name: str, r: dict[str,
     return {
         "id": r["id"],
         "run_number": r["run_number"],
+        "pull_request": None,
         "status": r["status"],
         "scheduled": r["is_scheduled"],
         "started_by": r["started_by"],
@@ -1938,6 +1939,21 @@ def _flight_run_summary(call: Call, env: dict[str, Any], name: str, r: dict[str,
         "started_at": r["started_at"],
         "ended_at": r["ended_at"],
         "url": f"{_flight_url(call, env, name)}/runs/{r['id']}",
+    }
+
+
+# A pull request's runs of flights, with the pull request each one's check was for.
+PR_FLIGHT_RUNS = (
+    "select x.*, r.pr_number, r.project_id from pull_request_flight_runs x join runs r on r.id = x.run_id"
+)
+
+
+def _pr_flight_run_summary(call: Call, r: dict[str, Any]) -> dict[str, Any]:
+    run = {**r, "is_scheduled": False, "started_by": None}
+    return {
+        **_flight_run_summary(call, {"project_slug": "", "slug": ""}, r["name"], run),
+        "pull_request": r["pr_number"],
+        "url": _url(call, f"/runs/{r['run_id']}/flights/{r['id']}"),
     }
 
 
@@ -1989,12 +2005,32 @@ def list_flights(call: Call) -> dict[str, Any]:
     "read",
     "List a Flight's Runs",
     "A flight's runs in MotherDuck, newest first, as Duckbuild last read them (about once a minute, more often"
-    " while one is going).",
-    {"project": PROJECT, "environment": ENVIRONMENT, "flight": FLIGHT, "limit": LIMIT},
+    " while one is going). With pull_request, the finished runs its flights checks made of the flight instead.",
+    {
+        "project": PROJECT,
+        "environment": ENVIRONMENT,
+        "flight": FLIGHT,
+        "pull_request": {
+            "type": "integer",
+            "description": "Only this pull request's runs of the flight, which list_flight_runs otherwise leaves out.",
+            "examples": [128],
+        },
+        "limit": LIMIT,
+    },
     ("environment", "flight"),
     read_only=True,
 )
 def list_flight_runs(call: Call) -> dict[str, Any]:
+    if (number := call.number("pull_request", None, 1)) is not None:
+        # A flight the pull request adds isn't deployed yet, so it's found by its runs alone.
+        env = _environment(call, ("flights",))
+        name = call.text("flight")
+        rows = call.conn.execute(
+            f"{PR_FLIGHT_RUNS} where r.environment_id = %s and r.pr_number = %s and x.name = %s"
+            " order by x.id desc limit %s",
+            (env["id"], number, name, _limit(call)),
+        ).fetchall()
+        return {"flight": name, "runs": [_pr_flight_run_summary(call, r) for r in rows]}
     env, flight = _flight(call)
     rows = call.conn.execute(
         "select * from flight_runs where flight_id = %s order by run_number desc nulls first, id desc limit %s",
@@ -2010,17 +2046,26 @@ def list_flight_runs(call: Call) -> dict[str, Any]:
     "get_flight_run",
     "read",
     "Get a Flight Run",
-    "One flight run with its log, read from MotherDuck once the run finished. Long logs keep their last lines.",
+    "One flight run with its log, read from MotherDuck once the run finished. Long logs keep their last lines. A pull"
+    " request's run has its id in its flights check's log and in list_flight_runs.",
     {"flight_run_id": FLIGHT_RUN_ID},
     ("flight_run_id",),
     read_only=True,
     untrusted=("log",),
 )
 def get_flight_run(call: Call) -> dict[str, Any]:
-    run, env = _flight_run(call)
+    run = call.conn.execute(
+        f"{PR_FLIGHT_RUNS} where x.id = %s", (call.required_number("flight_run_id"),)
+    ).fetchone()
+    if run is not None and call.identity.sees(run["project_id"]):
+        name, summary = run["name"], _pr_flight_run_summary(call, run)
+    else:
+        run, env = _flight_run(call)
+        name = run["flight_name"]
+        summary = _flight_run_summary(call, env, name, run)
     return {
-        "flight": run["flight_name"],
-        **_flight_run_summary(call, env, run["flight_name"], run),
+        "flight": name,
+        **summary,
         "finished": run["status"] in flights_module.FINISHED,
         "log": ansi.strip(run["log"]) if run["log"] is not None else None,
         "log_truncated": run["log_truncated"],

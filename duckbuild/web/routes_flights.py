@@ -7,7 +7,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Form
 from fastapi.responses import RedirectResponse, Response
 
-from duckbuild import audit, flights, operations, schedules
+from duckbuild import audit, flight_charts, flights, operations, schedules
 from duckbuild.db import Conn
 from duckbuild.schedules import ScheduleError
 from duckbuild.web.context import Ctx, NotFound, Operator
@@ -350,13 +350,13 @@ def show_flight_run(project: str, slug: str, name: str, run_id: int, ctx: Operat
     run = _flight_run(ctx.conn, flight, run_id)
     return ctx.render(
         "flights/run.html",
+        workflow=flight_charts.for_run(ctx.conn, "flight_runs", run, flight["flight_id"]),
         flight=flight,
         run=run,
         url=flight_url(flight, ctx.env_path(flight["project_slug"], flight["slug"])),
         motherduck_url=flights.app_url(flight["flight_id"], run["run_number"]) if run["run_number"] else None,
         finished=run["status"] in flights.FINISHED,
         log_lines=flights.LOG_LINES,
-        steps=flights.progress(run["log"]),
     )
 
 

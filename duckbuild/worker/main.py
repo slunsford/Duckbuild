@@ -42,6 +42,7 @@ from duckbuild.worker import (
     artifacts,
     dbt_install,
     flight_api,
+    flight_live,
     git,
     guide_api,
     process,
@@ -159,6 +160,11 @@ class Worker:
             f" where status = 'running' and heartbeat_at < now() - interval '{STALE_AFTER}' returning id"
         ).fetchall():
             log.warning("Task %s marked as errored: its worker stopped responding", row["id"])
+        # A flights check that was cancelled or stopped leaves the flight runs it was waiting on unrecorded.
+        conn.execute(
+            "update pull_request_flight_runs x set status = 'cancelled', ended_at = now() from runs r"
+            " where r.id = x.run_id and x.status = 'running' and r.status not in ('queued', 'running')"
+        )
 
     def claim(self, conn: Conn) -> tuple[str, dict[str, Any]] | None:
         """Mark the longest-waiting run or task running, as ("runs" or "tasks", its row), if one can start.
@@ -222,6 +228,8 @@ class Worker:
         threading.Thread(target=dbt_install.serve, args=(self,), name="dbt-installs", daemon=True).start()
         # Validate buttons are answered in seconds, whatever the runs are doing.
         threading.Thread(target=check_work.serve, args=(self,), name="checks", daemon=True).start()
+        # A flight run someone is watching updates as it goes.
+        threading.Thread(target=flight_live.serve, args=(self,), name="flight-runs", daemon=True).start()
         with self.connect() as listener:
             listener.execute(f"listen {runs.NOTIFY_CHANNEL}")
             while True:
@@ -1366,20 +1374,15 @@ class Worker:
             log_writer.write("Nothing that landed got any rows, so there's nothing to build.")
             self._landed_scope(conn, run["id"], "no_rows", empty=nothing)
             return None
-        state = conn.execute(
-            "select s.run_id from environment_state s join jobs j on j.id = %s"
-            " where s.environment_id in (j.environment_id, j.defer_environment_id)"
-            " order by s.environment_id = j.environment_id desc limit 1",
-            (run["job_id"],),
-        ).fetchone()
+        state_run = landings.state_run(conn, run["job_id"])
         select = (
             landings.selectors(
-                artifacts.run_artifacts_dir(self.settings.artifacts_dir, state["run_id"]) / "manifest.json",
+                artifacts.run_artifacts_dir(self.settings.artifacts_dir, state_run) / "manifest.json",
                 tables,
                 source["database"],
                 source["alias"],
             )
-            if state
+            if state_run is not None
             else None
         )
         if select is None:

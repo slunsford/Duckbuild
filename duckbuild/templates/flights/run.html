@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import breadcrumbs, copy_button, datetime with context %}
+{% from "_macros.html" import breadcrumbs, datetime with context %}
 {% from "_status.html" import flight_started, flight_status %}
 {% set label = "Run #" ~ run.run_number if run.run_number else "New Run" %}
 {% block title %}{{ label }} · {{ flight.name }}{% endblock %}
@@ -10,7 +10,7 @@
   (flight.name, url),
   (label, None),
 ]) }}
-<div id="flight-run" {% if not finished %}hx-get="{{ url }}/runs/{{ run.id }}" hx-trigger="every 5s" hx-select="#flight-run" hx-target="this" hx-swap="outerHTML"{% endif %}>
+<div id="flight-run" data-live {% if not finished %}hx-get="{{ url }}/runs/{{ run.id }}" hx-trigger="every 2s" hx-select="#flight-run" hx-target="this" hx-swap="outerHTML"{% endif %}>
 <header class="page-header">
   <div>
     <h1>{{ label }} {{ flight_status(run.status) }}</h1>
@@ -36,40 +36,6 @@
   </dl>
 </section>
 
-{% if steps %}
-<section class="panel">
-  <h2>Steps</h2>
-  <table class="data-table">
-    <thead><tr><th>Step</th><th>Status</th><th>Rows</th><th>Took</th><th>Wrote</th></tr></thead>
-    <tbody>
-      {% for s in steps %}
-      <tr>
-        <td class="card-head"><code>{{ s.node }}</code>{% if s.error %}<br><span class="field-error">{{ s.error }}</span>{% endif %}</td>
-        <td class="card-head"><span class="node-status node-status-{{ {"ok": "success", "failed": "error", "running": "running", "skipped": "skipped"}[s.status] }}">{{ {"ok": "ok", "failed": "failed", "running": "didn't finish" if finished else "running", "skipped": "skipped"}[s.status] }}</span></td>
-        <td data-label="Rows">{{ s.rows or "—" }}</td>
-        <td data-label="Took">{% if s.seconds is not none %}{{ s.seconds|duration }}{% else %}—{% endif %}</td>
-        <td data-label="Wrote">{% for e in s.effects %}<code>{{ e }}</code>{{ ", " if not loop.last }}{% else %}—{% endfor %}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-</section>
-{% endif %}
-
-<section class="panel">
-  <h2>Log</h2>
-  {% if run.log is not none %}
-  {% if run.log_truncated %}<p class="muted">Only the last {{ log_lines }} lines are kept.</p>{% endif %}
-  <div class="code-block" data-copy-scope>
-    <div class="code-actions">{{ copy_button("Copy Log", "pre") }}</div>
-    <pre class="run-log">{% for line in run.log.splitlines() %}{{ line|log_line }}
-{% endfor %}</pre>
-  </div>
-  {% elif finished %}
-  <p class="muted">There's no log for this run.</p>
-  {% else %}
-  <p class="muted">The log appears once the run finishes.</p>
-  {% endif %}
-</section>
+{% include "flights/_run_output.html" %}
 </div>
 {% endblock %}

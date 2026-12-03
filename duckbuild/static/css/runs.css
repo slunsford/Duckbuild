@@ -410,3 +410,13 @@
     li { padding: 0 0 0.4rem; border: 0; break-inside: avoid; }
   }
 }
+
+.flight-notes {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 0.3rem;
+
+  .warning { display: flex; align-items: baseline; gap: 0.4rem; }
+}

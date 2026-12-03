@@ -18,7 +18,7 @@ import logging
 from collections.abc import Iterable
 from typing import Any
 
-from duckbuild import diffs, flights, guides, runs, steps, tasks
+from duckbuild import diffs, flight_checks, flights, guides, runs, steps, tasks
 from duckbuild.db import Conn
 from duckbuild.github import GitHubApp, GitHubError
 
@@ -38,6 +38,8 @@ PR_KINDS = ["dbt", "guides_check", "flights_check"]
 # Flights listed per flights environment in the comment, and in a check run's summary.
 COMMENT_FLIGHTS = 15
 CHECK_FLIGHTS = 50
+# GitHub takes up to 65,535 characters of a check run's text.
+CHECK_TEXT = 60_000
 
 CONCLUSIONS = {
     "success": "success",
@@ -691,24 +693,61 @@ def _flights_title(run: dict[str, Any]) -> str:
         )
     problems = len(report["problems"]) + sum(1 for f in report["flights"] if f["change"] == "refused")
     ran = [f for f in report["flights"] if f.get("run")]
-    failed = [f for f in ran if f["run"]["status"] not in ("succeeded", "stopped at the limit")]
+    failed = [f for f in ran if f["run"]["status"] not in flight_checks.PASSED]
     if problems:
         return f"{problems} problem{'s' if problems != 1 else ''} in flights"
     if failed:
-        return f"{len(failed)} flight run{'s' if len(failed) != 1 else ''} failed"
+        title = f"{len(failed)} flight run{'s' if len(failed) != 1 else ''} failed"
+        return title + (", possibly external" if all(f["run"].get("external") for f in failed) else "")
     changes = len(report["flights"])
     if changes:
         title = f"{changes} flight{'s' if changes != 1 else ''} would change"
-        return title + (f", {len(ran)} ran" if ran else "")
+        now = sum(1 for f in ran if not f["run"].get("reused"))
+        return title + (f", {now} ran" if now else "")
     return "No changes to flights"
 
 
-def _flight_rows(report: dict[str, Any], limit: int, link: str) -> list[str]:
-    rows = ["| Flight | Change |", "| --- | --- |"]
-    rows += [f"| {_cell(f['name'])} | {_cell(flights.change_words(f))} |" for f in report["flights"][:limit]]
+def _flight_rows(base_url: str, report: dict[str, Any], limit: int, link: str) -> list[str]:
+    shown = report["flights"][:limit]
+    if any(f.get("run") for f in report["flights"]):
+        rows = ["| Flight | Change | Pull Request Run |", "| --- | --- | --- |"]
+        rows += [
+            f"| {_cell(f['name'])} | {_cell(flights.change_words(f))} | {_flight_run_link(base_url, f.get('run'))} |"
+            for f in shown
+        ]
+    else:
+        rows = ["| Flight | Change |", "| --- | --- |"]
+        rows += [f"| {_cell(f['name'])} | {_cell(flights.change_words(f))} |" for f in shown]
     if len(report["flights"]) > limit:
         rows.append(f"\n…and {len(report['flights']) - limit} more on [the run]({link}).")
     return rows
+
+
+def _flight_run_link(base_url: str, run: dict[str, Any] | None) -> str:
+    if not run:
+        return ""
+    words = _cell(flight_checks.status_words(run))
+    return f"[{words}]({base_url}/runs/{run['check_run']}/flights/{run['id']})" if "id" in run else words
+
+
+def _flight_run_details(base_url: str, f: dict[str, Any]) -> list[str]:
+    """One flight's pull request run in the check's text: what it did, its rows beside production's, and warnings."""
+    run = f["run"]
+    out = ["", f"### {f['name']}", "", _flight_run_link(base_url, run)]
+    for note in flight_checks.notes(run):
+        out.append(f"- {_cell(note)}")
+    out += [f"- ⚠️ {_cell(w)}" for w in run.get("warnings") or []]
+    tables = run.get("tables") or []
+    if tables:
+        out += ["", "| Table | Rows | Production |", "| --- | --- | --- |"]
+        out += [
+            f"| {_cell(t['name'])} | {t['rows']} | {t['production']} |" for t in tables[: flight_checks.SHOWN]
+        ]
+        if len(tables) > flight_checks.SHOWN:
+            out += ["", f"…and {len(tables) - flight_checks.SHOWN} more tables on the flight run's page."]
+    if run["status"] not in flight_checks.PASSED and run.get("tail"):
+        out += ["", "The end of its log:", "```", *run["tail"], "```"]
+    return out
 
 
 def summarize_flights(base_url: str, run: dict[str, Any]) -> tuple[str, str, str]:
@@ -733,13 +772,17 @@ def summarize_flights(base_url: str, run: dict[str, Any]) -> tuple[str, str, str
             )
             if report.get("database"):
                 lines.append(f"Changed flights ran against `{report['database']}`, a clone of its database.")
-            lines.append("\n".join(_flight_rows(report, CHECK_FLIGHTS, link)))
+            lines.append("\n".join(_flight_rows(base_url, report, CHECK_FLIGHTS, link)))
         elif not problems:
             lines.append(f"Deploying would change nothing in {run['environment_name']}.")
-        for f in report["flights"]:
-            run_ = f.get("run") or {}
-            if run_.get("status") not in (None, "succeeded", "stopped at the limit") and run_.get("tail"):
-                text += ["", f"**{f['name']}**, the end of its log:", "```", *run_["tail"], "```"]
+        # Failures first. GitHub refuses a text over its limit, so whatever doesn't fit is left to the run's page.
+        ran = [f for f in report["flights"] if f.get("run")]
+        for f in sorted(ran, key=lambda f: f["run"]["status"] in flight_checks.PASSED):
+            details = _flight_run_details(base_url, f)
+            if len("\n".join(text + details).encode()) > CHECK_TEXT:
+                text += ["", f"The rest is on [the run]({link})."]
+                break
+            text += details
     return _flights_title(run), "\n\n".join(lines), "\n".join(text)
 
 
@@ -758,5 +801,5 @@ def flights_section(base_url: str, run: dict[str, Any]) -> list[str]:
     if report["problems"]:
         out += [""] + [f"- {_cell(p)}" for p in report["problems"][:COMMENT_FLIGHTS]]
     if report["flights"]:
-        out += ["", *_flight_rows(report, COMMENT_FLIGHTS, link)]
+        out += ["", *_flight_rows(base_url, report, COMMENT_FLIGHTS, link)]
     return out

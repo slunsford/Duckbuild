@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from duckbuild import flights, operations, runs, tasks
 from duckbuild.worker import flights as flight_work
 from tests.conftest import git
+from tests.test_api import agent, call, make_token
 from tests.test_ci import deliver, github_setup, hub, pem, pull_request  # noqa: F401 (fixtures)
 from tests.test_flights import FakeAccount, deploy, flights_env, write_flight
 from tests.test_worker import log_text, run_row
@@ -321,12 +322,142 @@ def test_a_failed_pull_request_run_fails_its_check(app, sql, keys, worker, hub, 
     assert run_row(sql, run["id"])["status"] == "failed"
     [done] = [p for p in hub.to("/check-runs", "PATCH") if p.get("status") == "completed"]
     assert done["conclusion"] == "failure" and done["output"]["title"] == "1 flight run failed"
+    kept = sql.execute("select id from pull_request_flight_runs").fetchone()["id"]
     assert (
-        "| orders | Changes main.py; runs once deployed; pull request run: failed |"
-        in done["output"]["summary"]
+        "| orders | Changes main.py; runs once deployed |"
+        f" [Failed](http://testserver/runs/{run['id']}/flights/{kept}) |" in done["output"]["summary"]
     )
+    assert (
+        "Production's latest run of it" not in done["output"]["text"]
+    )  # Nothing has read production's runs yet.
     [comment] = hub.to("/issues/7/comments", "POST")
     assert "#### Flights: Ingest" in comment["body"]
+
+
+def reported(sql, run_id: int) -> dict:
+    report = sql.execute("select flights_report from runs where id = %s", (run_id,)).fetchone()
+    return {f["name"]: f.get("run") for f in report["flights_report"]["flights"]}
+
+
+def test_a_check_reruns_only_flights_that_changed_or_failed(worker, sql, keys, repo):
+    account = FakeAccount()
+    worker.flight_api = account.open
+    env_id = keyed_env(sql, keys)
+    for name in ("orders", "events"):
+        write_flight(repo, name, meta={"name": name})
+    deploy(worker, sql, env_id)
+    git(repo, "checkout", "-q", "-b", "both", "main")
+    write_flight(repo, "orders", source="print('a')\n", meta={"name": "orders"})
+    write_flight(repo, "events", source="print('b')\n", meta={"name": "events"})
+    sha = git(repo, "rev-parse", "HEAD")
+
+    def check(sha: str) -> tuple[int, dict]:
+        run_id = pr_check(sql, env_id, sha)
+        assert worker.run_once()
+        return run_id, reported(sql, run_id)
+
+    def ran(name: str) -> int:
+        return len(account.run_data[account.flights[f"pr-7-{name}"]])
+
+    first, found = check(sha)
+    assert (ran("orders"), ran("events")) == (1, 1) and not found["orders"]["reused"]
+
+    # A push that changes one flight runs only that one, and the other keeps its result.
+    write_flight(repo, "events", source="print('c')\n", meta={"name": "events"})
+    sha = git(repo, "rev-parse", "HEAD")
+    account.run_result = "FAILED"
+    second, found = check(sha)
+    assert (ran("orders"), ran("events")) == (1, 2)
+    assert found["orders"]["reused"] and found["orders"]["check_run"] == first
+    assert run_row(sql, second)["status"] == "failed"
+    assert f"orders: Succeeded in run #{first}" in log_text(sql, second)
+
+    # Rerunning the failed check tries only what failed.
+    account.run_result = "SUCCEEDED"
+    third, found = check(sha)
+    assert (ran("orders"), ran("events")) == (1, 3) and run_row(sql, third)["status"] == "success"
+
+    # A push that touches no flight runs none, and leaves the clone alone.
+    git(repo, "commit", "-q", "--allow-empty", "-m", "nothing")
+    sha = git(repo, "rev-parse", "HEAD")
+    clones = len(account.clones)
+    fourth, found = check(sha)
+    assert (ran("orders"), ran("events")) == (1, 3) and len(account.clones) == clones
+    assert run_row(sql, fourth)["status"] == "success"
+
+    # Rerunning a check that passed runs everything again.
+    check(sha)
+    assert (ran("orders"), ran("events")) == (2, 4)
+    git(repo, "checkout", "-q", "main")
+
+
+def test_a_check_says_what_each_run_loaded_beside_production(app, admin, worker, sql, keys, repo):
+    account = FakeAccount()
+    worker.flight_api = account.open
+    env_id = keyed_env(sql, keys)
+    write_flight(repo, "orders", meta=DEV)
+    deploy(worker, sql, env_id)
+    flight = sql.execute("select id from flights").fetchone()["id"]
+    sql.execute(
+        "insert into flight_runs (flight_id, run_number, status, started_at, ended_at, log) values"
+        " (%s, 90, 'succeeded', now() - interval '70 seconds', now(), %s)",
+        (
+            flight,
+            "@flight-run load ok rows=1000 effect=table:main.orders\n@flight-run old ok rows=5 effect=table:main.old",
+        ),
+    )
+    sha = branch(repo, "faster", DEV, "print('faster')\n")
+    finish = account.finish
+    lines = [
+        "2026-12-02 17:15:14,695 INFO @flight-run load ok rows=12 effect=table:ingest_pr_7.main.orders",
+        "2026-12-02 17:15:15,001 INFO @flight-run items ok effect=table:ingest.main.items",
+        "@flight-run none ok rows=0 effect=table:main.none",
+    ]
+
+    def finish_with_log(name, number, *args, **kwargs):
+        finish(name, number, *args, **kwargs)
+        account.log_data[(account.flights[name], number)] = lines
+
+    account.finish = finish_with_log
+    run_id = pr_check(sql, env_id, sha)
+    assert worker.run_once()
+    run = reported(sql, run_id)["orders"]
+    assert run["tables"] == [
+        {"name": "main.items", "rows": "No count", "production": "—"},
+        {"name": "main.none", "rows": "0", "production": "—"},
+        {"name": "main.old", "rows": "—", "production": "5"},
+        {"name": "main.orders", "rows": "12", "production": "1,000"},
+    ]
+    assert run["no_rows"] == ["main.none"]
+    assert run["production"]["status"] == "succeeded" and run["production"]["seconds"] == 70
+    assert run["warnings"] == [
+        "No rows= for ingest.main.items, so a build counts each as loaded on every run."
+    ]
+    log = log_text(sql, run_id)
+    assert f"http://testserver/runs/{run_id}/flights/{run['id']}" in log
+    assert "main.orders rows: 12 (production: 1,000)" in log
+
+    browser, _ = admin
+    page = browser.get(f"/runs/{run_id}/flights/{run['id']}")
+    assert page.status_code == 200 and "1,000" in page.text and "Open in MotherDuck" in page.text
+    assert f"/runs/{run_id}/flights/{run['id']}" in browser.get(f"/runs/{run_id}").text
+    assert browser.get(f"/runs/{run_id + 1}/flights/{run['id']}").status_code == 404
+
+    client = agent(app, make_token(browser))
+    project = sql.execute(
+        "select p.slug, e.slug as env from environments e join projects p on p.id = e.project_id where e.id = %s",
+        (env_id,),
+    ).fetchone()
+    where = {"project": project["slug"], "environment": project["env"], "flight": "orders"}
+    [listed] = call(client, "list_flight_runs", **where, pull_request=7).json()["runs"]
+    assert listed["id"] == run["id"] and listed["pull_request"] == 7
+    assert run["id"] not in [r["id"] for r in call(client, "list_flight_runs", **where).json()["runs"]]
+    got = call(client, "get_flight_run", flight_run_id=run["id"]).json()
+    assert got["wrote"] == ["ingest.main.items", "ingest.main.none", "ingest.main.orders"]
+    assert got["no_rows"] == ["ingest.main.none"] and got["url"].endswith(f"/flights/{run['id']}")
+
+    # It never counts as a run of the real flight.
+    assert sql.execute("select count(*) as n from flight_runs where run_number <> 90").fetchone()["n"] == 0
 
 
 def test_change_words():

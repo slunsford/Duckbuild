@@ -1,7 +1,6 @@
 import uuid
 from datetime import timedelta
 
-from duckbuild import flights
 from duckbuild.scheduler import Scheduler
 from duckbuild.worker import flights as flight_work
 from tests.test_flights import FakeAccount, deploy, flights_env, write_flight
@@ -156,23 +155,6 @@ def test_a_flights_own_recipients(app, admin, sql):
     ).fetchone()
     removed = browser.post(f"/recipients/{recipient['id']}/delete", follow_redirects=False)
     assert removed.headers["location"].endswith("/flights/orders#alerts")
-
-
-def test_progress_lines_become_steps():
-    log = "\n".join(
-        [
-            "@flight-run extract running ts=2026-11-29T12:00:00+00:00",
-            "@flight-run extract ok rows=1240 ts=2026-11-29T12:00:30+00:00",
-            "@flight-run load running",
-            '@flight-run load failed error="timeout after 30s" effect=table:ingest.main.orders',
-            "@flight-run @flight failed exit=1",
-        ]
-    )
-    steps = flights.progress(log)
-    assert [(s["node"], s["status"], s["rows"], s["error"], s["effects"], s["seconds"]) for s in steps] == [
-        ("extract", "ok", "1240", None, [], 30.0),
-        ("load", "failed", None, "timeout after 30s", ["ingest.main.orders"], None),
-    ]
 
 
 def test_flight_blackouts_skip_scheduled_times(app, admin, sql, settings):

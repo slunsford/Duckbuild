@@ -1,16 +1,19 @@
 """Deploying a flights environment's flights, checking a pull request's, and following their runs in MotherDuck."""
 
 import contextlib
+import hashlib
+import json
 import logging
 import shutil
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from psycopg.types.json import Jsonb
 
-from duckbuild import alerts, audit, flights, landings, operations
+from duckbuild import alerts, audit, flight_checks, flights, landings, operations
 from duckbuild.db import Conn
 from duckbuild.worker import process
 from duckbuild.worker.errors import RunError
@@ -29,6 +32,9 @@ RUNS_READ = 20
 WANTED_CRON = (
     "select s.cron from flight_schedules s where s.flight_id = f.id and s.in_motherduck and s.enabled"
 )
+# How many flights a pull request's check runs at once, since they may share a source's limits with each other and with
+# production.
+PR_AT_ONCE = 3
 # Keeps two workers from following one environment at once.
 LOCK_SPACE = 0x0F1167
 
@@ -392,36 +398,48 @@ def _run_and_wait(
     heartbeat: process.Heartbeat,
     log_writer: process.RunLog,
     limited: dict[str, int] | None = None,
+    at_once: int | None = None,
+    started: Callable[[str, str, dict[str, Any]], None] | None = None,
+    finished: Callable[[str, str, dict[str, Any], dict[str, Any] | None], None] | None = None,
 ) -> dict[str, dict[str, Any]]:
-    """Run each flight (name, id, max runtime) once and wait for them all. Returns each one's
-    {status, run_number, tail}, where status is a run status, "not started" or "timed out". A flight in `limited`
-    ran under that many seconds' limit, so a run cut off near it was stopped by the limit, not by a fault."""
+    """Run each flight (name, id, max runtime) once, `at_once` at a time if given, and wait for them all. Returns each
+    one's {status, run_number, tail}, where status is a run status, "not started" or "timed out". A flight in `limited`
+    ran under that many seconds' limit, so a run cut off near it was stopped by the limit, not by a fault.
+    `started` is called as each run starts, with its name, id and run as MotherDuck has it, and `finished` as it ends, with
+    its name, id, result and run (None when Duckbuild stopped waiting for it)."""
     results: dict[str, dict[str, Any]] = {}
-    pending: dict[str, tuple[str, int]] = {}
-    longest = 0
-    for name, flight_id, runtime in items:
-        try:
-            number = api.run(flight_id)["run_number"]
-        except RunError as e:
-            log_writer.write(f"Couldn't start {name}: {e}")
-            results[name] = {"status": "not started", "run_number": None, "tail": [str(e)]}
-            continue
-        log_writer.write(f"Started run {number} of {name}")
-        pending[name] = (flight_id, number)
-        longest = max(longest, runtime or 3600)
-    deadline = time.monotonic() + longest + 600
-    while pending:
+    waiting = list(items)
+    pending: dict[str, tuple[str, int, float]] = {}
+    longest = max((runtime or 3600 for _, _, runtime in items), default=0)
+    while waiting or pending:
         if heartbeat.cancel_requested.is_set():
-            for flight_id, number in pending.values():
+            for flight_id, number, _ in pending.values():
                 with contextlib.suppress(RunError):
                     api.cancel(flight_id, number)
             raise Cancelled()
-        for name, (flight_id, number) in list(pending.items()):
-            found = next((r for r in api.runs(flight_id, 5) if r["run_number"] == number), None)
-            if found is None:
+        while waiting and (at_once is None or len(pending) < at_once):
+            name, flight_id, _ = waiting.pop(0)
+            try:
+                run = api.run(flight_id)
+            except RunError as e:
+                log_writer.write(f"Couldn't start {name}: {e}")
+                results[name] = {"status": "not started", "run_number": None, "tail": [str(e)]}
                 continue
-            status = flights.run_status(found.get("status"), found.get("exit_code"))
-            if status not in flights.FINISHED:
+            number = run["run_number"]
+            log_writer.write(f"Started run {number} of {name}")
+            if started:
+                started(name, flight_id, run)
+            pending[name] = (flight_id, number, time.monotonic() + longest + 600)
+        for name, (flight_id, number, deadline) in list(pending.items()):
+            found = next((r for r in api.runs(flight_id, 5) if r["run_number"] == number), None)
+            status = flights.run_status(found.get("status"), found.get("exit_code")) if found else None
+            if found is None or status not in flights.FINISHED:
+                if time.monotonic() > deadline:
+                    del pending[name]
+                    log_writer.write(f"Stopped waiting for {name}'s run {number}.")
+                    results[name] = {"status": "timed out", "run_number": number, "tail": []}
+                    if finished:
+                        finished(name, flight_id, results[name], None)
                 continue
             del pending[name]
             try:
@@ -432,14 +450,11 @@ def _run_and_wait(
                 status = "stopped at the limit"
             results[name] = {"status": status, "run_number": number, "tail": tail}
             log_writer.write(f"{name}'s run {number}: {status}")
-            if status not in ("succeeded", "stopped at the limit"):
+            if status not in flight_checks.PASSED:
                 for line in tail:
                     log_writer.write(f"  {line}")
-        if pending and time.monotonic() > deadline:
-            for name, (_, number) in pending.items():
-                log_writer.write(f"Stopped waiting for {name}'s run {number}.")
-                results[name] = {"status": "timed out", "run_number": number, "tail": []}
-            break
+            if finished:
+                finished(name, flight_id, results[name], found)
         if pending:
             time.sleep(worker.flight_poll_seconds)
     return results
@@ -552,7 +567,7 @@ def check(worker: Worker, conn: Conn, run: dict[str, Any]) -> None:
         conn.execute("update runs set flights_report = %s where id = %s", (Jsonb(report), run["id"]))
         failed = bool(report["problems"]) or any(
             f["change"] == "refused"
-            or (f.get("run") or {}).get("status") not in (None, "succeeded", "stopped at the limit")
+            or (f.get("run") or {}).get("status") not in (None, *flight_checks.PASSED)
             for f in report["flights"]
         )
         worker._finish(conn, run["id"], "failed" if failed else "success", exit_code=1 if failed else 0)
@@ -633,7 +648,8 @@ def _try_pr(
     log_writer: process.RunLog,
 ) -> None:
     """Run each flight the pull request changes, as a flight of its own (pr-<n>-<name>), writing to a clone of the
-    environment's database, under the environment's time limit for pull requests."""
+    environment's database, under the environment's time limit for pull requests. One that passed an earlier check
+    with everything it runs with the same isn't run again, which saves its source's quota."""
     number = run["pr_number"]
     clone = run["database_override"]
     entries = {e["name"]: e for e in report["flights"]}
@@ -658,8 +674,6 @@ def _try_pr(
             log_writer.write(f"Didn't run {plan.flight.name}: its run_on_pull_request is false.")
     if not to_run:
         return
-    _clone(conn, api, env, run, clone, log_writer)
-    report["database"] = clone
     limit = env["pr_flight_minutes"] * 60
     ours = {
         r["name"]: str(r["flight_id"])
@@ -668,16 +682,14 @@ def _try_pr(
             (env["id"], number),
         ).fetchall()
     }
-    deployed = {f["flight_name"]: f for f in api.list_flights()}
-    items: list[tuple[str, str, int | None]] = []
+    passed = _passed_before(conn, env, run)
+    trials: list[tuple[Plan, flights.Flight, str]] = []
     limited: dict[str, int] = {}
-    names: dict[str, str] = {}
+    rows: dict[str, dict[str, Any]] = {}
     for plan in to_run:
         flight = plan.flight
         name = flights.pr_name(number, flight.name)
         runtime = min(limit, flight.max_runtime_sec or limit)
-        if runtime < (flight.max_runtime_sec or 0) or not flight.max_runtime_sec:
-            limited[name] = runtime
         # What the manifest leaves out is whatever the deployed flight has, as a deploy would leave it.
         kept = {
             k: (plan.existing or {}).get(k)
@@ -692,6 +704,21 @@ def _try_pr(
             run_grantees=None,
             **kept,
         )
+        fingerprint = _fingerprint(trial)
+        if earlier := passed.get((flight.name, fingerprint)):
+            rows[flight.name] = earlier
+            continue
+        if runtime < (flight.max_runtime_sec or 0) or not flight.max_runtime_sec:
+            limited[name] = runtime
+        trials.append((plan, trial, fingerprint))
+    if trials:
+        _clone(conn, api, env, run, clone, log_writer)
+        report["database"] = clone
+    deployed = {f["flight_name"]: f for f in api.list_flights()} if trials else {}
+    items: list[tuple[str, str, int | None]] = []
+    ran: dict[str, tuple[flights.Flight, str]] = {}
+    for plan, trial, fingerprint in trials:
+        flight, name = plan.flight, trial.name
         current = deployed.get(name)
         try:
             if current is not None and str(current["flight_id"]) != ours.get(name):
@@ -716,15 +743,140 @@ def _try_pr(
             entries[flight.name]["run"] = {"status": "not started", "error": str(e)}
             continue
         log_writer.write(f"Deployed {flight.name} as {name}, writing to {clone}")
-        items.append((name, flight_id, runtime))
-        names[name] = flight.name
-    results = _run_and_wait(worker, api, items, heartbeat, log_writer, limited)
+        items.append((name, flight_id, trial.max_runtime_sec))
+        ran[name] = (flight, fingerprint)
+
+    kept: dict[str, int] = {}
+
+    def start(name: str, flight_id: str, found: dict[str, Any]) -> None:
+        flight, fingerprint = ran[name]
+        values = run_values(found)
+        keep_chart(conn, api, flight_id, values["flight_version"])
+        row = conn.execute(
+            "insert into pull_request_flight_runs (run_id, name, flight_id, run_number, flight_version, status, passed,"
+            " fingerprint, created_at, started_at)"
+            " values (%s, %s, %s, %s, %s, 'running', false, %s, coalesce(%s, now()), %s) returning id",
+            (
+                run["id"],
+                flight.name,
+                flight_id,
+                values["run_number"],
+                values["flight_version"],
+                fingerprint,
+                values["created_at"],
+                values["started_at"],
+            ),
+        ).fetchone()
+        assert row is not None
+        kept[name] = row["id"]
+        log_writer.write(f"  Watch it at {worker.settings.base_url}/runs/{run['id']}/flights/{row['id']}")
+
+    def finish(name: str, flight_id: str, result: dict[str, Any], found: dict[str, Any] | None) -> None:
+        # Kept as each one ends, so a check that a newer commit cuts short still saves the next one these runs.
+        flight, _ = ran[name]
+        rows[flight.name] = _keep_pr_run(
+            conn, api, env, clone, kept[name], flight.name, flight_id, result, found, log_writer.secrets
+        )
+
+    results = _run_and_wait(worker, api, items, heartbeat, log_writer, limited, PR_AT_ONCE, start, finish)
     for name, result in results.items():
-        entries[names.get(name, name)]["run"] = {
-            "status": result["status"],
-            "run_number": result["run_number"],
-            "tail": result["tail"][-10:],
-        }
+        if ran[name][0].name not in rows:
+            error = result["tail"][0] if result["tail"] else None
+            entries[ran[name][0].name]["run"] = {
+                "status": result["status"],
+                "tail": result["tail"],
+                "external": flight_checks.external(error),
+            }
+    for plan in to_run:
+        name = plan.flight.name
+        if name not in rows:
+            continue
+        outcome = flight_checks.outcome(
+            conn, worker.settings.artifacts_dir, env, run["id"], rows[name], plan.flight.chart, clone
+        )
+        entries[name]["run"] = outcome
+        log_writer.write(f"{name}: {flight_checks.status_words(outcome)}")
+        url = f"{worker.settings.base_url}/runs/{outcome['check_run']}/flights/{outcome['id']}"
+        log_writer.write(f"  Flight run {outcome['id']}: {url}")
+        for note in flight_checks.notes(outcome):
+            log_writer.write(f"  {note}")
+        for table in outcome["tables"]:
+            log_writer.write(f"  {table['name']} rows: {table['rows']} (production: {table['production']})")
+        for warning in outcome["warnings"]:
+            log_writer.write(f"  Warning: {warning}")
+
+
+def _fingerprint(trial: flights.Flight) -> str:
+    """A hash of everything a pull request's run of a flight runs with. Its chart changes nothing about the run."""
+    fields = {k: v for k, v in flights.changes(trial, None).items() if k != "chart"}
+    return hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
+
+
+def _passed_before(
+    conn: Conn, env: dict[str, Any], run: dict[str, Any]
+) -> dict[tuple[str, str], dict[str, Any]]:
+    """The pull request's flight runs that needn't be repeated, by name and fingerprint: the latest with each, where it
+    passed. None when the last check of this same commit passed, since then someone asked to run them again."""
+    last = conn.execute(
+        "select status::text as status, pr_sha from runs where environment_id = %s and pr_number = %s"
+        " and kind = 'flights_check' and id < %s and status <> 'cancelled' order by id desc limit 1",
+        (env["id"], run["pr_number"], run["id"]),
+    ).fetchone()
+    if last is not None and last["status"] == "success" and last["pr_sha"] == run["pr_sha"]:
+        return {}
+    found = conn.execute(
+        "select distinct on (x.name, x.fingerprint) x.* from pull_request_flight_runs x join runs r on r.id = x.run_id"
+        " where r.environment_id = %s and r.pr_number = %s order by x.name, x.fingerprint, x.id desc",
+        (env["id"], run["pr_number"]),
+    ).fetchall()
+    return {(r["name"], r["fingerprint"]): r for r in found if r["passed"]}
+
+
+def _keep_pr_run(
+    conn: Conn,
+    api: Any,
+    env: dict[str, Any],
+    clone: str,
+    row_id: int,
+    name: str,
+    flight_id: str,
+    result: dict[str, Any],
+    found: dict[str, Any] | None,
+    secrets: list[str],
+) -> dict[str, Any]:
+    """Record how a pull request's flight run ended, with its log, which MotherDuck drops along with the flight."""
+    values: dict[str, Any] = run_values(found) if found else {"status": "error"}
+    text, truncated, wrote, nothing = None, False, None, []
+    if found:
+        text, truncated = _read_log(api, flight_id, result["run_number"], secrets)
+        run_uuid = values["run_uuid"] if values["status"] == "succeeded" else None
+        wrote, nothing = _wrote(api, flight_id, name, run_uuid, text, truncated, clone)
+        database = env["target_database"]
+        if wrote is not None:
+            # A flight may name its tables by the environment's database even as it writes to the clone.
+            named = [landings.as_own(t, clone, database) for t in wrote]
+            wrote = sorted(set(landings.in_database(named, database) or []))
+        nothing = [t for t in (landings.as_own(t, clone, database) for t in nothing) if t in (wrote or [])]
+    row = conn.execute(
+        "update pull_request_flight_runs set status = %(status)s, passed = %(passed)s, exit_code = %(exit_code)s,"
+        " error = %(error)s, started_at = coalesce(%(started_at)s, started_at), ended_at = %(ended_at)s, log = %(log)s,"
+        " log_truncated = %(truncated)s, wrote = %(wrote)s, empty = %(empty)s where id = %(id)s returning *",
+        {
+            "id": row_id,
+            "status": values["status"],
+            "passed": result["status"] in flight_checks.PASSED,
+            "exit_code": values.get("exit_code"),
+            "error": None if found else "Duckbuild stopped waiting for the run to finish.",
+            "started_at": values.get("started_at"),
+            "ended_at": values.get("ended_at"),
+            "log": text,
+            "truncated": truncated,
+            "wrote": wrote,
+            "empty": nothing or None,
+        },
+    ).fetchone()
+    assert row is not None
+    return row
 
 
 def _clone(
@@ -959,7 +1111,10 @@ def read_runs(worker: Worker, conn: Conn, api: Any, flight: dict[str, Any], toke
     deployed it isn't news.
     """
     first = flight["checked_at"] is None
-    for found in sorted(api.runs(flight["flight_id"], RUNS_READ), key=lambda r: r["run_number"]):
+    newest = api.runs(flight["flight_id"], RUNS_READ)
+    for version in {r.get("flight_version") for r in newest}:
+        keep_chart(conn, api, flight["flight_id"], version)
+    for found in sorted(newest, key=lambda r: r["run_number"]):
         values = run_values(found)
         known = conn.execute(
             "select id, status from flight_runs where flight_id = %s and run_number = %s",
@@ -983,12 +1138,7 @@ def read_runs(worker: Worker, conn: Conn, api: Any, flight: dict[str, Any], toke
         assert row is not None
         if values["status"] not in flights.FINISHED:
             continue
-        try:
-            lines = api.logs(flight["flight_id"], values["run_number"], flights.LOG_LINES + 1)
-        except RunError as e:
-            lines = [f"Duckbuild couldn't read this run's log: {e}"]
-        truncated = len(lines) > flights.LOG_LINES
-        text = "\n".join(lines[-flights.LOG_LINES :]).replace(token, "****")
+        text, truncated = _read_log(api, flight["flight_id"], values["run_number"], [token])
         conn.execute(
             "update flight_runs set log = %s, log_truncated = %s where id = %s", (text, truncated, row["id"])
         )
@@ -1000,6 +1150,59 @@ def read_runs(worker: Worker, conn: Conn, api: Any, flight: dict[str, Any], toke
         if values["status"] == "succeeded" and not first and landings.watched(conn, flight["id"]):
             land(conn, api, flight, row["id"], values, text, truncated)
     conn.execute("update flights set checked_at = now() where id = %s", (flight["id"],))
+
+
+def _read_log(api: Any, flight_id: Any, run_number: int, secrets: list[str]) -> tuple[str, bool]:
+    """A finished run's log, as it's kept."""
+    try:
+        lines = api.logs(flight_id, run_number, flights.LOG_LINES + 1)
+    except RunError as e:
+        lines = [f"Duckbuild couldn't read this run's log: {e}"]
+    return kept_log(lines, secrets)
+
+
+def kept_log(lines: list[str], secrets: list[str]) -> tuple[str, bool]:
+    """A log's last lines with secrets masked, and whether there were more."""
+    text = "\n".join(lines[-flights.LOG_LINES :])
+    for secret in secrets:
+        text = text.replace(secret, "****")
+    return text, len(lines) > flights.LOG_LINES
+
+
+def keep_chart(conn: Conn, api: Any, flight_id: Any, version: int | None) -> None:
+    """Keep a flight version's chart, once, for the pages of the runs it makes."""
+    if (
+        version is None
+        or conn.execute(
+            "select 1 from flight_charts where flight_id = %s and version = %s", (flight_id, version)
+        ).fetchone()
+    ):
+        return
+    try:
+        chart = (api.version(flight_id, version).get("metadata") or {}).get("chart") or ""
+    except RunError as e:
+        log.info("Couldn't read the chart of version %s of flight %s: %s", version, flight_id, e)
+        return
+    conn.execute(
+        "insert into flight_charts (flight_id, version, chart) values (%s, %s, %s) on conflict do nothing",
+        (flight_id, version, chart),
+    )
+
+
+def _wrote(
+    api: Any, flight_id: Any, name: str, run_uuid: str | None, log_text: str, truncated: bool, database: str
+) -> tuple[list[str] | None, list[str]]:
+    """The tables a run wrote (None when that can't be told), and those of them it said got no rows."""
+    # A truncated log may have lost some of its effects, so it only counts when it's whole.
+    wrote = None if truncated else landings.effects(log_text, database)
+    if wrote is None and run_uuid:
+        try:
+            wrote = landings.written(api.queries(flight_id, run_uuid), database)
+        except RunError as e:
+            log.info("Couldn't read the queries of %s's run %s: %s", name, run_uuid, e)
+    # Row counts come only from the effects: a table the queries wrote may have got rows.
+    nothing = [t for t in landings.empty(log_text, database) if t in wrote] if wrote and not truncated else []
+    return wrote, nothing
 
 
 def land(
@@ -1021,14 +1224,11 @@ def land(
     ).fetchone()
     assert env is not None
     database = env["target_database"]
-    # A truncated log may have lost some of its effects, so it only counts when it's whole.
-    wrote = None if truncated else landings.effects(log_text, database)
-    if wrote is None and values["run_uuid"]:
-        try:
-            wrote = landings.written(api.queries(flight["flight_id"], values["run_uuid"]), database)
-        except RunError as e:
-            log.info("Couldn't read the queries of %s's run %s: %s", flight["name"], values["run_number"], e)
+    wrote, nothing = _wrote(
+        api, flight["flight_id"], flight["name"], values["run_uuid"], log_text, truncated, database
+    )
     wrote = landings.in_database(wrote, database)
+    nothing = landings.in_database(nothing, database)
     try:
         log.info(
             "%s for %s's run %s",
@@ -1038,8 +1238,6 @@ def land(
         )
     except RunError as e:
         log.warning("Couldn't publish %s's new data to the share's readers: %s", flight["name"], e)
-    # Row counts come only from the effects: a table the queries wrote may have got rows.
-    nothing = [t for t in landings.empty(log_text, database) if t in wrote] if wrote and not truncated else []
     conn.execute(
         "update flight_runs set wrote = %s, empty = %s where id = %s", (wrote, nothing or None, flight_run_id)
     )

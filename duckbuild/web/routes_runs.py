@@ -14,6 +14,9 @@ from psycopg.types.json import Jsonb
 from duckbuild import (
     audit,
     diffs,
+    flight_charts,
+    flight_checks,
+    flights,
     ingest,
     job_types,
     landings,
@@ -561,6 +564,60 @@ def _results(conn: Conn, run_id: int, run_steps: list[dict[str, Any]]) -> dict[s
     }
 
 
+def _flight_runs(conn: Conn, run_id: int) -> list[dict[str, Any]]:
+    """The flights a flights check ran, or found already run, with what its page says about each."""
+    row = conn.execute("select flights_report from runs where id = %s", (run_id,)).fetchone()
+    report = row["flights_report"] if row else None
+    if report is None:
+        # Still going: the runs it has started, with what's known of them.
+        started = conn.execute(
+            "select * from pull_request_flight_runs where run_id = %s order by id", (run_id,)
+        ).fetchall()
+        return [
+            {
+                "name": r["name"],
+                "run": {"id": r["id"], "status": flight_checks.shown_status(r)},
+                "notes": [],
+                "url": f"/runs/{run_id}/flights/{r['id']}",
+            }
+            for r in started
+        ]
+    return [
+        {
+            "name": f["name"],
+            "run": f["run"],
+            "notes": flight_checks.notes(f["run"]) or ([f["run"]["error"]] if f["run"].get("error") else []),
+            "url": f"/runs/{f['run']['check_run']}/flights/{f['run']['id']}" if "id" in f["run"] else None,
+        }
+        for f in report["flights"]
+        if f.get("run")
+    ]
+
+
+@router.get("/runs/{run_id}/flights/{flight_run_id}")
+def show_pr_flight_run(run_id: int, flight_run_id: int, ctx: Operator) -> Response:
+    """A pull request's run of a flight, from the check that ran it."""
+    row = ctx.conn.execute(
+        "select x.*, exists (select 1 from pull_request_flights p where p.flight_id = x.flight_id) as deployed"
+        " from pull_request_flight_runs x where x.id = %s and x.run_id = %s",
+        (flight_run_id, run_id),
+    ).fetchone()
+    if row is None:
+        raise NotFound()
+    return ctx.render(
+        "runs/flight.html",
+        run={**_run(ctx.conn, run_id), "log": row["log"], "log_truncated": row["log_truncated"]},
+        flight_run=row,
+        status=flight_checks.shown_status(row),
+        f=next((f for f in _flight_runs(ctx.conn, run_id) if f["run"].get("id") == flight_run_id), None),
+        # Closing the pull request deletes its flights, and their pages with them.
+        motherduck_url=flights.app_url(row["flight_id"], row["run_number"]) if row["deployed"] else None,
+        finished=row["status"] in flights.FINISHED,
+        log_lines=flights.LOG_LINES,
+        workflow=flight_charts.for_run(ctx.conn, "pull_request_flight_runs", row, row["flight_id"]),
+    )
+
+
 @router.get("/runs/{run_id}")
 def show_run(run_id: int, ctx: Viewer) -> Response:
     if not ctx.can("operator"):
@@ -585,6 +642,7 @@ def show_run(run_id: int, ctx: Viewer) -> Response:
         last_seq=lines[-1]["seq"] if lines else 0,
         **_results(ctx.conn, run_id, run_steps),
         steps=run_steps,
+        flight_runs=_flight_runs(ctx.conn, run_id),
         landed=_landed(ctx, run_id),
         # A diff holds rows of the data itself, so it's for operators and admins, not viewers.
         diff=diffs.load(ctx.conn, run_id),
@@ -669,6 +727,7 @@ def run_log(run_id: int, ctx: Operator, after: int = 0, results_seen: int = 0) -
     return ctx.render(
         "runs/_log_update.html",
         run=run,
+        flight_runs=_flight_runs(ctx.conn, run_id) if run["kind"] == "flights_check" else [],
         lines=lines,
         last_seq=lines[-1]["seq"] if lines else after,
         **(panel or {"result_total": total}),

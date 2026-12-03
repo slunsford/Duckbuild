@@ -298,17 +298,18 @@ RESULT_ROW = obj(
 FLIGHT_RUN_STATUS = field(
     "string",
     "requested (Duckbuild hasn't started it yet), pending, running, succeeded, failed, interrupted (ended with"
-    " no exit code), cancelled, or error (MotherDuck didn't start it).",
+    " no exit code), cancelled, or error (it didn't start, or never finished while Duckbuild waited).",
 )
 FLIGHT_RUN = obj(
     id=field("integer", "Duckbuild's id for the run."),
     run_number=field("integer?", "MotherDuck's number for it, once it has started."),
+    pull_request=field("integer?", "The pull request whose flights check ran it; null for any other run."),
     status=FLIGHT_RUN_STATUS,
     scheduled=field("boolean", "Whether MotherDuck's schedule started it."),
     started_by=field("string?"),
     flight_version=field("integer?"),
     exit_code=field("integer?"),
-    error=field("string?", "Why it didn't start."),
+    error=field("string?", "Why it didn't start, or why Duckbuild doesn't know how it ended."),
     created_at=field("date-time"),
     started_at=field("date-time?"),
     ended_at=field("date-time?"),

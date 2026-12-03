@@ -21,6 +21,7 @@ from typing import Any
 
 from duckbuild import runs, schedules
 from duckbuild.db import Conn
+from duckbuild.flights import events
 
 log = logging.getLogger(__name__)
 
@@ -60,9 +61,7 @@ def qualify(name: str, database: str) -> str:
 def effects(log_text: str | None, database: str) -> list[str] | None:
     """The tables a run's @flight-run lines say it wrote, or None when it printed none."""
     found: list[str] = []
-    for line in (log_text or "").splitlines():
-        if not line.lstrip().startswith("@flight-run"):
-            continue
+    for line in events(log_text):
         for match in EFFECT.finditer(line):
             value = next(g for g in match.groups() if g is not None)
             for effect in value.split(","):
@@ -72,30 +71,64 @@ def effects(log_text: str | None, database: str) -> list[str] | None:
     return sorted(set(found)) if found else None
 
 
-STEP = re.compile(r"^\s*@flight-run\s+\S+\s+(running|ok|failed|skipped)\b")
+STEP = re.compile(r"^@flight-run\s+\S+\s+(running|ok|failed|skipped)\b")
 ROWS = re.compile(r"""(?:^|\s)rows=(?:"([^"]*)"|'([^']*)'|(\S+))""")
 
 
-def empty(log_text: str | None, database: str) -> list[str]:
-    """The tables a run's @flight-run lines say got no rows: each finished step that names one printed rows=0
-    or was skipped. A step that names a table without a count may have loaded it, and so may one whose count
-    covers several tables when it isn't 0."""
-    counted: dict[str, bool] = {}
-    for line in (log_text or "").splitlines():
+def steps(log_text: str | None, database: str) -> list[dict[str, Any]]:
+    """Each finished step a run's @flight-run lines report: its status, its rows as printed (None without a count)
+    and the tables it names."""
+    out: list[dict[str, Any]] = []
+    for line in events(log_text):
         step = STEP.match(line)
         if not step or step.group(1) == "running":
             continue
         rows = ROWS.search(line)
-        count = next(g for g in rows.groups() if g is not None) if rows else None
-        none = step.group(1) == "skipped" or count == "0"
+        tables: list[str] = []
         for match in EFFECT.finditer(line):
             value = next(g for g in match.groups() if g is not None)
             for effect in value.split(","):
                 kind, _, name = effect.strip().partition(":")
                 if kind == "table" and name:
-                    table = qualify(name, database)
-                    counted[table] = counted.get(table, True) and none
-    return sorted(t for t, none in counted.items() if none)
+                    tables.append(qualify(name, database))
+        out.append(
+            {
+                "status": step.group(1),
+                "rows": next(g for g in rows.groups() if g is not None) if rows else None,
+                "tables": tables,
+            }
+        )
+    return out
+
+
+def counts(log_text: str | None, database: str) -> dict[str, int | None]:
+    """The rows a run's finished steps say each table got, added up. None when a step names a table without a count,
+    since it may have loaded it, or with one that covers several tables and isn't 0."""
+    out: dict[str, int | None] = {}
+    for step in steps(log_text, database):
+        rows = step["rows"]
+        if step["status"] == "skipped" or rows == "0":
+            count = 0
+        elif rows and rows.isdecimal() and len(step["tables"]) == 1:
+            count = int(rows)
+        else:
+            count = None
+        for table in step["tables"]:
+            so_far = out.get(table, 0)
+            out[table] = None if so_far is None or count is None else so_far + count
+    return out
+
+
+def empty(log_text: str | None, database: str) -> list[str]:
+    """The tables a run's @flight-run lines say got no rows: each finished step that names one printed rows=0
+    or was skipped."""
+    return sorted(t for t, count in counts(log_text, database).items() if count == 0)
+
+
+def as_own(table: str, clone: str, database: str) -> str:
+    """A table in a pull request's clone of a database, named as the database's own."""
+    prefix = clone.lower() + "."
+    return f"{database.lower()}.{table.removeprefix(prefix)}" if table.startswith(prefix) else table
 
 
 def written(queries: list[str], database: str) -> list[str] | None:
@@ -398,6 +431,18 @@ def landed_tables(
     wrote = {t for r in rows for t in r["wrote"]}
     loaded = {t for r in rows for t in set(r["wrote"]) - set(r["empty"] or [])}
     return names, sorted(loaded), source, sorted(wrote - loaded)
+
+
+def state_run(conn: Conn, job_id: int) -> int | None:
+    """The build whose manifest says which sources read a table: the latest successful one in the job's environment,
+    else in the one it defers to."""
+    state = conn.execute(
+        "select s.run_id from environment_state s join jobs j on j.id = %s"
+        " where s.environment_id in (j.environment_id, j.defer_environment_id)"
+        " order by s.environment_id = j.environment_id desc limit 1",
+        (job_id,),
+    ).fetchone()
+    return state["run_id"] if state else None
 
 
 def selectors(manifest: Path, tables: list[str], database: str, alias: str) -> list[str] | None:

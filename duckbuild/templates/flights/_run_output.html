@@ -1,0 +1,19 @@
+{# A flight run's workflow and log. #}
+{% from "_macros.html" import copy_button with context %}
+{% if workflow %}{% include "flights/_workflow.html" %}{% endif %}
+
+<section class="panel">
+  <h2>Log</h2>
+  {% if run.log is not none %}
+  {% if run.log_truncated %}<p class="muted">Only the last {{ log_lines }} lines are kept.</p>{% endif %}
+  <div class="code-block" data-copy-scope>
+    <div class="code-actions">{{ copy_button("Copy Log", "pre") }}</div>
+    <pre class="run-log">{% for line in run.log.splitlines() %}{{ line|log_line }}
+{% endfor %}</pre>
+  </div>
+  {% elif finished %}
+  <p class="muted">There's no log for this run.</p>
+  {% else %}
+  <p class="muted">Waiting for the run's first lines…</p>
+  {% endif %}
+</section>

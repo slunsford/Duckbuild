@@ -1,0 +1,69 @@
+{# A flight run's steps, as flight_charts.view lays them out: what leads to what, then each step's progress and time. #}
+{% macro rail(row) -%}
+<svg class="workflow-rail" width="{{ workflow.width }}" height="{{ workflow.height }}" aria-hidden="true">
+  {% for link in row.links %}<g class="link link-{{ link.state }}"><path d="{{ link.path }}"/>{% if link.arrow %}<path class="link-arrow" d="{{ link.arrow }}"/>{% endif %}</g>{% endfor %}
+  <g class="mark mark-{{ row.status }}" transform="translate({{ row.x }} {{ workflow.height // 2 }})">
+    {% if row.status == "skipped" %}<circle r="4.5"/><path d="M-3.2 -3.2L3.2 3.2"/>
+    {% elif row.decision %}<path d="M0 -6L6 0L0 6L-6 0z"/>
+    {% else %}<circle r="5"/>{% endif %}
+  </g>
+</svg>
+{%- endmacro %}
+
+{% macro effects(row) -%}
+{% for e in row.effects %}<span class="workflow-effect" title="{{ e.title }}"><i class="fa-solid {{ e.icon }}" aria-hidden="true"></i><span>{{ e.text }}</span></span>{% endfor %}
+{%- endmacro %}
+
+{% macro timing(row) -%}
+<span class="workflow-progress">{{ row.progress }}</span>
+<span class="workflow-time" aria-hidden="true">
+  {% for t in workflow.ticks %}<span class="workflow-grid" style="left: {{ t.left }}%"></span>{% endfor %}
+  {% if row.bar %}<span class="workflow-bar workflow-bar-{{ row.status }}" style="left: {{ row.bar.left }}%; width: {{ row.bar.width }}%"></span>{% endif %}
+</span>
+<span class="workflow-took">{{ row.took or "" }}</span>
+{%- endmacro %}
+
+{% macro step(row, opens) -%}
+{{ rail(row) }}
+<span class="workflow-step">
+  <span class="workflow-label" title="{{ row.label }}">{{ row.label }}</span>
+  <span class="visually-hidden">{{ row.words }}</span>
+  {% if opens %}<i class="fa-solid fa-chevron-right workflow-chevron" aria-hidden="true"></i>{% endif %}
+  {{ effects(row) }}
+</span>
+{{ timing(row) }}
+{%- endmacro %}
+
+<section class="panel workflow" style="--rail: {{ workflow.width }}px">
+  <div class="workflow-row workflow-head">
+    <h2>Workflow</h2>
+    <span class="workflow-progress">Progress</span>
+    <span class="workflow-time" aria-hidden="true">{% for t in workflow.ticks %}<span class="workflow-tick" style="left: {{ t.left }}%">{{ t.label }}</span>{% endfor %}</span>
+    <span class="workflow-took"></span>
+  </div>
+  {% for row in workflow.rows %}
+  {% if row.instances or row.errors %}
+  <details data-key="workflow:{{ row.id }}" {% if row.status == "failed" %}open{% endif %}>
+    <summary class="workflow-row">{{ step(row, true) }}</summary>
+    <div class="workflow-inside">
+      <svg class="workflow-rail" width="{{ workflow.width }}" aria-hidden="true">{% for b in row.below %}<g class="link link-{{ b.state }}"><line x1="{{ b.x }}" x2="{{ b.x }}" y1="0" y2="100%"/></g>{% endfor %}</svg>
+        {% for error in row.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+        {% for one in row.instances %}
+        <div class="workflow-row workflow-instance">
+          <span></span>
+          <span class="workflow-step">
+            <span class="workflow-label" title="{{ one.key }}">{{ one.key }}</span>
+            <span class="node-status node-status-{{ {"ok": "success", "failed": "error"}.get(one.status, one.status) }}{{ " visually-hidden" if one.status == "ok" }}">{{ one.words }}</span>
+            {{ effects(one) }}
+          </span>
+          {{ timing(one) }}
+        </div>
+        {% if one.error %}<p class="field-error">{{ one.error }}</p>{% endif %}
+        {% endfor %}
+    </div>
+  </details>
+  {% else %}
+  <div class="workflow-row">{{ step(row, false) }}</div>
+  {% endif %}
+  {% endfor %}
+</section>

@@ -550,7 +550,7 @@ def test_flight_pages(app, admin, sql, keys, worker, repo):
     response = browser.post("/main/ingest/flights/orders/run", follow_redirects=False)
     assert response.status_code == 303
     page = browser.get(response.headers["location"]).text
-    assert "Starting" in page and "Started manually by Ada" in page and 'hx-trigger="every 5s"' in page
+    assert "Starting" in page and "Started manually by Ada" in page and 'hx-trigger="every 2s"' in page
     browser.post(response.headers["location"] + "/cancel")
     assert sql.execute("select status from flight_runs").fetchone()["status"] == "cancelled"
     assert browser.get("/main/ingest/flights/nope").status_code == 404

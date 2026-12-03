@@ -32,13 +32,15 @@ Each deploy sets that key (`TARGET_DATABASE` unless the environment names anothe
 
 When a pull request changes a flight, Duckbuild runs it against a clone of the database and sets `DUCKBUILD_PULL_REQUEST` to the pull request's number. A flight can check it to load less, for example a day instead of a month.
 
+The check links each run and shows the rows each table got beside production's last successful run. It also warns about progress lines that won't be read as intended. Once a flight passes, later pushes don't run it again until its code, requirements, config or settings change. Rerunning a check that failed tries only the flights that failed, and rerunning one that passed runs them all.
+
 ## Failing
 
 A flight that fails must exit non-zero, for example by letting an exception escape `main()`. Duckbuild alerts on a run that fails, and only a run that succeeds counts as landed.
 
 ## Saying What It Loaded
 
-When a flight a dbt job watches succeeds, the job builds only the dbt sources that read the tables the flight loaded rows into, and what's downstream of them. To know which tables those are, Duckbuild reads MotherDuck's `@flight-run` progress lines from the flight's log. Print one when a step starts and one when it ends, each on its own flushed line:
+When a flight a dbt job watches succeeds, the job builds only the dbt sources that read the tables the flight loaded rows into, and what's downstream of them. To know which tables those are, Duckbuild reads MotherDuck's `@flight-run` progress lines from the flight's log. Print one when a step starts and one when it ends, each on its own flushed line. A logger's prefix before the marker is fine if it's only times, numbers and a level, such as `2026-05-31 10:22:01 INFO @flight-run load ok`:
 
 ```python
 print("@flight-run load running", flush=True)

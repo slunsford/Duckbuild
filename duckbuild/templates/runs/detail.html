@@ -52,6 +52,12 @@
 </section>
 {% endif %}
 
+{% if flight_runs %}{% include "runs/_flight_runs.html" %}
+{% elif run.kind == "flights_check" and not finished %}
+{# Where the flights go once the first one starts. #}
+<div id="flight-runs" hidden></div>
+{% endif %}
+
 {% if buckets %}
 {% include "runs/_results.html" %}
 {% elif not finished %}
