@@ -108,7 +108,7 @@
     <div class="choice-group {% if errors.get('landed_flights') %}has-error{% endif %}" role="group" aria-labelledby="landed-flights-label">
       <p class="choice-label" id="landed-flights-label">Flights</p>
       {#- All keeps the job watching every flight there, including ones deployed later; the others step aside. #}
-      <label class="check landed-all"><input type="checkbox" name="landed_all_flights" {% if values.get('landed_all_flights') %}checked{% endif %}> All, Including Flights Deployed Later</label>
+      <label class="check landed-all"><input type="checkbox" name="landed_all_flights" {% if values.get('landed_all_flights') %}checked{% endif %}> All Current and Future Flights</label>
       {% for f in landable %}
       <label class="check"><input type="checkbox" name="landed_flights" value="{{ f.id }}" {% if f.id in values.get('landed_flights', []) %}checked{% endif %}> {{ f.name }}{% if f.missing_since %} <span class="muted">(not in the repository)</span>{% endif %}</label>
       {% endfor %}
@@ -116,11 +116,11 @@
     </div>
     <div class="choice-group" role="radiogroup" aria-labelledby="landed-mode-label">
       <p class="choice-label" id="landed-mode-label">Start</p>
-      <label class="check"><input type="radio" name="landed_mode" value="all" {% if values.get('on_flights_landed') != 'each' %}checked{% endif %}> Once All of Them Have Landed</label>
-      <label class="check"><input type="radio" name="landed_mode" value="each" {% if values.get('on_flights_landed') == 'each' %}checked{% endif %}> After Each One Lands</label>
+      <label class="check"><input type="radio" name="landed_mode" value="all" {% if values.get('on_flights_landed') != 'each' %}checked{% endif %}> After All Flights Land</label>
+      <label class="check"><input type="radio" name="landed_mode" value="each" {% if values.get('on_flights_landed') == 'each' %}checked{% endif %}> After Each Flight Lands</label>
     </div>
-    <div class="landed-deadline">{{ field("landed_deadline_hours", "Start Anyway After", values, errors, type="number", hint="Hours after the first landing. If a flight still hasn't landed by then, for example because it keeps failing, the run builds what has. Leave empty to wait as long as it takes.", attrs='min="1" max="168"') }}</div>
-    {{ field("landed_wait_minutes", "Wait for More Landings", values, errors, type="number", hint="Minutes without another landing before it starts, so flights that land close together start one run.", attrs='min="0" max="1440"') }}
+    <div class="landed-deadline">{{ field("landed_deadline_hours", "Landing Deadline", values, errors, type="number", hint="Hours after the first landing. If a flight still hasn't landed by then, for example because it keeps failing, the run builds what has. Leave empty to wait as long as it takes.", attrs='min="1" max="168"') }}</div>
+    {{ field("landed_wait_minutes", "Landing Delay", values, errors, type="number", hint="Minutes without another landing before it starts, so flights that land close together start one run.", attrs='min="0" max="1440"') }}
     {% elif flights_source %}
     {% if errors.get('landed_flights') %}<p class="form-error" role="alert">{{ errors.landed_flights }}</p>{% endif %}
     <p class="field-hint">{{ flights_source.name }} hasn't deployed any flights yet. Deploy them from <a href="{{ env_url(flights_source.project_slug, flights_source.slug) }}">its page</a>, then choose them here.</p>
@@ -144,7 +144,7 @@
       {% if errors.get('schedule') %}<p class="form-error" role="alert">{{ errors.schedule }}</p>{% endif %}
     </div>
     {% endif %}
-    <div class="landed-window">{{ field("landed_window_minutes", "Window Before Each Time", values, errors, type="number", hint="Minutes before each time when landings can start it.", attrs='min="0" max="1440"') }}</div>
+    <div class="landed-window">{{ field("landed_window_minutes", "Landing Window", values, errors, type="number", hint="Minutes before each time when landings can start it.", attrs='min="0" max="1440"') }}</div>
   </fieldset>
   {% endif %}
 
@@ -154,10 +154,10 @@
     <input type="hidden" name="on_pull_request" value="on">
     <p class="field-hint" id="pr-help">Builds each pull request's latest commit and reports the result on the pull request. Each pull request builds into a database of its own, and deferring above to an environment with a successful build means only what changed is built, for example <code>build --select state:modified+</code>. A pull request's own run never counts as that build. Pull requests from forks don't run.</p>
     <div class="field">
-      <label for="pr_isolation">Build Each Pull Request Into</label>
+      <label for="pr_isolation">Pull Request Builds</label>
       <select id="pr_isolation" name="pr_isolation" aria-describedby="isolation-help">
-        <option value="database" {% if values.get('pr_isolation') != 'schema' %}selected{% endif %}>Its Own Database</option>
-        <option value="schema" {% if values.get('pr_isolation') == 'schema' %}selected{% endif %}>Its Own Schemas</option>
+        <option value="database" {% if values.get('pr_isolation') != 'schema' %}selected{% endif %}>Separate Database</option>
+        <option value="schema" {% if values.get('pr_isolation') == 'schema' %}selected{% endif %}>Separate Schemas</option>
       </select>
       <p class="field-hint" id="isolation-help">A database is <code>&lt;target database&gt;_pr_&lt;number&gt;</code>, and models keep the schemas they would have anywhere else. Schemas are <code>ci_pr_&lt;number&gt;</code> (and <code>ci_pr_&lt;number&gt;_&lt;custom schema&gt;</code>) in the target database. Closing the pull request drops what its runs made: a database only if Duckbuild made it, and otherwise just those schemas.</p>
     </div>

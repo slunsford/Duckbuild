@@ -9,7 +9,7 @@
 <div class="sign-in-settings">
 
 <section class="panel">
-  <h2>How People Sign In</h2>
+  <h2>Sign-in Method</h2>
   {% if oidc_on %}
   <p class="panel-intro">People sign in with {{ provider }}. Someone who has signed in with it in the last {{ passkey_days }} days can also use a passkey, so an outage doesn't lock them out. If it lasts longer, <code>duckbuild use-passkeys</code> in the web container switches back.</p>
   <form method="post" action="/admin/sign-in/method" data-confirm="Switch to passkeys? Only people with a passkey can sign in then.">
@@ -21,7 +21,7 @@
   <p class="panel-intro">People sign in with passkeys. To use single sign-on instead, set up the provider below and test it; then switch.</p>
   <form method="post" action="/admin/sign-in/method">
     <input type="hidden" name="method" value="oidc">
-    <button class="button button-primary" {% if not (configured and verified and linked) %}disabled aria-describedby="switch-help"{% endif %}><i class="fa-solid fa-right-to-bracket" aria-hidden="true"></i>Switch to Single Sign-on</button>
+    <button class="button button-primary" {% if not (configured and verified and linked) %}disabled aria-describedby="switch-help"{% endif %}><i class="fa-solid fa-right-to-bracket" aria-hidden="true"></i>Switch to SSO</button>
   </form>
   {% if not (configured and verified and linked) %}<p class="field-hint" id="switch-help">A test sign-in has to work first, so you know you can get back in.</p>{% endif %}
   {% endif %}
@@ -34,7 +34,7 @@
   <form class="form provider-form" method="post" action="/admin/sign-in/provider">
     {% with locked = oidc_on %}{% include "auth/_provider_fields.html" %}{% endwith %}
     <div class="choice-group" role="radiogroup" aria-labelledby="new-accounts-label">
-      <p class="choice-label" id="new-accounts-label">Who can sign in</p>
+      <p class="choice-label" id="new-accounts-label">New Accounts</p>
       {% for value, label in new_accounts.items() %}
       <label class="check"><input type="radio" name="oidc_new_accounts" value="{{ value }}" {% if form.oidc_new_accounts == value %}checked{% endif %}> {{ label }}</label>
       {% endfor %}

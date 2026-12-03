@@ -7,7 +7,7 @@ def test_dashboard_setup_checklist_and_overview(app, admin, sql):
     browser, _ = admin
     page = browser.get("/").text
     # The admin fixture added a project and a connection with a token; the first environment is next.
-    assert "Finish Setting Up" in page and 'href="/environments/new"' in page
+    assert "Setup Checklist" in page and 'href="/environments/new"' in page
 
     browser.post("/projects/main/environments", data=ENV)
     browser.post("/main/prod/jobs", data={"name": "Nightly", "steps": ["build"], "enabled": "on"})
@@ -18,13 +18,13 @@ def test_dashboard_setup_checklist_and_overview(app, admin, sql):
 
     page = " ".join(browser.get("/").text.split())
     # Email is the only step left, so the checklist stays until it's done.
-    assert "Finish Setting Up" in page and 'href="/admin/email"' in page
+    assert "Setup Checklist" in page and 'href="/admin/email"' in page
     assert f'href="/runs/{run_id}">Nightly</a>' in page  # queued, under Now
     assert 'Failing</span> <a href="/jobs/' in page and f"run #{run_id}" in page
-    assert "Coming Up" in page and "06:00 UTC" in page
+    assert "Upcoming Runs" in page and "06:00 UTC" in page
 
     viewer = make_viewer(app, browser)
-    assert "Finish Setting Up" not in viewer.get("/").text
+    assert "Setup Checklist" not in viewer.get("/").text
 
 
 def test_jobs_page_lists_every_environment(app, admin, sql):

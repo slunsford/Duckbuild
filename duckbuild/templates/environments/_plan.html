@@ -101,7 +101,7 @@
 
   {% if plan.imported %}
   <section class="panel">
-    <h2>Recorded on First Read</h2>
+    <h2>Newly Recorded</h2>
     <p class="panel-intro">These already existed in MotherDuck, so they were recorded as they are rather than recreated.</p>
     <ul class="plain-list">
       {% for item in plan.imported %}
@@ -135,14 +135,14 @@
   {% endif %}
   {% if confirm_ops %}
   <section class="panel confirm-panel">
-    <h2>Needs Your Confirmation</h2>
+    <h2>Confirmation Required</h2>
     <p class="panel-intro">These drop or replace something in MotherDuck and can't be undone. Each one runs only if you tick it. Replacing a share recreates it with the new settings.</p>
     <ul class="operation-list">{% for o in confirm_ops %}{{ operation(o, false) }}{% endfor %}</ul>
   </section>
   {% endif %}
   {% if relation_ops %}
   <section class="panel confirm-panel">
-    <h2>No Longer Built by dbt</h2>
+    <h2>Leftover Tables and Views</h2>
     <p class="panel-intro">These are in the schemas dbt builds into, but the manifest of each environment's latest successful run doesn't list them, so they're probably left from models that were renamed or deleted. Tick one to drop it. Keep one that something other than dbt made, and reconcile won't offer it again.</p>
     <ul class="operation-list">{% for o in relation_ops %}{{ operation(o, false) }}{% endfor %}</ul>
   </section>
@@ -161,7 +161,7 @@
   {% set problems = plan.findings|selectattr("kind", "equalto", "read_error")|list %}
   {% if problems %}
   <section class="panel">
-    <h2>Couldn't Read</h2>
+    <h2>Read Errors</h2>
     <ul class="plain-list">
       {% for f in problems %}<li><strong>{{ f.connection }}</strong>: <span class="form-error">{{ f.detail }}</span> Its environments are left out of this plan.</li>{% endfor %}
     </ul>
@@ -171,7 +171,7 @@
   {% set unattachable = plan.findings|selectattr("kind", "equalto", "not_attachable")|list %}
   {% if unattachable %}
   <section class="panel">
-    <h2>Can't Attach</h2>
+    <h2>Attachment Errors</h2>
     <p class="panel-intro">Runs fail until these are shared with the environment's account, or the attachment changes.</p>
     <ul class="plain-list">
       {% for f in unattachable %}<li><strong>{{ f.environment }}</strong>: {{ f.detail }}</li>{% endfor %}
@@ -192,7 +192,7 @@
   {% set unrecorded = plan.findings|selectattr("kind", "in", ["unrecorded_database", "unrecorded_share"])|list %}
   {% if unrecorded %}
   <section class="panel">
-    <h2>In MotherDuck, Not Recorded</h2>
+    <h2>Unrecorded in MotherDuck</h2>
     <p class="panel-intro">No environment records these. Adopting one records it as it is, without changing MotherDuck; one left here is never touched.</p>
     <table class="data-table">
       <thead><tr><th>Name</th><th>Owned By</th><th><span class="visually-hidden">Adopt</span></th></tr></thead>

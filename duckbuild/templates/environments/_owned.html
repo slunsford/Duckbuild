@@ -7,7 +7,7 @@
 } %}
 {% macro share_settings(values, prefix) -%}
 <div class="field">
-  <label for="{{ prefix }}access">Who Can Attach It</label>
+  <label for="{{ prefix }}access">Access</label>
   <select id="{{ prefix }}access" name="access">
     {% for value, label in access_labels.items() %}<option value="{{ value }}" {% if values.access == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
   </select>
@@ -30,7 +30,7 @@
 <div id="owned" class="owned">
   {% if reconcile_project %}{% include "environments/_reconcile_prompt.html" %}{% endif %}
   <section class="panel">
-    <h2>Databases It Owns</h2>
+    <h2>Owned Databases</h2>
     <p class="panel-intro">Reconcile creates any that are missing, as <code>{{ env.service_account }}</code>. Removing one here doesn't drop it: the drop waits on the <a href="{{ ctx.environments_path(env.project_slug) }}/reconcile">reconcile plan</a> until someone ticks it.</p>
     <table class="data-table">
       <thead><tr><th>Database</th><th><span class="visually-hidden">Status</span></th><th><span class="visually-hidden">Actions</span></th></tr></thead>

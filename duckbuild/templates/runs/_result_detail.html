@@ -7,7 +7,7 @@
   {% if d.file %}<dt>Defined In</dt><dd><code>{{ d.file }}</code></dd>{% endif %}
   {% if check %}<dt>Checks</dt><dd>{{ check }}</dd>{% endif %}
   {% if severity %}<dt>Severity</dt><dd>{{ severity }}</dd>{% endif %}
-  {% if where %}<dt>Only Rows Where</dt><dd><code>{{ where }}</code></dd>{% endif %}
+  {% if where %}<dt>Row Filter</dt><dd><code>{{ where }}</code></dd>{% endif %}
   {% if d.materialized %}<dt>Built As</dt><dd>{{ d.materialized }}</dd>{% endif %}
   {% if d.relation %}<dt>Relation</dt><dd><code>{{ d.relation }}</code></dd>{% endif %}
   {% if d.rows is defined %}<dt>Rows Written</dt><dd>{{ "{:,}".format(d.rows) }}</dd>{% endif %}

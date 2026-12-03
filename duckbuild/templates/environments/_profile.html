@@ -4,7 +4,7 @@
 {% set download = env_url(env.project_slug, env.slug) ~ "/profiles.yml" %}
 <section class="panel local-profile" id="profile-{{ env.slug }}">
   <header class="panel-header">
-    <h2>{{ heading or "Set Up Your Machine" }}</h2>
+    <h2>{{ heading or "Local Setup" }}</h2>
     <a class="button button-primary" href="{{ download }}" download="profiles.yml"><i class="fa-solid fa-download" aria-hidden="true"></i>Download profiles.yml</a>
   </header>
   <p class="panel-intro">The profile is the same for everyone: it names no person, and you connect with your own MotherDuck token. It's built from the current settings each time it's downloaded, and they last changed {{ datetime(profile.changed_at) }}.</p>

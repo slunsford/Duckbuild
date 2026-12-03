@@ -219,7 +219,7 @@ def test_owned_databases_cant_be_added_to_a_local_environment(admin, sql):
     with_raw_data(browser, sql)
     assert browser.post("/local/owned/databases", data={"name": "extra"}).status_code == 404
     page = browser.get("/local/edit/databases").text
-    assert "Developers" in page and "Databases It Owns" not in page
+    assert "Developers" in page and "Owned Databases" not in page
 
 
 def test_export_and_import_keep_a_local_environment(admin, sql):

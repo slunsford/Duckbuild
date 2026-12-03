@@ -324,7 +324,7 @@ def test_a_job_can_watch_all_flights_including_later_ones(app, admin, sql):
 
     orders = add_flight("orders")
     page = browser.get("/main/prod/jobs/new?type=flights").text
-    assert "All, Including Flights Deployed Later" in page
+    assert "All Current and Future Flights" in page
     created = browser.post(
         "/main/prod/jobs",
         data={

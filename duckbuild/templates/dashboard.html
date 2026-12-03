@@ -7,7 +7,7 @@
 
 {% if setup %}
 <section class="panel setup-checklist">
-  <h2>Finish Setting Up</h2>
+  <h2>Setup Checklist</h2>
   <ol class="checklist">
     {% for step in setup %}
     <li class="{{ 'is-done' if step.done }}">{% if step.done %}{{ step.label }}{% else %}<a href="{{ step.href }}">{{ step.label }}</a>{% endif %}</li>
@@ -48,7 +48,7 @@
   </section>
 
   <section class="panel">
-    <h2>Coming Up</h2>
+    <h2>Upcoming Runs</h2>
     {% if upcoming %}
     <ul class="plain-list run-feed">
       {% for s in upcoming %}
@@ -122,8 +122,8 @@
   <div class="stat-row">
     <div class="stat-tile"><p class="stat-label">Runs</p><p class="stat-value">{{ "{:,}".format(t.totals.runs) }}</p></div>
     <div class="stat-tile"><p class="stat-label">Failed</p><p class="stat-value">{{ "{:,}".format(t.totals.failed) }}</p></div>
-    <div class="stat-tile"><p class="stat-label">Success rate</p><p class="stat-value">{% if t.totals.success_rate is not none %}{{ "%.0f"|format(t.totals.success_rate * 100) }}%{% else %}—{% endif %}</p></div>
-    <div class="stat-tile"><p class="stat-label">Median run time</p><p class="stat-value">{{ t.totals.median|duration }}</p><p class="stat-note">90th percentile {{ t.totals.p90|duration }}</p></div>
+    <div class="stat-tile"><p class="stat-label">Success Rate</p><p class="stat-value">{% if t.totals.success_rate is not none %}{{ "%.0f"|format(t.totals.success_rate * 100) }}%{% else %}—{% endif %}</p></div>
+    <div class="stat-tile"><p class="stat-label">Median Run Time</p><p class="stat-value">{{ t.totals.median|duration }}</p><p class="stat-note">90th percentile {{ t.totals.p90|duration }}</p></div>
   </div>
 
   {% if not t.totals.runs %}

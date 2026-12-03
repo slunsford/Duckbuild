@@ -19,7 +19,7 @@
     <dt>Targets</dt>
     <dd><ul class="plain-list">{% for t in profile.targets %}<li><code>{{ t.name }}</code>: {{ t.where }}{% if t.default %} <span class="muted">(default)</span>{% endif %}</li>{% endfor %}</ul></dd>
     <dt>Threads</dt><dd>{{ env.threads }}</dd>
-    <dt>dbt Version</dt><dd>{{ env.dbt_version or "What the Deployed Environments Use" }}</dd>
+    <dt>dbt Version</dt><dd>{{ env.dbt_version or "Same as Deployed Environments" }}</dd>
     {% include "environments/_reads.html" %}
     <dt>Developers</dt>
     <dd>{% if developers %}{% for d in developers %}{{ d.grantee_type }} <code>{{ d.grantee }}</code>{{ ", " if not loop.last }}{% endfor %}{% else %}<span class="status status-warn">None yet.</span> {% if ctx.can("admin") %}<a href="{{ env_url(env.project_slug, env.slug) }}/edit/databases">Add their MotherDuck users or roles</a>{% else %}An admin adds their MotherDuck users or roles{% endif %} so they're granted the raw data.{% endif %}</dd>

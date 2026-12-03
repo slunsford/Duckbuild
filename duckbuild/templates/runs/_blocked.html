@@ -11,7 +11,7 @@
 {% set shown_outcomes = blocked.state in ("applying", "applied", "failed") %}
 <section id="blocked" class="panel reconcile-plan blocked-run" aria-live="polite"
   {% if blocked.active %}hx-get="/runs/{{ run.id }}/fix" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
-  <h2>What's Blocking It</h2>
+  <h2>Blocking Issues</h2>
   <p class="run-error form-error" role="alert">{{ run.error }}</p>
 
   <div class="plan-status">
@@ -64,7 +64,7 @@
   {% endif %}
 
   {% if blocked.findings and blocked.state not in ("none", "reading") %}
-  <h3>Can't Be Fixed from Here</h3>
+  <h3>Other Issues</h3>
   <ul class="plain-list">
     {% for f in blocked.findings %}
     {% if f.kind == "read_error" %}

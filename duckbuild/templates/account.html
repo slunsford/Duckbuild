@@ -194,7 +194,7 @@
     </div>
     <div class="field {% if token_errors.get('control_scope') %}has-error{% endif %}">
       {% if token_scopes %}
-      <label for="token-scope">It Can</label>
+      <label for="token-scope">Scope</label>
       <select id="token-scope" name="control_scope">
         {% for scope in token_scopes %}<option value="{{ scope }}" {% if token_form.get('control_scope') == scope %}selected{% endif %}>{{ scope|capitalize }}</option>{% endfor %}
         <option value="" {% if token_form.get('control_scope') == '' %}selected{% endif %}>None</option>
@@ -223,7 +223,7 @@
     <fieldset class="token-reach {% if token_errors.get('projects') %}has-error{% endif %}">
       <legend>Reaches</legend>
       <label class="check"><input type="radio" name="reach" value="all" {% if token_form.get('reach') != 'some' %}checked{% endif %}> Every Project</label>
-      <label class="check"><input type="radio" name="reach" value="some" {% if token_form.get('reach') == 'some' %}checked{% endif %}> Only These:</label>
+      <label class="check"><input type="radio" name="reach" value="some" {% if token_form.get('reach') == 'some' %}checked{% endif %}> Selected Projects</label>
       <div class="token-projects">
         {% for p in ctx.projects %}<label class="check"><input type="checkbox" name="projects" value="{{ p.id }}" {% if p.id in token_form.get('projects', []) %}checked{% endif %}> {{ p.name }}</label>{% endfor %}
       </div>

@@ -20,12 +20,12 @@
     <dt>Connection</dt><dd>{% if ctx.can("admin") %}<a href="/admin/connections/{{ env.connection_id }}">{{ env.connection_name }}</a>{% else %}{{ env.connection_name }}{% endif %}{% if env.organization %} <span class="muted">in {{ env.organization }}</span>{% endif %}</dd>
     <dt>Service Account</dt><dd><code>{{ env.service_account }}</code></dd>
     {% if env.kind == "flights" %}
-    <dt>Flights Write To</dt><dd><code>{{ env.target_database }}</code></dd>
+    <dt>Database</dt><dd><code>{{ env.target_database }}</code></dd>
     <dt>Flights Directory</dt><dd><code>{{ env.flights_dir }}/</code></dd>
     <dt>Database Config Key</dt><dd>{% if env.flight_database_key %}<code>{{ env.flight_database_key }}</code>{% else %}None{% endif %}</dd>
     <dt>Deploy Snapshots</dt><dd>Kept {{ env.snapshot_keep_days }} days{% if env.deploy_without_snapshot %}; deploys go ahead without one when it can&#39;t be taken{% endif %}</dd>
     <dt>Pull Request Runs</dt><dd>Up to {{ env.pr_flight_minutes }} minutes each</dd>
-    <dt>dbt Sources Call It</dt><dd><code>{{ env.source_name }}</code></dd>
+    <dt>dbt Source Name</dt><dd><code>{{ env.source_name }}</code></dd>
     <dt>Share</dt><dd>{% if flights and flights.share_name %}<code>{{ flights.share_name }}</code>, kept by Duckbuild{% else %}None yet{% endif %}</dd>
     <dt>Read By</dt>
     <dd>{% if readers %}<ul class="plain-list">{% for r in readers %}<li><a href="{{ env_url(r.project_slug, r.slug) }}">{{ r.name }}</a>{% if r.project_slug != env.project_slug %} <span class="muted">in {{ r.project_name }}</span>{% endif %} {% if r.kind == "local" %}<span class="muted">by developers{% if r.developers %}: {% for d in r.developers %}{{ d.grantee_type }} <code>{{ d.grantee }}</code>{{ ", " if not loop.last }}{% endfor %}{% else %}, none listed yet{% endif %}</span>{% else %}<span class="muted">as <code>{{ r.service_account }}</code></span>{% endif %}</li>{% endfor %}</ul>{% else %}No dbt or local environment yet{% endif %}</dd>

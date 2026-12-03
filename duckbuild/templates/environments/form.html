@@ -138,9 +138,9 @@
 
   <fieldset data-for="flights">
     <legend>Deploys</legend>
-    {{ field("snapshot_keep_days", "Keep Deploy Snapshots for (Days)", values, errors, type="number", hint="A deploy that changes a flight first takes a named snapshot of the database to restore. After this many days the name comes off, and MotherDuck's usual retention takes it.", attrs='min="1" max="3650"') }}
+    {{ field("snapshot_keep_days", "Snapshot Retention (Days)", values, errors, type="number", hint="A deploy that changes a flight first takes a named snapshot of the database to restore. After this many days the name comes off, and MotherDuck's usual retention takes it.", attrs='min="1" max="3650"') }}
     <div class="field">
-      <label class="check"><input type="checkbox" name="deploy_without_snapshot" {% if values.get('deploy_without_snapshot') %}checked{% endif %}> Deploy Without a Snapshot When One Can&#39;t Be Taken</label>
+      <label class="check"><input type="checkbox" name="deploy_without_snapshot" {% if values.get('deploy_without_snapshot') %}checked{% endif %}> Allow Deploys Without a Snapshot</label>
       <p class="field-hint">Off, a deploy that can&#39;t take its snapshot changes nothing. Turn it on only for a MotherDuck plan without named snapshots.</p>
     </div>
     {{ field("pr_flight_minutes", "Pull Request Run Limit (Minutes)", values, errors, type="number", hint="A pull request's check runs each flight it changes against a clone of the database, stopped after this long when that's shorter than the flight's own limit.", attrs='min="1" max="240"') }}
@@ -173,7 +173,7 @@
 
   <fieldset data-for="flights">
     <legend>Sharing with dbt</legend>
-    {{ field("source_name", "Name dbt Sources Use", values, errors, hint="As in database: ingest. Each dbt environment that reads from this one gets its share attached under this name. Leave empty to use the database's name.") }}
+    {{ field("source_name", "dbt Source Name", values, errors, hint="As in database: ingest. Each dbt environment that reads from this one gets its share attached under this name. Leave empty to use the database's name.") }}
   </fieldset>
 
   <fieldset data-for="dbt local">
@@ -196,7 +196,7 @@
       </div>{% endif %}
     </div>
     <div class="field hide-when-disabled {% if not other %}is-disabled{% endif %}">
-      <label for="dbt_version_other">Version to Pin</label>
+      <label for="dbt_version_other">Pinned Version</label>
       <input id="dbt_version_other" name="dbt_version_other" value="{{ pin if other else '' }}" placeholder="2.0.11" autocomplete="off" data-enabled-when="dbt_version:other" {% if not other %}disabled{% endif %}>
       <p class="field-hint">The worker installs it before this environment’s next run.</p>
     </div>

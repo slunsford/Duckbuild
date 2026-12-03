@@ -49,7 +49,7 @@
   <fieldset>
     <legend>Run History</legend>
     <div class="field {% if errors.get('history_connection_id') %}has-error{% endif %}">
-      <label for="history_connection_id">Copy to MotherDuck As</label>
+      <label for="history_connection_id">MotherDuck Connection</label>
       <select id="history_connection_id" name="history_connection_id">
         <option value="">None: keep it in Duckbuild only</option>
         {% for c in semantic_connections %}<option value="{{ c.id }}" {% if values.get('history_connection_id') == c.id %}selected{% endif %}>{{ c.name }}{% if c.organization %} ({{ c.organization }}){% endif %}</option>{% endfor %}

@@ -14,8 +14,8 @@ router = APIRouter()
 
 CALLBACK = "/auth/oidc/callback"
 NEW_ACCOUNTS = {
-    "invite": "Only People an Admin Has Invited",
-    "viewer": "Anyone the Provider Signs In, as a Viewer",
+    "invite": "Invited People Only",
+    "viewer": "Anyone from the Provider, as a Viewer",
 }
 
 

@@ -4,7 +4,7 @@
 {% block content %}
 <section class="auth-card">
   {% if recovery and instance.sign_in_method == "passkeys" %}
-  <h1>Get Back into {{ instance.name }}</h1>
+  <h1>Restore Access to {{ instance.name }}</h1>
   <p>Create a passkey for <strong>{{ recovery.email }}</strong>. You'll sign in with it from now on.</p>
   <form class="passkey-form" data-passkey="register" data-options-url="/recover/{{ token }}/options" data-finish-url="/passkeys/register">
     <p class="form-error" role="alert" hidden></p>
