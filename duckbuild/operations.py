@@ -223,6 +223,7 @@ JOB_FIELDS = (
     "on_pull_request",
     "pr_isolation",
     "diff_samples",
+    "diff_skip_time_columns",
     "on_merges_and_releases",
     "on_flights_landed",
     "landed_wait_minutes",

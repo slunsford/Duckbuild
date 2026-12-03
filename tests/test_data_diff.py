@@ -1,6 +1,7 @@
 """The data diff: which models a pull request run compares, how, and where the report shows up."""
 
 import json
+from datetime import UTC, datetime, timedelta
 
 import duckdb
 import pytest
@@ -245,6 +246,75 @@ def test_a_key_that_does_not_work_gives_way_to_the_next(duck):
     assert m["note"] == "id isn't unique, gone isn't in both, so whole rows were compared."
 
 
+def timed(**extra):
+    return {**entry(), "skip_time_columns": True, "days_between": (1, 1), **extra}
+
+
+def test_columns_that_change_with_time_alone_are_skipped(duck):
+    select = (
+        " as select range as id, range + {day} as days_since_order, greatest(5 - range - {day}, 0) as days_until_due,"
+        " range + {day} as visits, timestamp '2026-01-01' + interval {day} day as synced_at,"
+        " timestamp '2026-01-01' + interval {day} day as updated_at from range(10)"
+    )
+    duck.execute("create table prod.orders" + select.format(day=0))
+    duck.execute("create table pr.orders" + select.format(day=1))
+    [m] = data_diff.compare_all(duck, [timed()])
+    columns = {c["name"]: c for c in m["columns"]}
+    assert {n: c["skipped"] for n, c in columns.items() if c["skipped"]} == {
+        "days_since_order": "+1 day",
+        "days_until_due": "-1 day",
+        "synced_at": "later",
+    }
+    # A count that isn't of days and a business timestamp are still compared.
+    assert columns["visits"]["changed"] == columns["updated_at"]["changed"] == 10
+    shown = {"base_relation": None, "head_relation": None, **m}
+    assert {c["name"] for c in diffs.changed_columns(shown)} == {"visits", "updated_at"}
+
+    [off] = data_diff.compare_all(duck, [entry()])
+    assert not any(c["skipped"] for c in off["columns"])
+    # Moved by a day, but the builds are further apart than that: the model changed.
+    [other] = data_diff.compare_all(duck, [timed(days_between=(3, 4))])
+    assert [c["name"] for c in other["columns"] if c["skipped"]] == ["synced_at"]
+
+
+def test_a_day_count_that_changed_unevenly_or_a_timestamp_that_went_back_is_compared(duck):
+    duck.execute(
+        "create table prod.orders as select range as id, 5 as days_open, now() as synced_at from range(4)"
+    )
+    duck.execute(
+        "create table pr.orders as select range as id, case when id = 2 then 60 else 6 end as days_open,"
+        " now() - interval 1 day as synced_at from range(4)"
+    )
+    [m] = data_diff.compare_all(duck, [timed()])
+    assert not any(c["skipped"] for c in m["columns"]) and m["changed_rows"] == 4
+
+
+def test_without_a_key_metadata_timestamps_are_skipped(duck):
+    duck.execute("create table prod.events as select 1 as n, timestamp '2026-01-01' as _loaded_at")
+    duck.execute("create table pr.events as select 1 as n, timestamp '2026-01-02' as _loaded_at")
+    [m] = data_diff.compare_all(duck, [{**entry("events", key=None), "skip_time_columns": True}])
+    assert (m["added_rows"], m["removed_rows"]) == (0, 0)
+
+
+def test_which_names_read_as_day_counts_and_metadata():
+    assert all(map(data_diff.is_day_count, ["days_since_order", "daysUntilDue", "ACCOUNT_AGE", "tenure"]))
+    assert not any(map(data_diff.is_day_count, ["orders_last_7_days", "average", "day_of_week", "amount"]))
+    assert all(
+        map(data_diff.is_metadata_time, ["synced_at", "_fivetran_synced", "dbt_loaded_at", "_updated_at"])
+    )
+    assert not any(map(data_diff.is_metadata_time, ["updated_at", "created_at", "sold_at", "dbt_valid_from"]))
+
+
+def test_the_days_between_two_builds_cover_any_time_zone():
+    def ran(day, hour):
+        start = datetime(2026, 1, day, hour, tzinfo=UTC)
+        return start, start + timedelta(minutes=20)
+
+    assert data_diff.days_between(ran(1, 6), ran(1, 15)) == (1, 1)
+    assert data_diff.days_between(ran(1, 6), ran(2, 15)) == (1, 2)
+    assert data_diff.days_between(ran(1, 6), ran(4, 5)) == (2, 3)
+
+
 def test_a_model_that_fails_does_not_stop_the_others(duck):
     duck.execute("create table prod.orders as select 1 as id")
     duck.execute("create table pr.orders as select 1 as id")
@@ -350,7 +420,7 @@ def test_a_pull_request_run_diffs_its_models_and_reports_them(
     browser, _ = admin
     page = browser.get(f"/runs/{run['id']}").text
     assert 'id="data-diff"' in page and 'id="diff-orders"' in page
-    assert "Changed Rows" in page and "<td>-1</td>" in page
+    assert "Changed Rows" in page and "<td><del>20</del> <ins>-1</ins></td>" in page
 
     # So does the API, summary first and one model in full.
     client = agent(app, make_token(browser, scope="operate"))
@@ -363,6 +433,38 @@ def test_a_pull_request_run_diffs_its_models_and_reports_them(
     ]
     report = call(client, "get_ci_report", pull_request=7).json()
     assert report["jobs"][0]["data_diff"] == "1 of 1 model changed, 1 removed"
+
+
+def test_the_environments_build_is_dated_by_the_last_run_that_built_the_model(
+    app, sql, keys, worker, hub, github_setup, repo
+):
+    _, job_id, base_run = deferred_ci_job(sql, keys, worker)
+    # The run deferred to finished just now without building orders; an older one built it.
+    older = runs.enqueue_job(sql, sql.execute("select job_id from runs").fetchone()["job_id"], "manual")
+    for run_id, days in ((base_run, 0), (older, 3)):
+        sql.execute(
+            "update runs set status = 'success', started_at = now() - make_interval(days => %s, mins => 5),"
+            " finished_at = now() - make_interval(days => %s) where id = %s",
+            (days, days, run_id),
+        )
+    sql.execute(
+        "insert into run_nodes (run_id, unique_id, resource_type, status)"
+        " values (%s, 'model.analytics.orders', 'model', 'success')",
+        (older,),
+    )
+    seen = []
+    worker.run_diff = lambda token, entries, *a: seen.extend(entries) or []
+    deliver(app, pull_request("opened", branch(repo, "feature", manifest=HEAD_MANIFEST)))
+    worker.process_webhooks()
+    worker.run_once()
+    assert [(e["skip_time_columns"], e["days_between"]) for e in seen] == [(True, (3, 4))]
+
+    seen.clear()
+    sql.execute("update jobs set diff_skip_time_columns = false where id = %s", (job_id,))
+    deliver(app, pull_request("synchronize", branch(repo, "again", manifest=HEAD_MANIFEST)))
+    worker.process_webhooks()
+    worker.run_once()
+    assert len(seen) == 1 and "skip_time_columns" not in seen[0]
 
 
 def test_a_job_that_does_not_defer_has_no_diff_to_make(app, sql, keys, worker, hub, github_setup, repo):
@@ -452,6 +554,24 @@ def test_the_ci_job_form_sets_the_sample_rows(admin, sql):
     assert browser.post("/prod/jobs", data={**form, "diff_samples": "101"}).status_code == 422
     browser.post("/prod/jobs", data={**form, "diff_samples": "0"})
     assert sql.execute("select diff_samples from jobs").fetchone()["diff_samples"] == 0
+
+
+def test_the_ci_job_form_sets_whether_time_based_columns_are_skipped(admin, sql):
+    browser, _ = admin
+    browser.post("/projects/main/environments", data=ENV)
+    form = {
+        "name": "PR build",
+        "steps": ["build"],
+        "enabled": "on",
+        "on_pull_request": "on",
+        "job_type": "ci",
+    }
+    browser.post("/prod/jobs", data={**form, "diff_skip_time_columns": "on"})
+    job = sql.execute("select id, diff_skip_time_columns as skips from jobs").fetchone()
+    assert job["skips"] is True
+    saved = browser.post(f"/jobs/{job['id']}", data=form)
+    assert saved.status_code == 200
+    assert sql.execute("select diff_skip_time_columns as skips from jobs").fetchone()["skips"] is False
 
 
 def stored_model(**overrides):

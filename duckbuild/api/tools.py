@@ -527,6 +527,7 @@ def get_job(call: Call) -> dict[str, Any]:
             "pull_requests": job["on_pull_request"],
             "pull_request_builds_into": job["pr_isolation"] if job["on_pull_request"] else None,
             "diff_sample_rows": job["diff_samples"] if job["on_pull_request"] else None,
+            "diff_skip_time_columns": job["diff_skip_time_columns"] if job["on_pull_request"] else None,
             "merges_and_releases": job["on_merges_and_releases"],
             "flights_landed": {
                 "start": job["on_flights_landed"],
@@ -1344,6 +1345,11 @@ JOB_PROPERTIES = {
         "type": "integer",
         "description": "How many rows added, removed and changed a pull request's data diff keeps per model, 0 to 100.",
     },
+    "diff_skip_time_columns": {
+        "type": "boolean",
+        "description": "Leave columns that change with time alone out of a pull request's data diff: counts of"
+        " days since or until a date, and metadata timestamps such as synced_at. Default true.",
+    },
     "on_flights_landed": {
         "type": ["string", "null"],
         "enum": ["each", "all", None],
@@ -1412,6 +1418,8 @@ def _job_form(call: Call, current: dict[str, Any], environment_id: int, project_
         ("diff_samples", str(get("diff_sample_rows", current.get("diff_samples", 20)))),
         *[("steps", s) for s in steps],
     ]
+    if get("diff_skip_time_columns", current.get("diff_skip_time_columns", True)):
+        pairs.append(("diff_skip_time_columns", "on"))
     landed = get("on_flights_landed", current.get("on_flights_landed"))
     if landed:
         pairs += [("on_flights_landed", "on"), ("landed_mode", str(landed))]

@@ -162,6 +162,10 @@
       <p class="field-hint" id="isolation-help">A database is <code>&lt;target database&gt;_pr_&lt;number&gt;</code>, and models keep the schemas they would have anywhere else. Schemas are <code>ci_pr_&lt;number&gt;</code> (and <code>ci_pr_&lt;number&gt;_&lt;custom schema&gt;</code>) in the target database. Closing the pull request drops what its runs made: a database only if Duckbuild made it, and otherwise just those schemas.</p>
     </div>
     {{ field("diff_samples", "Diff Sample Rows", values, errors, type="number", hint="How many rows added, removed and changed the diff keeps for each model, from 0 to 100. They're shown to operators and admins, and kept in Duckbuild's database, so use 0 for data that shouldn't leave MotherDuck. Saving a diff to MotherDuck writes every differing row however many are kept here.", attrs='min="0" max="100"') }}
+    <div class="field">
+      <label class="check"><input type="checkbox" name="diff_skip_time_columns" aria-describedby="time-columns-help" {% if values.get('diff_skip_time_columns') %}checked{% endif %}> Skip Time-Based Columns in the Diff</label>
+      <p class="field-hint" id="time-columns-help">Leaves out columns that changed only because time passed between the two builds: day counts such as <code>days_since_order</code> or <code>days_until_renewal</code>, and metadata timestamps such as <code>synced_at</code>. The diff names the columns it skipped. Day counts are only found in models with a key.</p>
+    </div>
   </fieldset>
   {% endif %}
 

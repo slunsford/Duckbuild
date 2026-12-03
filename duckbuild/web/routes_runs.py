@@ -170,6 +170,9 @@ def validate_job(form, default_environment_id: int) -> tuple[dict[str, Any], dic
         "landed_all_flights": form.get("landed_all_flights") == "on",
         "pr_isolation": "schema" if form.get("pr_isolation") == "schema" else "database",
         "diff_samples": str(form.get("diff_samples", "20")).strip(),
+        # Only a CI job's form has the checkbox; any other job keeps the default.
+        "diff_skip_time_columns": form.get("diff_skip_time_columns") == "on"
+        or form.get("on_pull_request") != "on",
         "defer_environment_id": int(form["defer_environment_id"])
         if str(form.get("defer_environment_id", "")).isdigit()
         else None,
