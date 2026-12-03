@@ -1,23 +1,23 @@
 """Validate and convert uploaded branding images.
 
-Raster uploads are decoded and re-encoded, so what's stored and served is a clean PNG: no metadata, no
-trailing bytes, and a bounded size. A logo may also be an SVG, checked for anything that could run.
+Uploads are decoded and re-encoded, so what's stored and served is a clean image: no metadata, no trailing bytes,
+and a bounded size.
 """
 
 import io
-import re
-import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
-MAX_SVG_BYTES = 256 * 1024
 MAX_SIDE = 4096
 RASTER_FORMATS = {"PNG": "PNG", "JPEG": "JPEG", "WEBP": "WebP", "GIF": "GIF", "ICO": "ICO"}
-LOGO_MAX = (640, 256)  # Shown at 1.75rem tall; this leaves room for 4x screens.
-FAVICON_MIN = 32
-TOUCH_SIZE = 180
+OG_SIZE = (1200, 630)  # What link previews are drawn at, 1.91:1.
+OG_MIN = (600, 315)  # Under this, sites show a small thumbnail or nothing.
+ICON_MIN = 32
+ICON_IDEAL = 512  # The largest size a platform asks for.
+ICON_MAX = 1024
 ICO_SIZES = [(16, 16), (32, 32), (48, 48)]
 PHOTO_SIDE = 256  # Shown at up to 4rem; this covers 4x screens at the sidebar's size and 2x at the largest.
 
@@ -82,104 +82,98 @@ def _open(data: bytes, result: Checked) -> tuple[Image.Image, str] | None:
     return image, fmt
 
 
-def check_svg(data: bytes, result: Checked) -> bool:
-    if len(data) > MAX_SVG_BYTES:
-        result.errors.append(f"The SVG is {len(data) / 1024:.0f} KB; the limit is 256 KB.")
-        return False
-    if re.search(rb"<!(DOCTYPE|ENTITY)", data, re.I):
-        result.errors.append("The SVG has a DOCTYPE or entity declaration, which isn't allowed.")
-        return False
-    try:
-        root = ET.fromstring(data)
-    except ET.ParseError:
-        result.errors.append("That isn't a readable SVG.")
-        return False
-    if root.tag.split("}")[-1] != "svg":
-        result.errors.append("That isn't an SVG.")
-        return False
-    for el in root.iter():
-        name = el.tag.split("}")[-1].lower()
-        if name in {"script", "foreignobject", "iframe", "embed", "object"}:
-            result.errors.append(f"The SVG contains a <{name}> element, which isn't allowed.")
-            return False
-        for attr, value in el.attrib.items():
-            attr = attr.split("}")[-1].lower()
-            if attr.startswith("on"):
-                result.errors.append("The SVG has event handler attributes, which aren't allowed.")
-                return False
-            if attr == "href" and not value.startswith("#") and not value.startswith("data:image/"):
-                result.errors.append("The SVG links to something outside itself, which isn't allowed.")
-                return False
-    result.facts.append(f"SVG, {len(data) / 1024:.0f} KB")
-    return True
-
-
-def check_logo(data: bytes) -> Checked:
+def check_og_image(data: bytes) -> Checked:
+    """The image sites show when the app is linked to. Stored as a JPEG, which every one of them reads."""
     result = Checked()
-    if data.lstrip()[:1] == b"<":
-        if check_svg(data, result):
-            result.renditions.append(Rendition("logo", "image/svg+xml", data, 0, 0))
-        return result
     opened = _open(data, result)
     if opened is None:
         return result
     image, _ = opened
-    if image.height < 48:
-        result.warnings.append("The logo is under 48px tall and may look soft on high-density screens.")
-    if image.width / image.height > 6:
-        result.warnings.append("The logo is very wide; the header shows it 1.75rem tall.")
-    image.thumbnail(LOGO_MAX, Image.Resampling.LANCZOS)
-    result.renditions.append(Rendition("logo", "image/png", _png(image), image.width, image.height))
+    width, height = OG_SIZE
+    if image.width < OG_MIN[0] or image.height < OG_MIN[1]:
+        result.errors.append(
+            f"The image is {image.width}×{image.height}; use {width}×{height}, or at least {OG_MIN[0]}×{OG_MIN[1]}."
+        )
+        return result
+    if abs(image.width / image.height / (width / height) - 1) > 0.03:
+        result.warnings.append(f"The image isn't {width}×{height} or the same shape, so sites may crop it.")
+    if image.width < width or image.height < height:
+        result.warnings.append(f"The image is smaller than {width}×{height} and may look soft.")
+    scale = max(width / image.width, height / image.height)
+    if scale < 1:
+        size = (round(image.width * scale), round(image.height * scale))
+        image = image.resize(size, Image.Resampling.LANCZOS)
+    out = io.BytesIO()
+    _on_white(image).save(out, "JPEG", quality=90, subsampling=0, optimize=True)
+    result.renditions.append(Rendition("og_image", "image/jpeg", out.getvalue(), image.width, image.height))
     return result
 
 
-def check_favicon(data: bytes) -> Checked:
-    """Validate the source image and make the sizes browsers ask for from it."""
+def check_icon(data: bytes) -> Checked:
+    """Validate the icon and keep it at a bounded size. `icon_file` makes each platform's version from it."""
     result = Checked()
     opened = _open(data, result)
     if opened is None:
         return result
     image, _ = opened
-    side = min(image.size)
-    if side < FAVICON_MIN:
-        result.errors.append(
-            f"The image is {image.width}×{image.height}; use one at least {FAVICON_MIN}px on each side."
-        )
+    edge = max(image.size)
+    if edge < ICON_MIN:
+        result.errors.append(f"The image is {image.width}×{image.height}; use {ICON_IDEAL}×{ICON_IDEAL}.")
         return result
     if image.width != image.height:
         result.warnings.append("The image isn't square, so it is centered on a transparent square.")
-    if side < TOUCH_SIZE:
+    if edge < ICON_IDEAL:
         result.warnings.append(
-            f"The image is under {TOUCH_SIZE}px, so the touch icon is scaled up and may look soft."
+            f"The image is smaller than {ICON_IDEAL}×{ICON_IDEAL}, so larger icons may look soft."
         )
-    elif side < 512:
-        result.warnings.append("Use at least 512×512 to keep the icons sharp on every device.")
+    image.thumbnail((ICON_MAX, ICON_MAX), Image.Resampling.LANCZOS)
+    result.renditions.append(Rendition("icon", "image/png", _png(image), image.width, image.height))
+    return result
 
+
+def _on_white(image: Image.Image) -> Image.Image:
+    flat = Image.new("RGBA", image.size, (255, 255, 255, 255))
+    flat.alpha_composite(image)
+    return flat.convert("RGB")
+
+
+# What each platform asks for, by file name: its side in pixels, or None for the icon's own.
+ICON_FILES = {
+    "icon.png": None,  # The app's own pages, beside the name.
+    "favicon.ico": 48,  # Holds 16, 32 and 48px, for browsers and Windows shortcuts.
+    "icon-32.png": 32,  # Browser tabs.
+    "apple-touch-icon.png": 180,  # iPhone and iPad home screens, and the Mac's Dock.
+    "icon-192.png": 192,  # The manifest's, for Android and for installing on a desktop.
+    "icon-512.png": 512,
+    "icon-maskable-512.png": 512,  # Android crops this one to the launcher's shape.
+}
+
+
+@lru_cache(maxsize=32)
+def icon_file(source: bytes, name: str) -> tuple[str, bytes]:
+    """One of ICON_FILES made from the stored icon, as (content type, data)."""
+    image = Image.open(io.BytesIO(source)).convert("RGBA")
     edge = max(image.size)
     square = Image.new("RGBA", (edge, edge), (0, 0, 0, 0))
     square.paste(image, ((edge - image.width) // 2, (edge - image.height) // 2))
+    size = ICON_FILES[name] or edge
 
-    def scaled(size: int) -> Image.Image:
-        return square.resize((size, size), Image.Resampling.LANCZOS)
-
-    png32 = scaled(32)
-    result.renditions.append(Rendition("favicon_png", "image/png", _png(png32), 32, 32))
-
-    ico = io.BytesIO()
-    scaled(256).save(ico, "ICO", sizes=ICO_SIZES)
-    result.renditions.append(Rendition("favicon_ico", "image/x-icon", ico.getvalue(), 48, 48))
-
-    # iOS draws a transparent touch icon on black, so this one is flattened onto white.
-    touch = Image.new("RGBA", (TOUCH_SIZE, TOUCH_SIZE), (255, 255, 255, 255))
-    touch.alpha_composite(scaled(TOUCH_SIZE))
-    result.renditions.append(
-        Rendition("touch_icon", "image/png", _png(touch.convert("RGB")), TOUCH_SIZE, TOUCH_SIZE)
-    )
-    # The source itself, kept at a bounded size so the review page and a later re-derive have it.
-    source = square if edge <= 1024 else square.resize((1024, 1024), Image.Resampling.LANCZOS)
-    result.renditions.append(Rendition("favicon", "image/png", _png(source), source.width, source.height))
-    result.facts.append("Makes a 32px favicon, a multi-size .ico (16, 32, 48px) and a 180px touch icon.")
-    return result
+    if name == "favicon.ico":
+        out = io.BytesIO()
+        square.resize((256, 256), Image.Resampling.LANCZOS).save(out, "ICO", sizes=ICO_SIZES)
+        return "image/x-icon", out.getvalue()
+    if name == "icon-maskable-512.png" and square.getextrema()[3][0] < 255:
+        # Only the middle is sure to be seen, so an icon with a transparent edge is drawn smaller. One that fills its
+        # square is left to be cropped, as its background is.
+        inner = round(size * 0.7)
+        canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        canvas.paste(square.resize((inner, inner), Image.Resampling.LANCZOS), ((size - inner) // 2,) * 2)
+        return "image/png", _png(_on_white(canvas))
+    scaled = square.resize((size, size), Image.Resampling.LANCZOS)
+    if name in {"apple-touch-icon.png", "icon-maskable-512.png"}:
+        # iOS draws a transparent icon on black, so this one is on white.
+        return "image/png", _png(_on_white(scaled))
+    return "image/png", _png(scaled)
 
 
 def check_photo(data: bytes) -> Checked:

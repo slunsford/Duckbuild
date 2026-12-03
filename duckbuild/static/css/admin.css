@@ -46,7 +46,7 @@
   margin-bottom: 0.5rem;
   form { margin: 0; }
   img { max-height: 3rem; max-width: 16rem; object-fit: contain; }
-  img.current-favicon { width: 2rem; height: 2rem; }
+  img.current-og_image { max-height: none; max-width: min(20rem, 100%); border-radius: var(--radius); }
 }
 
 .image-review {
@@ -61,11 +61,14 @@
   flex-wrap: wrap;
   gap: 1rem;
   margin-bottom: 1rem;
+
+  .og-preview { width: 30rem; max-width: 100%; border: 1px solid var(--border); border-radius: var(--radius); }
 }
 
 .image-preview {
   display: grid;
-  justify-items: center;
+  grid-template-rows: 1fr auto;
+  place-items: center;
   gap: 0.4rem;
   margin: 0;
   padding: 0.75rem;
@@ -78,6 +81,7 @@
 
   img { max-height: 4rem; max-width: 12rem; object-fit: contain; }
   img.icon-touch { border-radius: 20%; }
+  img.icon-round { border-radius: 50%; }
   &.image-preview-dark { background: #161616; color: #bbb; }
 }
 

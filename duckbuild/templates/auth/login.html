@@ -1,6 +1,8 @@
 {% extends "base.html" %}
 {% from "_macros.html" import sso_button %}
 {% block title %}Sign in{% endblock %}
+{% block og_title %}{{ instance.name }}{% endblock %}
+{% block og_path %}{{ next }}{% endblock %}
 {% block page_class %}page-narrow{% endblock %}
 {% block content %}
 <section class="auth-card">

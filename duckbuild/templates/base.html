@@ -1,17 +1,11 @@
 {% from "_macros.html" import avatar %}
 {%- set brand = instance.name if instance else "Duckbuild" -%}
-{%- macro brand_link(with_logo) -%}
-{#- Where there's room, the logo sits above the name. Otherwise (no logo, or the phone top bar) the favicon goes
-    beside the name, or, without one, the name's first letter on an accent tile. #}
-{%- set show_logo = with_logo and instance and instance.logo_url %}
-<a class="brand{{ ' has-logo' if show_logo }}" href="/">
-  {%- if show_logo %}<img class="brand-logo" src="{{ instance.logo_url }}" alt="">{% endif %}
-  <span class="brand-line">
-    {#- With a logo, the favicon or letter is still here for the collapsed rail, which has no room for the logo. #}
-    {%- if instance and instance.favicon_url %}<img class="brand-icon{{ ' rail-only' if show_logo }}" src="{{ '/brand/icon.png?v=' ~ instance.favicon_url.split('v=')[-1] if instance.favicon_url.startswith('/brand/') else instance.favicon_url }}" alt="">
-    {%- else %}<span class="brand-mark{{ ' rail-only' if show_logo }}" aria-hidden="true">{{ brand[:1] }}</span>{% endif %}
-    <span class="brand-name">{{ brand }}</span>
-  </span>
+{%- macro brand_link() -%}
+{#- The icon beside the name or, without one, the name's first letter on an accent tile. #}
+<a class="brand" href="/">
+  {%- if instance and instance.icon_version %}<img class="brand-icon" src="/brand/icon.png?v={{ instance.icon_version }}" alt="">
+  {%- else %}<span class="brand-mark" aria-hidden="true">{{ brand[:1] }}</span>{% endif %}
+  <span class="brand-name">{{ brand }}</span>
 </a>
 {%- endmacro -%}
 {%- set path = request.url.path -%}
@@ -59,13 +53,38 @@
   <link rel="stylesheet" href="{{ asset('css/main.css') }}">
   <link rel="manifest" href="/manifest.webmanifest">
   {% if instance %}<style>:root { --accent: {{ instance.accent_color }}; }</style>{% endif %}
-  {%- if instance and instance.favicon_url %}
-  {%- if instance.favicon_url.startswith("/brand/") %}
-  <link rel="icon" href="{{ instance.favicon_url }}" type="image/png" sizes="32x32">
-  <link rel="icon" href="/brand/favicon.ico?v={{ instance.favicon_url.split('v=')[-1] }}" sizes="any">
-  <link rel="apple-touch-icon" href="/brand/apple-touch-icon.png?v={{ instance.favicon_url.split('v=')[-1] }}">
+  {%- if instance and instance.icon_version %}
+  <link rel="icon" href="/brand/favicon.ico?v={{ instance.icon_version }}" sizes="16x16 32x32 48x48">
+  <link rel="icon" href="/brand/icon-32.png?v={{ instance.icon_version }}" type="image/png" sizes="32x32">
+  <link rel="icon" href="/brand/icon-192.png?v={{ instance.icon_version }}" type="image/png" sizes="192x192">
+  <link rel="apple-touch-icon" href="/brand/apple-touch-icon.png?v={{ instance.icon_version }}" sizes="180x180">
+  {%- endif %}
+  {%- if instance and ctx %}
+  {#- What other sites show for a link here. They aren't signed in, so it's the sign-in page they read, which gives the
+      address it was asked for and the app's name as its title. #}
+  {%- set description = "Deploys, docs and metrics for dbt projects." %}
+  <meta name="description" content="{{ description }}">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="{{ brand }}">
+  <meta property="og:title" content="{% block og_title %}{{ self.title() }} · {{ instance.name }}{% endblock %}">
+  <meta property="og:description" content="{{ description }}">
+  <meta property="og:url" content="{{ ctx.settings.base_url }}{% block og_path %}{{ request.scope.get('duckbuild_original_path', request.url.path) }}{% endblock %}">
+  {%- if instance.og_image_version %}
+  <meta property="og:image" content="{{ ctx.settings.base_url }}/brand/og-image.jpg?v={{ instance.og_image_version }}">
+  <meta property="og:image:type" content="image/jpeg">
+  <meta property="og:image:width" content="{{ instance.og_image_width }}">
+  <meta property="og:image:height" content="{{ instance.og_image_height }}">
+  <meta property="og:image:alt" content="{{ brand }}">
+  <meta name="twitter:card" content="summary_large_image">
   {%- else %}
-  <link rel="icon" href="{{ instance.favicon_url }}">
+  {%- if instance.icon_version %}
+  <meta property="og:image" content="{{ ctx.settings.base_url }}/brand/icon-512.png?v={{ instance.icon_version }}">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="512">
+  <meta property="og:image:height" content="512">
+  <meta property="og:image:alt" content="{{ brand }}">
+  {%- endif %}
+  <meta name="twitter:card" content="summary">
   {%- endif %}
   {%- endif %}
   {#- Swap 422 responses too, so htmx forms can show their validation errors. #}
@@ -100,14 +119,14 @@
       sidebar. Wide screens show the sidebar. #}
   <header class="topbar">
     {% if section_nav %}{{ drawer_button('topbar-drawer-button') }}{% endif %}
-    {{ brand_link(false) }}
+    {{ brand_link() }}
     {{ project_picker('topbar-picker') }}
     <button class="jump-button" type="button" data-jump-open aria-label="Go to…"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i></button>
   </header>
   <aside class="sidebar" id="sidebar" aria-label="Main menu">
     <div class="sidebar-head">
       {% if section_nav %}{{ drawer_button('rail-drawer-button') }}{% endif %}
-      {{ brand_link(true) }}
+      {{ brand_link() }}
     </div>
     <button class="jump-field" type="button" data-jump-open data-tip="Go to…"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><span>Go to…</span><kbd class="jump-shortcut"></kbd></button>
     {{ project_picker('sidebar-picker') }}
@@ -172,7 +191,7 @@
   </dialog>
   {% else %}
   <header class="site-header">
-    {{ brand_link(true) }}
+    {{ brand_link() }}
   </header>
   {% endif %}
   <main class="page {% block page_class %}{% endblock %}">

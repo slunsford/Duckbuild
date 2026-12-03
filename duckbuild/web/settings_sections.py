@@ -23,7 +23,12 @@ SETTINGS_SECTIONS = [
     ),
     ("/admin/github", "GitHub", "fa-brands fa-github", "app webhook secret deliveries pull requests ci"),
     ("/admin/email", "Email", "fa-regular fa-envelope", "resend api key sender address alerts deliveries"),
-    ("/admin/branding", "Branding", "fa-solid fa-palette", "instance name logo favicon accent color theme"),
+    (
+        "/admin/branding",
+        "Branding",
+        "fa-solid fa-palette",
+        "app name icon favicon opengraph og image link preview accent color theme",
+    ),
     (
         "/admin/updates",
         "Updates",

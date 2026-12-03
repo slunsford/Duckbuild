@@ -19,7 +19,7 @@ Goals:
 - A docs site per environment, behind the same sign-in as everything else
 - A MetricFlow semantic layer that agents and apps can query
 - One API and MCP server for agents and apps, with scopes: semantic layer queries, and inspecting and operating Duckbuild itself (settings, run progress and results, CI data diffs, starting and stopping jobs)
-- Brandable (name, logo, accent color), so one codebase serves a personal instance and a company's
+- Brandable (name, icon, accent color), so one codebase serves a personal instance and a company's
 
 ## Scope and non-goals
 
@@ -38,7 +38,7 @@ In scope:
 - Run history, artifacts and alerts (email through Resend, and push notifications), and webhooks called when jobs finish
 - A MetricFlow semantic layer
 - One API and MCP server for agents and apps: semantic layer queries and control of Duckbuild itself, with per-token scopes
-- Custom name, logo and accent color
+- Custom name, icon, link preview image and accent color
 
 Not in scope:
 
@@ -512,7 +512,7 @@ Each recipient gets their own email, sent by the worker (the only process that c
 
 **Edit pages.** A job's or environment's edit tabs each save with their own button; there is no separate Done. The breadcrumbs lead back.
 
-**Branding.** An instance sets its name, logo, favicon, accent color and sender address. These map to CSS custom properties, so the same release can carry a different name and look at each install. In the sidebar and on the sign-in page, the logo shows above the name. Where there's no logo, and always in the phone top bar, the favicon sits beside the name instead, and without a favicon the name's first letter on an accent tile stands in.
+**Branding.** An instance sets its app name, icon, OpenGraph Image, accent color and sender address, so the same release can carry a different name and look at each install; the accent color is a CSS custom property. The icon sits beside the name in the sidebar, the phone top bar and on the sign-in page; without one, the name's first letter on an accent tile stands in. One upload (ideally 512×512) makes every size browsers, iOS, Android and the web app manifest ask for. The OpenGraph Image (ideally 1200×630) is what other sites show for a link to the app, with the icon standing in without one. Those sites aren't signed in, so every link's preview comes from the sign-in page: the app's name and nothing about the page itself.
 
 **Sign-in.** Each instance uses one of two methods:
 

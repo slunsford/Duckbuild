@@ -41,7 +41,7 @@
         <button class="button">Save sender</button>
       </div>
       {% if sender_error %}<p class="field-error" id="sender-help">{{ sender_error }}</p>
-      {% else %}<p class="field-hint" id="sender-help">Alerts are sent from this address. Its domain must be verified in Resend. The name shown is the instance name from <a href="/admin/branding">Branding</a>.</p>{% endif %}
+      {% else %}<p class="field-hint" id="sender-help">Alerts are sent from this address. Its domain must be verified in Resend. The name shown is the app name from <a href="/admin/branding">Branding</a>.</p>{% endif %}
     </div>
   </form>
   <form class="inline-form" method="post" action="/admin/email/test">

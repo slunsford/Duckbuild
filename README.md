@@ -13,7 +13,7 @@ Duckbuild is a self-hosted, open-source replacement for dbt Cloud, built for tea
 - Publishes MotherDuck guides from a repo subdirectory
 - Sends failure and recovery alerts through Resend
 - Serves a MetricFlow semantic layer with an MCP server
-- Takes a custom name, logo and accent color
+- Takes a custom name, icon, link preview image and accent color
 
 ## Stack
 

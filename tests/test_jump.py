@@ -38,4 +38,4 @@ def test_settings_pages_carry_the_settings_on_them_as_terms(admin):
     browser, _ = admin
     menu = browser.get("/jump").text
     branding = menu.split('href="/admin/branding"')[1].split(">")[0]
-    assert "logo" in branding and "favicon" in branding and "accent" in branding
+    assert "icon" in branding and "opengraph" in branding and "accent" in branding

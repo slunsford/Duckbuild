@@ -23,7 +23,7 @@ self.addEventListener("push", (event) => {
   event.waitUntil(self.registration.showNotification(data.title || "Alert", {
     body: data.body || "",
     tag: data.tag,
-    icon: "/apple-touch-icon.png",
+    icon: "/brand/icon-192.png",
     data: { url: data.url || "/" },
   }));
 });
@@ -65,8 +65,20 @@ def manifest(ctx: Public) -> Response:
         "theme_color": ctx.instance["accent_color"],
         "background_color": "#ffffff",
     }
-    if ctx.instance.get("favicon_url", "") and str(ctx.instance["favicon_url"]).startswith("/brand/"):
-        body["icons"] = [{"src": "/apple-touch-icon.png", "sizes": "180x180", "type": "image/png"}]
+    if version := ctx.instance["icon_version"]:
+        body["icons"] = [
+            {
+                "src": f"/brand/{name}?v={version}",
+                "sizes": f"{size}x{size}",
+                "type": "image/png",
+                "purpose": purpose,
+            }
+            for name, size, purpose in (
+                ("icon-192.png", 192, "any"),
+                ("icon-512.png", 512, "any"),
+                ("icon-maskable-512.png", 512, "maskable"),
+            )
+        ]
     return Response(json.dumps(body), media_type="application/manifest+json")
 
 

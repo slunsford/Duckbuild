@@ -14,7 +14,6 @@ from duckbuild.web.context import Admin, Ctx, NotFound, Public
 router = APIRouter(prefix="/admin")
 
 HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
-ASSET_URL = re.compile(r"^(https://[^\s\"'<>]+|/[^\s\"'<>/][^\s\"'<>]*)$")
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
@@ -46,7 +45,7 @@ def _check(ctx: Ctx, kind: str) -> branding.Checked:
         "select data from brand_images where kind = %s and state = 'pending'", (kind,)
     ).fetchone()
     assert row is not None
-    return (branding.check_logo if kind == "logo" else branding.check_favicon)(bytes(row["data"]))
+    return IMAGE_CHECKS[kind](bytes(row["data"]))
 
 
 @router.get("/branding")
@@ -101,78 +100,57 @@ async def save_accent(ctx: Admin, accent_color: Annotated[str, Form()]) -> Respo
 
 # Branding images: an upload is checked and held as pending until an admin reviews it and applies it.
 
-IMAGE_KINDS = {"logo": "logo_url", "favicon": "favicon_url"}
-# The sizes served for each kind, and where the instance row points to them.
-ACTIVE_KINDS = {"logo": ["logo"], "favicon": ["favicon", "favicon_png", "favicon_ico", "touch_icon"]}
+IMAGE_CHECKS = {"icon": branding.check_icon, "og_image": branding.check_og_image}
 
 
 @router.post("/branding/{kind}/upload")
 async def upload_image(kind: str, file: UploadFile, ctx: Admin) -> Response:
-    if kind not in IMAGE_KINDS:
+    if kind not in IMAGE_CHECKS:
         raise NotFound()
-    data = await file.read(branding.MAX_UPLOAD_BYTES + 1)
-    result = (branding.check_logo if kind == "logo" else branding.check_favicon)(data)
+    result = IMAGE_CHECKS[kind](await file.read(branding.MAX_UPLOAD_BYTES + 1))
     if not result.ok:
         return _branding_page(ctx, upload_errors={kind: result.errors}, status=422)
     ctx.conn.execute("delete from brand_images where state = 'pending' and kind = %s", (kind,))
-    # The original upload (re-encoded) is what's held; applying it derives the rest again.
-    main = next(r for r in result.renditions if r.kind == kind)
+    image = result.renditions[0]
     ctx.conn.execute(
         "insert into brand_images (kind, state, content_type, data, width, height, filename)"
         " values (%s, 'pending', %s, %s, %s, %s, %s)",
-        (kind, main.content_type, main.data, main.width, main.height, (file.filename or "")[:200]),
+        (kind, image.content_type, image.data, image.width, image.height, (file.filename or "")[:200]),
     )
     return RedirectResponse(f"/admin/branding#{kind}", status_code=303)
 
 
 @router.get("/branding/{kind}/pending")
-def pending_image(kind: str, ctx: Admin, size: str = "") -> Response:
-    if kind not in IMAGE_KINDS:
-        raise NotFound()
+def pending_image(kind: str, ctx: Admin, name: str = "") -> Response:
+    """An upload waiting for review; for an icon, `name` picks one of the files made from it."""
     row = ctx.conn.execute(
         "select content_type, data from brand_images where kind = %s and state = 'pending'", (kind,)
     ).fetchone()
     if row is None:
         raise NotFound()
     content_type, data = row["content_type"], bytes(row["data"])
-    if kind == "favicon" and size in {"favicon_png", "touch_icon"}:
-        derived = next(r for r in branding.check_favicon(data).renditions if r.kind == size)
-        content_type, data = derived.content_type, derived.data
+    if kind == "icon" and name in branding.ICON_FILES:
+        content_type, data = branding.icon_file(data, name)
     return _image_response(content_type, data, immutable=False)
 
 
 @router.post("/branding/{kind}/apply")
 def apply_image(kind: str, ctx: Admin) -> Response:
-    if kind not in IMAGE_KINDS:
+    if kind not in IMAGE_CHECKS:
         raise NotFound()
     row = ctx.conn.execute(
         "select data from brand_images where kind = %s and state = 'pending'", (kind,)
     ).fetchone()
-    if row is None:
-        return RedirectResponse("/admin/branding", status_code=303)
-    data = bytes(row["data"])
-    result = branding.check_logo(data) if kind == "logo" else branding.check_favicon(data)
-    if not result.ok:
-        return _branding_page(ctx, upload_errors={kind: result.errors}, status=422)
-    ctx.conn.execute(
-        "delete from brand_images where state = 'active' and kind = any(%s)", (ACTIVE_KINDS[kind],)
-    )
-    for r in result.renditions:
-        ctx.conn.execute(
-            "insert into brand_images (kind, state, content_type, data, width, height)"
-            " values (%s, 'active', %s, %s, %s, %s)",
-            (r.kind, r.content_type, r.data, r.width, r.height),
-        )
-    ctx.conn.execute("delete from brand_images where state = 'pending' and kind = %s", (kind,))
-    version = hashlib.sha256(data).hexdigest()[:10]
-    url = f"/brand/{'logo' if kind == 'logo' else 'favicon.png'}?v={version}"
-    _set_image_url(ctx, kind, url)
+    if row is not None:
+        ctx.conn.execute("delete from brand_images where state = 'active' and kind = %s", (kind,))
+        ctx.conn.execute("update brand_images set state = 'active' where kind = %s", (kind,))
+        _set_image_version(ctx, kind, hashlib.sha256(bytes(row["data"])).hexdigest()[:10])
     return RedirectResponse("/admin/branding", status_code=303)
 
 
 @router.post("/branding/{kind}/discard")
 def discard_image(kind: str, ctx: Admin) -> Response:
-    if kind not in IMAGE_KINDS:
+    if kind not in IMAGE_CHECKS:
         raise NotFound()
     ctx.conn.execute("delete from brand_images where state = 'pending' and kind = %s", (kind,))
     return RedirectResponse("/admin/branding", status_code=303)
@@ -180,20 +158,25 @@ def discard_image(kind: str, ctx: Admin) -> Response:
 
 @router.post("/branding/{kind}/remove")
 def remove_image(kind: str, ctx: Admin) -> Response:
-    if kind not in IMAGE_KINDS:
+    if kind not in IMAGE_CHECKS:
         raise NotFound()
-    ctx.conn.execute("delete from brand_images where kind = any(%s)", (ACTIVE_KINDS[kind],))
-    _set_image_url(ctx, kind, None)
+    ctx.conn.execute("delete from brand_images where kind = %s", (kind,))
+    _set_image_version(ctx, kind, None)
     return RedirectResponse("/admin/branding", status_code=303)
 
 
-def _set_image_url(ctx: Ctx, kind: str, url: str | None) -> None:
-    column = IMAGE_KINDS[kind]
+def _set_image_version(ctx: Ctx, kind: str, version: str | None) -> None:
+    column = f"{kind}_version"
     before = ctx.instance[column]
-    ctx.conn.execute(sql.SQL("update instance set {} = %s").format(sql.Identifier(column)), (url,))
+    ctx.conn.execute(sql.SQL("update instance set {} = %s").format(sql.Identifier(column)), (version,))
     assert ctx.user is not None
     audit.record(
-        ctx.conn, ctx.user["id"], f"instance.{kind}", "instance", None, {column: {"from": before, "to": url}}
+        ctx.conn,
+        ctx.user["id"],
+        f"instance.{kind}",
+        "instance",
+        None,
+        {column: {"from": before, "to": version}},
     )
 
 
@@ -201,8 +184,6 @@ def _image_response(content_type: str, data: bytes, *, immutable: bool) -> Respo
     headers = {
         "Cache-Control": "public, max-age=31536000, immutable" if immutable else "no-store",
         "X-Content-Type-Options": "nosniff",
-        # An SVG opened directly can't run script or load anything.
-        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
     }
     return Response(data, media_type=content_type, headers=headers)
 
@@ -344,21 +325,14 @@ def audit_page(ctx: Admin, before: int | None = None) -> Response:
     return ctx.render("admin/audit.html", entries=entries, older=older)
 
 
-# Served to everyone: the sign-in page shows the logo and the browser asks for the icons before signing in.
+# Served to everyone: browsers ask for the icons, and sites for the OpenGraph Image, without signing in.
 
 public = APIRouter()
-SERVED = {
-    "logo": "logo",
-    "favicon.png": "favicon_png",
-    "favicon.ico": "favicon_ico",
-    "apple-touch-icon.png": "touch_icon",
-    "icon.png": "favicon",  # The source, up to 1024px: the sidebar draws it beside the name, sharp at any density.
-}
 
 
 @public.get("/brand/{name}")
 def brand_image(name: str, ctx: Public, v: str = "") -> Response:
-    kind = SERVED.get(name)
+    kind = "icon" if name in branding.ICON_FILES else "og_image" if name == "og-image.jpg" else None
     row = (
         ctx.conn.execute(
             "select content_type, data from brand_images where kind = %s and state = 'active'", (kind,)
@@ -368,7 +342,10 @@ def brand_image(name: str, ctx: Public, v: str = "") -> Response:
     )
     if row is None:
         raise NotFound()
-    return _image_response(row["content_type"], bytes(row["data"]), immutable=bool(v))
+    content_type, data = row["content_type"], bytes(row["data"])
+    if kind == "icon":
+        content_type, data = branding.icon_file(data, name)
+    return _image_response(content_type, data, immutable=bool(v))
 
 
 @public.get("/favicon.ico", include_in_schema=False)
