@@ -176,7 +176,7 @@ class NodeFeed:
     """Records each node's result as dbt finishes it, so the run page fills in while a step runs.
 
     dbt writes a JSON log file beside its console output (DBT_LOG_FORMAT_FILE=json); each NodeFinished event
-    carries a node's status, time and failing count. Messages and details come from run_results.json once the
+    carries a node's status, time and failing count, and each LogStartLine how many nodes the step runs. Messages and details come from run_results.json once the
     step ends, which `load_results` writes over these rows. A step that's killed keeps what finished.
     """
 
@@ -189,6 +189,7 @@ class NodeFeed:
         self.log_file = log_file
         self.offset = 0
         self.polled_at = 0.0
+        self.total = 0
 
     def poll(self, final: bool = False) -> None:
         now = time.monotonic()
@@ -207,16 +208,21 @@ class NodeFeed:
             return
         self.offset += end
         rows = []
+        total = self.total
         for raw in chunk[:end].splitlines():
-            if b'"NodeFinished"' not in raw:
+            if b'"NodeFinished"' not in raw and (total or b'"LogStartLine"' not in raw):
                 continue
             try:
                 event = json.loads(raw)
             except ValueError:
                 continue
-            if (event.get("info") or {}).get("name") != "NodeFinished":
-                continue
+            name = (event.get("info") or {}).get("name")
             data = event.get("data") or {}
+            if name == "LogStartLine":
+                # 0 for an ephemeral model, which dbt leaves out of its count.
+                total = total or data.get("total") or 0
+            if name != "NodeFinished":
+                continue
             node = data.get("node_info") or {}
             result = data.get("run_result") or {}
             unique_id = node.get("unique_id")
@@ -234,6 +240,12 @@ class NodeFeed:
                     result.get("execution_time"),
                     failures if isinstance(failures, int) else None,
                 )
+            )
+        if total != self.total:
+            self.total = total
+            self.conn.execute(
+                "update run_steps set node_total = %s where run_id = %s and position = %s",
+                (total, self.run_id, self.step),
             )
         if not rows:
             return

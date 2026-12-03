@@ -277,6 +277,10 @@ def test_results_show_as_nodes_finish(worker, sql, keys, repo):
         {"unique_id": "model.analytics.orders", "status": "success", "execution_time": 1.25, "message": None}
     ]
     assert run_row(sql, run_id)["status"] == "running"
+    step = sql.execute("select node_total from run_steps where run_id = %s", (run_id,)).fetchone()
+    assert step == {"node_total": 2}
+    # One log file however long it gets: the feed would lose its place in a new one.
+    assert "DBT_LOG_FILE_MAX_BYTES" in log_text(sql, run_id)
     runs.request_cancel(sql, run_id)
     thread.join(timeout=20)
     assert not thread.is_alive()

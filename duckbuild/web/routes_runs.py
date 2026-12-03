@@ -545,20 +545,29 @@ def _landed(ctx: Ctx, run_id: int) -> dict[str, Any] | None:
 
 def _steps(conn: Conn, run_id: int) -> list[dict[str, Any]]:
     return conn.execute(
-        "select position, args, status::text as status, exit_code, started_at, finished_at from run_steps"
-        " where run_id = %s order by position",
+        "select position, args, status::text as status, exit_code, started_at, finished_at, node_total"
+        " from run_steps where run_id = %s order by position",
         (run_id,),
     ).fetchall()
 
 
 def _results(conn: Conn, run_id: int, run_steps: list[dict[str, Any]]) -> dict[str, Any]:
-    """The results panel's context: node results grouped for the page, and how many there are."""
+    """The results panel's context: node results grouped for the page, and how many there are.
+
+    While a step runs, also how far along it is, counted as dbt's log does: without ephemeral models (no-op)."""
     nodes = conn.execute(
         "select step, unique_id, resource_type, status, execution_time, message, failures from run_nodes"
         " where run_id = %s order by step, unique_id",
         (run_id,),
     ).fetchall()
+    running = next((s for s in run_steps if s["status"] == "running" and s["node_total"]), None)
     return {
+        "progress": {
+            "done": sum(n["step"] == running["position"] and n["status"] != "no-op" for n in nodes),
+            "total": running["node_total"],
+        }
+        if running
+        else None,
         "buckets": results.group(nodes, {s["position"]: shlex.join(s["args"]) for s in run_steps}),
         "result_total": len(nodes),
     }

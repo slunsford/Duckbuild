@@ -105,6 +105,26 @@ def test_run_page_groups_results(app, admin, sql, keys):
     assert '<span class="result-total">46</span>' in page
 
 
+def test_run_page_shows_progress_while_a_step_runs(app, admin, sql, keys):
+    browser, _ = admin
+    run_id = runs.enqueue_job(sql, make_job(sql, make_env(sql, keys)), "manual")
+    sql.execute("update runs set status = 'running' where id = %s", (run_id,))
+    sql.execute("update run_steps set status = 'running', node_total = 8 where run_id = %s", (run_id,))
+    # dbt's total leaves out ephemeral models, which finish as no-ops.
+    for n in [*many(3, "test", "pass"), node("model.shop.ephemeral", "no-op")]:
+        sql.execute(
+            "insert into run_nodes (run_id, step, unique_id, resource_type, status) values (%s, 1, %s, %s, %s)",
+            (run_id, n["unique_id"], n["resource_type"], n["status"]),
+        )
+    page = browser.get(f"/runs/{run_id}").text
+    assert '<span class="result-total">3/8</span>' in page
+    assert '<progress class="result-progress" value="3" max="8"' in page
+
+    sql.execute("update run_steps set status = 'success' where run_id = %s", (run_id,))
+    page = browser.get(f"/runs/{run_id}").text
+    assert '<span class="result-total">4</span>' in page and "<progress" not in page
+
+
 def test_notes_drop_a_message_that_only_repeats_the_status():
     base = {"message": "Warn", "failures": 2}
     assert results.note(base) == "2 failing"

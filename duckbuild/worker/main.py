@@ -498,13 +498,19 @@ class Worker:
                 )
                 (project_dir / "target" / "run_results.json").unlink(missing_ok=True)
                 # dbt also writes its log as JSON lines, one folder per step, so results show as nodes finish.
-                # Set by environment, not flags, so a command that doesn't take them still runs.
+                # Set by environment, not flags, so a command that doesn't take them still runs. No size limit: dbt
+                # would start a new file every 10 MB, and the feed would lose its place.
                 step_logs = run_dir / "dbt-logs" / str(position)
                 feed = artifacts.NodeFeed(conn, run["id"], position, step_logs / "dbt.log")
                 exit_code, cancelled = process.run(
                     argv,
                     cwd=project_dir,
-                    env={**child_env, "DBT_LOG_PATH": str(step_logs), "DBT_LOG_FORMAT_FILE": "json"},
+                    env={
+                        **child_env,
+                        "DBT_LOG_PATH": str(step_logs),
+                        "DBT_LOG_FORMAT_FILE": "json",
+                        "DBT_LOG_FILE_MAX_BYTES": "0",
+                    },
                     log=log_writer,
                     should_cancel=heartbeat.cancel_requested.is_set,
                     on_tick=feed.poll,

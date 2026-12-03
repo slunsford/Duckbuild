@@ -40,11 +40,12 @@ status = "error" if exit_code else "success"
 if log_path := os.environ.get("DBT_LOG_PATH"):
     Path(log_path).mkdir(parents=True, exist_ok=True)
     with (Path(log_path) / "dbt.log").open("a") as log_file:
-        for name in ("NodeStart", "NodeFinished"):
+        for name in ("NodeStart", "LogStartLine", "NodeFinished"):
             event = {
                 "data": {
                     "node_info": {"unique_id": "model.analytics.orders", "resource_type": "model"},
                     "run_result": {"status": status, "execution_time": 1.25},
+                    "total": 2,
                 },
                 "info": {"name": name},
             }
