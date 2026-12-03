@@ -31,11 +31,12 @@ def model(name, database, schema="main", materialized="table", **extra):
     }
 
 
-def column_test(kind, column, on="model.analytics.orders"):
+def column_test(kind, column, on="model.analytics.orders", where=None):
     return {
         "resource_type": "test",
         "attached_node": on,
         "column_name": column,
+        "config": {"where": where},
         "test_metadata": {"name": kind, "kwargs": {"column_name": column}},
     }
 
@@ -46,7 +47,8 @@ def column_test(kind, column, on="model.analytics.orders"):
 def test_the_key_comes_from_constraints_then_tests_then_config():
     def key(**node):
         nodes = {"model.analytics.orders": model("orders", "db", **node.pop("model", {})), **node}
-        return data_diff.primary_key({"nodes": nodes}, "model.analytics.orders")
+        keys = data_diff.primary_keys({"nodes": nodes}, "model.analytics.orders")
+        return keys[0] if keys else None
 
     assert key() is None
     assert key(model={"constraints": [{"type": "primary_key", "columns": ["id", "day"]}]}) == (
@@ -75,7 +77,34 @@ def test_the_key_comes_from_constraints_then_tests_then_config():
         },
     }
     assert key(**{"test.combo": combo}) == (["store", "day"], "unique_combination_of_columns test")
+    assert key(**{"test.combo": {**combo, "config": {"where": "not is_cancelled"}}}) is None
     assert key(model={"config": {"unique_key": "order_id"}}) == (["order_id"], "unique_key config")
+
+
+def test_a_test_with_a_where_does_not_make_a_key():
+    nodes = {
+        "model.analytics.orders": model("orders", "db"),
+        "test.u_house": column_test("unique", "house_sk", where="not is_cancelled"),
+        "test.nn_house": column_test("not_null", "house_sk"),
+        "test.u_sale": column_test("unique", "sale_sk"),
+        "test.nn_sale": column_test("not_null", "sale_sk"),
+    }
+    assert data_diff.primary_keys({"nodes": nodes}, "model.analytics.orders") == [
+        (["sale_sk"], "unique and not_null tests")
+    ]
+
+
+def test_every_possible_key_is_listed_once_in_order():
+    nodes = {
+        "model.analytics.orders": model("orders", "db", config={"unique_key": "id"}),
+        "test.u_code": column_test("unique", "code"),
+        "test.u_id": column_test("unique", "id"),
+        "test.nn_id": column_test("not_null", "id"),
+    }
+    assert data_diff.primary_keys({"nodes": nodes}, "model.analytics.orders") == [
+        (["id"], "unique and not_null tests"),
+        (["code"], "unique test"),
+    ]
 
 
 # Choosing what to compare
@@ -201,6 +230,19 @@ def test_a_key_that_is_not_unique_falls_back_to_whole_rows(duck):
     assert m["primary_key"] is None and "isn't unique" in m["note"]
     assert (m["added_rows"], m["removed_rows"]) == (0, 0)
     assert not diffs.differs({**m, "column_changes": []})
+
+
+def test_a_key_that_does_not_work_gives_way_to_the_next(duck):
+    duck.execute("create table prod.orders as select 1 as id, range as code, 'open' as state from range(3)")
+    duck.execute("create table pr.orders as select 1 as id, range as code, 'closed' as state from range(3)")
+    others = [(["gone"], "unique_key config"), (["code"], "unique test")]
+    [m] = data_diff.compare_all(duck, [{**entry(), "other_keys": others}])
+    assert (m["primary_key"], m["key_source"], m.get("note")) == (["code"], "unique test", None)
+    assert (m["added_rows"], m["removed_rows"], m["changed_rows"]) == (0, 0, 3)
+
+    [m] = data_diff.compare_all(duck, [{**entry(), "other_keys": others[:1]}])
+    assert m["primary_key"] is None
+    assert m["note"] == "id isn't unique, gone isn't in both, so whole rows were compared."
 
 
 def test_a_model_that_fails_does_not_stop_the_others(duck):
