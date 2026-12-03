@@ -4,13 +4,13 @@
 {% block content %}
 {% include "admin/_settings_header.html" %}
 {% set i = updates_instance %}
-{# While the updater or worker has a request to answer, a section polls itself, so its buttons and facts follow along without a reload. While Duckbuild restarts the polls fail, and they carry on until it's back. #}
+{# While the updater or worker has a request to answer, a section polls itself, so its buttons and facts follow along without a reload. While Duckbuild restarts the polls fail, and they carry on until it's back. The version's polls name the update in progress, and the page reloads once it's installed, to pick up the new version's styles and scripts. #}
 {% set version_busy = i.update_check_requested_at or i.update_install_requested_at or active %}
 {% set dbt = namespace(busy=i.dbt_check_requested_at or i.dbt_install_requested_at or not i.dbt_version) %}
 {% for version in dbt_pinned %}{% set d = dbt_installs.get(version) %}{% if not d or d.status not in ("installed", "failed") %}{% set dbt.busy = True %}{% endif %}{% endfor %}
-{% macro poll(id, busy) %}{% if busy %}hx-get="/admin/updates" hx-trigger="every 3s" hx-select="#{{ id }}" hx-target="this" hx-swap="outerHTML"{% endif %}{% endmacro %}
+{% macro poll(id, busy, update=None) %}{% if busy %}hx-get="/admin/updates{% if update %}?installing={{ update.id }}{% endif %}" hx-trigger="every 3s" hx-select="#{{ id }}" hx-target="this" hx-swap="outerHTML"{% endif %}{% endmacro %}
 
-<section class="panel update-version" id="version" {{ poll("version", version_busy) }}>
+<section class="panel update-version" id="version" {{ poll("version", version_busy, active) }}>
   <h2>Version</h2>
   <dl class="details">
     <dt>Running</dt>

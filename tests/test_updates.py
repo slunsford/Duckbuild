@@ -454,6 +454,19 @@ def test_the_page_follows_a_check_or_install_until_it_settles(admin, sql):
     assert polls() == ["dbt"]
 
 
+def test_the_page_reloads_once_an_update_it_follows_is_installed(admin, sql, up, docker):
+    browser, _ = admin
+    up.tick(NOON)
+    browser.post("/admin/updates/install")
+    up.tick(NOON)
+    url = re.search(r'hx-get="(/admin/updates\?installing=\d+)"', browser.get("/admin/updates").text)[1]
+    poll = lambda: browser.get(url, headers={"HX-Request": "true"})  # noqa: E731
+    assert "HX-Refresh" not in poll().headers
+    sql.execute("update updates set status = 'done', finished_at = now()")
+    assert poll().headers["HX-Refresh"] == "true"
+    assert "<h2>Version</h2>" in browser.get(url).text  # Opened as a page, it's just the page
+
+
 def test_the_window_is_only_for_automatic_updates(admin, sql):
     browser, _ = admin
     sql.execute("update instance set dbt_mode = 'notify'")

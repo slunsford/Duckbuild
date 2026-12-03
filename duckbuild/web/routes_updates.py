@@ -3,7 +3,7 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Form
-from fastapi.responses import RedirectResponse, Response
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from duckbuild import audit, dbt_versions, schedules, updates
 from duckbuild.web.context import Admin, Ctx
@@ -53,7 +53,12 @@ def _page(
 
 
 @router.get("")
-def updates_page(ctx: Admin) -> Response:
+def updates_page(ctx: Admin, installing: int | None = None) -> Response:
+    """The page, and what its sections poll. A poll following an update reloads the page once that's installed."""
+    if installing is not None and "hx-request" in ctx.request.headers:
+        update = ctx.conn.execute("select status from updates where id = %s", (installing,)).fetchone()
+        if update and update["status"] == "done":
+            return HTMLResponse("", headers={"HX-Refresh": "true"})
     return _page(ctx)
 
 
