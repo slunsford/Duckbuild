@@ -18,6 +18,7 @@ import nh3
 import yaml
 from markdown_it import MarkdownIt
 from markdown_it.rules_core import StateCore
+from markdown_it.rules_inline import StateInline
 from markdown_it.token import Token
 
 # Everything nh3 allows by default, plus the structure long pages use.
@@ -81,7 +82,9 @@ STYLE_PROPERTIES = {
     "justify-content",
 }
 # Resource links (`model:orders`) resolve within the environment the page is read in.
-RESOURCE_SCHEMES = {"model", "source", "seed", "snapshot", "metric", "macro"}
+RESOURCE_KINDS = ("model", "seed", "snapshot", "source", "metric", "macro")
+# A wikilink that doesn't name its kind (`[[orders]]`) is a `wiki:` link: the first kind above with that name.
+RESOURCE_SCHEMES = {*RESOURCE_KINDS, "wiki"}
 URL_SCHEMES = {"http", "https", "mailto", "tel", *RESOURCE_SCHEMES}
 FRONT_MATTER = re.compile(r"\A---\s*\n(.*?)\n---\s*(?:\n|\Z)", re.S)
 
@@ -129,11 +132,34 @@ def _figures(state: StateCore) -> None:
             children.append(caption)
 
 
+WIKILINK = re.compile(
+    r"\[\[(?:(?P<kind>"
+    + "|".join(RESOURCE_KINDS)
+    + r"):)?(?P<name>[^\W\d][\w.]*)(?:\|(?P<text>[^\[\]\n]+))?\]\]"
+)
+
+
+def _wikilinks(state: StateInline, silent: bool) -> bool:
+    """`[[orders]]`, `[[metric:revenue]]` or `[[orders|the orders model]]`: a link to a generated page."""
+    match = WIKILINK.match(state.src, state.pos, state.posMax)
+    if not match:
+        return False
+    if not silent:
+        kind, name, text = match.group("kind", "name", "text")
+        state.push("link_open", "a", 1).attrSet("href", state.md.normalizeLink(f"{kind or 'wiki'}:{name}"))
+        state.push("text", "", 0).content = (text or name).strip()
+        state.push("link_close", "a", -1)
+    state.pos = match.end()
+    return True
+
+
 _markdown = MarkdownIt("commonmark", {"html": True, "linkify": False, "typographer": False}).enable(
     ["table", "strikethrough"]
 )
 _markdown.core.ruler.after("block", "alerts", _alerts)
 _markdown.core.ruler.after("inline", "figures", _figures)
+# After ordinary links, so `[[1]](#note)` stays one.
+_markdown.inline.ruler.after("link", "wikilinks", _wikilinks)
 
 # Rewrites one href or src; returns the new value, or None to drop the attribute.
 LinkRewriter = Callable[[str, str], str | None]

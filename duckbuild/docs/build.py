@@ -264,7 +264,8 @@ class Linker:
         self.broken: list[dict[str, str]] = []
 
     def resource(self, kind: str, name: str) -> Resource | None:
-        return self.by_name.get((kind, name))
+        kinds = content.RESOURCE_KINDS if kind == "wiki" else (kind,)
+        return next((self.by_name[k, name] for k in kinds if (k, name) in self.by_name), None)
 
     def rewriter(self, page_source: str | None, here: str):
         """A rewriter for content that appears at site directory `here`. `page_source` is the file it came from,
@@ -282,6 +283,9 @@ class Linker:
             if parts.scheme in content.RESOURCE_SCHEMES:
                 found = self.resource(parts.scheme, unquote(parts.path))
                 if found is None:
+                    if parts.scheme == "wiki":
+                        self._broken(page_source, f"[[{unquote(parts.path)}]]")
+                        return None
                     self._broken(page_source, value)
                     return value
                 return content.relative(here, found.path) + suffix

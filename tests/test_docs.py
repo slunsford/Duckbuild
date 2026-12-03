@@ -193,6 +193,26 @@ def test_links_that_go_nowhere_are_reported(tmp_path):
     assert broken == [{"page": "guides/metrics.md", "link": "nowhere.md"}]
 
 
+def test_wikilinks_go_to_generated_pages(tmp_path):
+    pages = tmp_path / "pages"
+    pages.mkdir()
+    (pages / "index.md").write_text(
+        "[[orders]], [[metric:revenue]], [[revenue]], [[raw.orders|raw orders]], [[gone]], `[[orders]]`,"
+        " [[1]](#note) and x[[0]]\n\n| Model |\n| --- |\n| [[customers\\|who]] |\n"
+    )
+    _, data = build(tmp_path)
+    html = data["views"]["pages/"]["body_html"]
+    assert '<a href="../model/orders/">orders</a>' in html
+    assert html.count('<a href="../metric/revenue/">revenue</a>') == 2
+    assert '<a href="../source/raw.orders/">raw orders</a>' in html
+    assert '<a href="../model/customers/">who</a>' in html
+    # Code, ordinary links in brackets and anything that isn't a name are left alone.
+    assert "<code>[[orders]]</code>" in html and '<a href="#note">[1]</a>' in html and "x[[0]]" in html
+    assert "wiki:" not in html
+    assert json.loads((tmp_path / "broken.json").read_text()) == [{"page": "index.md", "link": "[[gone]]"}]
+    assert content.plain("See [[model:customers]].") == "See customers."
+
+
 def test_summaries_read_as_plain_text():
     assert (
         content.plain("See [customers](model:customers). Uses `id`, mostly.")

@@ -32,6 +32,7 @@ Don't repeat the title as a `# Heading` when front matter sets it: the page's he
 
 - Another page or file in the directory: a relative link to its file, such as `[Revenue](revenue.md)` or `![Flow](flow.svg)`.
 - A generated page: `model:orders`, `source:raw.orders`, `seed:`, `snapshot:`, `metric:` or `macro:` followed by its name, such as `[orders](model:orders)`. It opens that page in whichever environment the reader is in.
+- The same, as a wikilink: `[[orders]]`, or `[[orders|the orders model]]` to set its text. A name that several things share is the model, seed or snapshot first, then the source, metric or macro; say which with `[[metric:orders]]`. A source is `[[raw.orders]]`. GitHub shows a wikilink as plain text, brackets and all.
 - A heading on the page: `#` and the heading's text in lower case, with spaces as hyphens and punctuation dropped, as on GitHub. `## How total_actual behaves` is `#how-total_actual-behaves`. A second heading with the same text gets `-1`, then `-2`.
 - Somewhere a heading doesn't reach: give the element an `id`, as in `<a id="fallback"></a>` or `<details id="fallback">`.
 
