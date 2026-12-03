@@ -108,7 +108,7 @@ def test_viewers_cannot_run_jobs_but_operators_can(app, admin, sql):
     assert make_viewer(app, browser).post(f"/jobs/{job_id}/run").status_code == 403
     operator = make_viewer(app, browser, "operator")
     assert operator.post(f"/jobs/{job_id}/run", follow_redirects=False).status_code == 303
-    assert operator.get(f"/jobs/{job_id}/edit").status_code == 403
+    assert operator.get(f"/jobs/{job_id}/settings").status_code == 403
 
 
 def test_project_settings(admin, sql):
@@ -179,8 +179,6 @@ def test_a_merge_or_release_run_says_which(admin, sql):
     listed = browser.get("/runs").text
     assert 'title="Started by a merge to main"><i class="fa-solid fa-code-merge"' in listed
     assert 'title="Started by release v1.4.0"><i class="fa-solid fa-tag"' in listed
-    assert "When a release is published" in browser.get(f"/jobs/{jobs['prod']}").text
-    assert "After a merge to main" in browser.get(f"/jobs/{jobs['staging']}").text
 
 
 def test_the_runs_list_filters_by_words_and_status(admin, sql, keys):

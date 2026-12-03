@@ -33,7 +33,7 @@ def recipients_for(
 
 
 # A job's alerts tab, or a flight's page.
-BACK = re.compile(r"^/(jobs/\d+/edit/alerts|([a-z][a-z0-9_-]*/){1,2}flights/[^/?#\\]+)$")
+BACK = re.compile(r"^/(jobs/\d+/settings/alerts|([a-z][a-z0-9_-]*/){1,2}flights/[^/?#\\]+)$")
 
 
 def _back(value: str | None, default: str) -> str:
@@ -78,7 +78,11 @@ def _add(
 def add_environment_recipient(project: str, slug: str, ctx: Admin, email: Annotated[str, Form()]) -> Response:
     env = _environment(ctx.conn, project, slug)
     return _add(
-        ctx, email, environment_id=env["id"], job_id=None, back=f"{ctx.env_path(project, slug)}/edit/alerts"
+        ctx,
+        email,
+        environment_id=env["id"],
+        job_id=None,
+        back=f"{ctx.env_path(project, slug)}/settings/alerts",
     )
 
 
@@ -137,7 +141,7 @@ def add_project_recipient_from_job(
 @router.post("/jobs/{job_id}/recipients")
 def add_job_recipient(job_id: int, ctx: Operator, email: Annotated[str, Form()]) -> Response:
     _job(ctx.conn, job_id)
-    return _add(ctx, email, environment_id=None, job_id=job_id, back=f"/jobs/{job_id}/edit/alerts")
+    return _add(ctx, email, environment_id=None, job_id=job_id, back=f"/jobs/{job_id}/settings/alerts")
 
 
 @scoped.post("/{slug}/flights/{name}/recipients")
@@ -155,7 +159,7 @@ def add_flight_recipient(
     return _add(ctx, email, environment_id=None, job_id=None, flight_id=flight["id"], back=back)
 
 
-@router.get("/jobs/{job_id}/edit/alerts")
+@router.get("/jobs/{job_id}/settings/alerts")
 def edit_job_alerts(job_id: int, ctx: Operator) -> Response:
     job = _job(ctx.conn, job_id)
     return ctx.render(
@@ -198,7 +202,7 @@ def remove_recipient(recipient_id: int, ctx: Operator, back: Annotated[str, Form
     )
     audit.record(ctx.conn, ctx.user["id"], "alert_recipient.remove", *target, {"email": row["email"]})
     if row["job_id"]:
-        default = f"/jobs/{row['job_id']}/edit/alerts"
+        default = f"/jobs/{row['job_id']}/settings/alerts"
     elif row["flight_id"]:
         default = (
             f"{ctx.env_path(row['project_slug'], row['slug'])}/flights/{quote(row['flight_name'], safe='')}"
@@ -206,7 +210,7 @@ def remove_recipient(recipient_id: int, ctx: Operator, back: Annotated[str, Form
     elif row["project_id"]:
         default = f"/admin/projects/{row['project_slug']}"
     else:
-        default = f"{ctx.env_path(row['project_slug'], row['slug'])}/edit/alerts"
+        default = f"{ctx.env_path(row['project_slug'], row['slug'])}/settings/alerts"
     anchor = (
         "alerts"
         if row["job_id"] or row["flight_id"]

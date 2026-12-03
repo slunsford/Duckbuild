@@ -290,7 +290,7 @@ def test_editing_what_an_environment_owns(admin, sql):
     )
     assert "Restore the database" in browser.post(f"{owned}/shares/{share_id}/restore").text
 
-    page = browser.get("/prod/edit/databases").text
+    page = browser.get("/prod/settings/databases").text
     assert "Owned Databases" in page and "analytics_marts" in page
     protected = browser.post(f"{owned}/databases", data={"name": "my_db"})
     assert "MotherDuck&#39;s default database" in protected.text
@@ -648,7 +648,7 @@ def test_checking_finds_leftovers_from_the_latest_run(admin, sql, worker):
     ]
 
     # The environment's Databases tab lists what's kept, and stopping keeping it offers the drop again.
-    tab = browser.get("/prod/edit/databases").text
+    tab = browser.get("/prod/settings/databases").text
     assert "Kept Tables" in tab and "analytics_prod.main.hand_made" in tab
     kept_id = sql.execute("select id from kept_relations").fetchone()["id"]
     browser.post(f"/prod/owned/kept/{kept_id}/remove")

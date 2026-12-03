@@ -449,8 +449,8 @@ def test_a_guides_environment_from_the_form(admin, sql, worker, repo):
     assert "Guides environment" in page.text and "<code>docs/guides/</code>" in page.text
     assert "Nothing published yet." in page.text and "/guides/publish" in page.text
     assert "Builds Into" not in page.text and "Attached" not in page.text
-    assert "/guides/edit/databases" not in browser.get("/guides/edit").text
-    assert browser.get("/guides/edit/databases").status_code == 404
+    assert "/guides/settings/databases" not in browser.get("/guides/settings").text
+    assert browser.get("/guides/settings/databases").status_code == 404
     listed = browser.get("/environments").text
     assert "fa-book-open" in listed and "Publishes <code>docs/guides/</code>" in listed
 

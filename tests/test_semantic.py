@@ -55,7 +55,7 @@ def kept_share(sql):
 def test_a_project_turns_its_semantic_layer_on_and_off(admin, sql):
     browser, _ = admin
     browser.post("/projects/main/environments", data=ENV)
-    assert "Off. Choose the environment" in browser.get("/admin/projects/main").text
+    assert "Turn it on" in browser.get("/admin/projects/main").text
     assert "None: no semantic layer" in browser.get("/admin/projects/main/edit").text
 
     # An environment without a connection isn't enough.
@@ -81,12 +81,12 @@ def test_a_project_turns_its_semantic_layer_on_and_off(admin, sql):
     page = browser.get("/admin/projects/main").text
     assert "Through the share <code>analytics_prod_semantic</code>" in page
     assert "Only the Semantic Models&#39; Tables" in page
-    assert "Kept for the Semantic Layer" in browser.get("/prod/edit/databases").text
+    assert "Kept for the Semantic Layer" in browser.get("/prod/settings/databases").text
 
     # Off again: the share waits for a person to confirm its drop.
     browser.post("/admin/projects/main", data=PROJECT | {"semantic_environment_id": ""})
     assert kept_share(sql)["removed_at"] is not None
-    assert "Off. Choose the environment" in browser.get("/admin/projects/main").text
+    assert "Turn it on" in browser.get("/admin/projects/main").text
     changes = [
         r["detail"]
         for r in sql.execute(

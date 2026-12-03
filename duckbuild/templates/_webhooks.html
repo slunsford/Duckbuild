@@ -3,7 +3,7 @@
 {% from "_macros.html" import datetime %}
 <section class="panel" id="webhooks">
   <h2>{% if job %}Webhooks{% else %}Webhooks for Jobs in {{ env.name }}{% endif %}</h2>
-  <p class="panel-intro">{% if job %}Each is set up once for {{ job.environment_name }}, so other jobs there can call it too. This job calls the ones ticked, with a POST after each of its runs that finishes the way the webhook asks.{% else %}Set up once here; each job chooses which of them it calls on its own Webhooks tab. A job calls them with a POST after each of its runs that finishes the way the webhook asks.{% endif %} Pull request runs and cancelled runs don't call them.</p>
+  <p class="panel-intro">{% if job %}This job calls the ones ticked after its runs.{% else %}Each job ticks the ones it calls on its own Webhooks tab.{% endif %}</p>
   {% if webhooks %}
   <table class="data-table webhooks-table">
     <thead><tr><th>Name</th>{% if job %}<th>This Job</th>{% endif %}<th>When</th><th>URL</th><th>Jobs</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
@@ -57,7 +57,6 @@
   </form>
   {#- Errors sit below the row, so a message under one field doesn't push the others out of line. #}
   {% if errors %}<div class="webhook-errors" role="alert">{% for message in errors.values() %}<p class="form-error">{{ message }}</p>{% endfor %}</div>{% endif %}
-  <p class="field-hint webhook-hint">The URL is sealed, so only the worker can read it, since a deploy hook's URL is its key. Its body is JSON describing the run: its status, link, commit and times, with its job, environment and project.</p>
   </details>
 </section>
 

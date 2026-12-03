@@ -304,12 +304,12 @@ def test_schedule_management(app, admin, sql):
         data={"every": "weekdays", "at": "06:00", "timezone": "America/New_York"},
     )
     assert sql.execute("select cron from job_schedules").fetchone()["cron"] == "0 6 * * 1-5"
-    page = browser.get(f"/jobs/{job}").text
-    # The job page only shows the schedule; editing it is on the Schedule tab.
-    assert "Weekdays at 06:00" in page and "(America/New York)" in page and 'action="/schedules/' not in page
-    # The next run is a moment the browser shows as a relative date; without script it reads in UTC.
-    assert re.search(r'Next run <time datetime="[^"]+">[^<]+ UTC</time>', page)
-    assert 'action="/schedules/' in browser.get(f"/jobs/{job}/edit/schedule").text
+    # The job's overview says only when it runs next, a moment the browser shows as a relative date; without script
+    # it reads in UTC.
+    overview = browser.get(f"/jobs/{job}").text
+    assert re.search(r'Next run <time datetime="[^"]+">[^<]+ UTC</time>', overview)
+    assert "Weekdays at 06:00" not in overview
+    assert 'action="/schedules/' in browser.get(f"/jobs/{job}/settings/schedule").text
 
     schedule = sql.execute("select id, next_run_at from job_schedules").fetchone()
     assert schedule["next_run_at"].astimezone(NY).hour == 6
@@ -323,17 +323,16 @@ def test_schedule_management(app, admin, sql):
         f"/jobs/{job}/blackouts",
         data={"starts_at": "22:00", "ends_at": "02:00", "timezone": "UTC", "days": "every_day"},
     )
-    assert "Every Day 22:00–02:00 UTC" in browser.get(f"/jobs/{job}").text
-    assert "No recipients for this job alone." in browser.get(f"/jobs/{job}/edit/alerts").text
+    assert "Every Day 22:00–02:00 UTC" in browser.get(f"/jobs/{job}/settings/schedule").text
+    assert "No recipients." in browser.get(f"/jobs/{job}/settings/alerts").text
 
-    # The job page links each editable fact straight to its tab, for those who can edit it.
-    page = browser.get(f"/jobs/{job}").text
-    assert f'class="fact-edit" href="/jobs/{job}/edit/schedule"' in page
-    assert f'class="fact-edit" href="/jobs/{job}/edit/alerts"' in page
+    # Operators get a job's other tabs, but not its settings.
+    page = make_viewer(app, browser, "operator").get(f"/jobs/{job}").text
+    assert f'href="/jobs/{job}/settings/schedule"' in page and f'href="/jobs/{job}/settings"' not in page
 
     viewer = make_viewer(app, browser)
     assert viewer.get(f"/jobs/{job}").status_code == 403
-    assert viewer.get(f"/jobs/{job}/edit/schedule").status_code == 403
+    assert viewer.get(f"/jobs/{job}/settings/schedule").status_code == 403
     assert (
         viewer.post(
             f"/jobs/{job}/schedules", data={"every": "daily", "at": "06:00", "timezone": "UTC"}
@@ -365,7 +364,7 @@ def test_edit_a_schedule(app, admin, sql):
     browser, _ = admin
     job, schedule = make_scheduled_job(browser, sql)
 
-    page = browser.get(f"/jobs/{job}/edit/schedule?edit={schedule}").text
+    page = browser.get(f"/jobs/{job}/settings/schedule?edit={schedule}").text
     assert "Edit Schedule" in page and f'action="/schedules/{schedule}"' in page
     assert 'value="06:00"' in page and '<option value="daily" selected>' in page
 
@@ -390,7 +389,7 @@ def test_edit_a_schedule(app, admin, sql):
     assert row == {"cron": "0 5 * * *", "enabled": False, "next_run_at": None}
 
     # Another job's schedule can't be opened under this one.
-    assert browser.get(f"/jobs/{job + 1}/edit/schedule?edit={schedule}").status_code == 404
+    assert browser.get(f"/jobs/{job + 1}/settings/schedule?edit={schedule}").status_code == 404
 
 
 def test_pause_all_of_a_jobs_schedules(app, admin, sql):
@@ -412,8 +411,7 @@ def test_pause_all_of_a_jobs_schedules(app, admin, sql):
     assert sql.execute("select schedules_paused from jobs").fetchone()["schedules_paused"] is True
     rows = sql.execute("select enabled, next_run_at from job_schedules order by id").fetchall()
     assert rows == [{"enabled": False, "next_run_at": None}, {"enabled": True, "next_run_at": None}]
-    assert "Resume Schedules" in browser.get(f"/jobs/{job}/edit/schedule").text
-    assert "All paused" in browser.get(f"/jobs/{job}").text
+    assert "Resume Schedules" in browser.get(f"/jobs/{job}/settings/schedule").text
     assert "Paused" in browser.get("/jobs").text
 
     # Resuming one schedule or editing one while the job is paused doesn't start it.
@@ -435,7 +433,7 @@ def test_a_stored_alias_stays_chosen(app, admin, sql):
     browser, _ = admin
     job, schedule = make_scheduled_job(browser, sql)
     sql.execute("update job_schedules set timezone = 'US/Eastern' where id = %s", (schedule,))
-    page = browser.get(f"/jobs/{job}/edit/schedule?edit={schedule}").text
+    page = browser.get(f"/jobs/{job}/settings/schedule?edit={schedule}").text
     assert '<option value="US/Eastern" selected>US/Eastern</option>' in page
     assert 'data-text="America/New York" data-short="E' in page
 

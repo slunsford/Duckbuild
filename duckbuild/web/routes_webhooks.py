@@ -20,7 +20,7 @@ router = APIRouter()
 scoped = APIRouter(prefix="/{project}")  # Included after the other routers; see routes_environments.
 
 # A job's Webhooks tab, or an environment's.
-BACK = re.compile(r"^/(jobs/\d+/edit/webhooks|([a-z][a-z0-9_-]*/){1,2}edit/webhooks)$")
+BACK = re.compile(r"^/(jobs/\d+/settings/webhooks|([a-z][a-z0-9_-]*/){1,2}settings/webhooks)$")
 
 
 def webhooks_for(conn: Conn, environment_id: int, job_id: int | None = None) -> list[dict[str, Any]]:
@@ -75,7 +75,7 @@ def _job_tab(ctx: Ctx, job_id: int, *, errors=None, form=None, status: int = 200
         job=job,
         tab="webhooks",
         add_url=f"/jobs/{job_id}/webhooks",
-        webhooks_back=f"/jobs/{job_id}/edit/webhooks",
+        webhooks_back=f"/jobs/{job_id}/settings/webhooks",
         errors=errors or {},
         form=form or {},
         status_code=status,
@@ -143,7 +143,7 @@ def _create(ctx: Ctx, environment_id: int, form: dict[str, str], url: str) -> in
     return row["id"]
 
 
-@router.get("/jobs/{job_id}/edit/webhooks")
+@router.get("/jobs/{job_id}/settings/webhooks")
 def edit_job_webhooks(job_id: int, ctx: Operator) -> Response:
     return _job_tab(ctx, job_id)
 
@@ -164,7 +164,7 @@ def add_job_webhook(
         errs = errs or {"name": "This environment already has a webhook with that name."}
         return _job_tab(ctx, job_id, errors=errs, form=form, status=422)
     _use(ctx, job, webhook_id, True)
-    return RedirectResponse(f"/jobs/{job_id}/edit/webhooks", status_code=303)
+    return RedirectResponse(f"/jobs/{job_id}/settings/webhooks", status_code=303)
 
 
 @router.post("/jobs/{job_id}/webhooks/{webhook_id}")
@@ -174,7 +174,7 @@ def set_job_webhook(
     """Choose whether the job calls one of its environment's webhooks."""
     job = _job(ctx.conn, job_id)
     _use(ctx, job, webhook_id, use == "on")
-    return RedirectResponse(f"/jobs/{job_id}/edit/webhooks", status_code=303)
+    return RedirectResponse(f"/jobs/{job_id}/settings/webhooks", status_code=303)
 
 
 def _use(ctx: Ctx, job: dict[str, Any], webhook_id: int, use: bool) -> None:
@@ -199,7 +199,7 @@ def _use(ctx: Ctx, job: dict[str, Any], webhook_id: int, use: bool) -> None:
         audit.record(ctx.conn, ctx.user["id"], action, "job", job["id"], {"name": hook["name"]})
 
 
-@scoped.get("/{slug}/edit/webhooks")
+@scoped.get("/{slug}/settings/webhooks")
 def edit_environment_webhooks(project: str, slug: str, ctx: Admin) -> Response:
     return _environment_tab(ctx, project, slug)
 
@@ -214,7 +214,7 @@ def _environment_tab(
         env=env,
         tab="webhooks",
         add_url=f"{path}/webhooks",
-        webhooks_back=f"{path}/edit/webhooks",
+        webhooks_back=f"{path}/settings/webhooks",
         errors=errors or {},
         form=form or {},
         status_code=status,
@@ -237,7 +237,7 @@ def add_environment_webhook(
         errs = {"name": "This environment already has a webhook with that name."}
     if errs:
         return _environment_tab(ctx, project, slug, errors=errs, form=form, status=422)
-    return RedirectResponse(f"{ctx.env_path(project, slug)}/edit/webhooks", status_code=303)
+    return RedirectResponse(f"{ctx.env_path(project, slug)}/settings/webhooks", status_code=303)
 
 
 @router.post("/webhooks/{webhook_id}/delete")
@@ -260,5 +260,5 @@ def remove_webhook(webhook_id: int, ctx: Operator, back: Annotated[str, Form()] 
         row["environment_id"],
         {"name": row["name"], "host": row["host"]},
     )
-    default = f"{ctx.env_path(row['project_slug'], row['slug'])}/edit/webhooks"
+    default = f"{ctx.env_path(row['project_slug'], row['slug'])}/settings/webhooks"
     return RedirectResponse(back if back and BACK.match(back) else default, status_code=303)

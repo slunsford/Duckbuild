@@ -166,7 +166,7 @@ def test_slug_fields_follow_the_name_on_every_form(admin):
     # A saved project follows too, but only while its slug is still what its name makes (decided in the browser).
     assert marker in browser.get("/admin/projects/main/edit").text
     # An environment's slug is fixed once it's created.
-    assert marker not in browser.get("/prod/edit").text
+    assert marker not in browser.get("/prod/settings").text
 
 
 def test_one_project_uses_short_paths_and_a_second_redirects_them_to_the_full_path(admin, sql):
@@ -174,8 +174,8 @@ def test_one_project_uses_short_paths_and_a_second_redirects_them_to_the_full_pa
     created = browser.post("/projects/main/environments", data=ENV, follow_redirects=False)
     assert created.headers["location"] == "/prod?reconcile=1"
     # Short paths work, and every link on the page is short too.
-    assert browser.get("/prod").status_code == 200 and browser.get("/prod/edit").status_code == 200
-    assert 'href="/prod/edit"' in browser.get("/prod").text
+    assert browser.get("/prod").status_code == 200 and browser.get("/prod/settings").status_code == 200
+    assert 'href="/prod/settings"' in browser.get("/prod").text
     browser.post("/prod/jobs", data={"name": "Nightly", "steps": ["build"], "enabled": "on"})
     job = sql.execute("select id from jobs").fetchone()["id"]
     assert 'href="/prod">' in browser.get(f"/jobs/{job}").text
@@ -185,9 +185,9 @@ def test_one_project_uses_short_paths_and_a_second_redirects_them_to_the_full_pa
 
     # With a second project, the short paths redirect, keeping the method, query and body.
     add_project(browser)
-    moved = browser.get("/prod/edit?x=1", follow_redirects=False)
-    assert moved.status_code == 307 and moved.headers["location"] == "/main/prod/edit?x=1"
-    assert 'href="/main/prod/edit"' in browser.get("/main/prod").text
+    moved = browser.get("/prod/settings?x=1", follow_redirects=False)
+    assert moved.status_code == 307 and moved.headers["location"] == "/main/prod/settings?x=1"
+    assert 'href="/main/prod/settings"' in browser.get("/main/prod").text
     posted = browser.post("/prod/jobs", data={"name": "Second", "steps": ["build"]}, follow_redirects=True)
     assert posted.status_code == 200 and sql.execute("select count(*) as n from jobs").fetchone()["n"] == 2
     # An environment the redirect can't place is still a 404; a signed-out visitor learns nothing.
@@ -229,7 +229,7 @@ def test_runs_jobs_and_environments_are_tabs_of_the_deploy_page(admin):
     assert 'href="/prod"' in browser.get("/environments").text
 
     # An environment's pages sit under the Deploy page, not Settings.
-    for path in ("/prod", "/prod/edit", "/prod/edit/databases", "/prod/edit/alerts"):
+    for path in ("/prod", "/prod/settings", "/prod/settings/databases", "/prod/settings/alerts"):
         page = browser.get(path).text
         assert 'href="/runs" title="Deploy" aria-current="page"' in page, path
         assert 'class="section-nav"' not in page, path
@@ -248,11 +248,10 @@ def test_job_pages_show_the_job_and_its_environment(app, admin, sql):
     job = sql.execute("select id from jobs").fetchone()["id"]
     trail = browser.get(f"/jobs/{job}").text.split('aria-label="Breadcrumb">')[1].split("</nav>")[0]
     assert '<a href="/prod">Production</a>' in trail and '<span aria-current="page">Nightly</span>' in trail
-    assert f'<a href="/jobs/{job}">Nightly</a>' in browser.get(f"/jobs/{job}/edit").text
     assert '<a href="/prod">Production</a>' in browser.get("/prod/jobs/new").text
     # Everyone gets the trail, which starts at the environment it runs in.
     operator = make_viewer(app, browser, "operator")
-    for path in (f"/jobs/{job}", f"/jobs/{job}/edit/schedule"):
+    for path in (f"/jobs/{job}", f"/jobs/{job}/settings/schedule"):
         page = operator.get(path).text
         assert 'class="breadcrumbs"' in page and '<a href="/prod">Production</a>' in page, path
 
@@ -268,7 +267,7 @@ def test_non_admins_see_environments_but_cannot_change_them(app, admin, sql):
     operator = make_viewer(app, browser, "operator")
     for path in ("/environments", "/prod"):
         assert operator.get(path).status_code == 200, path
-    for path in ("/prod/edit", "/prod/edit/alerts", "/projects/main/environments/new"):
+    for path in ("/prod/settings", "/prod/settings/alerts", "/projects/main/environments/new"):
         assert operator.get(path).status_code == 403, path
     page = operator.get("/environments").text
     assert "New Environment" not in page and "Reconcile" not in page
@@ -276,7 +275,7 @@ def test_non_admins_see_environments_but_cannot_change_them(app, admin, sql):
         assert 'href="/prod"' in operator.get(path).text, path
 
     # Environment-wide recipients are edited from the job's alerts tab, and only return to a job's alerts page.
-    back = f"/jobs/{job}/edit/alerts"
+    back = f"/jobs/{job}/settings/alerts"
     env_id = sql.execute("select id from environments").fetchone()["id"]
     added = operator.post(
         f"/recipients/environment/{env_id}",
@@ -290,7 +289,7 @@ def test_non_admins_see_environments_but_cannot_change_them(app, admin, sql):
         f"/recipients/{rid}/delete", data={"back": "https://evil.example"}, follow_redirects=False
     )
     assert gone.status_code == 303 and gone.headers["location"].startswith(
-        "/prod/edit/alerts"
+        "/prod/settings/alerts"
     )  # Not the bad URL.
 
 
@@ -316,10 +315,10 @@ def test_every_trail_is_the_same_breadcrumbs(admin, sql):
 
     # Each page's trail is its parent's with one more step.
     assert trail("/prod") == ["Environments", "Production"]
-    assert trail("/prod/edit") == ["Environments", "Production", "Edit"]
+    assert trail("/prod/settings") == ["Environments", "Production"]
     assert trail("/prod/jobs/new") == ["Environments", "Production", "New Job"]
     assert trail(f"/jobs/{job['id']}") == ["Environments", "Production", "Deploy Prod"]
-    assert trail(f"/jobs/{job['id']}/edit") == ["Environments", "Production", "Deploy Prod", "Edit"]
+    assert trail(f"/jobs/{job['id']}/settings") == ["Environments", "Production", "Deploy Prod"]
     assert trail(f"/runs/{by_job}") == ["Environments", "Production", "Deploy Prod", f"Run #{by_job}"]
     assert trail(f"/runs/{on_its_own}") == ["Environments", "Production", f"Run #{on_its_own}"]
     assert trail("/projects/main/environments/new") == ["Environments", "New Environment"]

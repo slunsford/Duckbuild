@@ -44,9 +44,7 @@ def test_a_flights_environment_holds_raw_data_and_keeps_a_share(admin, sql):
     assert share == {"name": "ingest", "database_name": "ingest", "managed": True, "access": "restricted"}
 
     page = browser.get("/ingest").text
-    assert (
-        "Flights environment" in page and "No dbt or local environment yet" in page and "New Job" not in page
-    )
+    assert "Flights environment" in page and "New Job" not in page
     # A flights environment has no jobs, and job forms don't offer it.
     assert browser.get("/ingest/jobs/new").status_code == 404
     browser.post("/projects/main/environments", data=ENV)
@@ -88,11 +86,7 @@ def test_a_dbt_environment_reads_the_projects_flights_environment(admin, sql):
     assert ingest.derived_grants(sql, flights) == [
         {"grantee_type": "user", "grantee": "prod_sa", "environments": ["Production"], "connection_ids": [1]}
     ]
-    assert (
-        "Read By" in browser.get("/ingest").text and "prod_sa" in browser.get("/ingest/edit/databases").text
-    )
-    page = browser.get("/prod").text
-    assert "Reads Data From" in page and "share <code>ingest</code></li>" in page
+    assert "prod_sa" in browser.get("/ingest/settings/databases").text
 
     # The alias belongs to the raw data, so it can't also be attached by hand.
     clash = browser.post("/prod", data={**ENV, "attach_alias": "ingest", "attach_source": "md:other"})
@@ -219,4 +213,4 @@ def test_a_reader_in_a_role_the_share_is_granted_to_needs_no_grant_of_its_own(ad
     assert {"flights_sa", "prod_sa", "dev_sa"} <= set(asked)
     # The builder grant was recorded as made by hand; prod_sa's own grant wasn't, since it's a reader's.
     assert [r["grantee"] for r in sql.execute("select grantee from share_grants")] == ["builder"]
-    assert "through role builder" in browser.get("/ingest/edit/databases").text
+    assert "through role builder" in browser.get("/ingest/settings/databases").text

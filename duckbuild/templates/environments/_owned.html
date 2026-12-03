@@ -31,7 +31,7 @@
   {% if reconcile_project %}{% include "environments/_reconcile_prompt.html" %}{% endif %}
   <section class="panel">
     <h2>Owned Databases</h2>
-    <p class="panel-intro">Reconcile creates any that are missing, as <code>{{ env.service_account }}</code>. Removing one here doesn't drop it: the drop waits on the <a href="{{ ctx.environments_path(env.project_slug) }}/reconcile">reconcile plan</a> until someone ticks it.</p>
+    <p class="panel-intro">Removing one doesn't drop it until you confirm in the <a href="{{ ctx.environments_path(env.project_slug) }}/reconcile">reconcile plan</a>.</p>
     <table class="data-table">
       <thead><tr><th>Database</th><th><span class="visually-hidden">Status</span></th><th><span class="visually-hidden">Actions</span></th></tr></thead>
       <tbody>
@@ -74,7 +74,7 @@
   {% if owned.kept_relations %}
   <section class="panel">
     <h2>Kept Tables</h2>
-    <p class="panel-intro">The dbt project doesn't build these, but someone chose to keep them, so reconcile doesn't offer to drop them. If you stop keeping one, the next check offers the drop again.</p>
+    <p class="panel-intro">Reconcile won't offer to drop these.</p>
     <table class="data-table">
       <thead><tr><th>Table or View</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
       <tbody>
@@ -96,7 +96,6 @@
 
   <section class="panel">
     <h2>Shares</h2>
-    <p class="panel-intro">A share lets other accounts attach one of these databases. A restricted share is granted to MotherDuck users and roles; granting a role covers everyone in it.</p>
     {% for s in owned.shares %}
     <article class="share {% if s.removed %}removed{% endif %}">
       <header class="share-header">
@@ -147,7 +146,7 @@
       {% elif s.for_semantic %}
       <p class="muted">Granted to the semantic layer's connection once reconcile applies it.</p>
       {% elif s.managed %}
-      <p class="muted">No dbt environment reads from it yet. Each one that does gets it granted to its service account.</p>
+      <p class="muted">No dbt environment reads from it yet.</p>
       {% else %}
       <p class="muted">Not granted to anyone yet.</p>
       {% endif %}
@@ -210,7 +209,6 @@
           <button type="button" class="button" data-close-details>Cancel</button>
         </div>
       </form>
-      <p class="field-hint">A share for the whole organization is always discoverable; one anyone with its link can attach is always hidden.</p>
     </details>
     {% if error and error_in == "shares" %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
   </section>

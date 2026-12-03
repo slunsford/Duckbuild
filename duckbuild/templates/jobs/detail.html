@@ -1,84 +1,15 @@
 {% extends "base.html" %}
-{% from "_macros.html" import alert_recipients, commit, datetime, fact_edit, job_breadcrumbs with context %}
-{% from "_status.html" import run_status, run_trigger, job_type %}
+{% from "_macros.html" import commit, datetime with context %}
+{% from "_status.html" import run_status, run_trigger %}
 {% block title %}{{ job.name }}{% endblock %}
-{# A small pen after a fact's value (after the first line, for a list), straight to the tab that edits it;
-   operators and admins edit both. #}
 {% block content %}
-{# What starts the job besides the time, if anything, then its schedules and the one time it runs next. #}
-{% macro schedule_list(words, after=None) %}
-<ul class="plain-list">
-  {% if after %}<li>{{ after }}</li>{% endif %}
-  {% for s in schedules %}
-  <li {% if not s.enabled %}class="muted"{% endif %}>{{ s[words] }} <span class="muted">({{ s.timezone|zone }})</span>{% if not s.enabled %} · paused{% endif %}
-    {%- if loop.first %}{{ fact_edit("/jobs/%d/edit/schedule"|format(job.id), "Edit Schedule") }}{% endif %}</li>
-  {% endfor %}
-  {% if next_at %}<li>Next run {{ datetime(next_at) }}</li>{% endif %}
-</ul>
-{% endmacro %}
-{{ job_breadcrumbs(job) }}
-<header class="page-header">
-  <div>
-    <h1>{{ job.name }} {{ job_type(job) }}{% if not job.enabled %} <span class="status status-muted"><i class="fa-solid fa-pause" aria-hidden="true"></i>Disabled</span>{% endif %}</h1>
-  </div>
-  <div class="header-actions">
-    {% if ctx.can("operator") %}<form method="post" action="/jobs/{{ job.id }}/run"><button class="button button-primary"><i class="fa-solid fa-play" aria-hidden="true"></i>Run Now</button></form>{% endif %}
-    {% if ctx.can("admin") %}<a class="button" href="/jobs/{{ job.id }}/edit"><i class="fa-solid fa-pen" aria-hidden="true"></i>Edit</a>
-    {% elif ctx.can("operator") %}<a class="button" href="/jobs/{{ job.id }}/edit/schedule"><i class="fa-regular fa-clock" aria-hidden="true"></i>Edit Schedule</a>{% endif %}
-  </div>
-</header>
-
-<section class="panel facts">
-  <dl class="details">
-    <dt>Steps</dt>
-    <dd>
-      <ol class="fact-steps {{ 'is-numbered' if job.steps|length > 1 }}">
-        {% for step in job.steps %}<li><code>dbt {{ step }}</code></li>{% endfor %}
-      </ol>
-    </dd>
-    {#- A job starts one way, set by its type; any job can also be started by hand. #}
-    <dt>Runs</dt>
-    <dd>
-      {% if job.on_pull_request %}On each pull request's latest commit, in its own {{ job.pr_isolation }}
-      {%- elif job.on_merges_and_releases %}{{ {"branch": "After a merge to " ~ (job.ref_name or "its branch"), "tag": "When the tag " ~ (job.ref_name or "") ~ " is pushed", "release": "When a release is published", "prerelease": "When a release or prerelease is published"}[job.ref_kind] }}
-      {%- elif job.on_flights_landed %}
-        {%- set any = job.on_flights_landed == "each" -%}
-        {%- set names %}{% for name in landed %}<code>{{ name }}</code>{{ (" or " if any else " and ") if loop.revindex == 2 else ", " if not loop.last }}{% endfor %}{% endset -%}
-        {%- set after %}{% if job.landed_all_flights %}After {{ "any flight lands" if any else "all flights land" }}
-        {%- else %}After {{ names }} {{ "lands" if any or landed|length == 1 else "land" }}{% endif %}{% endset -%}
-        {%- if schedules %}
-        {{ schedule_list("due", after) }}
-        <span class="fact-note">It skips a time if nothing has landed since its last run.</span>
-        {%- else -%}
-        {{ after }}{% if not any and job.landed_deadline_hours and (job.landed_all_flights or landed|length > 1) %}, or {{ job.landed_deadline_hours }} hour{{ "s" if job.landed_deadline_hours != 1 }} after the first{% endif %}{{ fact_edit("/jobs/%d/edit/schedule"|format(job.id), "Add a Schedule") }}
-        {%- endif %}
-      {%- elif schedules %}
-      {{ schedule_list("description") }}
-      {%- else %}Only when started by hand{{ fact_edit("/jobs/%d/edit/schedule"|format(job.id), "Edit Schedule") }}{% endif %}
-      {% if job.schedules_paused and schedules %}<span class="fact-note">All paused, so the scheduler won't start this job.</span>{% endif %}
-    </dd>
-    <dt>Defers To</dt><dd>{{ job.defer_name or "Nothing" }}</dd>
-    {% if blackouts %}
-    <dt>Blackouts</dt>
-    <dd><ul class="plain-list">{% for b in blackouts %}<li>{{ b.label }}</li>{% endfor %}</ul></dd>
-    {% endif %}
-    <dt>Alerts</dt>
-    <dd>
-      {% set env_link %}<a href="{{ env_url(job.project_slug, job.slug) }}">{{ job.environment_name }}</a>{% endset %}
-      {% set project_link %}{% if ctx.can("admin") %}<a href="/admin/projects/{{ job.project_slug }}#project-alerts">{{ job.project_name }}</a>{% else %}{{ job.project_name }}{% endif %}{% endset %}
-      {{ alert_recipients(recipients, [(inherited_recipients or [], env_link), (project_recipients or [], project_link)], fact_edit("/jobs/%d/edit/alerts"|format(job.id), "Edit Alerts")) }}
-    </dd>
-    <dt>Webhooks</dt>
-    <dd>
-      {% if webhooks %}<ul class="plain-list">{% for h in webhooks %}<li>{{ h.name }} <span class="muted">{{ webhook_when[h.fires_on]|lower }}</span>
-        {%- if loop.first %}{{ fact_edit("/jobs/%d/edit/webhooks"|format(job.id), "Edit Webhooks") }}{% endif %}</li>{% endfor %}</ul>
-      {% else %}None{{ fact_edit("/jobs/%d/edit/webhooks"|format(job.id), "Edit Webhooks") }}{% endif %}
-    </dd>
-  </dl>
-</section>
+{% include "jobs/_header.html" %}
 
 <section class="panel">
-  <h2>Runs</h2>
+  <header class="panel-header">
+    <h2>Runs</h2>
+    {% if next_at %}<span class="muted">Next run {{ datetime(next_at) }}</span>{% endif %}
+  </header>
   {% if recent_runs %}
   <table class="data-table">
     <thead><tr><th>Run</th><th>Status</th><th>Commit</th><th>Queued</th><th>Duration</th></tr></thead>

@@ -1,4 +1,5 @@
 import json
+import re
 from datetime import UTC, datetime, timedelta
 
 from duckbuild import landings, runs
@@ -296,8 +297,8 @@ def test_the_job_form_sets_the_flights_trigger(app, admin, sql, keys, worker, re
     job = sql.execute("select id, on_flights_landed, landed_wait_minutes from jobs").fetchone()
     assert (job["on_flights_landed"], job["landed_wait_minutes"]) == ("all", 3)
     assert sql.execute("select flight_id from job_flights").fetchone()["flight_id"] == orders
-    page = browser.get(f"/jobs/{job['id']}").text
-    assert "After <code>orders</code> lands<" in page
+    page = browser.get(f"/jobs/{job['id']}/settings").text
+    assert re.search(rf'name="landed_flights" value="{orders}"[^>]* checked', page)
     assert "fa-plane-arrival" in page
 
 
@@ -339,7 +340,9 @@ def test_a_job_can_watch_all_flights_including_later_ones(app, admin, sql):
     job = sql.execute("select id, landed_all_flights from jobs").fetchone()
     assert job["landed_all_flights"]
     assert [r["flight_id"] for r in sql.execute("select flight_id from job_flights")] == [orders]
-    assert "After all flights land" in browser.get(f"/jobs/{job['id']}").text
+    assert re.search(
+        r'name="landed_all_flights"[^>]* checked', browser.get(f"/jobs/{job['id']}/settings").text
+    )
 
     # A flight deployed later is watched too, as a deploy would leave it.
     events = add_flight("events")

@@ -1,8 +1,6 @@
 {% set section_id = section_id|default("alerts") %}
-{% set subject = subject|default("job") %}
 <section class="panel" id="{{ section_id }}">
   <h2>{{ alerts_heading }}</h2>
-  <p class="panel-intro">{{ alerts_intro }} Repeated failures don't send more email until a success.</p>
   {% if recipients %}
   <ul class="plain-list">
     {% for r in recipients %}
@@ -12,17 +10,13 @@
     {% endfor %}
   </ul>
   {% else %}
-  <p class="muted">{% if inherited_from %}No recipients for this {{ subject }} alone.{% else %}No recipients.{% endif %}</p>
+  <p class="muted">No recipients.</p>
   {% endif %}
-  {% if inherited_from %}
-  <p class="muted">
-    {% if inherited_recipients %}Also emailed, for every {{ subject }} in {{ inherited_from }}:
-    {{ inherited_recipients|map(attribute="email")|join(", ") }}.
-    {% else %}{{ inherited_from }} has no recipients for all its {{ subject }}s.{% endif %}
-  </p>
+  {% if inherited_from and inherited_recipients %}
+  <p class="muted">From {{ inherited_from }}: {{ inherited_recipients|map(attribute="email")|join(", ") }}</p>
   {% endif %}
   {% if project_name and project_recipients %}
-  <p class="muted">Also emailed, for everything in {% if ctx.can("admin") and project_slug %}<a href="/admin/projects/{{ project_slug }}#project-alerts">{{ project_name }}</a>{% else %}{{ project_name }}{% endif %}: {{ project_recipients|map(attribute="email")|join(", ") }}.</p>
+  <p class="muted">From {% if ctx.can("admin") and project_slug %}<a href="/admin/projects/{{ project_slug }}#project-alerts">{{ project_name }}</a>{% else %}{{ project_name }}{% endif %}: {{ project_recipients|map(attribute="email")|join(", ") }}</p>
   {% endif %}
   {% if ctx.can("operator") %}
   {% set recipient_error = request.query_params.get("recipient_error") and request.query_params.get("in", "alerts") == section_id %}

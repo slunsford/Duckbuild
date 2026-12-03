@@ -1,11 +1,11 @@
 {% extends "base.html" %}
 {% block title %}Databases · {{ env.name }}{% endblock %}
 {% block content %}
-{% include "environments/_edit_header.html" %}
+{% include "environments/_header.html" %}
 {% if env.kind == "local" %}
 <section class="panel">
   <h2>Developers</h2>
-  <p class="panel-intro">The MotherDuck users or roles developers have, such as a <code>developers</code> role. Reconcile grants them the raw data this environment reads{% if derived %}, the share <code>{{ derived.source[3:] }}</code>,{% endif %} as the account that owns it.</p>
+  <p class="panel-intro">MotherDuck users or roles that can read the raw data.</p>
   {% include "environments/_developers.html" %}
 </section>
 {% else %}

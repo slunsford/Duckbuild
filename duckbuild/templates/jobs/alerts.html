@@ -1,28 +1,20 @@
 {% extends "base.html" %}
 {% block title %}Alerts · {{ job.name }}{% endblock %}
 {% block content %}
-{% include "jobs/_edit_header.html" %}
-{% set back = "/jobs/" ~ job.id ~ "/edit/alerts" %}
-{% set alerts_heading = "Alert Recipients" %}
-{% set alerts_intro = "Emailed about this job only: once when it starts failing and once when it recovers." %}
-{% set inherited_from = job.environment_name %}
-{% set project_name = job.project_name %}
-{% set project_slug = job.project_slug %}
+{% include "jobs/_header.html" %}
+{#- Everyone who's emailed about the job, by where they're set. The environment's and the project's are edited here
+    too, since only admins can open those pages. #}
+{% set back = "/jobs/" ~ job.id ~ "/settings/alerts" %}
+{% set alerts_heading = "This Job" %}
 {% include "_recipients.html" %}
-{# Environment-wide recipients are edited here too, since only admins can open the environment's own pages. #}
 {% set section_id = "env-alerts" %}
 {% set recipients = inherited_recipients %}
 {% set recipients_url = "/recipients/environment/" ~ job.environment_id %}
-{% set inherited_from = none %}
-{% set project_name = none %}
-{% set alerts_heading = "Alert Recipients for Every Job in " ~ job.environment_name %}
-{% set alerts_intro = "Emailed about every job in this environment, in addition to each job's own recipients." %}
+{% set alerts_heading = job.environment_name %}
 {% include "_recipients.html" %}
-{# And the project-wide ones, since only admins can open the project's page. #}
 {% set section_id = "project-alerts" %}
 {% set recipients = project_recipients %}
 {% set recipients_url = "/recipients/project/" ~ job.project_id %}
-{% set alerts_heading = "Alert Recipients for Everything in " ~ job.project_name %}
-{% set alerts_intro = "Emailed about every job, flight, deploy and publish in every environment of this project." %}
+{% set alerts_heading = job.project_name %}
 {% include "_recipients.html" %}
 {% endblock %}

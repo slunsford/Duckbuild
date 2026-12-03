@@ -44,7 +44,7 @@ def test_the_environment_form_marks_what_viewers_see(admin, sql):
     setup(browser, sql)
     marked = {r["slug"]: r["for_viewers"] for r in sql.execute("select slug, for_viewers from environments")}
     assert marked == {"prod": True, "staging": False}
-    assert 'name="for_viewers" checked' in browser.get("/prod/edit").text
+    assert 'name="for_viewers" checked' in browser.get("/prod/settings").text
 
 
 def test_viewers_see_the_health_of_marked_environments_only(app, admin, sql):

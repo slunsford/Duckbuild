@@ -1,0 +1,20 @@
+{#- The top of every page of an environment: its name, what there is to do after a save, and its tabs. Set `tab`. #}
+{% from "_macros.html" import breadcrumbs %}
+{% set path = env_url(env.project_slug, env.slug) %}
+{{ breadcrumbs([("Environments", "/environments"), (env.name, None)]) }}
+<header class="page-header">
+  <div>
+    <h1>{{ env.name }}</h1>
+    <p class="page-subtitle"><code>{{ env.slug }}</code>{% if env.kind != "dbt" %} · {{ env.kind|capitalize }} environment{% endif %}</p>
+  </div>
+</header>
+{% if reconcile_project %}{% include "environments/_reconcile_prompt.html" %}{% endif %}
+{% if ctx.can("admin") %}
+<nav class="tabs" aria-label="Environment">
+  <a href="{{ path }}" {% if tab == "overview" %}aria-current="page"{% endif %}>Overview</a>
+  <a href="{{ path }}/settings" {% if tab == "settings" %}aria-current="page"{% endif %}>Settings</a>
+  {% if env.kind != "guides" %}<a href="{{ path }}/settings/databases" {% if tab == "databases" %}aria-current="page"{% endif %}>Databases</a>{% endif %}
+  <a href="{{ path }}/settings/alerts" {% if tab == "alerts" %}aria-current="page"{% endif %}>Alerts</a>
+  {% if env.kind == "dbt" %}<a href="{{ path }}/settings/webhooks" {% if tab == "webhooks" %}aria-current="page"{% endif %}>Webhooks</a>{% endif %}
+</nav>
+{% endif %}

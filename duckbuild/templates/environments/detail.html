@@ -1,52 +1,9 @@
 {% extends "base.html" %}
-{% from "_macros.html" import alert_recipients, breadcrumbs, fact_edit, commit, datetime, secret_status with context %}
+{% from "_macros.html" import commit, datetime with context %}
 {% from "_status.html" import flight_status, run_status %}
 {% block title %}{{ env.name }}{% endblock %}
 {% block content %}
-{{ breadcrumbs([("Environments", "/environments"), (env.name, None)]) }}
-<header class="page-header">
-  <div>
-    <h1>{{ env.name }}</h1>
-    <p class="page-subtitle"><code>{{ env.slug }}</code>{% if env.kind == "flights" %} · Flights environment{% elif env.kind == "guides" %} · Guides environment{% endif %}</p>
-  </div>
-  {% if ctx.can("admin") %}<a class="button" href="{{ env_url(env.project_slug, env.slug) }}/edit"><i class="fa-solid fa-pen" aria-hidden="true"></i>Edit</a>{% endif %}
-</header>
-{% if reconcile_project %}{% include "environments/_reconcile_prompt.html" %}{% endif %}
-
-<section class="panel facts">
-  <h2>Settings</h2>
-  <dl class="details">
-    <dt>Follows</dt><dd>{{ ref_kinds[env.ref_kind] }}{% if env.ref_name %} <code>{{ env.ref_name }}</code>{% endif %}</dd>
-    <dt>Connection</dt><dd>{% if ctx.can("admin") %}<a href="/admin/connections/{{ env.connection_id }}">{{ env.connection_name }}</a>{% else %}{{ env.connection_name }}{% endif %}{% if env.organization %} <span class="muted">in {{ env.organization }}</span>{% endif %}</dd>
-    <dt>Service Account</dt><dd><code>{{ env.service_account }}</code></dd>
-    {% if env.kind == "flights" %}
-    <dt>Database</dt><dd><code>{{ env.target_database }}</code></dd>
-    <dt>Flights Directory</dt><dd><code>{{ env.flights_dir }}/</code></dd>
-    <dt>Database Config Key</dt><dd>{% if env.flight_database_key %}<code>{{ env.flight_database_key }}</code>{% else %}None{% endif %}</dd>
-    <dt>Deploy Snapshots</dt><dd>Kept {{ env.snapshot_keep_days }} days{% if env.deploy_without_snapshot %}; deploys go ahead without one when it can&#39;t be taken{% endif %}</dd>
-    <dt>Pull Request Runs</dt><dd>Up to {{ env.pr_flight_minutes }} minutes each</dd>
-    <dt>dbt Source Name</dt><dd><code>{{ env.source_name }}</code></dd>
-    <dt>Share</dt><dd>{% if flights and flights.share_name %}<code>{{ flights.share_name }}</code>, kept by Duckbuild{% else %}None yet{% endif %}</dd>
-    <dt>Read By</dt>
-    <dd>{% if readers %}<ul class="plain-list">{% for r in readers %}<li><a href="{{ env_url(r.project_slug, r.slug) }}">{{ r.name }}</a>{% if r.project_slug != env.project_slug %} <span class="muted">in {{ r.project_name }}</span>{% endif %} {% if r.kind == "local" %}<span class="muted">by developers{% if r.developers %}: {% for d in r.developers %}{{ d.grantee_type }} <code>{{ d.grantee }}</code>{{ ", " if not loop.last }}{% endfor %}{% else %}, none listed yet{% endif %}</span>{% else %}<span class="muted">as <code>{{ r.service_account }}</code></span>{% endif %}</li>{% endfor %}</ul>{% else %}No dbt or local environment yet{% endif %}</dd>
-    {% elif env.kind == "guides" %}
-    <dt>Guides Directory</dt><dd><code>{{ env.guides_dir }}/</code></dd>
-    {% else %}
-    <dt>Builds Into</dt><dd><code>{{ env.target_database }}.{{ env.dbt_schema or "main" }}</code>{% if not env.dbt_schema %} <span class="muted">(dbt's default schema)</span>{% endif %}</dd>
-    <dt>dbt Target</dt><dd><code>{{ env.dbt_target }}</code></dd>
-    <dt>dbt Version</dt><dd>{% if env.dbt_version %}{{ env.dbt_version }} <span class="muted">(pinned)</span>{% elif dbt_instance %}{{ dbt_instance }} <span class="muted">(default)</span>{% else %}Default{% endif %}</dd>
-    {% include "environments/_reads.html" %}
-    {% endif %}
-    <dt>Token</dt>
-    <dd>{% if env.token_hint is not none %}{{ secret_status(env.token_set_at, env.token_hint) }}
-      {% else %}<span class="status status-warn">Not set. Runs can't start until one is.</span>{% endif %}</dd>
-    {% if recipients or project_recipients or ctx.can("admin") %}
-    <dt>{{ {"flights": "Alerts for Every Flight", "guides": "Alerts About Publishing"}.get(env.kind, "Alerts for Every Job") }}</dt>
-    <dd>{% set project_link %}{% if ctx.can("admin") %}<a href="/admin/projects/{{ env.project_slug }}#project-alerts">{{ env.project_name }}</a>{% else %}{{ env.project_name }}{% endif %}{% endset %}
-      {{ alert_recipients(recipients, [(project_recipients or [], project_link)], fact_edit(env_url(env.project_slug, env.slug) ~ "/edit/alerts", "Edit Alerts", "admin")) }}</dd>
-    {% endif %}
-  </dl>
-</section>
+{% include "environments/_header.html" %}
 
 {% if env.kind == "flights" %}
 <section class="panel" id="flights" {% if env_flights|selectattr("delete_requested_by")|list %}hx-get="{{ env_url(env.project_slug, env.slug) }}" hx-trigger="every 5s" hx-select="#flights" hx-target="this" hx-swap="outerHTML"{% endif %}>
@@ -115,6 +72,8 @@
   <p class="muted">Nothing published yet. Publishing reads each <code>.md</code> file in <code>{{ env.guides_dir }}/</code>. A publish also starts on its own whenever what this environment follows moves.</p>
   {% endif %}
 </section>
+{% elif env.kind == "local" %}
+{% include "environments/_profile.html" %}
 {% else %}
 <section class="panel" id="jobs">
   <header class="panel-header">

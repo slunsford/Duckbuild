@@ -265,7 +265,7 @@ def _job_form(
         "jobs/form.html",
         env=env,
         job=job,
-        tab="job",
+        tab="settings",
         job_kind=kind,
         job_choices=job_types.CHOICES if choose else [],
         values=values,
@@ -391,7 +391,7 @@ async def create_job(project: str, slug: str, ctx: Admin) -> Response:
     return RedirectResponse(f"/jobs/{job_id}", status_code=303)
 
 
-@router.get("/jobs/{job_id}/edit")
+@router.get("/jobs/{job_id}/settings")
 def edit_job(job_id: int, ctx: Admin) -> Response:
     job = _job(ctx.conn, job_id)
     return _job_form(ctx, _environment(ctx.conn, job["project_slug"], job["slug"]), job, job, {})
@@ -415,7 +415,7 @@ async def update_job(job_id: int, ctx: Admin) -> Response:
             errs["environment_id"] = "Choose an environment."
     if errs:
         return _job_form(ctx, env, job, values, errs, 422)
-    return RedirectResponse(f"/jobs/{job_id}", status_code=303)
+    return RedirectResponse(f"/jobs/{job_id}/settings", status_code=303)
 
 
 @router.post("/jobs/{job_id}/delete")

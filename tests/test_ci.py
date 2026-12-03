@@ -763,16 +763,16 @@ def test_a_saved_job_is_edited_as_the_type_its_trigger_says(admin, sql, keys):
     merge = make_job(sql, env_id, name="Merge", on_merges_and_releases=True)
     scheduled = make_job(sql, env_id, name="Nightly")
 
-    pr_page = browser.get(f"/jobs/{pull}/edit").text
+    pr_page = browser.get(f"/jobs/{pull}/settings").text
     assert (
         _section(pr_page, "Pull Requests")
         and not _section(pr_page, "Merges")
         and not _section(pr_page, "Releases")
     )
-    merge_page = browser.get(f"/jobs/{merge}/edit").text
+    merge_page = browser.get(f"/jobs/{merge}/settings").text
     assert _section(merge_page, "Merges") and not _section(merge_page, "Pull Requests")
     # A scheduled job has no trigger to set: its schedules are on its Schedule tab.
-    page = browser.get(f"/jobs/{scheduled}/edit").text
+    page = browser.get(f"/jobs/{scheduled}/settings").text
     assert (
         not _section(page, "Merges")
         and not _section(page, "Releases")
@@ -948,8 +948,8 @@ def test_a_job_can_be_set_to_run_on_merges_and_releases(admin, sql, keys):
     )
     assert response.status_code == 303, response.text
     assert sql.execute("select on_merges_and_releases from jobs").fetchone()["on_merges_and_releases"] is True
-    page = browser.get(response.headers["location"])
-    assert "After a merge to main" in page.text
+    page = browser.get(f"{response.headers['location']}/settings")
+    assert _section(page.text, "Merges")
 
 
 # Reading a private repository
@@ -1158,9 +1158,9 @@ def test_merge_and_ci_jobs_are_marked_and_have_no_schedule_tab(admin, sql, keys)
     nightly = browser.get(f"/jobs/{ids['Nightly']}").text
     assert "</i>CI</span>" not in nightly and "</i>Merge</span>" not in nightly
 
-    assert "/edit/schedule" not in browser.get(f"/jobs/{ids['Checks']}/edit").text
-    assert "/edit/schedule" not in browser.get(f"/jobs/{ids['Release']}/edit").text
-    assert "/edit/schedule" in browser.get(f"/jobs/{ids['Nightly']}/edit").text
+    assert "/settings/schedule" not in browser.get(f"/jobs/{ids['Checks']}/settings").text
+    assert "/settings/schedule" not in browser.get(f"/jobs/{ids['Release']}/settings").text
+    assert "/settings/schedule" in browser.get(f"/jobs/{ids['Nightly']}/settings").text
     # Nor can one be given a schedule another way.
     added = browser.post(
         f"/jobs/{ids['Checks']}/schedules", data={"every": "daily", "at": "06:00", "timezone": "UTC"}

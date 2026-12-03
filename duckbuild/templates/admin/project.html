@@ -22,15 +22,14 @@
 </section>
 
 {% set section_id = "project-alerts" %}
-{% set alerts_heading = "Alert Recipients for Everything" %}
-{% set alerts_intro = "Emailed about every job, flight, deploy and publish in every environment of this project, in addition to each one's own recipients: once when it starts failing and once when it recovers." %}
+{% set alerts_heading = "Alert Recipients" %}
 {% set recipients_url = "/admin/projects/" ~ project.slug ~ "/recipients" %}
 {% include "_recipients.html" %}
 
 <section class="panel">
   <h2>Run History</h2>
   {% if not history.on %}
-  <p class="muted">Kept in Duckbuild only. Choose a connection on the <a href="/admin/projects/{{ project.slug }}/edit">Edit</a> page to copy it to MotherDuck.</p>
+  <p class="muted">Kept in Duckbuild only. <a href="/admin/projects/{{ project.slug }}/edit">Copy it to MotherDuck</a>.</p>
   {% else %}
   <dl class="details">
     <dt>Copied To</dt><dd><code>{{ history.database }}</code> as {{ history.connection_name }} <span class="muted">{{ history.service_account }}</span></dd>
@@ -49,7 +48,7 @@
 <section class="panel semantic-layer">
   <h2>Semantic Layer</h2>
   {% if not s.on %}
-  <p class="muted">Off. Choose the environment it serves and the connection it queries as on the <a href="/admin/projects/{{ project.slug }}/edit">Edit</a> page.</p>
+  <p class="muted">Off. <a href="/admin/projects/{{ project.slug }}/edit">Turn it on</a>.</p>
   {% else %}
   <dl class="details">
     <dt>Environment</dt><dd>{{ s.environment_name }}{% if not semantic.built %} <span class="status status-warn">No Successful Build Yet</span>{% endif %}</dd>

@@ -1,9 +1,8 @@
-{# A job's or a flight's blackout windows. Set blackouts, blackout_intro, blackouts_url (where new windows are
+{# A job's or a flight's blackout windows. Set blackouts, blackouts_url (where new windows are
    posted) and blackout_delete_url (the prefix of each window's delete route). #}
 {% from "_macros.html" import timezone_select %}
 <section class="panel" id="blackouts">
   <h2>Blackout Windows</h2>
-  <p class="panel-intro">{{ blackout_intro }}</p>
   {% if blackouts %}
   <ul class="plain-list">
     {% for b in blackouts %}

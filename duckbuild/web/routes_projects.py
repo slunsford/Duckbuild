@@ -202,7 +202,7 @@ async def update_project(slug: str, ctx: Admin) -> Response:
     semantic.save(ctx.conn, {"id": project["id"], "slug": values["slug"]}, semantic_values, ctx.user["id"])
     history.save(ctx.conn, {"id": project["id"], "slug": values["slug"]}, history_values, ctx.user["id"])
     reconcile.supersede(ctx.conn, project["id"])
-    return RedirectResponse(f"/admin/projects/{values['slug']}?saved=1", status_code=303)
+    return RedirectResponse(f"/admin/projects/{values['slug']}/edit", status_code=303)
 
 
 @router.post("/admin/projects/{slug}/delete")
@@ -309,7 +309,7 @@ async def update_connection(connection_id: int, ctx: Admin) -> Response:
     if "service_account" in changed and not form.get("token", "").strip():
         # The last check compared the token with the old name.
         checks.request_connection(ctx.conn, connection_id)
-    return RedirectResponse("/admin/connections?saved=1", status_code=303)
+    return RedirectResponse(f"/admin/connections/{connection_id}", status_code=303)
 
 
 def _check(ctx: Ctx, connection_id: int) -> Response:

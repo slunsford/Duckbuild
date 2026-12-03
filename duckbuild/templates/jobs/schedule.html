@@ -2,7 +2,7 @@
 {% from "_macros.html" import datetime, timezone_select %}
 {% block title %}Schedule · {{ job.name }}{% endblock %}
 {% block content %}
-{% include "jobs/_edit_header.html" %}
+{% include "jobs/_header.html" %}
 
 <section class="panel" id="schedules">
   <header class="panel-header">
@@ -14,8 +14,8 @@
     </form>
     {% endif %}
   </header>
-  {% if job.on_flights_landed %}<p class="panel-intro">Each time is when the data has to be fresh. The job runs once per time: after the landings in the {{ job.landed_window_minutes }} minutes before it, or at the time itself with whatever has landed, and skips the time if nothing has. Without times it runs after every landing.</p>{% endif %}
-  {% if job.schedules_paused %}<p class="panel-intro">Schedules are paused for this job, so the scheduler won't start it. They're kept as they are for when you resume. Runs from git and by hand still go ahead.</p>{% endif %}
+  {% if job.on_flights_landed %}<p class="panel-intro">When the data has to be fresh.</p>{% endif %}
+  {% if job.schedules_paused %}<p class="panel-intro">Paused. Runs from git and by hand still start.</p>{% endif %}
   {% if schedules %}
   <table class="data-table">
     <thead><tr><th>When</th><th>Next Run</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
@@ -25,12 +25,12 @@
       {#- The schedule being edited becomes its form, in its place in the list. #}
       <tr class="editing-row">
         <td colspan="3">
-          <form class="form schedule-form" id="schedule-form" method="post" action="/schedules/{{ s.id }}">
+          <form class="form schedule-form" id="schedule-form" method="post" action="/schedules/{{ s.id }}" data-save-bar="/jobs/{{ job.id }}/settings/schedule?edit={{ s.id }}" autocomplete="off">
             <h3>Edit Schedule</h3>
             {% include "jobs/_schedule_fields.html" %}
             {% if errors.schedule %}<p class="form-error" role="alert">{{ errors.schedule }}</p>{% endif %}
             <div class="form-actions">
-              <button class="button button-primary">Save Schedule</button><a class="button" href="/jobs/{{ job.id }}/edit/schedule">Cancel</a>
+              <button class="button button-primary">Save Schedule</button><a class="button" href="/jobs/{{ job.id }}/settings/schedule">Cancel</a>
             </div>
           </form>
         </td>
@@ -40,7 +40,7 @@
         <td>{{ s.description }} <span class="muted">({{ s.timezone|zone }})</span><br><code class="muted">{{ s.cron }}</code></td>
         <td data-label="Next Run">{% if s.next_at %}{{ datetime(s.next_at) }}{% else %}Paused{% endif %}</td>
         <td class="row-actions">
-          <a class="link-button" href="/jobs/{{ job.id }}/edit/schedule?edit={{ s.id }}#schedule-form">Edit</a>
+          <a class="link-button" href="/jobs/{{ job.id }}/settings/schedule?edit={{ s.id }}#schedule-form">Edit</a>
           <form method="post" action="/schedules/{{ s.id }}/toggle"><button class="link-button">{{ "Pause" if s.enabled else "Resume" }}</button></form>
           <form method="post" action="/schedules/{{ s.id }}/delete"><button class="link-button danger">Delete</button></form>
         </td>
@@ -50,7 +50,7 @@
     </tbody>
   </table>
   {% else %}
-  <p class="muted">{% if job.on_flights_landed %}No times yet. The job runs after every landing.{% else %}No schedules yet. The job runs only when started by hand.{% endif %}</p>
+  <p class="muted">{% if job.on_flights_landed %}No times yet.{% else %}No schedules yet.{% endif %}</p>
   {% endif %}
 
   {% if not editing %}
@@ -70,7 +70,6 @@
   {% endif %}
 </section>
 
-{% set blackout_intro = "Schedules don't start this job inside these windows. Runs started by hand still go ahead." %}
 {% set blackouts_url = "/jobs/" ~ job.id ~ "/blackouts" %}
 {% set blackout_delete_url = "/blackouts" %}
 {% include "_blackouts.html" %}

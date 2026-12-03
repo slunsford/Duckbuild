@@ -405,7 +405,8 @@ def _form_page(
         "environments/form.html",
         env=env,
         production=production_of(ctx.conn, env["project_id"] if env else ctx.project["id"]),
-        tab="environment",
+        tab="settings",
+        reconcile_project=_reconcile_project(ctx, env) if env else None,
         values=values,
         errors=errs,
         ref_kinds=REF_KINDS,
@@ -637,6 +638,15 @@ async def create_environment(project: str, ctx: Admin) -> Response:
     return RedirectResponse(ctx.env_path(project, env["slug"]) + prompt, status_code=303)
 
 
+def _reconcile_project(ctx: Ctx, env: dict[str, Any]) -> str | None:
+    """The project whose plan to offer, after a save that MotherDuck has to catch up with. A local environment's
+    grants are on its flights environment's share, so they're in that project's plan."""
+    if not ctx.request.query_params.get("reconcile") or not ctx.can("admin"):
+        return None
+    flights = ingest.reads_from(ctx.conn, env) if env["kind"] == "local" else None
+    return flights["project_slug"] if flights else env["project_slug"]
+
+
 @scoped.get("/{slug}")
 def show_environment(project: str, slug: str, ctx: Operator) -> Response:
     env = _load(ctx.conn, project, slug)
@@ -657,38 +667,12 @@ def show_environment(project: str, slug: str, ctx: Operator) -> Response:
         " where r.environment_id = %s order by r.id desc limit 10",
         (env["id"],),
     ).fetchall()
-    flights = ingest.reads_from(ctx.conn, env)
-    # After a save that MotherDuck has to catch up with. A local environment's grants are on its flights
-    # environment's share, so they're in that project's plan.
-    reconcile_project = None
-    if ctx.request.query_params.get("reconcile") and ctx.can("admin"):
-        reconcile_project = (
-            flights["project_slug"] if env["kind"] == "local" and flights else env["project_slug"]
-        )
-    if env["kind"] == "local":
-        return ctx.render(
-            "environments/local.html",
-            reconcile_project=reconcile_project,
-            env=env,
-            reads=ingest.attachment(ctx.conn, env),
-            reads_from=flights,
-            attachments=_attachments(ctx.conn, env["id"]),
-            developers=ingest.developers(ctx.conn, env["id"]),
-            profile=local.build(ctx.conn, env),
-        )
     return ctx.render(
         "environments/detail.html",
-        reconcile_project=reconcile_project,
-        dbt_instance=_dbt_choices(ctx.conn)["instance"],
+        tab="overview",
+        reconcile_project=_reconcile_project(ctx, env),
         env=env,
-        reads=ingest.attachment(ctx.conn, env),
-        reads_from=flights,
-        readers=[r for f in ingest.same_database(ctx.conn, env) for r in ingest.readers(ctx.conn, f)]
-        if env["kind"] == "flights"
-        else [],
-        flights=ingest.flights_environment(ctx.conn, env["id"]) if env["kind"] == "flights" else None,
-        attachments=_attachments(ctx.conn, env["id"]),
-        ref_kinds=REF_KINDS,
+        profile=local.build(ctx.conn, env) if env["kind"] == "local" else None,
         jobs=jobs,
         recent_runs=recent,
         recent_tasks=routes_tasks.recent(ctx.conn, env["id"]),
@@ -696,12 +680,10 @@ def show_environment(project: str, slug: str, ctx: Operator) -> Response:
         if env["kind"] == "flights"
         else [],
         env_guides=routes_guides.environment_guides(ctx.conn, env["id"]) if env["kind"] == "guides" else [],
-        recipients=recipients_for(ctx.conn, environment_id=env["id"]),
-        project_recipients=recipients_for(ctx.conn, project_id=env["project_id"]),
     )
 
 
-@scoped.get("/{slug}/edit")
+@scoped.get("/{slug}/settings")
 def edit_environment(project: str, slug: str, ctx: Admin) -> Response:
     env = _load(ctx.conn, project, slug)
     reads = "none" if env["reads_nothing"] else str(env["reads_from_id"] or "")
@@ -720,7 +702,7 @@ def edit_environment(project: str, slug: str, ctx: Admin) -> Response:
     return _form_page(ctx, env, values, {})
 
 
-@scoped.get("/{slug}/edit/databases")
+@scoped.get("/{slug}/settings/databases")
 def edit_databases(project: str, slug: str, ctx: Admin) -> Response:
     env = _load(ctx.conn, project, slug)
     if env["kind"] == "guides":
@@ -738,7 +720,7 @@ def edit_databases(project: str, slug: str, ctx: Admin) -> Response:
     )
 
 
-@scoped.get("/{slug}/edit/alerts")
+@scoped.get("/{slug}/settings/alerts")
 def edit_alerts(project: str, slug: str, ctx: Admin) -> Response:
     env = _load(ctx.conn, project, slug)
     return ctx.render(
@@ -806,14 +788,14 @@ async def update_environment(project: str, slug: str, ctx: Admin) -> Response:
         audit.record(ctx.conn, ctx.user["id"], "environment.update", "environment", values["slug"], changed)
     reconciled = RECONCILED_LOCAL if env["kind"] == "local" else () if env["kind"] == "guides" else RECONCILED
     prompt = "?reconcile=1" if any(k in changed for k in reconciled) else ""
-    return RedirectResponse(ctx.env_path(project, values["slug"]) + prompt, status_code=303)
+    return RedirectResponse(f"{ctx.env_path(project, values['slug'])}/settings{prompt}", status_code=303)
 
 
 @scoped.post("/{slug}/delete")
 def delete_environment(project: str, slug: str, ctx: Admin, confirm: Annotated[str, Form()] = "") -> Response:
     env = _load(ctx.conn, project, slug)
     if confirm != slug:
-        return RedirectResponse(f"{ctx.env_path(project, slug)}/edit", status_code=303)
+        return RedirectResponse(f"{ctx.env_path(project, slug)}/settings", status_code=303)
     assert ctx.user is not None
     # Removes Duckbuild's record only. Databases and shares in MotherDuck are left alone.
     # The connection stays: other environments may use it.

@@ -74,9 +74,6 @@ def test_a_local_environment_has_no_connection_and_generates_the_developers_prof
     assert browser.get("/local/jobs/new").status_code == 404
     assert "Local Development" not in browser.get("/").text
 
-    # The flights environment lists it as a reader.
-    assert "by developers, none listed yet" in browser.get("/ingest").text
-
 
 def test_the_profile_follows_the_settings(admin, sql, worker, keys):
     browser, _ = admin
@@ -196,9 +193,9 @@ def test_operators_can_download_the_profile_and_viewers_are_not_offered_it(app, 
     assert (
         page.status_code == 200
         and "Download profiles.yml" in page.text
-        and 'href="/local/edit"' not in page.text
+        and 'href="/local/settings"' not in page.text
     )
-    assert viewer.get("/local/edit").status_code == 403
+    assert viewer.get("/local/settings").status_code == 403
     assert viewer.get("/local/profiles.yml").status_code == 200
     account = viewer.get("/account").text
     assert "Develop Main Locally" in account and 'href="/local/profiles.yml"' in account
@@ -218,7 +215,7 @@ def test_owned_databases_cant_be_added_to_a_local_environment(admin, sql):
     browser, _ = admin
     with_raw_data(browser, sql)
     assert browser.post("/local/owned/databases", data={"name": "extra"}).status_code == 404
-    page = browser.get("/local/edit/databases").text
+    page = browser.get("/local/settings/databases").text
     assert "Developers" in page and "Owned Databases" not in page
 
 

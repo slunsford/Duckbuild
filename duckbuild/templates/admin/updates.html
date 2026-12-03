@@ -92,7 +92,7 @@
 
 <section class="panel update-settings">
   <h2>Settings</h2>
-  <form method="post" action="/admin/updates">
+  <form method="post" action="/admin/updates" data-save-bar="/admin/updates" autocomplete="off">
     {% macro picker(name, label, choices, hint=None) -%}
     <div class="field {% if errors.get(name) %}has-error{% endif %}">
       <label for="{{ name }}">{{ label }}</label>
@@ -103,13 +103,13 @@
     </div>
     {%- endmacro %}
     <h3>Duckbuild</h3>
-    <p class="field-hint">Checked every five minutes. Before installing, the updater waits for running runs to finish and backs up Postgres to <code>backups/</code> beside <code>.env</code>, keeping the last five; if the new version doesn't start, it goes back to the old one. A version behind this database's migrations is never installed.</p>
+    <p class="field-hint">Waits for running runs, and backs up Postgres first.</p>
     <div class="inline-form">
       {{ picker("track", "Track", tracks, "Releases follow main until the repository has one.") }}
       {{ picker("mode", "New Versions", modes, "Tell Admins sends each new version as an alert.") }}
     </div>
     <h3>dbt</h3>
-    <p class="field-hint">Checked every hour. A new version installs only when MotherDuck supports the DuckDB it comes with. Every environment runs this dbt unless it pins one, and versions nothing uses are removed.</p>
+    <p class="field-hint">For every environment that doesn't pin a version.</p>
     <div class="inline-form">
       {{ picker("dbt_channel", "Release Channel", dbt_channels, "Stable is what dbt Labs recommends, Latest every release, and Extended releases supported for longer.") }}
       {{ picker("dbt_mode", "New Versions", dbt_modes, "Off keeps every environment on the dbt it runs now.") }}
@@ -118,7 +118,7 @@
     {% set auto_off = form.mode != "auto" and form.dbt_mode != "auto" %}
     {% set when_auto = 'data-enabled-when="mode:auto|dbt_mode:auto"' ~ (" disabled" if auto_off else "") %}
     <h3 id="window-label">Update Window</h3>
-    <p class="field-hint">Automatic updates, of Duckbuild and of dbt, start only between these times. Leave them empty to allow any time.</p>
+    <p class="field-hint">Leave empty for any time.</p>
     <div class="update-window" role="group" aria-labelledby="window-label">
       <div class="inline-form">
         <div class="field {% if errors.window_start %}has-error{% endif %} {% if auto_off %}is-disabled{% endif %}">
@@ -138,7 +138,7 @@
         </div>
       </div>
     </div>
-    <div class="form-actions"><button class="button button-primary">Save</button></div>
+    <noscript><div class="form-actions"><button class="button button-primary">Save</button></div></noscript>
   </form>
 </section>
 

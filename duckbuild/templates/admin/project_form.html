@@ -8,16 +8,16 @@
 {% else %}
 <header class="page-header"><h1>New Project</h1></header>
 {% endif %}
-<form class="form" method="post" action="{% if project %}/admin/projects/{{ project.slug }}{% else %}/admin/projects{% endif %}">
-  {{ field("name", "Name", values, errors, required=True, hint="Shown in the project picker, e.g. Analytics.") }}
-  {{ field("slug", "Slug", values, errors, required=True, hint="Used in environment URLs, e.g. analytics. Follows the name until you set your own. Changing it changes those URLs.", attrs='data-slug-from="name"') }}
+<form class="form" method="post" action="{% if project %}/admin/projects/{{ project.slug }}{% else %}/admin/projects{% endif %}"{% if project %} data-save-bar="/admin/projects/{{ project.slug }}/edit" autocomplete="off"{% endif %}>
+  {{ field("name", "Name", values, errors, required=True) }}
+  {{ field("slug", "Slug", values, errors, required=True, hint="Used in URLs, so changing it changes them.", attrs='data-slug-from="name"') }}
   {{ field("repo_url", "Repository URL", values, errors, required=True, hint="e.g. https://github.com/acme/analytics.git") }}
-  {{ field("dbt_project_dir", "dbt Project Directory", values, errors, required=True, hint="Where dbt_project.yml lives, relative to the repository root.") }}
-  {{ field("pages_dir", "Docs Pages Directory", values, errors, required=True, hint="Markdown and HTML pages published with the docs, relative to the repository root.") }}
+  {{ field("dbt_project_dir", "dbt Project Directory", values, errors, required=True) }}
+  {{ field("pages_dir", "Docs Pages Directory", values, errors, required=True) }}
   {% if project %}
   <fieldset>
     <legend>Semantic Layer</legend>
-    <p class="field-hint">Agents and apps with a token that can query metrics use it to list this project's metrics and run metric queries, against what an environment last built. It needs a MotherDuck Business or Enterprise plan, for the read-only tokens queries run with.</p>
+    <p class="field-hint">Needs a MotherDuck Business or Enterprise plan.</p>
     <div class="field {% if errors.get('semantic_environment_id') %}has-error{% endif %}">
       <label for="semantic_environment_id">Environment</label>
       <select id="semantic_environment_id" name="semantic_environment_id">
@@ -25,8 +25,7 @@
         {% for e in semantic_environments %}<option value="{{ e.id }}" {% if values.get('semantic_environment_id') == e.id %}selected{% endif %}>{{ e.name }}{% if e.production %} (production){% endif %}</option>{% endfor %}
       </select>
       {% if errors.get('semantic_environment_id') %}<p class="field-error">{{ errors.semantic_environment_id }}</p>
-      {% elif not semantic_environments %}<p class="field-hint">This project has no dbt environment yet.</p>
-      {% else %}<p class="field-hint">Usually production. Its metrics come from its latest successful build.</p>{% endif %}
+      {% elif not semantic_environments %}<p class="field-hint">This project has no dbt environment yet.</p>{% endif %}
     </div>
     <div class="field {% if errors.get('semantic_connection_id') %}has-error{% endif %}">
       <label for="semantic_connection_id">Connection</label>
@@ -35,7 +34,7 @@
         {% for c in semantic_connections %}<option value="{{ c.id }}" {% if values.get('semantic_connection_id') == c.id %}selected{% endif %}>{{ c.name }}{% if c.organization %} ({{ c.organization }}){% endif %}</option>{% endfor %}
       </select>
       {% if errors.get('semantic_connection_id') %}<p class="field-error">{{ errors.semantic_connection_id }}</p>
-      {% else %}<p class="field-hint">Queries run as this connection, with a read-only token. The environment's own reads its database directly. Another one reads through a share of it that Duckbuild keeps and grants to that connection.</p>{% endif %}
+      {% else %}<p class="field-hint">Queries run as this connection, read-only.</p>{% endif %}
     </div>
     <div class="choice-group {% if errors.get('semantic_tables') %}has-error{% endif %}" role="radiogroup" aria-labelledby="semantic-tables-label">
       <p class="choice-label" id="semantic-tables-label">Tables</p>
@@ -43,7 +42,7 @@
       <label class="check"><input type="radio" name="semantic_tables" value="{{ key }}" {% if values.get('semantic_tables', 'all') == key %}checked{% endif %}> {{ label }}</label>
       {% endfor %}
       {% if errors.get('semantic_tables') %}<p class="field-error">{{ errors.semantic_tables }}</p>
-      {% else %}<p class="field-hint">For a share only. After each build, Duckbuild updates a filtered share to match the semantic models.</p>{% endif %}
+      {% else %}<p class="field-hint">For a share only.</p>{% endif %}
     </div>
   </fieldset>
   <fieldset>
@@ -55,14 +54,18 @@
         {% for c in semantic_connections %}<option value="{{ c.id }}" {% if values.get('history_connection_id') == c.id %}selected{% endif %}>{{ c.name }}{% if c.organization %} ({{ c.organization }}){% endif %}</option>{% endfor %}
       </select>
       {% if errors.get('history_connection_id') %}<p class="field-error">{{ errors.history_connection_id }}</p>
-      {% else %}<p class="field-hint">After each run, its steps and results are added to the <code>duckbuild</code> database in this connection's account, to query and use in Dives. Choosing one copies the history so far too.</p>{% endif %}
+      {% else %}<p class="field-hint">Copies every run, past ones included, to its <code>duckbuild</code> database.</p>{% endif %}
     </div>
   </fieldset>
   {% endif %}
+  {% if project %}
+  <noscript><div class="form-actions"><button class="button button-primary">Save</button></div></noscript>
+  {% else %}
   <div class="form-actions">
-    <button class="button button-primary">{% if project %}Save{% else %}Create Project{% endif %}</button>
-    <a class="button" href="/admin/projects{% if project %}/{{ project.slug }}{% endif %}">Cancel</a>
+    <button class="button button-primary">Create Project</button>
+    <a class="button" href="/admin/projects">Cancel</a>
   </div>
+  {% endif %}
 </form>
 {% if project %}
 <section class="panel danger-zone">

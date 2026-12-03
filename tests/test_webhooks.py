@@ -245,19 +245,19 @@ def test_webhooks_on_the_job_and_environment(app, admin, sql, keys):
     assert linked() == [nightly]
 
     # Another job in the environment sees it, and ticks it to call it too.
-    tab = browser.get(f"/jobs/{merge}/edit/webhooks").text
+    tab = browser.get(f"/jobs/{merge}/settings/webhooks").text
     assert "Deploy reports" in tab and "api.vercel.com/••••tkey" in tab and "secretkey" not in tab
     browser.post(f"/jobs/{merge}/webhooks/{hook['id']}", data={"use": "on"})
     assert linked() == [nightly, merge]
     browser.post(f"/jobs/{nightly}/webhooks/{hook['id']}", data={})
     assert linked() == [merge]
-    assert "Deploy reports" in browser.get(f"/jobs/{merge}").text
+    assert "Deploy reports" in browser.get(f"/jobs/{merge}/settings/webhooks").text
 
     duplicate = browser.post(f"/jobs/{merge}/webhooks", data={"name": "deploy REPORTS", "url": HOOK})
     assert duplicate.status_code == 422 and "already has a webhook with that name" in duplicate.text
 
     # The environment's Webhooks tab lists them with the jobs that call them, and adds them for no job yet.
-    env_tab = browser.get("/main/prod/edit/webhooks").text
+    env_tab = browser.get("/main/prod/settings/webhooks").text
     assert "Webhooks for Jobs in" in env_tab and "Merge build" in env_tab
     browser.post(
         "/main/prod/webhooks",
@@ -269,15 +269,15 @@ def test_webhooks_on_the_job_and_environment(app, admin, sql, keys):
     assert {"webhook.add", "job_webhook.use", "job_webhook.stop"} <= actions
 
     viewer = make_viewer(app, browser)
-    assert viewer.get(f"/jobs/{merge}/edit/webhooks").status_code == 403
+    assert viewer.get(f"/jobs/{merge}/settings/webhooks").status_code == 403
     assert viewer.post(f"/webhooks/{hook['id']}/delete").status_code == 403
 
     removed = browser.post(
         f"/webhooks/{hook['id']}/delete",
-        data={"back": f"/jobs/{merge}/edit/webhooks"},
+        data={"back": f"/jobs/{merge}/settings/webhooks"},
         follow_redirects=False,
     )
-    assert removed.headers["location"] == f"/jobs/{merge}/edit/webhooks"
+    assert removed.headers["location"] == f"/jobs/{merge}/settings/webhooks"
     assert linked() == []
 
 
@@ -295,7 +295,7 @@ def test_only_a_dbt_environment_has_a_webhooks_tab(app, admin, sql):
     envs = sql.execute("select slug, kind::text as kind from environments order by id").fetchall()
     assert sorted(e["kind"] for e in envs) == ["dbt", "flights", "local"]
     for slug, kind in ((e["slug"], e["kind"]) for e in envs):
-        alerts = browser.get(f"/main/{slug}/edit/alerts")
+        alerts = browser.get(f"/main/{slug}/settings/alerts")
         assert alerts.status_code == 200, (slug, alerts.text[:500])
-        assert ("/edit/webhooks" in alerts.text) == (kind == "dbt")
-        assert browser.get(f"/main/{slug}/edit/webhooks").status_code == (200 if kind == "dbt" else 404)
+        assert ("/settings/webhooks" in alerts.text) == (kind == "dbt")
+        assert browser.get(f"/main/{slug}/settings/webhooks").status_code == (200 if kind == "dbt" else 404)

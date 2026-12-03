@@ -1,4 +1,4 @@
-"""A job's read-only page, and the Schedule tab of its editor: schedules and blackout windows."""
+"""A job's Overview and Schedule tabs: schedules and blackout windows."""
 
 from datetime import UTC, datetime, time
 from typing import Annotated, Any, LiteralString
@@ -6,13 +6,11 @@ from typing import Annotated, Any, LiteralString
 from fastapi import APIRouter, Form
 from fastapi.responses import RedirectResponse, Response
 
-from duckbuild import audit, job_webhooks, operations, schedules
+from duckbuild import audit, operations, schedules
 from duckbuild.db import Conn
 from duckbuild.schedules import DAY_SETS, ScheduleError
 from duckbuild.web.context import Ctx, NotFound, Operator
-from duckbuild.web.routes_alerts import recipients_for
 from duckbuild.web.routes_runs import _job
-from duckbuild.web.routes_webhooks import job_webhook_names
 
 router = APIRouter()
 
@@ -33,11 +31,14 @@ def _schedules(ctx: Ctx, job: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
+def _next_at(rows: list[dict[str, Any]]) -> datetime | None:
+    return min((s["next_at"] for s in rows if s["next_at"]), default=None)
+
+
 @router.get("/jobs/{job_id}")
 def show_job(job_id: int, ctx: Operator) -> Response:
-    """The job as it is: its steps, when it runs, who hears about it, and what it did."""
+    """What the job did, and when it runs next."""
     job = _job(ctx.conn, job_id)
-    rows = _schedules(ctx, job)
     triggers = ctx.conn.execute(
         "select at, kind, due_at, outcome, reason, run_id from trigger_log"
         " where job_id = %s order by id desc limit 50",
@@ -53,18 +54,11 @@ def show_job(job_id: int, ctx: Operator) -> Response:
     ).fetchall()
     return ctx.render(
         "jobs/detail.html",
+        tab="overview",
         job=job,
-        schedules=rows,
-        next_at=min((s["next_at"] for s in rows if s["next_at"]), default=None),
-        blackouts=blackouts_for(ctx.conn, "job_blackouts", "job_id", job_id),
+        next_at=_next_at(_schedules(ctx, job)) if job["enabled"] else None,
         triggers=triggers,
         recent_runs=recent,
-        recipients=recipients_for(ctx.conn, job_id=job_id),
-        landed=operations.job_flight_names(ctx.conn, job_id),
-        inherited_recipients=recipients_for(ctx.conn, environment_id=job["environment_id"]),
-        project_recipients=recipients_for(ctx.conn, project_id=job["project_id"]),
-        webhooks=job_webhook_names(ctx.conn, job_id),
-        webhook_when=job_webhooks.WHEN,
     )
 
 
@@ -97,7 +91,7 @@ def _schedule_tab(
     )
 
 
-@router.get("/jobs/{job_id}/edit/schedule")
+@router.get("/jobs/{job_id}/settings/schedule")
 def edit_schedule(job_id: int, ctx: Operator, edit: int | None = None) -> Response:
     """The Schedule tab. With edit, its form holds that schedule's choices, to change it in place."""
     if edit is None:
@@ -114,7 +108,7 @@ def toggle_job_schedules(job_id: int, ctx: Operator) -> Response:
     job = _job(ctx.conn, job_id)
     assert ctx.user is not None
     operations.set_schedules_paused(ctx.conn, job, not job["schedules_paused"], ctx.user["id"])
-    return RedirectResponse(f"/jobs/{job_id}/edit/schedule", status_code=303)
+    return RedirectResponse(f"/jobs/{job_id}/settings/schedule", status_code=303)
 
 
 def _days(value: str) -> str:
@@ -153,7 +147,7 @@ async def add_schedule(job_id: int, ctx: Operator) -> Response:
         operations.add_schedule(ctx.conn, job_id, cron, timezone, ctx.user["id"])
     except ScheduleError as e:
         return _schedule_tab(ctx, job_id, errors={"schedule": str(e)}, form=form_state, status=422)
-    return RedirectResponse(f"/jobs/{job_id}/edit/schedule", status_code=303)
+    return RedirectResponse(f"/jobs/{job_id}/settings/schedule", status_code=303)
 
 
 def _schedule(ctx: Ctx, schedule_id: int) -> dict[str, Any]:
@@ -176,7 +170,7 @@ async def update_schedule(schedule_id: int, ctx: Operator) -> Response:
     assert ctx.user is not None
     # A paused schedule, or one whose job's schedules are paused, stays paused with its new times.
     operations.update_schedule(ctx.conn, s, job, cron, timezone, ctx.user["id"])
-    return RedirectResponse(f"/jobs/{job['id']}/edit/schedule", status_code=303)
+    return RedirectResponse(f"/jobs/{job['id']}/settings/schedule", status_code=303)
 
 
 @router.post("/schedules/{schedule_id}/toggle")
@@ -184,7 +178,7 @@ def toggle_schedule(schedule_id: int, ctx: Operator) -> Response:
     s = _schedule(ctx, schedule_id)
     assert ctx.user is not None
     operations.set_schedule_paused(ctx.conn, s, _job(ctx.conn, s["job_id"]), s["enabled"], ctx.user["id"])
-    return RedirectResponse(f"/jobs/{s['job_id']}/edit/schedule", status_code=303)
+    return RedirectResponse(f"/jobs/{s['job_id']}/settings/schedule", status_code=303)
 
 
 @router.post("/schedules/{schedule_id}/delete")
@@ -192,7 +186,7 @@ def delete_schedule(schedule_id: int, ctx: Operator) -> Response:
     s = _schedule(ctx, schedule_id)
     assert ctx.user is not None
     operations.delete_schedule(ctx.conn, s, ctx.user["id"])
-    return RedirectResponse(f"/jobs/{s['job_id']}/edit/schedule", status_code=303)
+    return RedirectResponse(f"/jobs/{s['job_id']}/settings/schedule", status_code=303)
 
 
 def blackouts_for(
@@ -248,7 +242,7 @@ def add_blackout(
     )
     assert ctx.user is not None
     audit.record(ctx.conn, ctx.user["id"], "blackout.create", "job", job_id, form)
-    return RedirectResponse(f"/jobs/{job_id}/edit/schedule#blackouts", status_code=303)
+    return RedirectResponse(f"/jobs/{job_id}/settings/schedule#blackouts", status_code=303)
 
 
 @router.post("/blackouts/{blackout_id}/delete")
@@ -260,4 +254,4 @@ def delete_blackout(blackout_id: int, ctx: Operator) -> Response:
         raise NotFound()
     assert ctx.user is not None
     audit.record(ctx.conn, ctx.user["id"], "blackout.delete", "job", row["job_id"], {"blackout": blackout_id})
-    return RedirectResponse(f"/jobs/{row['job_id']}/edit/schedule#blackouts", status_code=303)
+    return RedirectResponse(f"/jobs/{row['job_id']}/settings/schedule#blackouts", status_code=303)

@@ -1,6 +1,6 @@
 {% from "_macros.html" import field %}
 <form class="form" method="post" action="/admin/github/app">
-  {{ field("app_id", "App ID", values, {}, required=True, hint="The number at the top of the app's settings page.") }}
+  {{ field("app_id", "App ID", values, {}, required=True) }}
   <div class="field" data-dropzone>
     <label for="private_key_pem">Private Key</label>
     <div class="dropzone">
@@ -15,7 +15,7 @@
                 placeholder="{% if state.key_set_at %}Set {{ state.key_set_at.strftime('%Y-%m-%d') }}. Drop or paste a new key to replace it.{% else %}-----BEGIN RSA PRIVATE KEY-----{% endif %}"></textarea>
     </div>
     <p class="dropzone-status" id="key-status" data-dropzone-status role="status" aria-live="polite"></p>
-    <p class="field-hint" id="key-help">Generate one on the app's settings page. The file is read in your browser and goes nowhere until you save.</p>
+    <p class="field-hint" id="key-help">Generate one on the app's settings page.</p>
   </div>
   <div class="form-actions"><button class="button button-primary">Save</button></div>
 </form>

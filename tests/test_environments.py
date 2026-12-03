@@ -24,8 +24,8 @@ def test_create_environment(admin, sql):
     ).fetchone()
     assert env == {"ref_name": None, "project": "main", "service_account": "prod_sa"}
 
-    page = browser.get("/main/prod").text
-    assert "<code>••••••abcd</code>" in page and "md_secret_token" not in page
+    page = browser.get("/main/prod/settings").text
+    assert 'action="/prod"' in page and "md_secret_token" not in page
 
     actions = [r["action"] for r in sql.execute("select action from audit_log order by id")]
     assert actions[-1] == "environment.create"
@@ -132,7 +132,7 @@ def test_attachments_are_set_on_the_environment_form(admin, sql):
     assert created.status_code == 303, created.text
     rows = sql.execute("select alias, source from environment_attachments").fetchall()
     assert rows == [{"alias": "ingest", "source": share}]
-    form = browser.get("/main/prod/edit").text
+    form = browser.get("/main/prod/settings").text
     assert 'name="attach_alias" value="ingest"' in form and f'value="{share}"' in form
 
     # Every problem is listed at once, and nothing is saved.
@@ -160,7 +160,7 @@ def test_attachments_are_set_on_the_environment_form(admin, sql):
     ]
     assert actions == ["environment.attach", "environment.detach", "environment.attach", "environment.detach"]
     # The Databases tab no longer edits them.
-    assert 'name="attach_alias"' not in browser.get("/main/prod/edit/databases").text
+    assert 'name="attach_alias"' not in browser.get("/main/prod/settings/databases").text
 
 
 def test_delete_requires_typed_slug(admin, sql):
@@ -202,16 +202,10 @@ def test_environment_page_only_shows_and_editing_has_tabs(app, admin, sql):
     browser.post("/main/prod", data={**ENV, "attach_alias": "ingest", "attach_source": "md:raw"})
     browser.post("/main/prod/recipients", data={"email": "team@example.com"})
 
-    page = browser.get("/main/prod").text
-    # Values are shown, but nothing on the page changes them.
-    assert "<code>••••••abcd</code>" in page and "md:raw" in page and "team@example.com" in page
-    for action in ("/attachments", "/recipients"):
-        assert f'action="/prod{action}' not in page
-
     for tab, marker in [
-        ("edit", 'action="/prod"'),
-        ("edit/databases", 'action="/prod/owned/databases"'),
-        ("edit/alerts", 'action="/prod/recipients"'),
+        ("settings", 'action="/prod"'),
+        ("settings/databases", 'action="/prod/owned/databases"'),
+        ("settings/alerts", 'action="/prod/recipients"'),
     ]:
         response = browser.get(f"/main/prod/{tab}")
         assert (
@@ -219,21 +213,18 @@ def test_environment_page_only_shows_and_editing_has_tabs(app, admin, sql):
         )
 
     operator = make_viewer(app, browser, "operator")
-    # Everyone can see an environment; only admins edit it. Operators edit alert recipients from a job's
-    # alerts tab.
+    # Operators see an environment's overview, and edit alert recipients from a job's alerts tab.
     seen = operator.get("/main/prod")
-    assert seen.status_code == 200 and "<code>••••••abcd</code>" in seen.text
-    assert 'href="/prod/edit"' not in seen.text and 'href="/admin/connections/' not in seen.text
-    assert operator.get("/main/prod/edit/alerts").status_code == 403
-    assert operator.get("/main/prod/edit").status_code == 403
-    assert make_viewer(app, browser).get("/main/prod/edit/alerts").status_code == 403
+    assert seen.status_code == 200 and 'href="/prod/settings' not in seen.text
+    assert operator.get("/main/prod/settings/alerts").status_code == 403
+    assert operator.get("/main/prod/settings").status_code == 403
+    assert make_viewer(app, browser).get("/main/prod/settings/alerts").status_code == 403
 
 
 def test_schema_is_optional_and_checked(admin, sql):
     browser, _ = admin
     browser.post("/projects/main/environments", data=ENV)
     assert sql.execute("select dbt_schema from environments").fetchone()["dbt_schema"] is None
-    assert "(dbt's default schema)" in browser.get("/main/prod").text
 
     browser.post("/main/prod", data={**ENV, "dbt_schema": "prod"})
     assert sql.execute("select dbt_schema from environments").fetchone()["dbt_schema"] == "prod"
@@ -254,9 +245,10 @@ def test_saving_database_settings_prompts_for_reconcile(admin, sql):
     branch = browser.post(
         "/prod", data={**ENV, "ref_kind": "branch", "ref_name": "main"}, follow_redirects=False
     )
-    assert branch.headers["location"] == "/prod"
+    assert branch.headers["location"] == "/prod/settings"
     moved = browser.post("/prod", data={**ENV, "target_database": "analytics"}, follow_redirects=False)
-    assert moved.headers["location"] == "/prod?reconcile=1"
+    assert moved.headers["location"] == "/prod/settings?reconcile=1"
+    assert "the reconcile plan is applied" in browser.get(moved.headers["location"]).text
 
     owned = browser.post("/main/prod/owned/databases", data={"name": "analytics_extra"})
     assert "the reconcile plan is applied" in owned.text
@@ -278,10 +270,10 @@ def test_an_environments_slug_is_fixed_once_created(admin, sql):
     browser, _ = admin
     browser.post("/projects/main/environments", data=ENV)
     saved = browser.post("/prod", data={**ENV, "slug": "production", "name": "Live"}, follow_redirects=False)
-    assert saved.headers["location"] == "/prod"
+    assert saved.headers["location"] == "/prod/settings"
     row = sql.execute("select slug, name from environments").fetchone()
     assert (row["slug"], row["name"]) == ("prod", "Live")
-    form = browser.get("/prod/edit").text
+    form = browser.get("/prod/settings").text
     assert '<input id="slug" value="prod" readonly' in form and 'name="slug"' not in form
 
 
@@ -293,8 +285,8 @@ def test_a_project_has_one_production_and_marking_another_moves_it(admin, sql):
     assert 'name="production" checked' not in browser.get("/projects/main/environments/new").text
     staging = {**ENV, "name": "Staging", "slug": "staging", "target_database": "analytics_staging"}
     browser.post("/projects/main/environments", data=staging)
-    edit = browser.get("/main/staging/edit").text
-    assert "Production is production now; this moves it here." in edit
+    edit = browser.get("/main/staging/settings").text
+    assert "Replaces Production." in edit
     browser.post("/main/staging", data={**staging, "production": "on"})
     rows = sql.execute("select slug from environments where production").fetchall()
     assert rows == [{"slug": "staging"}]

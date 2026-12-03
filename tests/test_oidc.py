@@ -149,7 +149,7 @@ def sign_in(app, provider, **person):
 def test_set_up_test_switch_and_sign_in(app, admin, sql, provider):
     browser, _ = admin
     page = browser.get("/admin/sign-in").text
-    assert "A test sign-in has to work first" in page and "/auth/oidc/callback" in page
+    assert "Test a sign-in first" in page and "/auth/oidc/callback" in page
 
     bad = browser.post(
         "/admin/sign-in/provider",

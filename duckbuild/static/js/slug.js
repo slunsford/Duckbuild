@@ -27,8 +27,9 @@
   };
 
   if (typeof document !== "undefined") {
-    document.addEventListener("DOMContentLoaded", () => {
-      for (const slug of document.querySelectorAll("[data-slug-from]")) follow(slug);
+    // Fired for the whole page once it has loaded, then for anything swapped in.
+    document.addEventListener("htmx:load", (event) => {
+      for (const slug of event.target.querySelectorAll("[data-slug-from]")) follow(slug);
     });
   }
   if (typeof globalThis !== "undefined") globalThis.__slugify = slugify;

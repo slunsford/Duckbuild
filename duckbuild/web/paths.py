@@ -1,7 +1,7 @@
 """Where an environment's pages live.
 
 With one project they're at /<environment>, with several at /<project>/<environment>. This middleware makes both
-work: with one project it routes /prod/edit to /main/prod/edit, and with several it redirects /prod/edit to the
+work: with one project it routes /prod/settings to /main/prod/settings, and with several it redirects /prod/settings to the
 full path, so a link made while there was one project keeps working once there are two.
 """
 

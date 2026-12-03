@@ -3,10 +3,10 @@
 {% block title %}{% if connection %}{{ connection.name }}{% else %}New Connection{% endif %}{% endblock %}
 {% block content %}
 <header class="page-header"><h1>{% if connection %}Edit {{ connection.name }}{% else %}New Connection{% endif %}</h1></header>
-<form class="form" method="post" action="{% if connection %}/admin/connections/{{ connection.id }}{% else %}/admin/connections{% endif %}">
-  {{ field("name", "Name", values, errors, required=True, hint="Shown when choosing a connection, e.g. Acme prod writer.") }}
-  {{ field("organization", "Organization", values, errors, hint="Optional. The MotherDuck organization the account is in; it only labels and sorts connections.") }}
-  {{ field("service_account", "Service Account", values, errors, required=True, hint="The account runs act as. It owns the databases dbt builds into.") }}
+<form class="form" method="post" action="{% if connection %}/admin/connections/{{ connection.id }}{% else %}/admin/connections{% endif %}"{% if connection %} data-save-bar="/admin/connections/{{ connection.id }}" autocomplete="off"{% endif %}>
+  {{ field("name", "Name", values, errors, required=True) }}
+  {{ field("organization", "Organization", values, errors, hint="Optional") }}
+  {{ field("service_account", "Service Account", values, errors, required=True) }}
   {% if connection and connection.token_hint is not none %}
   <div class="field {% if errors.get('token') %}has-error{% endif %}">
     <span class="field-title">Token</span>
@@ -15,19 +15,25 @@
       <div class="field">
         <label for="token">New Token</label>
         <input id="token" name="token" type="password" autocomplete="off">
-        <p class="field-hint">{% if errors.get('token') %}<span class="field-error">{{ errors.token }}</span>{% else %}Replaces the current token when you save, for every environment that uses this connection. Sealed so only the worker can read it.{% endif %}</p>
+        <p class="field-hint">{% if errors.get('token') %}<span class="field-error">{{ errors.token }}</span>{% else %}Replaces the token for every environment that uses this connection.{% endif %}</p>
       </div>
     </details>
     {% include "admin/_connection_check.html" %}
   </div>
   {% else %}
-  {{ field("token", "Token", {}, errors, type="password", hint="Optional now; runs can't start until it's set. Checked with MotherDuck when you create the connection. Sealed so only the worker can read it.", attrs='autocomplete="off"') }}
+  {{ field("token", "Token", {}, errors, type="password", hint="Runs can't start until it's set.", attrs='autocomplete="off"') }}
   {% endif %}
+  {% if connection %}
   <div class="form-actions">
-    <button class="button button-primary">{% if connection %}Save{% else %}Create Connection{% endif %}</button>
-    {% if connection and connection.token_hint is not none %}<button class="button" form="connection-check-form"><i class="fa-solid fa-plug-circle-check" aria-hidden="true"></i>Validate</button>{% endif %}
+    <noscript><button class="button button-primary">Save</button></noscript>
+    {% if connection.token_hint is not none %}<button class="button" form="connection-check-form"><i class="fa-solid fa-plug-circle-check" aria-hidden="true"></i>Validate</button>{% endif %}
+  </div>
+  {% else %}
+  <div class="form-actions">
+    <button class="button button-primary">Create Connection</button>
     <a class="button" href="/admin/connections">Cancel</a>
   </div>
+  {% endif %}
 </form>
 {% if connection %}
 <form id="connection-check-form" method="post" action="/admin/connections/{{ connection.id }}/check" hx-post="/admin/connections/{{ connection.id }}/check" hx-target="#connection-check" hx-swap="outerHTML"></form>

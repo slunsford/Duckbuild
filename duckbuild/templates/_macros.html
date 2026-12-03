@@ -43,27 +43,6 @@
 {%- endmacro %}
 
 {# A time zone picker, west to east, of each place's zone (no aliases). Typing in it filters the zones (select-filter.js); without script it's a plain dropdown. #}
-{# A small pen after a fact's value, to the tab that edits it, for those whose role can. #}
-{% macro fact_edit(href, label, role="operator") -%}
-{% if ctx.can(role) %}<a class="fact-edit" href="{{ href }}" title="{{ label }}"><i class="fa-solid fa-pen" aria-hidden="true"></i><span class="visually-hidden">{{ label }}</span></a>{% endif %}
-{%- endmacro %}
-
-{# Who gets an item's alerts: its own recipients, then those it inherits, each marked with where it's from.
-   `sources` is a list of (recipients, where) pairs, nearest first; `where` is markup, such as a link to that page.
-   `edit` (markup, such as an edit link) follows the first of them, or stands alone when there are none. #}
-{% macro alert_recipients(own, sources, edit="") -%}
-{%- set seen = namespace(emails=own|map(attribute="email")|list, rows=[]) -%}
-{%- for recipients, where in sources %}{% for r in recipients if r.email not in seen.emails -%}
-  {%- set seen.emails = seen.emails + [r.email] %}{% set seen.rows = seen.rows + [(r.email, where)] -%}
-{%- endfor %}{% endfor -%}
-{%- if own or seen.rows -%}
-<ul class="plain-list">
-  {%- for r in own %}<li>{{ r.email }}{% if loop.first %}{{ edit }}{% endif %}</li>{% endfor -%}
-  {%- for email, where in seen.rows %}<li>{{ email }} <span class="muted">(inherited from {{ where }})</span>{% if loop.first and not own %}{{ edit }}{% endif %}</li>{% endfor -%}
-</ul>
-{%- else %}{{ edit }}{% endif -%}
-{%- endmacro %}
-
 {% macro timezone_select(id, name, timezones, selected, attrs="") -%}
 <select id="{{ id }}" name="{{ name }}" {{ attrs|safe }} data-filterable data-filter-empty="No time zone matches">
   {#- A zone saved before the list left out aliases stays chosen. #}
@@ -89,18 +68,18 @@
 {# Trails name the items above a page: Production › Deploy Prod › Run #19. Under Jobs they start at Environments,
    the list every environment, job and run sits in. Import these `with context`. #}
 
-{# A page of an environment, such as Edit or New job. The environment's own page has no trail. #}
+{# A page under an environment, such as New Job. #}
 {% macro environment_breadcrumbs(env, page) -%}
 {{ breadcrumbs([("Environments", "/environments"), (env.name, env_url(env.project_slug, env.slug)), (page, None)]) }}
 {%- endmacro %}
 
-{# A job, or a page of it when `page` is given: its environment, then the job. #}
-{% macro job_breadcrumbs(job, page=None) -%}
+{# A job: its environment, then the job. #}
+{% macro job_breadcrumbs(job) -%}
 {{ breadcrumbs([
   ("Environments", "/environments"),
   (job.environment_name, env_url(job.project_slug, job.slug)),
-  (job.name, "/jobs/" ~ job.id if page else None),
-] + ([(page, None)] if page else [])) }}
+  (job.name, None),
+]) }}
 {%- endmacro %}
 
 {# A run: its environment, the job that started it if one did, then the run. #}

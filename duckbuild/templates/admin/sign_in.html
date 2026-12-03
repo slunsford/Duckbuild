@@ -11,43 +11,42 @@
 <section class="panel">
   <h2>Sign-in Method</h2>
   {% if oidc_on %}
-  <p class="panel-intro">People sign in with {{ provider }}. Someone who has signed in with it in the last {{ passkey_days }} days can also use a passkey, so an outage doesn't lock them out. If it lasts longer, <code>duckbuild use-passkeys</code> in the web container switches back.</p>
+  <p class="panel-intro">Passkeys also work for {{ passkey_days }} days after someone signs in with {{ provider }}. If it's down for longer, run <code>duckbuild use-passkeys</code> in the web container.</p>
   <form method="post" action="/admin/sign-in/method" data-confirm="Switch to passkeys? Only people with a passkey can sign in then.">
     <input type="hidden" name="method" value="passkeys">
     <button class="button"><i class="fa-solid fa-key" aria-hidden="true"></i>Switch to Passkeys</button>
   </form>
   {% if without_passkeys %}<p class="field-hint">{{ without_passkeys|join(", ") }} {{ "has" if without_passkeys|length == 1 else "have" }} no passkey, so they couldn't sign in with passkeys. If no admin has one, <code>duckbuild use-passkeys</code> prints a link for each admin to add one.</p>{% endif %}
   {% else %}
-  <p class="panel-intro">People sign in with passkeys. To use single sign-on instead, set up the provider below and test it; then switch.</p>
+  <p class="panel-intro">To use single sign-on, set up the provider below and test it.</p>
   <form method="post" action="/admin/sign-in/method">
     <input type="hidden" name="method" value="oidc">
     <button class="button button-primary" {% if not (configured and verified and linked) %}disabled aria-describedby="switch-help"{% endif %}><i class="fa-solid fa-right-to-bracket" aria-hidden="true"></i>Switch to SSO</button>
   </form>
-  {% if not (configured and verified and linked) %}<p class="field-hint" id="switch-help">A test sign-in has to work first, so you know you can get back in.</p>{% endif %}
+  {% if not (configured and verified and linked) %}<p class="field-hint" id="switch-help">Test a sign-in first.</p>{% endif %}
   {% endif %}
 </section>
 
 <section class="panel" id="provider">
   <h2>Identity Provider</h2>
-  <p class="panel-intro">Any OpenID Connect provider that accepts a certificate in place of a client secret, such as Microsoft Entra ID, Okta or Keycloak. Register Duckbuild there as a web app with this redirect URI:</p>
+  <p class="panel-intro">Register Duckbuild with your OpenID Connect provider as a web app, with this redirect URI:</p>
   {{ copy_field(redirect_uri, "Redirect URI", "Copy Redirect URI") }}
-  <form class="form provider-form" method="post" action="/admin/sign-in/provider">
+  <form class="form provider-form" method="post" action="/admin/sign-in/provider" data-save-bar="/admin/sign-in" autocomplete="off">
     {% with locked = oidc_on %}{% include "auth/_provider_fields.html" %}{% endwith %}
     <div class="choice-group" role="radiogroup" aria-labelledby="new-accounts-label">
       <p class="choice-label" id="new-accounts-label">New Accounts</p>
       {% for value, label in new_accounts.items() %}
       <label class="check"><input type="radio" name="oidc_new_accounts" value="{{ value }}" {% if form.oidc_new_accounts == value %}checked{% endif %}> {{ label }}</label>
       {% endfor %}
-      <p class="field-hint">An invite is matched by email address the first time someone signs in, as is an account made before single sign-on.</p>
     </div>
-    <div class="form-actions"><button class="button button-primary">Save</button></div>
+    <noscript><div class="form-actions"><button class="button button-primary">Save</button></div></noscript>
   </form>
 </section>
 
 {% if keys %}
 <section class="panel" id="certificate">
   <h2>Certificate</h2>
-  <p class="panel-intro">Duckbuild proves itself to the provider with this certificate instead of a client secret. Upload it to the app registration (in Entra ID, under Certificates &amp; secrets), or give a provider that reads keys from a URL this one:</p>
+  <p class="panel-intro">Upload this certificate to the provider, or give it this URL:</p>
   {{ copy_field(jwks_url, "JWKS URL", "Copy JWKS URL") }}
   <table class="data-table key-table">
     <thead><tr><th>Thumbprint</th><th>Status</th><th>Expires</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
@@ -72,7 +71,7 @@
     </form>
     {% endif %}
   </div>
-  <p class="field-hint">A test signs you in at the provider with the newest certificate and links you to your account there. Once it works, that certificate is the one in use and older ones are removed. To rotate, make a new certificate, upload it alongside the old one, then test.</p>
+  <p class="field-hint">A new certificate replaces the old one once a test works.</p>
 </section>
 {% endif %}
 </div>

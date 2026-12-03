@@ -73,7 +73,7 @@ def test_the_form_sets_flight_config_and_redeploys(app, admin, sql):
     )
     assert bad.status_code == 422
     assert "MotherDuck sets the MOTHERDUCK_ variables itself." in bad.text and "9x needs a name" in bad.text
-    assert 'value="TARGET"' in browser.get("/main/ingest/edit").text
+    assert 'value="TARGET"' in browser.get("/main/ingest/settings").text
 
     sql.execute(
         "insert into flights (environment_id, name, path, flight_id) values (%s, 'orders', 'flights/orders', %s)",
@@ -148,7 +148,7 @@ def test_a_flights_own_recipients(app, admin, sql):
     )
     assert added.headers["location"].endswith("/flights/orders#alerts")
     page = browser.get("/main/ingest/flights/orders").text
-    assert "owner@example.com" in page and "Also emailed, for every flight in Ingest:" in page
+    assert "owner@example.com" in page and "From Ingest:" in page
     flight = sql.execute("select * from flights").fetchone()
     recipient = sql.execute(
         "select id from alert_recipients where flight_id = %s", (flight["id"],)

@@ -4,12 +4,12 @@
 {% include "admin/_settings_header.html" %}
 {% if request.query_params.get("saved") %}<p class="flash" role="status">Saved.</p>{% endif %}
 
-<form class="save-form" method="post" action="/admin/branding">
+<form class="save-form" method="post" action="/admin/branding" data-save-bar="/admin/branding" autocomplete="off">
   <div class="field {% if errors.get('name') %}has-error{% endif %}">
     <label for="name">App Name</label>
     <div class="save-row">
       <input id="name" name="name" value="{{ values.name or '' }}" required aria-describedby="name-help">
-      <button class="button">Save</button>
+      <noscript><button class="button">Save</button></noscript>
     </div>
     {% if errors.get('name') %}<p class="field-error" id="name-help">{{ errors.name }}</p>
     {% else %}<p class="field-hint" id="name-help">Shown in the header, page titles and email.</p>{% endif %}
@@ -29,7 +29,6 @@
   {% if errors.get('accent_color') %}<p class="field-error">{{ errors.accent_color }}</p>{% endif %}
 </div>
 
-<p class="muted">The email sender address is set under <a href="/admin/email">Email Settings</a>.</p>
 
 {% with kind="icon", label="Icon", dimensions="512 × 512 px", hint="Shown beside the app's name, in browser tabs, on phone home screens and in notifications. PNG, JPEG, WebP, GIF or ICO, up to 5 MB.", accept="image/png,image/jpeg,image/webp,image/gif,image/x-icon", current=icon_url(instance, "icon.png"), uploaded=icon_version not in built_in_icons|map(attribute="version") %}
 {% include "admin/_brand_image.html" %}

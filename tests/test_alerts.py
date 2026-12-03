@@ -1,5 +1,4 @@
 import json
-import re
 import threading
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -123,13 +122,9 @@ def test_project_recipients_are_edited_on_the_project_page_and_a_jobs_alerts_tab
         "select action, target_type, target_id from audit_log order by id desc limit 1"
     ).fetchone() == {"action": "alert_recipient.add", "target_type": "project", "target_id": "main"}
 
-    # Shown wherever the alerts go, beside the job's and the environment's own.
-    job_page = browser.get(f"/jobs/{job}").text
-    assert (
-        'lead@example.com <span class="muted">(inherited from <a href="/admin/projects/main#project-alerts">'
-        in job_page
-    )
-    assert 'href="/admin/projects/main#project-alerts"' in browser.get("/main/prod/edit/alerts").text
+    # Shown wherever the alerts go: listed once on a job's alerts tab, beside the job's and the environment's own.
+    assert browser.get(f"/jobs/{job}/settings/alerts").text.count("lead@example.com") == 1
+    assert 'href="/admin/projects/main#project-alerts"' in browser.get("/main/prod/settings/alerts").text
 
     # Operators can't open the project's page, so they edit them on a job's alerts tab.
     operator = make_viewer(app, browser, "operator")
@@ -137,9 +132,9 @@ def test_project_recipients_are_edited_on_the_project_page_and_a_jobs_alerts_tab
     assert (
         operator.post("/admin/projects/main/recipients", data={"email": "x@example.com"}).status_code == 403
     )
-    tab = operator.get(f"/jobs/{job}/edit/alerts").text
+    tab = operator.get(f"/jobs/{job}/settings/alerts").text
     assert 'id="project-alerts"' in tab and f'action="/recipients/project/{project}"' in tab
-    back = f"/jobs/{job}/edit/alerts"
+    back = f"/jobs/{job}/settings/alerts"
     moved = operator.post(
         f"/recipients/project/{project}",
         data={"email": "ops@example.com", "back": back},
@@ -365,17 +360,11 @@ def test_email_settings_and_recipients(app, admin, sql, keys):
     bad = browser.post("/main/prod/recipients", data={"email": "nope"}, follow_redirects=False)
     assert "recipient_error=invalid" in bad.headers["location"]
     assert [r["email"] for r in sql.execute("select email from alert_recipients")] == ["team@example.com"]
-    assert "team@example.com" in browser.get("/main/prod").text
+    assert "team@example.com" in browser.get("/main/prod/settings/alerts").text
     browser.post("/main/prod/jobs", data={"name": "Nightly", "steps": ["build"], "enabled": "on"})
     job_id = sql.execute("select id from jobs").fetchone()["id"]
-    alerts_tab = browser.get(f"/jobs/{job_id}/edit/alerts").text
-    assert "No recipients for this job alone." in alerts_tab
-    assert "Also emailed, for every job in" in alerts_tab and "team@example.com" in alerts_tab
-    job_page = " ".join(browser.get(f"/jobs/{job_id}").text.split())
-    assert re.search(
-        r'<li>team@example.com <span class="muted">\(inherited from <a href="[^"]+">Production</a>\)</span>',
-        job_page,
-    )
+    alerts_tab = browser.get(f"/jobs/{job_id}/settings/alerts").text
+    assert alerts_tab.count("team@example.com") == 1 and "Also emailed" not in alerts_tab
 
     viewer = make_viewer(app, browser)
     assert viewer.post("/main/prod/recipients", data={"email": "x@example.com"}).status_code == 403
