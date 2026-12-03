@@ -2,7 +2,7 @@
    squares, faded out toward any words. They stand still, except behind the sign-in card. */
 
 body:has(.auth-card)::before, .empty-state::before, .setup-checklist::before, .account-menu::before,
-.section-nav::before, .topbar::before {
+.section-nav::before, .topbar::before, .has-sidebar::before {
   --size: 576px;
   --fade: linear-gradient(#000, #000);
   content: "";
@@ -36,7 +36,7 @@ body:has(.auth-card)::before {
    fixed to the window: it only uncovers more as the sidebar widens. It's strongest along the rail and faint where the
    expanded sidebar has labels. It's on the account menu since section-nav.css animates the sidebar's own ::before and
    ::after. */
-.account-menu::before, .section-nav::before {
+.account-menu::before, .section-nav::before, .has-sidebar::before {
   --left: 0px; /* Where this part of the field starts, from the window's edge. */
   --fade:
     linear-gradient(to top, #000 15%, transparent),
@@ -46,6 +46,15 @@ body:has(.auth-card)::before {
   mask-position: calc(-1 * var(--left)) 0, 0 0, 0 0;
 }
 .section-nav::before { --left: var(--drawer-left, 0px); }
+/* And behind the page, so a square at the sidebar's edge carries on into the page's rounded corner. It ends just past
+   the corner, on a whole square (they're 12px apart). */
+.has-sidebar::before { 
+  display: none;
+  position: fixed;
+  right: auto;
+  width: round(up, var(--sidebar-width) + var(--section-width, 0px) + var(--page-radius), 12px);
+}
+@media (width >= 64rem), (width >= 40rem) and (height >= 40rem) { .has-sidebar::before { display: block; } }
 /* Solid, so no square shows through it. */
 .account-menu .avatar { background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--sidebar-bg); }
 
