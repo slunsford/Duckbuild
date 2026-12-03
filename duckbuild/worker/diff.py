@@ -7,7 +7,9 @@ primary key, the rows only one side has and the rows whose values changed, per c
 whole rows with EXCEPT ALL, so it can say what was added and removed but not what changed.
 
 The key comes from the manifest: a primary key constraint, else a column with both unique and not_null tests,
-else dbt_utils' unique_combination_of_columns, else the model's unique_key, else a column tested unique.
+else dbt_utils' unique_combination_of_columns, else the model's unique_key, else a column tested unique. A test
+with a `where` covers only some rows, so it doesn't count. A key that turns out not to be unique gives way to the
+next one.
 
 What's stored is small and JSON-safe: counts, the columns with how many rows changed in each, and some sample
 rows with long values cut short. The samples are the data itself, so only operators and admins see a diff, and
@@ -68,15 +70,21 @@ def _as_list(value: Any) -> list[str]:
     return []
 
 
-def primary_key(manifest: dict[str, Any], unique_id: str) -> tuple[list[str], str] | None:
-    """The model's key and where it came from, from its constraints, tests and config. None if it has none."""
+def primary_keys(manifest: dict[str, Any], unique_id: str) -> list[tuple[list[str], str]]:
+    """The model's possible keys and where each came from (constraints, tests or config), the best first."""
     node = manifest.get("nodes", {}).get(unique_id) or {}
+    keys: list[tuple[list[str], str]] = []
+
+    def add(columns: list[str], source: str) -> None:
+        if columns and all(set(columns) != set(k) for k, _ in keys):
+            keys.append((columns, source))
+
     for constraint in node.get("constraints") or []:
-        if constraint.get("type") == "primary_key" and _as_list(constraint.get("columns")):
-            return _as_list(constraint["columns"]), "primary key constraint"
+        if constraint.get("type") == "primary_key":
+            add(_as_list(constraint.get("columns")), "primary key constraint")
     for name, column in (node.get("columns") or {}).items():
         if any(c.get("type") == "primary_key" for c in column.get("constraints") or []):
-            return [column.get("name") or name], "primary key constraint"
+            add([column.get("name") or name], "primary key constraint")
 
     unique: list[str] = []
     not_null: set[str] = set()
@@ -84,6 +92,8 @@ def primary_key(manifest: dict[str, Any], unique_id: str) -> tuple[list[str], st
     for test in manifest.get("nodes", {}).values():
         if test.get("resource_type") != "test" or test.get("attached_node") != unique_id:
             continue
+        if (test.get("config") or {}).get("where"):
+            continue  # It says nothing about the rows it leaves out.
         meta = test.get("test_metadata") or {}
         column = test.get("column_name")
         if meta.get("name") == "unique" and column:
@@ -94,15 +104,14 @@ def primary_key(manifest: dict[str, Any], unique_id: str) -> tuple[list[str], st
             columns := _as_list((meta.get("kwargs") or {}).get("combination_of_columns"))
         ):
             combinations.append(columns)
-    if both := sorted(c for c in unique if c in not_null):
-        return [both[0]], "unique and not_null tests"
-    if combinations:
-        return combinations[0], "unique_combination_of_columns test"
-    if key := _as_list((node.get("config") or {}).get("unique_key")):
-        return key, "unique_key config"
-    if unique:
-        return [sorted(unique)[0]], "unique test"
-    return None
+    for column in sorted(c for c in unique if c in not_null):
+        add([column], "unique and not_null tests")
+    for columns in combinations:
+        add(columns, "unique_combination_of_columns test")
+    add(_as_list((node.get("config") or {}).get("unique_key")), "unique_key config")
+    for column in sorted(unique):
+        add([column], "unique test")
+    return keys
 
 
 def plan(
@@ -136,8 +145,9 @@ def plan(
         if entry["head_relation"] == entry["base_relation"]:
             # Deferred, not rebuilt: it's the environment's own relation, so there's nothing to compare.
             continue
-        key = primary_key(head, unique_id)
-        entry["primary_key"], entry["key_source"] = key if key else (None, None)
+        keys = primary_keys(head, unique_id)
+        entry["primary_key"], entry["key_source"] = keys[0] if keys else (None, None)
+        entry["other_keys"] = keys[1:]
         compare.append(entry)
     for unique_id, node in sorted(base_nodes.items()):
         if node.get("resource_type") == "model" and unique_id not in head_nodes:
@@ -224,24 +234,33 @@ def compare(conn: duckdb.DuckDBPyConnection, entry: dict[str, Any]) -> dict[str,
         q = quote(name)
         return q if base_types[name] == head_types[name] else f"cast({q} as varchar)"
 
-    key = entry.get("primary_key")
-    if key and not all(k in common for k in key):
-        missing = [k for k in key if k not in common]
-        out["note"] = f"The key {', '.join(missing)} isn't in both, so whole rows were compared."
-        key = None
-    if key:
+    def problem(key: list[str]) -> str | None:
+        """Why rows can't be matched by this key, or None when they can."""
+        if missing := [k for k in key if k not in common]:
+            return f"{', '.join(missing)} isn't in both"
         group = ", ".join(quote(k) for k in key)
         dupes = sum(
             _count(conn, f"select count(*) from (select 1 from {rel} group by {group} having count(*) > 1)")
             for rel in (base_sql, head_sql)
         )
-        if dupes:
-            out["note"] = f"{', '.join(key)} isn't unique, so whole rows were compared."
-            key = None
+        return f"{', '.join(key)} isn't unique" if dupes else None
+
+    key = None
+    problems: list[str] = []
+    if entry.get("primary_key"):
+        for candidate, source in [(entry["primary_key"], entry["key_source"]), *entry.get("other_keys", [])]:
+            if why := problem(candidate):
+                problems.append(why)
+                continue
+            key = out["primary_key"] = candidate
+            out["key_source"] = source
+            break
     if key:
         out.update(_compare_by_key(conn, base_sql, head_sql, key, common, columns, expr, sample_rows))
     else:
         out["primary_key"] = None
+        if problems:
+            out["note"] = f"{', '.join(problems)}, so whole rows were compared."
         out.update(_compare_rows(conn, base_sql, head_sql, common, expr, sample_rows))
     out["columns"] = columns
     return out
