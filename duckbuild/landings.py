@@ -474,3 +474,13 @@ def narrow(args: list[str], select: list[str]) -> list[str] | None:
     if not args or args[0] not in NARROWED or any(a in SELECTING or a.startswith("--select=") for a in args):
         return None
     return [*args, "--select", *select]
+
+
+def shortened(args: list[str]) -> list[str] | None:
+    """A step without the sources it was narrowed to, or None if there's at most one and it's short as it is."""
+    if "--select" not in args:
+        return None
+    end = args.index("--select") + 1
+    if len(args) - end < 2 or not all(a.startswith("source:") for a in args[end:]):
+        return None
+    return [*args[:end], "…"]

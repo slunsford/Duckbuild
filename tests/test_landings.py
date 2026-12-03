@@ -96,6 +96,14 @@ def test_selectors_and_narrowing(tmp_path):
     assert landings.narrow(["build"], ["source:a.b+"]) == ["build", "--select", "source:a.b+"]
     assert landings.narrow(["build", "--select", "tag:x"], ["source:a.b+"]) is None
     assert landings.narrow(["seed"], ["source:a.b+"]) is None
+    assert landings.shortened(["build", "--select", "source:a.b+", "source:a.c+"]) == [
+        "build",
+        "--select",
+        "…",
+    ]
+    assert landings.shortened(["build", "--select", "source:a.b+"]) is None
+    assert landings.shortened(["build", "--select", "tag:x", "tag:y"]) is None
+    assert landings.shortened(["build"]) is None
 
 
 def landed_setup(worker, sql, keys, repo, **job):

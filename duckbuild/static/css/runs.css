@@ -77,7 +77,30 @@
   display: grid;
   gap: 0.4rem;
 
+  /* No numbers: their column holds the arrow of a step that opens to its whole command. */
+  list-style: none;
+
   .step { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.6rem; }
+  summary {
+    position: relative;
+    cursor: pointer;
+
+    &::-webkit-details-marker { display: none; }
+    &::before {
+      content: "";
+      position: absolute;
+      left: -1.1rem;
+      top: 0.5em;
+      width: 0.4rem;
+      height: 0.4rem;
+      border-right: 2px solid var(--text-muted);
+      border-bottom: 2px solid var(--text-muted);
+      transform: rotate(-45deg);
+      transition: transform 120ms;
+    }
+  }
+  details[open] > summary::before { transform: rotate(45deg); }
+  .step-command { display: block; margin-top: 0.5rem; overflow-wrap: anywhere; }
   .node-status-skipped, .node-status-pending, .node-status-cancelled { color: var(--text-muted); }
   .node-status-running { color: var(--accent); }
 }
@@ -450,12 +473,9 @@
 /* A run's long list of landed flights, sources or tables, closed under its count. */
 .landed-list {
   summary { color: var(--accent-strong); cursor: pointer; }
-  /* As many columns as fit, filled top to bottom. */
   .plain-list {
     margin: 0.5rem 0 0;
-    columns: 16rem;
-    column-gap: 1.5rem;
-    li { padding: 0 0 0.4rem; border: 0; break-inside: avoid; }
+    li { padding: 0 0 0.4rem; border: 0; }
   }
 }
 

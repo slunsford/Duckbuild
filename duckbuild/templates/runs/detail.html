@@ -42,10 +42,19 @@
   <h2>Steps</h2>
   <ol class="step-list">
     {% for s in steps %}
-    <li class="step step-{{ s.status }}">
-      <code>dbt {{ s.args|join(" ") }}</code>
+    {% set outcome %}
       <span class="node-status node-status-{{ s.status }}">{{ s.status }}</span>
       {% if s.started_at and s.finished_at %}<span class="muted">{{ (s.finished_at - s.started_at).total_seconds()|duration }}</span>{% endif %}
+    {% endset %}
+    <li>
+      {% if s.short %}
+      <details class="step-{{ s.status }}">
+        <summary class="step"><code>dbt {{ s.short }}</code>{{ outcome }}</summary>
+        <code class="step-command">dbt {{ s.command }}</code>
+      </details>
+      {% else %}
+      <div class="step step-{{ s.status }}"><code>dbt {{ s.command }}</code>{{ outcome }}</div>
+      {% endif %}
     </li>
     {% endfor %}
   </ol>

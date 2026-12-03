@@ -650,7 +650,10 @@ def show_run(run_id: int, ctx: Viewer) -> Response:
         lines=lines,
         last_seq=lines[-1]["seq"] if lines else 0,
         **_results(ctx.conn, run_id, run_steps),
-        steps=run_steps,
+        steps=[
+            {**s, "command": shlex.join(s["args"]), "short": " ".join(landings.shortened(s["args"]) or [])}
+            for s in run_steps
+        ],
         flight_runs=_flight_runs(ctx.conn, run_id),
         landed=_landed(ctx, run_id),
         # A diff holds rows of the data itself, so it's for operators and admins, not viewers.
