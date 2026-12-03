@@ -5,8 +5,7 @@
 //
 // The results panel is swapped for a fresh copy as results come in, which would close whatever someone had opened. Each
 // group and row has a data-key, so what someone opened or closed is remembered and put back on the new copy. A flight
-// run's page ([data-live]) is swapped whole, so its log also goes back to where it was scrolled. The progress bar grows
-// from where it was, and its squares keep flowing rather than starting over.
+// run's page ([data-live]) is swapped whole, so its log also goes back to where it was scrolled.
 (() => {
   const SLACK = 8; // Pixels from the end that still count as at the end.
 
@@ -51,25 +50,28 @@
     }
   }
 
-  let width = 0; // The progress bar's, in percent, on the latest copy of the panel.
-
-  function flow(panel) {
-    const bar = panel.querySelector(".result-progress > span");
-    const from = width;
-    width = bar ? parseFloat(bar.style.width) : 0;
-    if (!bar) return;
-    // Every copy's animation counts from the same moment, so a new one carries on from the last.
-    for (const animation of bar.getAnimations({ subtree: true })) animation.startTime = 0;
-    if (from && width > from && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      bar.animate([{ width: `${from}%` }, { width: `${width}%` }], { duration: 900, easing: "ease-out" });
-    }
-  }
+  // Swapping in a new progress bar would start its squares over, so the one on the page stays, takes the new one's
+  // values, and the rest of the panel is replaced around it.
+  document.addEventListener("htmx:oobBeforeSwap", (event) => {
+    const { target: panel, fragment } = event.detail;
+    if (panel.id !== "results") return;
+    const bar = panel.querySelector(".result-progress");
+    const fresh = fragment.querySelector(".result-progress");
+    if (!bar || !fresh) return;
+    event.detail.shouldSwap = false;
+    for (const { name, value } of fresh.attributes) bar.setAttribute(name, value);
+    bar.firstElementChild.style.width = fresh.firstElementChild.style.width;
+    for (const node of [...panel.childNodes]) if (node !== bar) node.remove();
+    const nodes = [...fresh.parentNode.childNodes];
+    const at = nodes.indexOf(fresh);
+    bar.before(...nodes.slice(0, at));
+    bar.after(...nodes.slice(at + 1));
+    htmx.process(panel);
+    restore(panel);
+  });
 
   document.addEventListener("htmx:load", (event) => {
-    if (event.target.id === "results") {
-      restore(event.target);
-      flow(event.target);
-    }
+    if (event.target.id === "results") restore(event.target);
     if (event.target.matches("[data-live]")) {
       restore(event.target);
       for (const log of event.target.querySelectorAll(".run-log")) pin(log, scrolled);
@@ -86,8 +88,6 @@
 
   function init() {
     for (const log of document.querySelectorAll(".run-log")) pin(log);
-    const results = document.getElementById("results");
-    if (results) flow(results);
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
   else init();
