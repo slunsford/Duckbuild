@@ -5,6 +5,7 @@ their own environment. Its latest successful run, which a pull request never is,
 state to compare against, and unbuilt models resolve to its normal target database.
 """
 
+import re
 from typing import Any
 
 CHANGED_ONLY = "build --select state:modified+"
@@ -90,6 +91,12 @@ def label(job: dict[str, Any]) -> str | None:
     if kind == FLIGHTS:
         return "Flights"
     return {MERGE: "Merge", RELEASE: "Release"}.get(kind)
+
+
+def named_for_type(job: dict[str, Any]) -> bool:
+    """Whether a job's name already has its type in it, as a word: CI Job does, Pricing doesn't."""
+    words = re.split(r"[\W_]+", (job.get("name") or "").lower())
+    return (label(job) or "").lower() in filter(None, words)
 
 
 def has_triggers(job: dict[str, Any]) -> bool:

@@ -1,6 +1,6 @@
 import re
 
-from duckbuild import runs
+from duckbuild import job_types, runs
 from tests.authenticator import Authenticator
 from tests.conftest import ORIGIN
 from tests.test_environments import ENV
@@ -70,6 +70,15 @@ def test_jobs_and_runs_ui(app, admin, sql):
     finished = browser.get(f"{run_path}/log?after=1", headers={"HX-Request": "true"})
     assert finished.headers.get("HX-Refresh") == "true"
     assert "Cancelled" in browser.get("/runs").text
+
+
+def test_a_job_named_for_its_type_needs_no_label():
+    def named(name):
+        return job_types.named_for_type({"name": name, "on_pull_request": True})
+
+    assert named("CI Job") and named("ci") and named("build_ci")
+    assert not named("Pricing")
+    assert not job_types.named_for_type({"name": "Nightly"})
 
 
 def test_job_validation(admin, sql):

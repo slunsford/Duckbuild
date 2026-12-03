@@ -125,7 +125,7 @@
       align-items: flex-start;
       gap: 0.35rem;
       > :first-child { flex: 1 1 auto; min-width: 0; margin-right: 0.5rem; }
-      > .status { flex: none; margin-top: 0.1rem; margin-left: 0; }
+      > .status { flex: none; margin-top: 0.1rem; margin-inline: 0; }
     }
     /* A title cell's labelled value can't use the label column. */
     td.card-head[data-label], tr:not(:has(.card-head)) > td[data-label]:first-child { padding-left: 0; }

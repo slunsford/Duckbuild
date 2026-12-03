@@ -312,7 +312,7 @@ def list_jobs(ctx: Operator, environment: str | None = None) -> Response:
         {"env": environment, "project": ctx.project_id},
     ).fetchall()
     environments = ctx.conn.execute(
-        "select slug, name from environments where project_id = %s and kind = 'dbt' order by name",
+        "select slug, name, kind, production from environments where project_id = %s and kind = 'dbt' order by production desc, name",
         (ctx.project_id,),
     ).fetchall()
     return ctx.render("jobs/list.html", jobs=rows, environments=environments, environment=environment)
@@ -500,7 +500,7 @@ def list_runs(
     older = rows[-1]["id"] if len(rows) == 50 else None
     # Every environment that runs: dbt ones, and the flights ones whose runs come later. A local one never runs.
     environments = ctx.conn.execute(
-        "select slug, name from environments where project_id = %s and kind <> 'local' order by name",
+        "select slug, name, kind, production from environments where project_id = %s and kind <> 'local' order by production desc, name",
         (ctx.project_id,),
     ).fetchall()
     return ctx.render(

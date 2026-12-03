@@ -44,6 +44,7 @@
     box-shadow: var(--shadow-sm);
     transition: color 120ms, border-color 120ms;
 
+    > i { margin-right: 0.4em; font-size: 0.85em; }
     &:hover { color: var(--text); border-color: var(--border-strong); text-decoration: none; }
     &:focus-visible { outline: none; box-shadow: var(--focus-ring); }
     &[aria-current="page"] { color: var(--accent-strong); border-color: color-mix(in oklab, var(--accent), transparent 50%); background: var(--accent-soft); box-shadow: none; }

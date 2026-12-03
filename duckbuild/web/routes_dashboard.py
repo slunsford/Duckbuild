@@ -105,7 +105,7 @@ def dashboard(ctx: Viewer, range: int = 30, environment: str | None = None) -> R
         pid,
     ).fetchall()
     environments = conn.execute(
-        "select e.slug, p.slug as project_slug, e.name, e.ref_kind::text as ref_kind, e.ref_name,"
+        "select e.slug, p.slug as project_slug, e.name, e.kind, e.production, e.ref_kind::text as ref_kind, e.ref_name,"
         " last.id as last_id, last.status as last_status, last.finished_at as last_finished,"
         " ok.finished_at as last_success"
         " from environments e join projects p on p.id = e.project_id"
@@ -143,7 +143,7 @@ def dashboard(ctx: Viewer, range: int = 30, environment: str | None = None) -> R
         trend_ranges=trends.RANGES,
         trend_environment=environment or "",
         environment_options=conn.execute(
-            "select slug, name from environments where project_id = %s and kind <> 'local' order by name",
+            "select slug, name, kind, production from environments where project_id = %s and kind <> 'local' order by production desc, name",
             (ctx.project_id,),
         ).fetchall(),
         setup=setup if any(not s["done"] for s in setup) else [],

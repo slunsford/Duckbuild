@@ -85,6 +85,8 @@ code { overflow-wrap: anywhere; }
   &.status-muted { --tone: var(--text-muted); }
   &.status-type { --tone: var(--accent-strong); }
   &.status-danger { --tone: var(--danger); }
+  /* Just an icon: the empty text keeps the chip as tall as one with a label. */
+  &.status-icon { gap: 0; &::after { content: "\200b"; } }
 }
 
 /* Something in progress: an arc that fades toward its tail, painted through a mask. A font glyph this small
@@ -109,8 +111,12 @@ code { overflow-wrap: anywhere; }
 @keyframes spin { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
 
-/* A chip after a name (a job's type, Failing) sits a little apart from it. */
-a + .status, a + .status + .status { margin-left: 0.45rem; }
+/* A chip after a name (a job's type, Failing) sits a little apart from it. The space goes after the name, not before
+   the chip, so a chip that wraps starts at the line's edge. */
+a:has(+ .status), a + .status:has(+ .status) { margin-right: 0.45rem; }
+/* An icon alone stays beside its name: the name's last word keeps room for it, so it never wraps by itself. */
+a:has(+ .status-icon) { margin-right: 2.7rem; }
+a + .status-icon { margin-left: -2.25rem; }
 
 .flash {
   display: flex;

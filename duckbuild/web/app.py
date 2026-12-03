@@ -167,6 +167,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.templates.env.filters["docs_status"] = docs_build.status_class
     app.state.templates.env.filters["breakable"] = docs_site.breakable
     app.state.templates.env.globals["job_type_label"] = job_types.label
+    app.state.templates.env.globals["job_named_for_type"] = job_types.named_for_type
     app.state.templates.env.globals["job_takes_schedules"] = job_types.takes_schedules
     app.state.templates.env.filters["connection_check"] = checks.connection_state
     app.state.templates.env.filters["github_check"] = checks.github_state

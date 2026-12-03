@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import commit, datetime, deploy_header with context %}
-{% from "_status.html" import run_status, run_trigger %}
+{% from "_status.html" import environment_icon, run_status, run_trigger %}
 {% block title %}Runs{% endblock %}
 {% block content %}
 {{ deploy_header("/runs") }}
@@ -10,7 +10,7 @@
 {% if environments|length > 1 %}
 <nav class="filter-bar" id="runs-environments" aria-label="Filter by Environment">
   <a href="/runs{% if kept %}?{{ kept|urlencode }}{% endif %}" {% if not environment %}aria-current="page"{% endif %}>All</a>
-  {% for e in environments %}<a href="/runs?{{ ([("environment", e.slug)] + kept)|urlencode }}" {% if e.slug == environment %}aria-current="page"{% endif %}>{{ e.name }}</a>{% endfor %}
+  {% for e in environments %}<a href="/runs?{{ ([("environment", e.slug)] + kept)|urlencode }}" {% if e.slug == environment %}aria-current="page"{% endif %}>{{ environment_icon(e) }}{{ e.name }}</a>{% endfor %}
 </nav>
 {% endif %}
 

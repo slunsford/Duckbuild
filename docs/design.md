@@ -120,7 +120,7 @@ An environment has:
 | Databases it owns, with their shares and grants | `analytics_prod`, its share `analytics_prod`, and that share's grants |
 | dbt version (DuckDB comes with it) | optional pin per environment; otherwise the newest installed that MotherDuck supports |
 
-**Production.** A project's production environment is the one Docs opens and names by the project alone, listed first under Environments, in the docs' picker, on the dashboard and wherever an environment is chosen (a new job, the semantic layer), and the one whose runs GitHub is told are deployments to production. Being production doesn't make an environment visible to viewers: that stays its own setting.
+**Production.** A project's production environment is the one Docs opens and names by the project alone, listed first under Environments (with a badge), in the docs' picker, on the dashboard and wherever an environment is chosen (a new job, the semantic layer, the filters over jobs, runs and trends), and the one whose runs GitHub is told are deployments to production. Being production doesn't make an environment visible to viewers: that stays its own setting.
 
 Ingestion and guide publishing run as environments of their own. This supports a layout where one service account builds and shares an ingest database, and dev and prod service accounts (and individual developers) attach that share, build their own databases from it, and share those with the people and roles who need them.
 

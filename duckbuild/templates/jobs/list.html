@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import datetime, deploy_header with context %}
-{% from "_status.html" import run_status, job_type %}
+{% from "_status.html" import environment_icon, run_status, job_type %}
 {% block title %}Jobs{% endblock %}
 {% block content %}
 {% if ctx.can("admin") and environments %}
@@ -10,7 +10,7 @@
 {% if environments|length > 1 %}
 <nav class="filter-bar" aria-label="Filter by Environment">
   <a href="/jobs" {% if not environment %}aria-current="page"{% endif %}>All</a>
-  {% for e in environments %}<a href="/jobs?environment={{ e.slug }}" {% if e.slug == environment %}aria-current="page"{% endif %}>{{ e.name }}</a>{% endfor %}
+  {% for e in environments %}<a href="/jobs?environment={{ e.slug }}" {% if e.slug == environment %}aria-current="page"{% endif %}>{{ environment_icon(e) }}{{ e.name }}</a>{% endfor %}
 </nav>
 {% endif %}
 

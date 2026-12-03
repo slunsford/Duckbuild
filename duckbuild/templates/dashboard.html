@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import datetime %}
-{% from "_status.html" import run_status, run_trigger %}
+{% from "_status.html" import environment_icon, environment_type, run_status, run_trigger %}
 {% block title %}Dashboard{% endblock %}
 {% block content %}
 <header class="page-header"><h1>Dashboard</h1></header>
@@ -70,7 +70,7 @@
     <tbody>
       {% for e in environments %}
       <tr>
-        <td class="card-head"><a href="{{ env_url(e.project_slug, e.slug) }}">{{ e.name }}</a></td>
+        <td class="card-head"><a href="{{ env_url(e.project_slug, e.slug) }}">{{ e.name }}</a> {{ environment_type(e) }}</td>
         <td data-label="Follows">{{ ref_kinds[e.ref_kind] }}{% if e.ref_name %} <code>{{ e.ref_name }}</code>{% endif %}</td>
         <td data-label="Last Run">{% if e.last_id %}<a href="/runs/{{ e.last_id }}">{{ run_status(e.last_status) }}</a>{% else %}<span class="muted">Never</span>{% endif %}</td>
         <td data-label="Last Success">{{ datetime(e.last_success) }}</td>
@@ -114,7 +114,7 @@
     {% if environment_options|length > 1 %}
     <nav class="filter-bar" aria-label="Environment">
       <a href="{{ trend_link(t.days, '') }}" {% if not trend_environment %}aria-current="page"{% endif %}>All Environments</a>
-      {% for e in environment_options %}<a href="{{ trend_link(t.days, e.slug) }}" {% if e.slug == trend_environment %}aria-current="page"{% endif %}>{{ e.name }}</a>{% endfor %}
+      {% for e in environment_options %}<a href="{{ trend_link(t.days, e.slug) }}" {% if e.slug == trend_environment %}aria-current="page"{% endif %}>{{ environment_icon(e) }}{{ e.name }}</a>{% endfor %}
     </nav>
     {% endif %}
   </div>

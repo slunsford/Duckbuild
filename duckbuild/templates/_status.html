@@ -11,10 +11,34 @@
 <span class="status run-status run-status-{{ status }}"><i class="{{ glyph }}" aria-hidden="true"></i>{{ label }}</span>
 {%- endmacro %}
 
+{# What type a job or an environment is, beside its name: just the icon when the name already says so. #}
+{% macro type_chip(label, icon, named=False) -%}
+<span class="status status-type{% if named %} status-icon{% endif %}"{% if named %} title="{{ label }}"{% endif %}><i class="fa-solid {{ icon }}" aria-hidden="true"></i>{{ label if not named }}</span>
+{%- endmacro %}
+
+{# A label and icon for the project's production environment, and for those that don't build dbt models. #}
+{% set ENVIRONMENT_TYPES = {
+  "production": ("Prod", "fa-crown"),
+  "flights": ("Flights", "fa-paper-plane"),
+  "local": ("Local", "fa-laptop-code"),
+  "guides": ("Guides", "fa-book-open"),
+} %}
+
+{% macro environment_type(env) -%}
+{%- set type = "production" if env.production else env.kind -%}
+{%- if type in ENVIRONMENT_TYPES %}{% set label, icon = ENVIRONMENT_TYPES[type] %}{{ type_chip(label, icon, env.name|trim|lower in (label|lower, type)) }}{% endif -%}
+{%- endmacro %}
+
+{# The icon alone, for an environment's filter chip. #}
+{% macro environment_icon(env) -%}
+{%- set type = "production" if env.production else env.kind -%}
+{%- if type in ENVIRONMENT_TYPES %}<i class="fa-solid {{ ENVIRONMENT_TYPES[type][1] }}" aria-hidden="true"></i>{% endif -%}
+{%- endmacro %}
+
 {# Marks a CI, merge, release or flights landed job; a scheduled job gets nothing. #}
 {% macro job_type(job) -%}
 {%- set label = job_type_label(job) -%}
-{%- if label %}<span class="status status-type"><i class="fa-solid {{ 'fa-code-pull-request' if label == 'CI' else 'fa-plane-arrival' if label == 'Flights' else 'fa-tag' if label == 'Release' else 'fa-code-merge' }}" aria-hidden="true"></i>{{ label }}</span>{% endif -%}
+{%- if label %}{{ type_chip(label, {"CI": "fa-code-pull-request", "Flights": "fa-plane-arrival", "Release": "fa-tag"}.get(label, "fa-code-merge"), job_named_for_type(job)) }}{% endif -%}
 {%- endmacro %}
 
 {# How a run started, in words: the run page says it, and the trigger icon's tooltip. #}
