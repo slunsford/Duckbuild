@@ -1,3 +1,10 @@
+{# The themes, in the order the sidebar's toggle goes through them (see js/theme.js). #}
+{% set THEMES = [
+  {"name": "system", "label": "System Theme", "icon": "fa-solid fa-circle-half-stroke"},
+  {"name": "light", "label": "Light Theme", "icon": "fa-solid fa-sun"},
+  {"name": "dark", "label": "Dark Theme", "icon": "fa-solid fa-moon"},
+] %}
+
 {% macro field(name, label, values, errors, type="text", hint=None, required=False, attrs="") -%}
 <div class="field {% if errors.get(name) %}has-error{% endif %}">
   <label for="{{ name }}">{{ label }}</label>

@@ -62,8 +62,8 @@
   }
 }
 
-/* Between the sidebar's pinned top (brand, Go to, project) and foot (collapse, account), the rest scrolls when it
-   doesn't fit. It reaches out over the sidebar's padding, so the scrollbar sits at the edge and nothing is clipped. */
+/* Between the sidebar's pinned top (brand, Go to, project) and foot (theme, collapse, account), the rest scrolls when
+   it doesn't fit. It reaches out over the sidebar's padding, so the scrollbar sits at the edge and nothing is clipped. */
 .sidebar-middle {
   display: flex;
   flex-direction: column;
@@ -599,16 +599,14 @@
   &.is-shown { opacity: 1; translate: 0 -50%; }
 }
 
-/* The toggle sits at the foot of the sidebar, above the account. */
-.rail-toggle + .account-menu { margin-top: 0; }
-
 /* The rail: the sidebar collapsed to its icons on wide screens (the html element's .rail class, kept in a cookie so
-   the server renders it). The column narrows and the labels fade; every icon stays where it was. */
-.rail-toggle {
+   the server renders it). The column narrows and the labels fade; every icon stays where it was. Its toggle sits at
+   the foot of the sidebar with the theme's, above the account. */
+.sidebar-tools { display: grid; gap: 0.2rem; }
+.sidebar-tools button {
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  margin-top: auto;
   height: 2.5rem;
   padding: 0 0.75rem 0 0.625rem;
   overflow: hidden;
@@ -636,7 +634,7 @@
     .sidebar { transition: width 220ms cubic-bezier(0.3, 0.7, 0.3, 1); }
     .has-sidebar .page { transition: margin 220ms cubic-bezier(0.3, 0.7, 0.3, 1), padding 220ms cubic-bezier(0.3, 0.7, 0.3, 1); }
     .sidebar :is(.brand-name, .jump-field > span, .jump-field kbd, .project-picker-name, .site-nav a > span,
-        .rail-toggle > span, .account-name) {
+        .sidebar-tools span, .account-name) {
       transition: opacity 160ms, padding 220ms;
     }
     .sidebar :is(.rail-toggle i, .project-picker summary > .fa-chevron-down) { transition: rotate 220ms, transform 150ms, opacity 120ms; }
@@ -649,7 +647,7 @@
 
   .rail .sidebar {
     :is(.brand-name, .jump-field > span, .jump-field kbd, .project-picker-name, .site-nav a > span,
-        .rail-toggle > span, .account-name) {
+        .sidebar-tools span, .account-name) {
       opacity: 0;
       pointer-events: none;
     }
@@ -677,12 +675,11 @@
    says, and there's no toggle. These match the collapsed rules above. */
 @media (40rem <= width < 64rem) and (height >= 40rem) {
   :root { --sidebar-width: 3.25rem; }
-  .rail-toggle { display: none; }
-  .rail-toggle + .account-menu { margin-top: auto; }
+  .sidebar-tools .rail-toggle { display: none; }
 
   .sidebar {
     :is(.brand-name, .jump-field > span, .jump-field kbd, .project-picker-name, .site-nav a > span,
-        .account-name) {
+        .sidebar-tools span, .account-name) {
       opacity: 0;
       pointer-events: none;
     }

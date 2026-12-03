@@ -1,4 +1,4 @@
-{% from "_macros.html" import avatar %}
+{% from "_macros.html" import avatar, THEMES %}
 {%- set brand = instance.name if instance else "Duckbuild" -%}
 {%- macro brand_link() -%}
 <a class="brand" href="/">
@@ -36,7 +36,9 @@
 {#- Settings and a docs site are always the rail, with their links pinned beside it (section-nav.css). #}
 {#- Arriving at or leaving Settings or a docs site, their column comes or goes (web/section_motion.py). -#}
 {%- set motion = section_motion(request, section_nav, user) -%}
-<html lang="en" class="is-loading{% if section_nav or request.cookies.get("duckbuild_rail") == "1" %} rail{% endif %}{% if motion %} {{ motion }}{% endif %}">
+{#- The theme chosen in the sidebar or the jump menu, kept in a cookie so the page arrives in it. #}
+{%- set theme = THEMES|selectattr("name", "equalto", request.cookies.get("duckbuild_theme"))|first|default(THEMES[0]) %}
+<html lang="en" data-theme="{{ theme.name }}" class="is-loading{% if section_nav or request.cookies.get("duckbuild_rail") == "1" %} rail{% endif %}{% if motion %} {{ motion }}{% endif %}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -92,6 +94,7 @@
   <script src="{{ asset('js/info-tip.js') }}" defer></script>
   <script src="{{ asset('js/dropzone.js') }}" defer></script>
   <script src="{{ asset('js/nav.js') }}" defer></script>
+  <script src="{{ asset('js/theme.js') }}" defer></script>
   <script src="{{ asset('js/jump.js') }}" defer></script>
   <script src="{{ asset('js/docs.js') }}" defer></script>
   <script src="{{ asset('js/relative-time.js') }}" defer></script>
@@ -114,7 +117,7 @@
     </div>
     <button class="jump-field" type="button" data-jump-open data-tip="Go To…"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><span>Go To…</span><kbd class="jump-shortcut"></kbd></button>
     {{ project_picker('sidebar-picker') }}
-    {#- Between the pinned top (brand, Go to, project) and foot (collapse, account), the rest scrolls. #}
+    {#- Between the pinned top (brand, Go to, project) and foot (theme, collapse, account), the rest scrolls. #}
     <div class="sidebar-middle">
     <nav class="site-nav" aria-label="Main">
       <a href="/" data-tip="Dashboard" {% if path == '/' %}aria-current="page"{% endif %}><i class="fa-solid fa-gauge-high" aria-hidden="true"></i><span>Dashboard</span></a>
@@ -146,7 +149,10 @@
     {% elif section_nav == 'docs' %}{% include "docs/_docs_nav.html" %}{% endif %}
     </div>
     {% if section_nav %}<div class="drawer-scrim" data-drawer-close></div>{% endif %}
-    <button class="rail-toggle" type="button" data-rail-toggle data-tip="Expand"><i class="fa-solid fa-angles-left" aria-hidden="true"></i><span>Collapse</span></button>
+    <div class="sidebar-tools">
+      <button class="theme-toggle" type="button" data-themes="{{ THEMES|tojson|forceescape }}" data-tip="{{ theme.label }}"><i class="{{ theme.icon }}" aria-hidden="true"></i><span>{{ theme.label }}</span></button>
+      <button class="rail-toggle" type="button" data-rail-toggle data-tip="Expand"><i class="fa-solid fa-angles-left" aria-hidden="true"></i><span>Collapse</span></button>
+    </div>
     <div class="account-menu">
       <a class="account-link" href="/account" data-tip="{{ user.display_name }}" {% if path.startswith('/account') %}aria-current="page"{% endif %}>
         {{ avatar(user) }}

@@ -1,32 +1,38 @@
+/* Each color that differs by theme is light-dark(light, dark), which follows color-scheme: the system's, unless a theme
+   is chosen (theme.js). */
 :root {
   color-scheme: light dark;
+  &[data-theme="light"] { color-scheme: light; }
+  &[data-theme="dark"] { color-scheme: dark; }
 
   --accent: #0b6a94;
-  --accent-strong: color-mix(in oklab, var(--accent), black 18%);
-  --accent-soft: color-mix(in oklab, var(--accent), transparent 88%);
-  --accent-ring: color-mix(in oklab, var(--accent), transparent 70%);
+  /* Links and accent text. In the dark it's the accent at a fixed lightness, keeping its hue and chroma, so any brand
+     color reads clearly on the dark surface (about 8:1 for the default blue). Mixing with white washes it out. */
+  --accent-strong: light-dark(color-mix(in oklab, var(--accent), black 18%), oklch(from var(--accent) 0.75 c h));
+  --accent-soft: light-dark(color-mix(in oklab, var(--accent), transparent 88%), color-mix(in oklab, var(--accent), transparent 80%));
+  --accent-ring: light-dark(color-mix(in oklab, var(--accent), transparent 70%), color-mix(in oklab, var(--accent), transparent 55%));
   --on-accent: white;
 
   /* Neutrals: the page, the sidebar beside it, and the raised surfaces on it. */
-  --bg: #f6f6f4;
-  --sidebar-bg: color-mix(in oklab, #efefec, var(--accent) 7%);
+  --bg: light-dark(#f6f6f4, #131312);
+  --sidebar-bg: light-dark(color-mix(in oklab, #efefec, var(--accent) 7%), color-mix(in oklab, #0c0c0b, var(--accent) 9%));
   /* Raised things in the sidebar (the current page, the Go to field) keep a touch of the same tint. */
-  --sidebar-raised: color-mix(in oklab, var(--surface), var(--accent) 5%);
+  --sidebar-raised: light-dark(color-mix(in oklab, var(--surface), var(--accent) 5%), color-mix(in oklab, var(--surface), var(--accent) 14%));
   /* The current page in the sidebar: a flat tint of the accent, unlike the raised controls (pickers, Go to). */
   --sidebar-current: var(--accent-soft);
-  --surface: #ffffff;
-  --surface-sunken: #fafaf8;
+  --surface: light-dark(#ffffff, #1b1b1a);
+  --surface-sunken: light-dark(#fafaf8, #171716);
   --hover: color-mix(in oklab, var(--text), transparent 95%);
-  --text: #1b1b19;
-  --text-muted: #6b6b64;
-  --text-faint: #9a9a92;
-  --border: #e6e5e0;
-  --border-strong: #d4d3cc;
-  --ok: #1f7a46;
-  --warn: #9a6100;
-  --danger: #b42318;
+  --text: light-dark(#1b1b19, #ecece8);
+  --text-muted: light-dark(#6b6b64, #a3a39b);
+  --text-faint: light-dark(#9a9a92, #75756e);
+  --border: light-dark(#e6e5e0, #2c2c29);
+  --border-strong: light-dark(#d4d3cc, #3a3a36);
+  --ok: light-dark(#1f7a46, #4cc17f);
+  --warn: light-dark(#9a6100, #e0a640);
+  --danger: light-dark(#b42318, #ff453a);
   /* A red button's fill: dark enough for white text in both themes (the dark theme's --danger is for text). */
-  --danger-fill: #b42318;
+  --danger-fill: light-dark(#b42318, #c4372b);
 
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -41,73 +47,31 @@
   --sidebar-width: var(--sidebar-full-width);
   --gutter: 1rem;
 
-  --shadow-sm: 0 1px 2px rgb(24 24 20 / 0.05);
-  --shadow: 0 1px 2px rgb(24 24 20 / 0.04), 0 2px 8px rgb(24 24 20 / 0.04);
-  --shadow-lg: 0 2px 4px rgb(24 24 20 / 0.04), 0 12px 32px rgb(24 24 20 / 0.12);
+  --shadow-sm: 0 1px 2px light-dark(rgb(24 24 20 / 0.05), rgb(0 0 0 / 0.3));
+  --shadow: 0 1px 2px light-dark(rgb(24 24 20 / 0.04), rgb(0 0 0 / 0.3)), 0 2px 8px light-dark(rgb(24 24 20 / 0.04), rgb(0 0 0 / 0.2));
+  --shadow-lg: 0 2px 4px light-dark(rgb(24 24 20 / 0.04), rgb(0 0 0 / 0.3)), 0 12px 32px light-dark(rgb(24 24 20 / 0.12), rgb(0 0 0 / 0.5));
   /* For the tab bar: reaches at most 9px past its edge, so it ends inside the 0.6rem gap above the safe area. */
-  --shadow-float: 0 1px 3px rgb(24 24 20 / 0.06), 0 0 16px -7px rgb(24 24 20 / 0.3);
+  --shadow-float: 0 1px 3px light-dark(rgb(24 24 20 / 0.06), rgb(0 0 0 / 0.3)), 0 0 16px -7px light-dark(rgb(24 24 20 / 0.3), rgb(0 0 0 / 0.7));
   --focus-ring: 0 0 0 3px var(--accent-ring);
 
   /* Logs and SQL are shown on a dark panel in both themes, like a terminal. */
   --log-fg: #e6e6e1;
   --log-bg: #1a1a18;
 
-  /* Chart series, in fixed order: validated for color vision deficiency on the light surface. */
-  --series-1: #2a78d6;
-  --series-2: #eb6834;
-  --series-3: #1baf7a;
-  --series-4: #eda100;
-  --series-5: #e87ba4;
-  --series-6: #008300;
-  --series-7: #6250d6;
-  --series-8: #e34948;
+  /* Chart series, in fixed order: the same hues stepped for each surface, and validated for color vision
+     deficiency against it. */
+  --series-1: light-dark(#2a78d6, #3987e5);
+  --series-2: light-dark(#eb6834, #d95926);
+  --series-3: light-dark(#1baf7a, #199e70);
+  --series-4: light-dark(#eda100, #c98500);
+  --series-5: light-dark(#e87ba4, #d55181);
+  --series-6: light-dark(#008300, #0ca30c);
+  --series-7: light-dark(#6250d6, #9085e9);
+  --series-8: light-dark(#e34948, #e66767);
   --series-other: #898781;
   /* Succeeded and failed runs: blue and red, since green and red fail for deuteranopia. */
-  --series-success: #2a78d6;
-  --series-failure: #e34948;
-  --chart-grid: #ecebe6;
-  --chart-baseline: #c3c2b7;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    /* Links and accent text: the accent at a fixed lightness, keeping its hue and chroma, so any brand color reads
-       clearly on the dark surface (about 8:1 for the default blue). Mixing with white instead washes it out. */
-    --accent-strong: color-mix(in oklab, var(--accent), white 40%);
-    --accent-strong: oklch(from var(--accent) 0.75 c h);
-    --accent-soft: color-mix(in oklab, var(--accent), transparent 80%);
-    --accent-ring: color-mix(in oklab, var(--accent), transparent 55%);
-    --bg: #131312;
-    --sidebar-bg: color-mix(in oklab, #0c0c0b, var(--accent) 9%);
-    --sidebar-raised: color-mix(in oklab, var(--surface), var(--accent) 14%);
-    --surface: #1b1b1a;
-    --surface-sunken: #171716;
-    --text: #ecece8;
-    --text-muted: #a3a39b;
-    --text-faint: #75756e;
-    --border: #2c2c29;
-    --border-strong: #3a3a36;
-    --ok: #4cc17f;
-    --warn: #e0a640;
-    --danger: #ff453a;
-    --danger-fill: #c4372b;
-    --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.3);
-    --shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 2px 8px rgb(0 0 0 / 0.2);
-    --shadow-lg: 0 2px 4px rgb(0 0 0 / 0.3), 0 12px 32px rgb(0 0 0 / 0.5);
-    --shadow-float: 0 1px 3px rgb(0 0 0 / 0.3), 0 0 16px -7px rgb(0 0 0 / 0.7);
-
-    /* The same hues stepped for the dark surface, validated against it. */
-    --series-1: #3987e5;
-    --series-2: #d95926;
-    --series-3: #199e70;
-    --series-4: #c98500;
-    --series-5: #d55181;
-    --series-6: #0ca30c;
-    --series-7: #9085e9;
-    --series-8: #e66767;
-    --series-success: #3987e5;
-    --series-failure: #ff453a;
-    --chart-grid: #2c2c2a;
-    --chart-baseline: #45453f;
-  }
+  --series-success: light-dark(#2a78d6, #3987e5);
+  --series-failure: light-dark(#e34948, #ff453a);
+  --chart-grid: light-dark(#ecebe6, #2c2c2a);
+  --chart-baseline: light-dark(#c3c2b7, #45453f);
 }

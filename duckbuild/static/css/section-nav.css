@@ -314,8 +314,7 @@
 @media (width >= 64rem) {
   :root.rail .has-section {
     --section-width: 16rem;
-    .drawer-scrim, .section-nav-close, .rail-toggle { display: none; }
-    .rail-toggle + .account-menu { margin-top: auto; }
+    .drawer-scrim, .section-nav-close, .sidebar-tools .rail-toggle { display: none; }
     .section-nav {
       top: 0;
       bottom: 0;
@@ -431,7 +430,7 @@
       animation: section-field-widen 280ms cubic-bezier(0.3, 0.7, 0.3, 1) both;
     }
     .sidebar :is(.brand-name, .jump-field > span, .jump-field kbd, .project-picker-name, .site-nav a > span,
-        .rail-toggle > span, .account-name) {
+        .sidebar-tools span, .account-name) {
       animation: section-links-in 280ms ease-out both;
     }
     .site-subnav {

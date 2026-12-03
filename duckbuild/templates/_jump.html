@@ -1,3 +1,4 @@
+{%- from "_macros.html" import THEMES -%}
 {#- The jump menu's entries. Each carries the words it matches in data-terms; jump.js filters and ranks them. -#}
 {%- macro entry(href, label, glyph, hint="", terms="") -%}
 <li><a class="jump-item" href="{{ href }}" data-terms="{{ label }} {{ hint }} {{ terms }}"><i class="{{ glyph }}" aria-hidden="true"></i><span class="jump-label">{{ label }}</span>{% if hint %}<span class="jump-hint">{{ hint }}</span>{% endif %}</a></li>
@@ -56,5 +57,12 @@
     </ul>
   </section>
   {% endif %}
+  {#- jump.js leaves out the one in use. #}
+  <section class="jump-group" aria-label="Theme">
+    <h2>Theme</h2>
+    <ul>
+      {% for t in THEMES %}<li><button class="jump-item" type="button" data-set-theme="{{ t.name }}" data-jump-close data-terms="{{ t.label }} mode appearance"><i class="{{ t.icon }}" aria-hidden="true"></i><span class="jump-label">{{ t.label }}</span></button></li>{% endfor %}
+    </ul>
+  </section>
   <p class="jump-empty" hidden>Nothing matches.</p>
 </div>

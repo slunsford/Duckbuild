@@ -229,19 +229,13 @@
 .button.sso-microsoft {
   gap: 12px;
   font: 600 15px "Segoe UI", system-ui, sans-serif;
-  color: #5e5e5e;
-  background-color: #fff;
-  border-color: #8c8c8c;
+  color: light-dark(#5e5e5e, #fff);
+  background-color: light-dark(#fff, #2f2f2f);
+  border-color: light-dark(#8c8c8c, #2f2f2f);
 
   svg { flex: none; }
-  &:hover { background-color: #f3f3f3; border-color: #8c8c8c; }
+  &:hover { background-color: light-dark(#f3f3f3, #3b3b3b); border-color: light-dark(#8c8c8c, #3b3b3b); }
   &:focus-visible { border-color: var(--accent); }
-  @media (prefers-color-scheme: dark) {
-    color: #fff;
-    background-color: #2f2f2f;
-    border-color: #2f2f2f;
-    &:hover { background-color: #3b3b3b; border-color: #3b3b3b; }
-  }
 }
 
 /* Notifications on the Account page: the devices, then turning it on for this one. */

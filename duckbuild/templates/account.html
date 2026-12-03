@@ -53,7 +53,7 @@
         <td><div class="passkey-name">
           {%- if p and p.icon_light %}
           <picture class="passkey-icon">
-            <source srcset="{{ p.icon_dark }}" media="(prefers-color-scheme: dark)">
+            <source srcset="{{ p.icon_dark }}" data-dark-source media="{{ {'light': 'not all', 'dark': 'all'}.get(request.cookies.get('duckbuild_theme'), '(prefers-color-scheme: dark)') }}">
             <img src="{{ p.icon_light }}" alt="" width="20" height="20">
           </picture>
           {%- else %}

@@ -39,3 +39,17 @@ def test_settings_pages_carry_the_settings_on_them_as_terms(admin):
     menu = browser.get("/jump").text
     branding = menu.split('href="/admin/branding"')[1].split(">")[0]
     assert "icon" in branding and "opengraph" in branding and "accent" in branding
+
+
+def test_the_theme_is_kept_in_a_cookie_and_offered_in_the_menu(admin):
+    browser, _ = admin
+    assert 'data-theme="system"' in browser.get("/").text
+    browser.cookies.set("duckbuild_theme", "dark")
+    page = browser.get("/").text
+    assert 'data-theme="dark"' in page and "<span>Dark Theme</span>" in page and "fa-moon" in page
+    browser.cookies.set("duckbuild_theme", "sepia")
+    assert 'data-theme="system"' in browser.get("/").text
+
+    # All three, since the page leaves out whichever is in use.
+    menu = browser.get("/jump").text
+    assert all(f'data-set-theme="{name}"' in menu for name in ("system", "light", "dark"))

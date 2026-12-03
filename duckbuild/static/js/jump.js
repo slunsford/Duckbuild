@@ -45,7 +45,8 @@
   const filter = () => {
     const q = input.value.trim().toLowerCase();
     for (const item of items()) {
-      const s = score(item, q);
+      // The theme in use isn't offered.
+      const s = item.dataset.setTheme === document.documentElement.dataset.theme ? 0 : score(item, q);
       const li = item.closest("li");
       li.hidden = s === 0;
       li.style.order = String(4 - s);

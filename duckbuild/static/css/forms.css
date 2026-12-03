@@ -216,10 +216,12 @@ input[type="radio"] { width: 1rem; height: 1rem; margin: 0; accent-color: var(--
    fades in where the pointer is and follows it (shine.js sets --mx and --my). The highlight and gloss are image
    layers over a fixed color, so hovering only fades the highlight and nudges the color; nothing flashes. */
 .button {
-  --gloss: linear-gradient(to bottom, rgb(255 255 255 / 0.25), rgb(255 255 255 / 0) 55%);
-  --edges: inset 0 1px 0 rgb(255 255 255 / 0.7), inset 0 -1px 0 rgb(0 0 0 / 0.04);
+  /* In the dark a white gloss turns gray; neutral buttons keep only a faint top edge and a faint highlight. */
+  --gloss: linear-gradient(to bottom, light-dark(rgb(255 255 255 / 0.25), rgb(255 255 255 / 0.02)), rgb(255 255 255 / 0) 55%);
+  --edges: inset 0 1px 0 light-dark(rgb(255 255 255 / 0.7), rgb(255 255 255 / 0.06)), inset 0 -1px 0 light-dark(rgb(0 0 0 / 0.04), rgb(0 0 0 / 0.2));
   --shine-color: 255 255 255;
   --shine-max: 0.9;
+  --shine-max-dark: 0.08;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -235,7 +237,7 @@ input[type="radio"] { width: 1rem; height: 1rem; margin: 0; accent-color: var(--
   text-decoration: none;
   background-color: var(--surface);
   background-image:
-    radial-gradient(circle 5rem at var(--mx, 50%) var(--my, 0%), rgb(var(--shine-color) / calc(var(--shine) * var(--shine-max))), rgb(var(--shine-color) / 0)),
+    radial-gradient(circle 5rem at var(--mx, 50%) var(--my, 0%), light-dark(rgb(var(--shine-color) / calc(var(--shine) * var(--shine-max))), rgb(var(--shine-color) / calc(var(--shine) * var(--shine-max-dark)))), rgb(var(--shine-color) / 0)),
     var(--gloss);
   background-repeat: no-repeat;
   border: 1px solid var(--border-strong);
@@ -253,22 +255,18 @@ input[type="radio"] { width: 1rem; height: 1rem; margin: 0; accent-color: var(--
   &:is(.button-primary, .button-danger) {
     --tone: var(--accent);
     --gloss: linear-gradient(to bottom, rgb(255 255 255 / 0.1), rgb(255 255 255 / 0) 50%, rgb(0 0 0 / 0.03));
-    --edges: inset 0 1px 0 rgb(255 255 255 / 0.3), inset 0 -1px 0 rgb(0 0 0 / 0.15);
+    --edges: inset 0 1px 0 light-dark(rgb(255 255 255 / 0.3), rgb(255 255 255 / 0.35)), inset 0 -1px 0 light-dark(rgb(0 0 0 / 0.15), rgb(0 0 0 / 0.2));
     --shine-max: 0.3;
+    --shine-max-dark: 0.3;
     color: var(--on-accent);
     background-color: var(--tone);
-    border-color: color-mix(in oklab, var(--tone), black 22%);
+    border-color: light-dark(color-mix(in oklab, var(--tone), black 22%), color-mix(in oklab, var(--tone), white 20%));
     box-shadow: var(--edges), 0 1px 2px color-mix(in oklab, var(--tone), transparent 55%), 0 4px 12px -4px color-mix(in oklab, var(--tone), transparent 45%);
 
     &:hover { background-color: color-mix(in oklab, var(--tone), white 7%); }
     &:focus-visible { box-shadow: var(--edges), var(--focus-ring); }
   }
   &.button-danger { --tone: var(--danger-fill); color: white; }
-}
-@media (prefers-color-scheme: dark) {
-  /* In the dark a white gloss turns gray; neutral buttons keep only a faint top edge and a faint highlight. */
-  .button { --gloss: linear-gradient(to bottom, rgb(255 255 255 / 0.02), rgb(255 255 255 / 0) 60%); --edges: inset 0 1px 0 rgb(255 255 255 / 0.06), inset 0 -1px 0 rgb(0 0 0 / 0.2); --shine-max: 0.08; }
-  .button:is(.button-primary, .button-danger) { --edges: inset 0 1px 0 rgb(255 255 255 / 0.35), inset 0 -1px 0 rgb(0 0 0 / 0.2); border-color: color-mix(in oklab, var(--tone), white 20%); --shine-max: 0.3; }
 }
 
 .link-button {
