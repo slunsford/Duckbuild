@@ -130,20 +130,57 @@
   document.addEventListener("focusout", hideTip);
   document.addEventListener("click", hideTip);
 
-  // In a docs site's links, hovering or focusing a name that's cut short shows all of it, over the name itself.
+  // In a docs site's links and lineage graphs, hovering or focusing a name that's cut short shows all of it, over the
+  // name itself. So does a graph's node drawn too small to read.
   const nameTip = document.createElement("div");
   nameTip.className = "name-tip";
   nameTip.setAttribute("aria-hidden", "true");
   let nameTimer;
 
+  // A graph's name is drawn in its tip as SVG text at the same scale: browsers space and shape the system font
+  // differently in HTML, so it would look bigger than the name under it. Returns how wide it came out.
+  function drawName(name, style, scale) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
+    text.textContent = name;
+    for (const key of ["fontFamily", "fontSize", "fontWeight", "fill"]) text.style[key] = style[key];
+    svg.style.display = "block";
+    svg.append(text);
+    nameTip.replaceChildren(svg);
+    const size = (x, y, width, height) => {
+      svg.setAttribute("viewBox", `${x} ${y} ${width} ${height}`);
+      svg.setAttribute("width", width * scale);
+      svg.setAttribute("height", height * scale);
+    };
+    size(0, 0, 100, 100); // At its scale first, which is what it's measured at.
+    const { x, y, width, height } = text.getBBox();
+    size(x, y, width, height);
+    return width * scale;
+  }
+
   function showName(link) {
-    if (!link.isConnected || link.scrollWidth <= link.clientWidth) return;
-    if (!nameTip.isConnected) document.body.append(nameTip);
-    const box = link.getBoundingClientRect();
-    const style = getComputedStyle(link);
-    nameTip.textContent = link.textContent;
-    nameTip.style.fontWeight = style.fontWeight;
-    nameTip.style.setProperty("--name-left", `${box.left + parseFloat(style.paddingLeft)}px`);
+    if (!link.isConnected) return;
+    const drawn = link.querySelector(".graph-title"); // A graph's node; its name is SVG text.
+    const readable = 0.5; // A graph drawn smaller than this has names too small to read, so they show at full size.
+    const scale = drawn ? drawn.getScreenCTM().a : 1;
+    const name = drawn ? link.dataset.name : link.textContent;
+    if (drawn ? drawn.textContent === name && scale >= readable : link.scrollWidth <= link.clientWidth) return;
+    // A modal dialog covers the rest of the page, so the tip for a name in one goes in it too.
+    const layer = link.closest("dialog") ?? document.body;
+    if (nameTip.parentElement !== layer) layer.append(nameTip);
+    const box = (drawn ?? link).getBoundingClientRect();
+    const style = getComputedStyle(drawn ?? link);
+    let left = box.left;
+    if (drawn) {
+      left = Math.max(8, Math.min(left, innerWidth - drawName(name, style, scale < readable ? 1 : scale) - 16));
+    } else {
+      nameTip.textContent = name;
+      nameTip.style.fontWeight = style.fontWeight;
+      left += parseFloat(style.paddingLeft);
+    }
+    // Over a node, the tip's padding stays in the gap between the name and the stripe on its left.
+    nameTip.style.setProperty("--name-tip-inset", drawn ? `${4 * scale}px` : "");
+    nameTip.style.setProperty("--name-left", `${left}px`);
     nameTip.style.setProperty("--name-middle", `${box.top + box.height / 2}px`);
     nameTip.classList.add("is-shown");
   }
@@ -156,7 +193,7 @@
   // A moment's wait, so sweeping the pointer down the list doesn't flash every name.
   function queueName(event) {
     hideName();
-    const link = event.target.closest?.(".docs-leaf");
+    const link = event.target.closest?.(".docs-leaf, .graph-node");
     if (link) nameTimer = setTimeout(showName, 80, link);
   }
 
@@ -169,8 +206,11 @@
   document.documentElement.addEventListener("pointerleave", hideName);
   document.addEventListener("focusout", hideName);
   document.addEventListener("pointerdown", hideName);
-  // Scrolling moves the name from under its tip. One still waiting is placed when it shows, so it can stay.
-  document.addEventListener("scroll", () => nameTip.classList.remove("is-shown"), { capture: true, passive: true });
+  // Scrolling, or panning and zooming a graph, moves the name from under its tip. One still waiting is placed when it
+  // shows, so it can stay.
+  for (const type of ["scroll", "wheel", "gesturechange", "keydown"]) {
+    document.addEventListener(type, () => nameTip.classList.remove("is-shown"), { capture: true, passive: true });
+  }
 
   // Tab strips scroll sideways when they don't fit. Bring the current tab into view, and fade whichever edge has
   // more tabs past it, so it's clear there's more to scroll to.

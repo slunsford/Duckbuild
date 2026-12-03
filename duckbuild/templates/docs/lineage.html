@@ -5,5 +5,6 @@
 {% block content %}
 {{ item_header("Lineage") }}
 <p class="page-intro">Each model, source, seed and snapshot, with what it's built from on its left.</p>
-<section class="panel docs-lineage-page">{{ lineage_graph(v) }}</section>
+<section class="panel docs-lineage-page">{{ lineage_graph(v, full_window=True) }}</section>
+<dialog class="docs-graph-full" aria-label="Lineage" tabindex="-1"></dialog>
 {% endblock %}

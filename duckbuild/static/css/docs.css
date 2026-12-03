@@ -546,7 +546,8 @@ td.docs-prose p:last-child { margin-bottom: 0; }
   th:nth-child(2) { width: 20%; }
 }
 
-/* Lineage graphs: drawn as SVG when the site is built, upstream on the left. A wide one scrolls inside its panel. */
+/* Lineage graphs: drawn as SVG when the site is built, upstream on the left. A wide one scrolls inside its panel,
+   except the whole project's, which shrinks to fit and opens over the full window. */
 .docs-graph-block {
   margin-bottom: 1.5rem;
   &:last-child { margin-bottom: 0; }
@@ -587,7 +588,8 @@ td.docs-prose p:last-child { margin-bottom: 0; }
     transition: color 120ms, background 120ms;
   }
   label:hover span { color: var(--text); }
-  input:checked + span { color: var(--text); background: var(--surface); box-shadow: var(--shadow-sm); }
+  /* The selected one is tinted like the current page in the sidebar. */
+  input:checked + span { color: var(--accent-strong); background: var(--accent-soft); }
   input:focus-visible + span { box-shadow: var(--focus-ring); }
 }
 .docs-graph-legend {
@@ -609,6 +611,54 @@ td.docs-prose p:last-child { margin-bottom: 0; }
 }
 .docs-graph-block:has(input[value="layer"]:checked) .for-status,
 .docs-graph-block:not(:has(input[value="layer"]:checked)) .for-layer { display: none; }
+
+/* The whole project's graph always fits its panel and the window. */
+.docs-lineage-page .docs-graph-svg { max-width: 100%; max-height: max(20rem, calc(100dvh - 23.5rem)); }
+.docs-graph-open { width: 2rem; height: 2rem; margin-left: auto; }
+.docs-graph-tools { display: none; }
+
+/* Full window: the block moves into this dialog, which fills the window, and docs.js pans and zooms the drawing. */
+.docs-graph-full {
+  width: 100%;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  color: var(--text);
+  background: var(--surface);
+  border: 0;
+  &:focus { outline: none; }
+
+  .docs-graph-block { display: flex; flex-direction: column; height: 100%; }
+  .docs-graph-bar {
+    margin: 0;
+    padding: max(0.75rem, env(safe-area-inset-top)) 1.25rem 0.75rem;
+    border-bottom: 1px solid var(--border);
+  }
+  .docs-graph-open { display: none; }
+  .docs-graph-tools { display: flex; align-items: center; gap: 0.5rem; margin-left: auto; }
+  .docs-graph-tools .icon-button { width: 2rem; height: 2rem; }
+  .docs-graph {
+    flex: 1;
+    min-height: 0;
+    padding: 0;
+    overflow: hidden;
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    &.is-panning, &.is-panning a { cursor: grabbing; }
+  }
+  /* Both limits, to outrank the width drawn into the SVG. */
+  .docs-graph-svg { min-width: 100%; max-width: 100%; height: 100%; }
+}
+html:has(.docs-graph-full[open]) { overflow: hidden; }
+/* On a phone the buttons come before the legend, so the button shares the color choice's row. */
+@media (max-width: 40rem) {
+  .docs-graph-bar:has(.docs-graph-open) .docs-graph-legend { order: 1; }
+  .docs-graph-full .docs-graph-tools { margin-left: 0; }
+}
 
 /* The colors: status in the app's own, layers in its chart series. */
 .status-ok { --swatch: var(--ok); }
@@ -644,6 +694,8 @@ td.docs-prose p:last-child { margin-bottom: 0; }
   .status-ok { fill: var(--ok); }
   .status-warn { fill: var(--warn); }
   .status-danger { fill: var(--danger); }
+  /* The box alone takes the pointer, so moving across a node is one hover. */
+  .graph-status, .graph-title, .graph-kind { pointer-events: none; }
   .graph-title { fill: var(--text); font-size: 13px; font-weight: 500; }
   .graph-kind { fill: var(--text-muted); font-size: 11px; }
   &.is-focus {
@@ -657,6 +709,7 @@ td.docs-prose p:last-child { margin-bottom: 0; }
 }
 a.graph-node {
   cursor: pointer;
+  &:hover { text-decoration: none; }
   &:hover .graph-box, &.is-lit .graph-box { stroke: var(--accent); fill: var(--accent-soft); }
   &:focus { outline: none; }
   &:focus-visible .graph-box { stroke: var(--accent); stroke-width: 3; }

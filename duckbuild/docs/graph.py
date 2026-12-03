@@ -12,12 +12,33 @@ from html import escape
 
 from markupsafe import Markup
 
-WIDTH = 184
+# A column is as wide as its longest name needs, between the narrowest box and the most of a name that shows.
+MIN_WIDTH = 184
+MAX_TITLE_WIDTH = 270
+# About how wide each character of a name is drawn, measured in the system font at the size names are.
+CHAR_WIDTHS = {
+    char: width
+    for width, chars in {
+        3.2: " |ijlI",
+        3.9: "!',./:;",
+        4.8: "frt()[]{}",
+        5.9: "*-1",
+        6.8: "Jksvxyz",
+        7.1: "FLace7",
+        7.5: "E_hnou",
+        7.8: "bdgpq25",
+        9.4: "CDGHNOQU",
+        10.2: "w…",
+        11.4: "mM@%",
+        12.4: "W",
+    }.items()
+    for char in chars
+}
+OTHER_CHAR_WIDTH = 8.3
 HEIGHT = 44
 COLUMN_GAP = 48
 ROW_GAP = 12
 PAD = 2
-TITLE_CHARS = 22
 # A resource's own graph shows this many steps each way (more columns, when a longer path joins them), and at most this many nodes in a column; the rest of a
 # column folds into one "N more" box. The lists below the graph name every neighbor.
 DEPTH = 2
@@ -131,6 +152,19 @@ def _topological(keys: set[str], parents: Callable[[str], list[str]]) -> list[st
     return out + sorted(k for k in keys if k not in set(out))
 
 
+def _text_width(text: str) -> float:
+    return sum(CHAR_WIDTHS.get(char, OTHER_CHAR_WIDTH) for char in text)
+
+
+def _shown(title: str) -> str:
+    """A name, cut short if it's wider than a box can be."""
+    if _text_width(title) <= MAX_TITLE_WIDTH:
+        return title
+    while _text_width(title + "…") > MAX_TITLE_WIDTH:
+        title = title[:-1]
+    return title + "…"
+
+
 def draw(
     boxes: dict[str, Box], edges: set[tuple[str, str]], label: str, max_rows: int | None = None
 ) -> Markup:
@@ -186,13 +220,22 @@ def draw(
             by_column[column] = [*kept, more]
 
     tallest = max(len(keys) for keys in by_column.values())
-    width = count * WIDTH + (count - 1) * COLUMN_GAP + 2 * PAD
+    widths = {
+        column: max(MIN_WIDTH, *(round(22 + _text_width(_shown(boxes[k].title))) for k in keys))
+        for column, keys in by_column.items()
+    }
+    lefts: dict[int, int] = {}
+    left = PAD
+    for column in range(count):
+        lefts[column] = left
+        left += widths.get(column, MIN_WIDTH) + COLUMN_GAP
+    width = left - COLUMN_GAP + PAD
     height = tallest * HEIGHT + (tallest - 1) * ROW_GAP + 2 * PAD
     place: dict[str, tuple[float, float]] = {}
     for column, keys in by_column.items():
         top = PAD + (height - 2 * PAD - (len(keys) * HEIGHT + (len(keys) - 1) * ROW_GAP)) / 2
         for i, key in enumerate(keys):
-            place[key] = (PAD + column * (WIDTH + COLUMN_GAP), top + i * (HEIGHT + ROW_GAP))
+            place[key] = (lefts[column], top + i * (HEIGHT + ROW_GAP))
 
     ids = {key: f"n{i}" for i, key in enumerate(boxes)}
     focus = next((k for k, b in boxes.items() if b.focus), None)
@@ -204,7 +247,7 @@ def draw(
     for a, b in sorted(edges, key=lambda e: (e[0] == focus or e[1] == focus, e)):
         if a not in place or b not in place:
             continue
-        x1, y1 = place[a][0] + WIDTH, place[a][1] + HEIGHT / 2
+        x1, y1 = place[a][0] + widths[boxes[a].column], place[a][1] + HEIGHT / 2
         x2, y2 = place[b][0], place[b][1] + HEIGHT / 2
         bend = COLUMN_GAP * 0.6
         near = " is-near" if focus in (a, b) else ""
@@ -214,7 +257,7 @@ def draw(
         )
     for key, box in boxes.items():
         x, y = place[key]
-        title = box.title if len(box.title) <= TITLE_CHARS else box.title[: TITLE_CHARS - 1] + "…"
+        title = _shown(box.title)
         classes = (
             "graph-node"
             + (f" layer-{box.group}" if box.group else "")
@@ -222,7 +265,7 @@ def draw(
             + (" is-more" if key.startswith("more:") else "")
         )
         node = [
-            f'<rect class="graph-box" x="{x:g}" y="{y:g}" width="{WIDTH}" height="{HEIGHT}" rx="6"/>',
+            f'<rect class="graph-box" x="{x:g}" y="{y:g}" width="{widths[box.column]}" height="{HEIGHT}" rx="6"/>',
             f'<rect class="graph-status status-{box.status}" x="{x + 5:g}" y="{y + 9:g}" width="3"'
             f' height="{HEIGHT - 18}" rx="1.5"/>'
             if box.kind
@@ -240,6 +283,6 @@ def draw(
             current = ' aria-current="page"' if box.focus else ""
             parts.append(f'<g class="{classes}" data-node="{ids[key]}"{current}>{inner}</g>')
     parts.append("</svg>")
-    focus_x = place[focus][0] + WIDTH / 2 if focus else None
+    focus_x = place[focus][0] + widths[boxes[focus].column] / 2 if focus else None
     attr = f' data-focus-x="{focus_x:g}"' if focus_x is not None else ""
     return Markup(f'<div class="docs-graph"{attr}>{"".join(parts)}</div>')

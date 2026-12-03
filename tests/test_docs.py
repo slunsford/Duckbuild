@@ -1,6 +1,7 @@
 """The docs site: rendered by the worker after each run, served to people who may read it."""
 
 import json
+import re
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -268,6 +269,17 @@ def model(name: str, folder: str = "models", **node) -> Resource:
     return Resource(
         "model", f"model.p.{name}", name, "", {"original_file_path": f"{folder}/{name}.sql", **node}
     )
+
+
+def test_a_graphs_column_widens_for_a_long_name():
+    name = "stg_shop_orders__tasting_note_flavors"
+    boxes = {"a": graph.Box("a", "orders", "model"), "b": graph.Box("b", name, "model", column=1)}
+    svg = graph.draw(boxes, {("a", "b")}, "Lineage")
+    assert f">{name}</text>" in svg
+    widths = [int(w) for w in re.findall(r'width="(\d+)" height="44"', svg)]
+    assert widths[0] == graph.MIN_WIDTH < widths[1]
+    boxes = {"a": graph.Box("a", "x" * 60, "model")}
+    assert "xxx…</text>" in graph.draw(boxes, set(), "Lineage")
 
 
 def test_a_models_layer_comes_from_its_meta_folder_name_or_lineage():
@@ -719,6 +731,12 @@ def test_graphs_are_colored_by_status_or_by_layer_as_the_reader_last_chose(app, 
     page = served.get("/docs/prod/lineage/").text
     assert '<input type="radio" name="graph-color" value="layer" checked>' in page
     assert '<span class="docs-swatch layer-source"></span>Source' in page
+
+
+def test_only_the_whole_projects_graph_opens_over_the_full_window(served):
+    page = served.get("/docs/prod/lineage/").text
+    assert 'aria-label="Full Window"' in page and '<dialog class="docs-graph-full"' in page
+    assert "Full Window" not in served.get("/docs/prod/model/orders/").text
 
 
 def test_the_filters_hint_gives_way_to_a_clear_button(served):

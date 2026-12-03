@@ -65,8 +65,9 @@
 
 {# A lineage graph, with a choice of coloring it by each node's last build or by its layer, and a legend for
    whichever is chosen. The choice works without script (styles key off the checked button); docs.js keeps it in a
-   cookie, so every graph opens the way the reader last left it. #}
-{% macro lineage_graph(v) -%}
+   cookie, so every graph opens the way the reader last left it. With `full_window`, a button opens the graph over the
+   whole window to pan and zoom (docs.js moves this block into the page's dialog, where the other buttons show). #}
+{% macro lineage_graph(v, full_window=False) -%}
 {%- set GRAPH_GROUP_LABELS = {"mart": "Mart", "metric": "Metric", "intermediate": "Intermediate", "staging": "Staging", "source": "Source", "seed": "Seed", "snapshot": "Snapshot", "other": "Other"} %}
 <div class="docs-graph-block">
   <div class="docs-graph-bar">
@@ -86,6 +87,15 @@
       <li><span class="docs-swatch layer-{{ g }}"></span>{{ GRAPH_GROUP_LABELS[g] }}</li>
       {%- endfor %}
     </ul>
+    {%- if full_window %}
+    <button class="icon-button docs-graph-open" type="button" aria-label="Full Window" title="Full Window" hidden><i class="fa-solid fa-expand" aria-hidden="true"></i></button>
+    <div class="docs-graph-tools">
+      <button class="icon-button" type="button" data-zoom="out" aria-label="Zoom Out" title="Zoom Out"><i class="fa-solid fa-minus" aria-hidden="true"></i></button>
+      <button class="icon-button" type="button" data-zoom="in" aria-label="Zoom In" title="Zoom In"><i class="fa-solid fa-plus" aria-hidden="true"></i></button>
+      <button class="button button-small" type="button" data-zoom="fit">Fit</button>
+      <button class="button button-small" type="button" data-zoom="close"><i class="fa-solid fa-compress" aria-hidden="true"></i>Exit</button>
+    </div>
+    {%- endif %}
   </div>
   {{ v.graph_html }}
 </div>
