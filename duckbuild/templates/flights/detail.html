@@ -16,11 +16,17 @@
       <button class="button"><i class="fa-solid fa-play" aria-hidden="true"></i>Run Now</button>
     </form>
     {% endif %}
+    {% if flight.missing_since and not flight.delete_requested_by and ctx.can("admin") %}
+    <form method="post" action="{{ url }}/delete" data-confirm>
+      <button class="button button-danger" title="Deletes it from MotherDuck, and its run history here"><i class="fa-regular fa-trash-can" aria-hidden="true"></i><span class="swap"><span>Delete</span><span>Confirm</span></span></button>
+    </form>
+    {% endif %}
   </div>
 </header>
 
 <section class="panel">
   {% if flight.missing_since %}<p class="panel-intro">This flight hasn't been in <code>{{ flight.flights_dir }}/</code> since {{ datetime(flight.missing_since) }}. It's still deployed in MotherDuck and still runs there until someone deletes it.</p>{% endif %}
+  {% if flight.delete_error %}<p class="form-error" role="alert">MotherDuck didn't delete it: {{ flight.delete_error }}</p>{% endif %}
   <dl class="details">
     <dt>Version</dt><dd>{{ flight.version or "—" }}</dd>
     <dt>Deployed</dt><dd>{% if flight.deployed_at %}{{ datetime(flight.deployed_at) }}{% if flight.deployed_sha %} from <code>{{ flight.deployed_sha[:12] }}</code>{% endif %}{% if flight.deployed_run_id %} by <a href="/runs/{{ flight.deployed_run_id }}">run #{{ flight.deployed_run_id }}</a>{% endif %}{% else %}—{% endif %}</dd>

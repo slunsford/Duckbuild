@@ -49,7 +49,7 @@
 </section>
 
 {% if env.kind == "flights" %}
-<section class="panel" id="flights">
+<section class="panel" id="flights" {% if env_flights|selectattr("delete_requested_by")|list %}hx-get="{{ env_url(env.project_slug, env.slug) }}" hx-trigger="every 5s" hx-select="#flights" hx-target="this" hx-swap="outerHTML"{% endif %}>
   <header class="panel-header">
     <h2>Flights</h2>
     {% if ctx.can("operator") %}<div class="header-actions">
@@ -59,14 +59,22 @@
   </header>
   {% if env_flights %}
   <table class="data-table">
-    <thead><tr><th>Flight</th><th>Last Run</th><th>Started</th><th>Version</th></tr></thead>
+    <thead><tr><th>Flight</th><th>Last Run</th><th>Started</th><th>Version</th>{% if ctx.can("admin") %}<th><span class="visually-hidden">Actions</span></th>{% endif %}</tr></thead>
     <tbody>
       {% for f in env_flights %}
       <tr {% if f.missing_since %}class="is-disabled"{% endif %}>
-        <td class="card-head"><a href="{{ env_url(env.project_slug, env.slug) }}/flights/{{ f.name|urlencode }}">{{ f.name }}</a>{% if f.missing_since %} <span class="status status-muted">Not in the Repository</span>{% endif %}</td>
+        <td class="card-head"><a href="{{ env_url(env.project_slug, env.slug) }}/flights/{{ f.name|urlencode }}">{{ f.name }}</a>{% if f.missing_since %} <span class="status status-muted">Not in the Repository</span>{% endif %}{% if f.delete_error %} <span class="status status-danger">Delete Failed</span>{% endif %}</td>
         <td data-label="Last Run">{% if f.last_status %}{{ flight_status(f.last_status) }}{% else %}<span class="muted">Never</span>{% endif %}</td>
         <td data-label="Started">{% if f.last_run_at %}{{ datetime(f.last_run_at) }}{% else %}—{% endif %}</td>
         <td data-label="Version">{{ f.version or "—" }}</td>
+        {% if ctx.can("admin") %}
+        <td class="row-actions">
+          {% if f.delete_requested_by %}<span class="muted">Deleting</span>
+          {% elif f.missing_since %}<form method="post" action="{{ env_url(env.project_slug, env.slug) }}/flights/{{ f.name|urlencode }}/delete" data-confirm>
+            <button class="button button-small button-danger" title="Deletes it from MotherDuck, and its run history here"><i class="fa-regular fa-trash-can" aria-hidden="true"></i><span class="swap"><span>Delete</span><span>Confirm</span></span></button>
+          </form>{% endif %}
+        </td>
+        {% endif %}
       </tr>
       {% endfor %}
     </tbody>

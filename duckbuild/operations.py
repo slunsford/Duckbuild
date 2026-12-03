@@ -448,6 +448,30 @@ def delete_guide(conn: Conn, guide: dict[str, Any], actor_id: int, via: dict[str
     return publish_guides(conn, guide["environment_id"], "manual", actor_id, via)[0]
 
 
+def delete_flight(
+    conn: Conn, flight: dict[str, Any], actor_id: int, via: dict[str, Any] | None = None
+) -> None:
+    """Ask the worker to delete a flight that's no longer in the repository from MotherDuck."""
+    conn.execute(
+        "update flights set delete_requested_by = %s, delete_error = null where id = %s",
+        (actor_id, flight["id"]),
+    )
+    conn.execute(f"notify {runs.NOTIFY_CHANNEL}")
+    record(
+        conn,
+        actor_id,
+        "flight.delete",
+        "flight",
+        flight["id"],
+        {
+            "environment": flight["environment_id"],
+            "name": flight["name"],
+            "flight_id": str(flight["flight_id"]),
+        },
+        via,
+    )
+
+
 def start_flight(conn: Conn, flight: dict[str, Any], actor_id: int, via: dict[str, Any] | None = None) -> int:
     """Ask the worker to start a run of a flight in MotherDuck. Returns the run Duckbuild records for it."""
     row = conn.execute(

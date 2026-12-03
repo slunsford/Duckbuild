@@ -306,6 +306,7 @@ def _record(conn: Conn, env: dict[str, Any], run: dict[str, Any], setup: Setup, 
         " on conflict (environment_id, name) do update set path = excluded.path,"
         " override_keys = excluded.override_keys,"
         " flight_id = excluded.flight_id, version = excluded.version, missing_since = null,"
+        " delete_requested_by = null, delete_error = null,"
         " motherduck_cron = case when flights.flight_id <> excluded.flight_id then null"
         "   else flights.motherduck_cron end,"
         " deployed_sha = case when %(changed)s or flights.flight_id <> excluded.flight_id"
@@ -533,7 +534,7 @@ def _missing(
     ).fetchall():
         log_writer.write(
             f"{row['name']} is no longer in {env['flights_dir']}/. It stays deployed in MotherDuck"
-            " until someone deletes it there."
+            " until someone deletes it, there or from this environment's page."
         )
 
 
@@ -922,6 +923,8 @@ def follow(worker: Worker) -> None:
             "   where f.environment_id = e.id and (r.status in ('requested', 'pending', 'running')"
             "   or r.cancel_requested)"
             "   or exists (select 1 from flights f where f.environment_id = e.id"
+            "   and f.delete_requested_by is not null)"
+            "   or exists (select 1 from flights f where f.environment_id = e.id"
             f"   and f.motherduck_cron is distinct from ({WANTED_CRON}))) as busy"
             " from environments e join connections c on c.id = e.connection_id"
             " left join secrets s on s.id = c.token_secret_id"
@@ -954,11 +957,61 @@ def _fail_requests(conn: Conn, env_id: int, error: str) -> None:
         " from flights f where f.id = r.flight_id and f.environment_id = %s and r.status = 'requested'",
         (error, env_id),
     )
+    conn.execute(
+        "update flights set delete_requested_by = null, delete_error = %s"
+        " where environment_id = %s and delete_requested_by is not null",
+        (error, env_id),
+    )
+
+
+def remove_deleted(conn: Conn, api: Any, env: dict[str, Any]) -> None:
+    """Delete from MotherDuck the flights people asked to, and forget each one that's in neither the repository nor
+    the account any more. A running deploy may be bringing one back, so this waits for it."""
+    missing = conn.execute(
+        "select f.*, exists (select 1 from flights o where o.flight_id = f.flight_id and o.id <> f.id) as shared"
+        " from flights f where f.environment_id = %(env)s and f.missing_since is not null"
+        " and not exists (select 1 from runs r where r.environment_id = %(env)s and r.kind = 'deploy'"
+        "   and r.status = 'running') order by f.id",
+        {"env": env["id"]},
+    ).fetchall()
+    if not missing:
+        return
+    found = {str(f["flight_id"]) for f in api.list_flights()}
+    for flight in missing:
+        there = str(flight["flight_id"]) in found
+        if there and flight["delete_requested_by"] is None:
+            continue
+        if (
+            there and not flight["shared"]
+        ):  # Another environment may have taken it over; then it's only forgotten.
+            try:
+                api.delete(flight["flight_id"])
+            except RunError as e:
+                log.warning("Couldn't delete flight %s from MotherDuck: %s", flight["name"], e)
+                conn.execute(
+                    "update flights set delete_requested_by = null, delete_error = %s where id = %s",
+                    (str(e), flight["id"]),
+                )
+                continue
+        conn.execute("delete from flights where id = %s", (flight["id"],))
+        if flight["delete_requested_by"] is None:
+            audit.record(
+                conn,
+                None,
+                "flight.remove",
+                "flight",
+                flight["id"],
+                {"environment": env["id"], "name": flight["name"], "via": "motherduck"},
+            )
 
 
 def follow_environment(worker: Worker, conn: Conn, env: dict[str, Any]) -> None:
     token = worker._open_token(env)
     with worker.flight_api(token, worker.settings.work_dir) as api:
+        try:
+            remove_deleted(conn, api, env)
+        except RunError as e:
+            log.warning("Couldn't check %s for deleted flights: %s", env["name"], e)
         for request in conn.execute(
             "select r.id, f.flight_id, f.name from flight_runs r join flights f on f.id = r.flight_id"
             " where f.environment_id = %s and r.status = 'requested' order by r.id",

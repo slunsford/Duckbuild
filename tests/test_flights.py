@@ -377,6 +377,52 @@ def test_deploy_creates_updates_and_leaves_alone(worker, sql, keys, repo):
     assert "orders" in account.flights  # Never deleted from MotherDuck.
 
 
+def test_flights_gone_from_the_repository_are_deleted(worker, sql, keys, repo, admin, monkeypatch):
+    account = FakeAccount()
+    worker.flight_api = account.open
+    env_id = flights_env(sql, keys)
+    names = lambda: [r["name"] for r in sql.execute("select name from flights order by name")]  # noqa: E731
+    for name in ("asked", "kept", "orders", "refused"):
+        write_flight(repo, name)
+    deploy(worker, sql, env_id)
+    user = sql.execute("select id from users order by id limit 1").fetchone()["id"]
+
+    # Gone from the account but still in the repository: the next deploy brings it back, so it stays listed.
+    account.delete(account.flights["orders"])
+    follow(worker)
+    assert "orders" in names()
+
+    git(repo, "rm", "-rq", "flights/asked", "flights/orders", "flights/refused")
+    git(repo, "commit", "-qm", "gone")
+    deploy(worker, sql, env_id)
+    # A deploy in progress might be bringing one back.
+    sql.execute("update runs set status = 'running' where id = (select max(id) from runs)")
+    follow(worker)
+    assert "orders" in names()
+    sql.execute("update runs set status = 'success' where status = 'running'")
+    follow(worker)
+    assert names() == ["asked", "kept", "refused"]  # In neither place, so it's removed by itself.
+    assert sql.execute("select 1 from audit_log where action = 'flight.remove'").fetchone()
+    assert "asked" in account.flights  # Still in the account, and no one asked.
+
+    operations.delete_flight(sql, sql.execute("select * from flights where name = 'asked'").fetchone(), user)
+    follow(worker)
+    assert names() == ["kept", "refused"] and set(account.flights) == {"kept", "refused"}
+
+    def refuse(flight_id):
+        raise RunError("Not allowed.")
+
+    monkeypatch.setattr(account, "delete", refuse)
+    operations.delete_flight(
+        sql, sql.execute("select * from flights where name = 'refused'").fetchone(), user
+    )
+    follow(worker)
+    row = sql.execute(
+        "select delete_requested_by, delete_error from flights where name = 'refused'"
+    ).fetchone()
+    assert row == {"delete_requested_by": None, "delete_error": "Not allowed."}
+
+
 def test_deploy_takes_over_refuses_and_reports(worker, sql, keys, repo):
     account = FakeAccount()
     worker.flight_api = account.open
@@ -554,3 +600,11 @@ def test_flight_pages(app, admin, sql, keys, worker, repo):
     browser.post(response.headers["location"] + "/cancel")
     assert sql.execute("select status from flight_runs").fetchone()["status"] == "cancelled"
     assert browser.get("/main/ingest/flights/nope").status_code == 404
+
+    # Only a flight that's no longer in the repository can be deleted.
+    assert "/flights/orders/delete" not in browser.get("/main/ingest").text
+    assert browser.post("/main/ingest/flights/orders/delete").status_code == 404
+    sql.execute("update flights set missing_since = now()")
+    assert "/flights/orders/delete" in browser.get("/main/ingest").text
+    page = browser.post("/main/ingest/flights/orders/delete").text
+    assert "Deleting" in page and "/flights/orders/delete" not in page

@@ -10,7 +10,7 @@ from fastapi.responses import RedirectResponse, Response
 from duckbuild import audit, flight_charts, flights, operations, schedules
 from duckbuild.db import Conn
 from duckbuild.schedules import ScheduleError
-from duckbuild.web.context import Ctx, NotFound, Operator
+from duckbuild.web.context import Admin, Ctx, NotFound, Operator
 from duckbuild.web.routes_alerts import recipients_for
 from duckbuild.web.routes_schedules import _posted_schedule, blackouts_for, posted_blackout
 
@@ -89,6 +89,20 @@ def preview(project: str, slug: str, ctx: Operator) -> Response:
     assert ctx.user is not None
     run_id = operations.preview_flights(ctx.conn, env["id"], ctx.user["id"])
     return RedirectResponse(f"/runs/{run_id}", status_code=303)
+
+
+@scoped.post("/{slug}/flights/{name}/delete")
+def delete_flight(project: str, slug: str, name: str, ctx: Admin) -> Response:
+    """Delete a flight the repository no longer has from MotherDuck. One still in the repository would only be
+    deployed again, so it can't be deleted here."""
+    flight = _flight(ctx.conn, project, slug, name)
+    if flight["missing_since"] is None:
+        raise NotFound()
+    assert ctx.user is not None
+    operations.delete_flight(ctx.conn, flight, ctx.user["id"])
+    return RedirectResponse(
+        f"{ctx.env_path(flight['project_slug'], flight['slug'])}#flights", status_code=303
+    )
 
 
 def _flight_schedules(conn: Conn, flight_id: int) -> list[dict[str, Any]]:
