@@ -2,17 +2,17 @@
     called by it. Expects webhooks, calls, when, add_url, webhooks_back, errors and form. #}
 {% from "_macros.html" import datetime %}
 <section class="panel" id="webhooks">
-  <h2>{% if job %}Webhooks{% else %}Webhooks for jobs in {{ env.name }}{% endif %}</h2>
+  <h2>{% if job %}Webhooks{% else %}Webhooks for Jobs in {{ env.name }}{% endif %}</h2>
   <p class="panel-intro">{% if job %}Each is set up once for {{ job.environment_name }}, so other jobs there can call it too. This job calls the ones ticked, with a POST after each of its runs that finishes the way the webhook asks.{% else %}Set up once here; each job chooses which of them it calls on its own Webhooks tab. A job calls them with a POST after each of its runs that finishes the way the webhook asks.{% endif %} Pull request runs and cancelled runs don't call them.</p>
   {% if webhooks %}
   <table class="data-table webhooks-table">
-    <thead><tr><th>Name</th>{% if job %}<th>This job</th>{% endif %}<th>When</th><th>URL</th><th>Jobs</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+    <thead><tr><th>Name</th>{% if job %}<th>This Job</th>{% endif %}<th>When</th><th>URL</th><th>Jobs</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
     <tbody>
       {% for h in webhooks %}
       <tr>
         <td class="card-head">{{ h.name }}</td>
         {% if job %}
-        <td data-label="This job">
+        <td data-label="This Job">
           <form method="post" action="/jobs/{{ job.id }}/webhooks/{{ h.id }}">
             <input type="checkbox" name="use" aria-label="{{ job.name }} calls {{ h.name }}" {% if h.used %}checked{% endif %} onchange="this.form.requestSubmit()">
             <noscript><button class="button button-small">Save</button></noscript>
@@ -37,7 +37,7 @@
   {% endif %}
 
   <details class="add-item"{% if errors %} open{% endif %}>
-  <summary class="button"><i class="fa-solid fa-plus" aria-hidden="true"></i>Add a webhook</summary>
+  <summary class="button"><i class="fa-solid fa-plus" aria-hidden="true"></i>Add a Webhook</summary>
   <form class="inline-form" method="post" action="{{ add_url }}">
     <div class="field {% if errors.get('name') %}has-error{% endif %}">
       <label for="webhook-name">Name</label>
@@ -53,7 +53,7 @@
         {% for value, label in when.items() %}<option value="{{ value }}" {% if form.get('fires_on', 'success') == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
       </select>
     </div>
-    <div class="form-actions"><button class="button button-primary">Add webhook</button><button type="button" class="button" data-close-details>Cancel</button></div>
+    <div class="form-actions"><button class="button button-primary">Add Webhook</button><button type="button" class="button" data-close-details>Cancel</button></div>
   </form>
   {#- Errors sit below the row, so a message under one field doesn't push the others out of line. #}
   {% if errors %}<div class="webhook-errors" role="alert">{% for message in errors.values() %}<p class="form-error">{{ message }}</p>{% endfor %}</div>{% endif %}
@@ -62,7 +62,7 @@
 </section>
 
 <section class="panel">
-  <h2>Recent calls</h2>
+  <h2>Recent Calls</h2>
   {% if calls %}
   <table class="data-table">
     <thead><tr><th>Webhook</th>{% if not job %}<th>Job</th>{% endif %}<th>Run</th><th>Status</th><th>Detail</th></tr></thead>

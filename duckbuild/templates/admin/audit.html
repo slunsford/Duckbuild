@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import datetime %}
-{% block title %}Audit log{% endblock %}
+{% block title %}Audit Log{% endblock %}
 {% block content %}
 {% include "admin/_settings_header.html" %}
 <table class="data-table audit-table">
@@ -19,5 +19,5 @@
     {% endfor %}
   </tbody>
 </table>
-{% if older %}<p><a class="button" href="/admin/audit?before={{ older }}">Older entries</a></p>{% endif %}
+{% if older %}<p><a class="button" href="/admin/audit?before={{ older }}">Older Entries</a></p>{% endif %}
 {% endblock %}

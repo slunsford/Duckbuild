@@ -9,7 +9,7 @@ from duckbuild import runs
 from duckbuild.db import Conn
 
 FINISHED = runs.FINISHED
-NAMES = {"docs": "Refresh docs", "cleanup": "Pull request cleanup"}
+NAMES = {"docs": "Refresh Docs", "cleanup": "Pull Request Cleanup"}
 
 
 def enqueue(

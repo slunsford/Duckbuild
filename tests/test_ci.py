@@ -535,7 +535,7 @@ def test_the_webhook_secret_is_shown_once(admin, sql, keys):
     ).fetchone()
     secret = sealing.open_sealed(keys.private, bytes(stored["sealed"]))
     assert secret in made.text
-    assert 'aria-label="Copy webhook secret"' in made.text
+    assert 'aria-label="Copy Webhook Secret"' in made.text
     assert secret not in browser.get("/admin/github").text
 
 
@@ -577,7 +577,7 @@ def test_new_job_form_offers_ci_and_merge_types_that_build_only_what_changed(adm
     assert (
         not _section(scheduled, "Merges")
         and not _section(scheduled, "Releases")
-        and not _section(scheduled, "Pull requests")
+        and not _section(scheduled, "Pull Requests")
     )
     assert 'name="on_pull_request"' not in scheduled and 'name="add_schedule"' in scheduled
     # The environment comes before the type, since a merge type depends on it.
@@ -587,7 +587,7 @@ def test_new_job_form_offers_ci_and_merge_types_that_build_only_what_changed(adm
     ci_form = browser.get("/main/ci/jobs/new?type=ci").text
     assert 'value="build --select state:modified+"' in ci_form and 'value="CI Job"' in ci_form
     assert (
-        _section(ci_form, "Pull requests")
+        _section(ci_form, "Pull Requests")
         and not _section(ci_form, "Merges")
         and not _section(ci_form, "Releases")
     )
@@ -599,7 +599,7 @@ def test_new_job_form_offers_ci_and_merge_types_that_build_only_what_changed(adm
     # Merge shows only the ref-move settings, and also defers to its own environment.
     merge = browser.get("/main/ci/jobs/new?type=merge").text
     assert 'value="build --select state:modified+"' in merge and 'value="Merge Job"' in merge
-    assert _section(merge, "Merges") and not _section(merge, "Pull requests")
+    assert _section(merge, "Merges") and not _section(merge, "Pull Requests")
     assert (
         '<input type="hidden" name="on_merges_and_releases" value="on">' in merge
         and 'name="on_pull_request"' not in merge
@@ -611,7 +611,7 @@ def test_new_job_form_offers_ci_and_merge_types_that_build_only_what_changed(adm
         "/main/ci/jobs",
         data={
             "job_type": "ci",
-            "name": "Pull request CI",
+            "name": "Pull Request CI",
             "steps": "build --select state:modified+",
             "enabled": "on",
             "on_pull_request": "on",
@@ -643,7 +643,7 @@ def test_a_failed_create_keeps_the_type_and_its_settings(admin, sql, keys):
     )
     assert response.status_code == 422
     assert (
-        _section(response.text, "Pull requests")
+        _section(response.text, "Pull Requests")
         and not _section(response.text, "Merges")
         and not _section(response.text, "Releases")
     )
@@ -660,18 +660,18 @@ def test_a_saved_job_is_edited_as_the_type_its_trigger_says(admin, sql, keys):
 
     pr_page = browser.get(f"/jobs/{pull}/edit").text
     assert (
-        _section(pr_page, "Pull requests")
+        _section(pr_page, "Pull Requests")
         and not _section(pr_page, "Merges")
         and not _section(pr_page, "Releases")
     )
     merge_page = browser.get(f"/jobs/{merge}/edit").text
-    assert _section(merge_page, "Merges") and not _section(merge_page, "Pull requests")
+    assert _section(merge_page, "Merges") and not _section(merge_page, "Pull Requests")
     # A scheduled job has no trigger to set: its schedules are on its Schedule tab.
     page = browser.get(f"/jobs/{scheduled}/edit").text
     assert (
         not _section(page, "Merges")
         and not _section(page, "Releases")
-        and not _section(page, "Pull requests")
+        and not _section(page, "Pull Requests")
     )
     assert '<h2 class="job-types-title">' not in pr_page
 
@@ -934,7 +934,7 @@ def test_a_connected_app_shows_its_facts_and_a_rotate_button(admin, pem):
 
     browser.post("/admin/github/app", data={"app_id": "12345", "private_key_pem": pem})
     after = browser.get("/admin/github").text
-    assert 'class="rotate"' in after and "Rotate key" in after
+    assert 'class="rotate"' in after and "Rotate Key" in after
     assert "<code>12345</code>" in after and "Set 20" in after
     assert pem.strip() not in after
 
@@ -1047,7 +1047,7 @@ def test_merge_and_ci_jobs_are_marked_and_have_no_schedule_tab(admin, sql, keys)
     jobs_page = browser.get("/jobs").text
     # With no schedule, a job with triggers runs on them, and any other only when someone starts it.
     assert (
-        jobs_page.count("On trigger") == 2 and jobs_page.count("Manually") == 1 and "By hand" not in jobs_page
+        jobs_page.count("On Trigger") == 2 and jobs_page.count("Manually") == 1 and "By hand" not in jobs_page
     )
     assert "</i>CI</span>" in jobs_page and "</i>Merge</span>" in jobs_page
     nightly = browser.get(f"/jobs/{ids['Nightly']}").text

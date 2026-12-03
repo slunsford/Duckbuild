@@ -8,7 +8,7 @@
 {%- set kept = {"q": q, "status": status}|dictsort|selectattr(1)|list %}
 <div class="runs-toolbar">
 {% if environments|length > 1 %}
-<nav class="filter-bar" id="runs-environments" aria-label="Filter by environment">
+<nav class="filter-bar" id="runs-environments" aria-label="Filter by Environment">
   <a href="/runs{% if kept %}?{{ kept|urlencode }}{% endif %}" {% if not environment %}aria-current="page"{% endif %}>All</a>
   {% for e in environments %}<a href="/runs?{{ ([("environment", e.slug)] + kept)|urlencode }}" {% if e.slug == environment %}aria-current="page"{% endif %}>{{ e.name }}</a>{% endfor %}
 </nav>
@@ -20,16 +20,16 @@
       hx-get="/runs" hx-trigger="input delay:300ms, change, search" hx-target="#runs-results" hx-select="#runs-results" hx-swap="outerHTML" hx-select-oob="#runs-environments" hx-push-url="true">
   {% if environment %}<input type="hidden" name="environment" value="{{ environment }}">{% endif %}
   <select name="status" aria-label="Status">
-    <option value="">Any status</option>
+    <option value="">Any Status</option>
     {% for key, label in statuses.items() %}<option value="{{ key }}" {% if key == status %}selected{% endif %}>{{ label }}</option>{% endfor %}
   </select>
   <div class="filter-box" data-filter-field>
     <label class="filter-box-field">
       <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
-      <input type="search" name="q" value="{{ q }}" placeholder="Filter runs" title="By number, job, environment, step, commit or who started it" aria-label="Filter runs" autocomplete="off" spellcheck="false">
+      <input type="search" name="q" value="{{ q }}" placeholder="Filter runs" title="By number, job, environment, step, commit or who started it" aria-label="Filter Runs" autocomplete="off" spellcheck="false">
     </label>
     <kbd class="filter-box-hint" aria-hidden="true" {% if q %}hidden{% endif %}>/</kbd>
-    <button class="filter-box-clear" type="button" aria-label="Clear the filter" {% if not q %}hidden{% endif %}><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+    <button class="filter-box-clear" type="button" aria-label="Clear the Filter" {% if not q %}hidden{% endif %}><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
   </div>
 </form>
 </div>
@@ -53,6 +53,6 @@
     {% endfor %}
   </tbody>
 </table>
-{% if older %}<p><a class="button" href="/runs?{{ ([("before", older)] + ([("environment", environment)] if environment else []) + kept)|urlencode }}">Older runs</a></p>{% endif %}
+{% if older %}<p><a class="button" href="/runs?{{ ([("before", older)] + ([("environment", environment)] if environment else []) + kept)|urlencode }}">Older Runs</a></p>{% endif %}
 </div>
 {% endblock %}

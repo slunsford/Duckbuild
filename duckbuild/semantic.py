@@ -33,7 +33,7 @@ from duckbuild.settings import Settings
 
 # A query can wait on MotherDuck waking a read replica, which the first time can take a minute or more.
 TIMEOUT = 180
-TABLES = {"semantic_models": "Only the semantic models' tables", "all": "All tables"}
+TABLES = {"semantic_models": "Only the Semantic Models' Tables", "all": "All Tables"}
 SHARE_SUFFIX = "_semantic"
 
 

@@ -147,7 +147,7 @@ def _limit(call: Call) -> int:
 @tool(
     "get_pages_guide",
     "read",
-    "Get the guide to writing docs pages",
+    "Get the Guide to Writing Docs Pages",
     "How to write the hand-written pages published with a project's docs, as Markdown: files and paths, links,"
     " callouts, figures, tables, collapsible sections, badges, cards and columns, and what's removed. Read it"
     " before writing or changing a file in a project's pages directory.",
@@ -161,7 +161,7 @@ def get_pages_guide(call: Call) -> dict[str, Any]:
 @tool(
     "get_flights_guide",
     "read",
-    "Get the guide to writing flights",
+    "Get the Guide to Writing Flights",
     "What Duckbuild reads from a flight in the repository: its files and flight.metadata.json, the config key that"
     " names its database, pull request runs, and the @flight-run lines that say which tables it loaded and how"
     " many rows, which decide what a flights landed job builds. Read it before writing or changing a flight.",
@@ -178,7 +178,7 @@ def get_flights_guide(call: Call) -> dict[str, Any]:
 @tool(
     "list_projects",
     "read",
-    "List projects",
+    "List Projects",
     "Every project on the instance: one dbt repository each, with its environments counted and its alert recipients.",
     read_only=True,
 )
@@ -200,7 +200,7 @@ def list_projects(call: Call) -> dict[str, Any]:
 @tool(
     "list_environments",
     "read",
-    "List environments",
+    "List Environments",
     "A project's environments: dbt environments that build with jobs, flights environments that hold raw data,"
     " and local environments that describe developers' own setup.",
     {"project": PROJECT},
@@ -243,7 +243,7 @@ def list_environments(call: Call) -> dict[str, Any]:
 @tool(
     "get_environment",
     "read",
-    "Get an environment",
+    "Get an Environment",
     "An environment's settings: what it follows, its connection (never the token, only its last four characters),"
     " where it builds, its dbt target and version, what it attaches, the raw data it reads, its alert recipients"
     ", the webhooks its jobs can call, and its jobs.",
@@ -342,7 +342,7 @@ def get_environment(call: Call) -> dict[str, Any]:
 @tool(
     "get_local_profile",
     "read",
-    "Get a developer's dbt profile",
+    "Get a Developer's dbt Profile",
     "The profiles.yml a local environment generates for developing on your own machine, and how to set it up:"
     " where the file goes, the MOTHERDUCK_TOKEN variable it reads, the CREATE DATABASE for the MotherDuck target,"
     " the targets and which is the default, and the dbt version to install. `entry` is the profile alone, to merge"
@@ -383,7 +383,7 @@ def get_local_profile(call: Call) -> dict[str, Any]:
 @tool(
     "list_connections",
     "read",
-    "List connections",
+    "List Connections",
     "MotherDuck service accounts environments run as, by name, organization and service account, with whether a"
     " token is set and what the last Validate check found. Never the token.",
     read_only=True,
@@ -429,7 +429,7 @@ def _schedules(call: Call, job: dict[str, Any]) -> list[dict[str, Any]]:
 @tool(
     "list_jobs",
     "read",
-    "List jobs",
+    "List Jobs",
     "A project's jobs, optionally in one environment, with when each runs next and how it last went.",
     {"project": PROJECT, "environment": ENVIRONMENT},
     read_only=True,
@@ -468,7 +468,7 @@ def list_jobs(call: Call) -> dict[str, Any]:
 @tool(
     "get_job",
     "read",
-    "Get a job",
+    "Get a Job",
     "A job's steps, triggers, schedules, blackout windows, alert state and recipients, webhooks, and its trigger log with the"
     " reason for every skipped trigger.",
     {"job_id": JOB_ID},
@@ -579,7 +579,7 @@ def _run_summary(call: Call, r: dict[str, Any]) -> dict[str, Any]:
 @tool(
     "list_runs",
     "read",
-    "List runs",
+    "List Runs",
     "A project's runs, newest first, filtered by environment, job, status or pull request. Pass the returned"
     " `next` as `before` for the page after.",
     {
@@ -672,7 +672,7 @@ def _fingerprint(call: Call, run_id: int) -> tuple:
 @tool(
     "get_run",
     "read",
-    "Get a run",
+    "Get a Run",
     "A run's status, trigger, git ref and commit, dbt and DuckDB versions, timings and each step's status; a running"
     " run reports its current step, and a run that took in flights landing says which flights, how it chose what to"
     " build, the sources and the tables that got no rows. With wait_seconds (up to 30), it waits for the run's status or a step's to change"
@@ -741,7 +741,7 @@ def _landed(call: Call, run_id: int) -> dict[str, Any] | None:
 @tool(
     "get_run_log",
     "read",
-    "Get a run's log",
+    "Get a Run's Log",
     "A run's log as plain text lines, in pages: from a line number onward (after), or the last lines (tail)."
     " Secrets are masked before the log is stored.",
     {
@@ -812,7 +812,7 @@ def _node(n: dict[str, Any], step_commands: dict[int, str]) -> dict[str, Any]:
 @tool(
     "get_run_results",
     "read",
-    "Get a run's results",
+    "Get a Run's Results",
     "A run's results grouped as on its page: failures and warnings in full, each with dbt's message, the test's"
     " finding in plain words, its SQL and the file it's defined in; passing and skipped results as counts by type."
     " With name, that one result in full, whatever its outcome.",
@@ -856,7 +856,7 @@ MAX_ARTIFACT_BYTES = 200 * 1024
 @tool(
     "get_run_artifacts",
     "read",
-    "Get a run's artifacts",
+    "Get a Run's Artifacts",
     "The files a run kept: the manifest, run results, semantic manifest, catalog and v2's Parquet metadata, each"
     " with its size. With node, a query over the manifest for one model, source, seed, snapshot, test, macro or"
     " metric: its file, code as written and compiled, relation, columns, what it depends on, what uses it and its"
@@ -925,7 +925,7 @@ def get_run_artifacts(call: Call) -> dict[str, Any]:
 @tool(
     "get_ci_report",
     "read",
-    "Get a pull request's CI report",
+    "Get a Pull Request's CI Report",
     "For a pull request: each CI job's latest run, with the result its check run and comment show and the failing"
     " nodes with dbt's messages.",
     {
@@ -1008,7 +1008,7 @@ def _diff_model(m: dict[str, Any], full: bool) -> dict[str, Any]:
 @tool(
     "get_data_diff",
     "operate",
-    "Get a pull request run's data diff",
+    "Get a Pull Request Run's Data Diff",
     "What a pull request's CI run changed in the data: each model it built, compared with the same model in the"
     " run it deferred to. The summary comes first, then the models, those that changed first, with row counts on"
     " each side and rows added, removed and changed. With model, that one in full: rows changed per column and"
@@ -1060,7 +1060,7 @@ def get_data_diff(call: Call) -> dict[str, Any]:
 @tool(
     "query_data_diff",
     "operate",
-    "Query a saved data diff's rows",
+    "Query a Saved Data Diff's Rows",
     "Every row a pull request run's data diff found for one model, a page at a time, read from the tables its save"
     " wrote to MotherDuck: rows added, removed, or (with a key) changed, each changed column as <column>__before and"
     " <column>__after. Save the diff with save_data_diff first. The rows are fixed when it's saved, and stay this"
@@ -1131,7 +1131,7 @@ def query_data_diff(call: Call) -> dict[str, Any]:
 @tool(
     "run_job",
     "operate",
-    "Run a job",
+    "Run a Job",
     "Queue a run of a job as it's defined. It waits in its environment's queue like any other run, and writes to"
     " MotherDuck as the environment's service account. Returns the run's id; follow it with get_run.",
     {"job_id": JOB_ID},
@@ -1148,7 +1148,7 @@ def run_job(call: Call) -> dict[str, Any]:
 @tool(
     "cancel_run",
     "operate",
-    "Cancel a run",
+    "Cancel a Run",
     "Cancel a queued run, or stop a running one. A finished run is left as it is.",
     {"run_id": RUN_ID},
     ("run_id",),
@@ -1170,7 +1170,7 @@ def cancel_run(call: Call) -> dict[str, Any]:
 @tool(
     "save_data_diff",
     "operate",
-    "Save a data diff to MotherDuck",
+    "Save a Data Diff to MotherDuck",
     "Write a pull request run's data diff to MotherDuck to dig into there: for each model that changed, a table of"
     " every row added, every row removed and, with a key, every changed row with each column before and after."
     " The tables go beside the pull request's build, in its database's duckbuild_diff schema or a"
@@ -1199,7 +1199,7 @@ def _toggle(call: Call, done: bool, now: str, already: str) -> dict[str, Any]:
 @tool(
     "pause_job",
     "operate",
-    "Pause a job",
+    "Pause a Job",
     "Stop a job from starting new runs, from any trigger: schedules, git and pull requests. Runs already queued or"
     " running carry on.",
     {"job_id": JOB_ID},
@@ -1220,7 +1220,7 @@ def pause_job(call: Call) -> dict[str, Any]:
 @tool(
     "resume_job",
     "operate",
-    "Resume a job",
+    "Resume a Job",
     "Let a paused job start runs again.",
     {"job_id": JOB_ID},
     ("job_id",),
@@ -1240,7 +1240,7 @@ def resume_job(call: Call) -> dict[str, Any]:
 @tool(
     "pause_schedules",
     "operate",
-    "Pause a job's schedules",
+    "Pause a Job's Schedules",
     "Pause all of a job's schedules at once, keeping each one. Runs from git, pull requests and by hand still start.",
     {"job_id": JOB_ID},
     ("job_id",),
@@ -1260,7 +1260,7 @@ def pause_schedules(call: Call) -> dict[str, Any]:
 @tool(
     "resume_schedules",
     "operate",
-    "Resume a job's schedules",
+    "Resume a Job's Schedules",
     "Resume a job's paused schedules. Each starts from its next time after now, not the times it missed.",
     {"job_id": JOB_ID},
     ("job_id",),
@@ -1288,7 +1288,7 @@ SCHEDULE_ID = {"type": "integer", "description": "The schedule's id, from get_jo
 @tool(
     "pause_schedule",
     "operate",
-    "Pause one schedule",
+    "Pause One Schedule",
     "Pause one of a job's schedules.",
     {"schedule_id": SCHEDULE_ID},
     ("schedule_id",),
@@ -1305,7 +1305,7 @@ def pause_schedule(call: Call) -> dict[str, Any]:
 @tool(
     "resume_schedule",
     "operate",
-    "Resume one schedule",
+    "Resume One Schedule",
     "Resume one of a job's schedules, from its next time after now.",
     {"schedule_id": SCHEDULE_ID},
     ("schedule_id",),
@@ -1483,7 +1483,7 @@ def _schedule_items(call: Call, key: str) -> list[dict[str, Any]]:
 @tool(
     "create_job",
     "admin",
-    "Create a job",
+    "Create a Job",
     "Add a job to a dbt environment: its steps, triggers and schedules. Returns the new job.",
     {
         "project": PROJECT,
@@ -1525,7 +1525,7 @@ def create_job(call: Call) -> dict[str, Any]:
 @tool(
     "update_job",
     "admin",
-    "Change a job",
+    "Change a Job",
     "Change a job's name, steps, triggers, what it defers to, or which environment it's in (in the same project),"
     " and add, change or remove its schedules. Only what's given changes. Returns what changed.",
     {
@@ -1700,7 +1700,7 @@ def _reads_from(call: Call, env: dict[str, Any]) -> str:
 @tool(
     "update_environment",
     "admin",
-    "Change an environment",
+    "Change an Environment",
     "Change an environment's ref, database, schema, dbt target and version, the raw data it reads, whether viewers"
     " see it, its attachments and its alert recipients. Only what's given changes. Its connection and token can only be changed in the UI."
     " Returns what changed.",
@@ -1914,7 +1914,7 @@ def _flight_run_summary(call: Call, env: dict[str, Any], name: str, r: dict[str,
 @tool(
     "list_flights",
     "read",
-    "List flights",
+    "List Flights",
     "The flights a flights environment deploys, with each one's version and latest run. A flight that's no longer"
     " in the repository stays deployed in MotherDuck and shows missing_since.",
     {"project": PROJECT, "environment": ENVIRONMENT},
@@ -1957,7 +1957,7 @@ def list_flights(call: Call) -> dict[str, Any]:
 @tool(
     "list_flight_runs",
     "read",
-    "List a flight's runs",
+    "List a Flight's Runs",
     "A flight's runs in MotherDuck, newest first, as Duckbuild last read them (about once a minute, more often"
     " while one is going).",
     {"project": PROJECT, "environment": ENVIRONMENT, "flight": FLIGHT, "limit": LIMIT},
@@ -1979,7 +1979,7 @@ def list_flight_runs(call: Call) -> dict[str, Any]:
 @tool(
     "get_flight_run",
     "read",
-    "Get a flight run",
+    "Get a Flight Run",
     "One flight run with its log, read from MotherDuck once the run finished. Long logs keep their last lines.",
     {"flight_run_id": FLIGHT_RUN_ID},
     ("flight_run_id",),
@@ -2002,7 +2002,7 @@ def get_flight_run(call: Call) -> dict[str, Any]:
 @tool(
     "deploy_flights",
     "operate",
-    "Deploy flights",
+    "Deploy Flights",
     "Queue a deploy of a flights environment: it checks out what the environment follows and pushes each flight"
     " that differs from what's in MotherDuck, as the environment's service account. A deploy already waiting is"
     " returned instead of queueing another. Follow it with get_run.",
@@ -2026,7 +2026,7 @@ def deploy_flights(call: Call) -> dict[str, Any]:
 @tool(
     "preview_flights_deploy",
     "operate",
-    "Preview a flights deploy",
+    "Preview a Flights Deploy",
     "Queue a preview of a flights environment's deploy: it checks out what the environment follows and lists, flight"
     " by flight, what a deploy would change (fields, config keys with old and new values, grants, and whether it"
     " would run). It changes nothing in MotherDuck. Follow it with get_run.",
@@ -2044,7 +2044,7 @@ def preview_flights_deploy(call: Call) -> dict[str, Any]:
 @tool(
     "list_guides",
     "read",
-    "List guides",
+    "List Guides",
     "The guides a guides environment publishes to MotherDuck, each with the file it comes from, its topic (the"
     " file's folder), who it's shared with and the version published. A guide that's no longer in the repository"
     " stays in MotherDuck and shows missing_since.",
@@ -2082,7 +2082,7 @@ def list_guides(call: Call) -> dict[str, Any]:
 @tool(
     "publish_guides",
     "operate",
-    "Publish guides",
+    "Publish Guides",
     "Queue a publish of a guides environment: it checks out what the environment follows, checks every guide, and"
     " publishes each one that differs from MotherDuck, as the environment's service account. A mistake in any"
     " guide publishes none. A publish already waiting is returned instead of queueing another. Follow it with"
@@ -2107,7 +2107,7 @@ def publish_guides(call: Call) -> dict[str, Any]:
 @tool(
     "run_flight",
     "operate",
-    "Run a flight",
+    "Run a Flight",
     "Start a run of a flight in MotherDuck now. It runs as the environment's service account, with the flight's"
     " own settings and secrets. Returns Duckbuild's id for the run; follow it with get_flight_run.",
     {"project": PROJECT, "environment": ENVIRONMENT, "flight": FLIGHT},
@@ -2128,7 +2128,7 @@ def run_flight(call: Call) -> dict[str, Any]:
 @tool(
     "cancel_flight_run",
     "operate",
-    "Cancel a flight run",
+    "Cancel a Flight Run",
     "Cancel a flight run that hasn't started, or ask MotherDuck to stop one that has. A finished run is left as"
     " it is.",
     {"flight_run_id": FLIGHT_RUN_ID},

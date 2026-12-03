@@ -27,7 +27,7 @@
 <dt>Sources</dt><dd>None: nothing that landed got any rows, so there was nothing to build</dd>
 {% endif %}
 {% if landed.empty %}
-<dt>No rows</dt>
+<dt>No Rows</dt>
 <dd>{% call listed(landed.empty|length, "tables") %}<ul class="plain-list">
   {% for t in landed.empty %}<li><code>{{ t }}</code></li>
   {% endfor %}</ul>{% endcall %}</dd>

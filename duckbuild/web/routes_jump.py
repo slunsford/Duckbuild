@@ -21,10 +21,10 @@ PAGES = [
         "databases shares profiles.yml local reconcile",
     ),
     ("/account", "Account", "fa-regular fa-circle-user", "profile display name passkeys api tokens sign out"),
-    ("/api", "API reference", "fa-solid fa-book", "api mcp tools tokens json endpoints agents claude code"),
+    ("/api", "API Reference", "fa-solid fa-book", "api mcp tools tokens json endpoints agents claude code"),
     (
         "/writing-pages",
-        "Writing pages",
+        "Writing Pages",
         "fa-solid fa-pen-nib",
         "docs pages markdown callouts badges cards diagrams agents claude code",
     ),

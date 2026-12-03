@@ -16,7 +16,7 @@
 {% macro shown_value(v) %}{% if v is none %}<span class="muted">null</span>{% else %}{{ v }}{% endif %}{% endmacro %}
 <section class="panel results data-diff" id="data-diff">
   <header class="panel-header">
-    <h2>Data diff</h2>
+    <h2>Data Diff</h2>
     {% if diff_save and not diff_save.blocker and diff_save.status not in ("queued", "running") %}
     <form method="post" action="/runs/{{ run.id }}/diff/save">
       <button class="button button-small"><i class="fa-solid fa-table" aria-hidden="true"></i>Save to MotherDuck</button>
@@ -57,8 +57,8 @@
         {% if m.note %}<p class="diff-note">{{ m.note }}</p>{% endif %}
         <dl class="result-facts">
           <dt>Model</dt><dd><code>{{ m.unique_id }}</code></dd>
-          {% if m.head_relation %}<dt>PR relation</dt><dd><code>{{ m.head_relation }}</code></dd>{% endif %}
-          {% if m.base_relation %}<dt>Base relation</dt><dd><code>{{ m.base_relation }}</code></dd>{% endif %}
+          {% if m.head_relation %}<dt>PR Relation</dt><dd><code>{{ m.head_relation }}</code></dd>{% endif %}
+          {% if m.base_relation %}<dt>Base Relation</dt><dd><code>{{ m.base_relation }}</code></dd>{% endif %}
           {% if m.change == "compared" %}
           <dt>Key</dt><dd>{% if m.primary_key %}{% for k in m.primary_key %}<code>{{ k }}</code>{% if not loop.last %}, {% endif %}{% endfor %} <span class="muted">({{ m.key_source }})</span>{% else %}None (whole rows compared){% endif %}</dd>
           {% endif %}
@@ -67,7 +67,7 @@
         {% if m.change == "compared" and m.primary_key and m.columns %}
         <div class="table-scroll">
           <table class="data-table keeps-columns diff-columns">
-            <thead><tr><th>Column</th><th>Type</th><th class="diff-num">Rows changed</th></tr></thead>
+            <thead><tr><th>Column</th><th>Type</th><th class="diff-num">Rows Changed</th></tr></thead>
             <tbody>
               {% for c in m.columns %}
               <tr{% if c.changed %} class="diff-column-changed"{% endif %}>
@@ -81,7 +81,7 @@
         </div>
         {% endif %}
         {% if m.samples.changed %}
-        <h3 class="diff-sample-title">Changed rows</h3>
+        <h3 class="diff-sample-title">Changed Rows</h3>
         <div class="table-scroll">
           <table class="data-table keeps-columns diff-sample">
             <thead><tr><th>Key</th><th>Column</th><th>Before</th><th>After</th></tr></thead>
@@ -98,8 +98,8 @@
           </table>
         </div>
         {% endif %}
-        {% if m.samples.added %}<h3 class="diff-sample-title">Added rows</h3>{{ sample_table(m.samples.added) }}{% endif %}
-        {% if m.samples.removed %}<h3 class="diff-sample-title">Removed rows</h3>{{ sample_table(m.samples.removed) }}{% endif %}
+        {% if m.samples.added %}<h3 class="diff-sample-title">Added Rows</h3>{{ sample_table(m.samples.added) }}{% endif %}
+        {% if m.samples.removed %}<h3 class="diff-sample-title">Removed Rows</h3>{{ sample_table(m.samples.removed) }}{% endif %}
       </div>
     </details>
     {% endfor %}

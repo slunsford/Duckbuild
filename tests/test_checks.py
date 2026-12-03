@@ -147,7 +147,7 @@ def test_github_findings_name_each_problem():
     assert "Checks: write" in by["Permissions"]["detail"] and "Contents" not in by["Permissions"]["detail"]
     assert by["Events"]["ok"] is False and "Pull request, Release" in by["Events"]["detail"]
     assert by["Webhook"]["ok"] is False and "elsewhere.example" in by["Webhook"]["detail"]
-    assert by["Webhook secret"]["ok"] is False and "signature" in by["Webhook secret"]["detail"]
+    assert by["Webhook Secret"]["ok"] is False and "signature" in by["Webhook Secret"]["detail"]
     assert by["Installed on acme/analytics"]["ok"] is False
     assert "hasn't accepted" in by["Installed on acme/other"]["detail"]
 
@@ -208,7 +208,7 @@ def test_github_validate(admin, worker, sql, github_setup):  # noqa: F811
     worker.check_account = lambda token, work_dir: {"user": "prod_sa", "databases": 0, "shares": 0}
     check_work.answer_pending(worker)  # the fixture's connection
     page = browser.get("/admin/github").text
-    assert "Validation" in page and "Not checked" in page
+    assert "Validation" in page and "Not Checked" in page
 
     partial = browser.post("/admin/github/check", headers={"HX-Request": "true"}).text
     assert 'id="github-check"' in partial and "Signing in to GitHub" in partial
@@ -219,7 +219,7 @@ def test_github_validate(admin, worker, sql, github_setup):  # noqa: F811
         "Permissions": True,
         "Events": True,
         "Webhook": True,
-        "Webhook secret": None,
+        "Webhook Secret": None,
         "Installed on acme/analytics": True,
     }
     assert "Valid" in browser.get("/admin/github/check").text

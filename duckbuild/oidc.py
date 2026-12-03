@@ -117,7 +117,7 @@ PROVIDERS = {
     "okta": "Okta",
     "auth0": "Auth0",
     "keycloak": "Keycloak",
-    "other": "Another OpenID Connect provider",
+    "other": "Another OpenID Connect Provider",
 }
 # What the sign-in button says "Sign in with" when no button name is set. Entra ID's is always Microsoft's.
 DEFAULT_NAMES = {"entra": "Microsoft", "okta": "Okta"}

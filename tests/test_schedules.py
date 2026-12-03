@@ -296,7 +296,7 @@ def test_schedule_management(app, admin, sql):
         f"/jobs/{job}/blackouts",
         data={"starts_at": "22:00", "ends_at": "02:00", "timezone": "UTC", "days": "every_day"},
     )
-    assert "Every day 22:00–02:00 UTC" in browser.get(f"/jobs/{job}").text
+    assert "Every Day 22:00–02:00 UTC" in browser.get(f"/jobs/{job}").text
     assert "No recipients for this job alone." in browser.get(f"/jobs/{job}/edit/alerts").text
 
     # The job page links each editable fact straight to its tab, for those who can edit it.
@@ -339,13 +339,13 @@ def test_edit_a_schedule(app, admin, sql):
     job, schedule = make_scheduled_job(browser, sql)
 
     page = browser.get(f"/jobs/{job}/edit/schedule?edit={schedule}").text
-    assert "Edit schedule" in page and f'action="/schedules/{schedule}"' in page
+    assert "Edit Schedule" in page and f'action="/schedules/{schedule}"' in page
     assert 'value="06:00"' in page and '<option value="daily" selected>' in page
 
     bad = browser.post(
         f"/schedules/{schedule}", data={"every": "cron", "cron": "0 25 * * *", "timezone": "UTC"}
     )
-    assert bad.status_code == 422 and "Bad hour" in bad.text and "Edit schedule" in bad.text
+    assert bad.status_code == 422 and "Bad hour" in bad.text and "Edit Schedule" in bad.text
 
     browser.post(
         f"/schedules/{schedule}",
@@ -385,7 +385,7 @@ def test_pause_all_of_a_jobs_schedules(app, admin, sql):
     assert sql.execute("select schedules_paused from jobs").fetchone()["schedules_paused"] is True
     rows = sql.execute("select enabled, next_run_at from job_schedules order by id").fetchall()
     assert rows == [{"enabled": False, "next_run_at": None}, {"enabled": True, "next_run_at": None}]
-    assert "Resume schedules" in browser.get(f"/jobs/{job}/edit/schedule").text
+    assert "Resume Schedules" in browser.get(f"/jobs/{job}/edit/schedule").text
     assert "All paused" in browser.get(f"/jobs/{job}").text
     assert "Paused" in browser.get("/jobs").text
 

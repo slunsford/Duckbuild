@@ -105,14 +105,14 @@
     {% if section_nav %}{{ drawer_button('topbar-drawer-button') }}{% endif %}
     {{ brand_link() }}
     {{ project_picker('topbar-picker') }}
-    <button class="jump-button" type="button" data-jump-open aria-label="Go to…"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i></button>
+    <button class="jump-button" type="button" data-jump-open aria-label="Go To…"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i></button>
   </header>
-  <aside class="sidebar" id="sidebar" aria-label="Main menu">
+  <aside class="sidebar" id="sidebar" aria-label="Main Menu">
     <div class="sidebar-head">
       {% if section_nav %}{{ drawer_button('rail-drawer-button') }}{% endif %}
       {{ brand_link() }}
     </div>
-    <button class="jump-field" type="button" data-jump-open data-tip="Go to…"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><span>Go to…</span><kbd class="jump-shortcut"></kbd></button>
+    <button class="jump-field" type="button" data-jump-open data-tip="Go To…"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><span>Go To…</span><kbd class="jump-shortcut"></kbd></button>
     {{ project_picker('sidebar-picker') }}
     {#- Between the pinned top (brand, Go to, project) and foot (collapse, account), the rest scrolls. #}
     <div class="sidebar-middle">
@@ -164,10 +164,10 @@
     <a href="/account" title="Account" {% if path.startswith('/account') %}aria-current="page"{% endif %}>{% if user.photo_version %}{{ avatar(user, "tab-avatar") }}{% else %}<i class="fa-regular fa-circle-user" aria-hidden="true"></i>{% endif %}<span>Account</span></a>
   </nav>
   {#- The jump menu (⌘K or Ctrl+K): its entries load from /jump the first time it opens. #}
-  <dialog class="jump" id="jump" aria-label="Go to">
+  <dialog class="jump" id="jump" aria-label="Go To">
     <div class="jump-search">
       <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
-      <input type="search" placeholder="Go to a page, job or project…" aria-label="Go to" autocomplete="off" spellcheck="false" aria-controls="jump-results">
+      <input type="search" placeholder="Go to a page, job or project…" aria-label="Go To" autocomplete="off" spellcheck="false" aria-controls="jump-results">
       <button class="jump-close" type="button" data-jump-close aria-label="Close"><kbd>esc</kbd><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
     </div>
     {#- On a docs page, the menu also lists that site's models, metrics and pages. #}

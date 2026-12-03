@@ -176,15 +176,15 @@ def run_name(run) -> str:
     """What to call a run: its job, a flights deploy or guides publish, else (its job was deleted) the dbt command
     it ran, passing over the `dbt deps` the worker puts first."""
     if run.get("kind") == "deploy":
-        return "Deploy flights"
+        return "Deploy Flights"
     if run.get("kind") == "publish":
-        return "Publish guides"
+        return "Publish Guides"
     if run.get("kind") == "guides_check":
-        return "Check guides"
+        return "Check Guides"
     if run.get("kind") == "flights_check":
-        return "Check flights" if run.get("pr_number") is not None else "Preview flights deploy"
+        return "Check Flights" if run.get("pr_number") is not None else "Preview Flights Deploy"
     if run.get("kind") == "diff_save":
-        return "Save data diff"
+        return "Save Data Diff"
     if run["job_name"]:
         return run["job_name"]
     return f"dbt {run['first_step']}" if run["first_step"] else "dbt"

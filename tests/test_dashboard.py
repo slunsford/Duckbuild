@@ -7,7 +7,7 @@ def test_dashboard_setup_checklist_and_overview(app, admin, sql):
     browser, _ = admin
     page = browser.get("/").text
     # The admin fixture added a project and a connection with a token; the first environment is next.
-    assert "Finish setting up" in page and 'href="/environments/new"' in page
+    assert "Finish Setting Up" in page and 'href="/environments/new"' in page
 
     browser.post("/projects/main/environments", data=ENV)
     browser.post("/main/prod/jobs", data={"name": "Nightly", "steps": ["build"], "enabled": "on"})
@@ -18,13 +18,13 @@ def test_dashboard_setup_checklist_and_overview(app, admin, sql):
 
     page = " ".join(browser.get("/").text.split())
     # Email is the only step left, so the checklist stays until it's done.
-    assert "Finish setting up" in page and 'href="/admin/email"' in page
+    assert "Finish Setting Up" in page and 'href="/admin/email"' in page
     assert f'href="/runs/{run_id}">Nightly</a>' in page  # queued, under Now
     assert 'Failing</span> <a href="/jobs/' in page and f"run #{run_id}" in page
-    assert "Coming up" in page and "06:00 UTC" in page
+    assert "Coming Up" in page and "06:00 UTC" in page
 
     viewer = make_viewer(app, browser)
-    assert "Finish setting up" not in viewer.get("/").text
+    assert "Finish Setting Up" not in viewer.get("/").text
 
 
 def test_jobs_page_lists_every_environment(app, admin, sql):
@@ -55,7 +55,7 @@ def test_settings_area_is_for_admins(app, admin):
         ("/admin/users", "People"),
         ("/admin/email", "Email"),
         ("/admin/branding", "Branding"),
-        ("/admin/audit", "Audit log"),
+        ("/admin/audit", "Audit Log"),
     ):
         page = browser.get(path).text
         # Settings take over the sidebar with their sections, the current one marked and heading the page.
@@ -67,7 +67,7 @@ def test_settings_area_is_for_admins(app, admin):
         assert f"<h1>{label}</h1>" in page and 'class="tabs"' not in page
     # A section's inner pages are marked under it, with their own heading.
     page = browser.get("/admin/connections/new").text
-    assert 'href="/admin/connections" aria-current="page"' in page and "<h1>New connection</h1>" in page
+    assert 'href="/admin/connections" aria-current="page"' in page and "<h1>New Connection</h1>" in page
     assert (
         'href="/admin/projects" title="Settings" aria-current="page"><i class="fa-solid fa-gear" aria-hidden="true"></i><span>Settings</span>'
         in " ".join(browser.get("/admin/users").text.split())
@@ -83,7 +83,7 @@ def test_setup_checklist_asks_for_the_github_app_for_a_github_repo(app, admin, s
     assert 'href="/admin/github"' not in browser.get("/").text
 
     sql.execute("update projects set repo_url = 'https://github.com/acme/analytics.git'")
-    assert '<a href="/admin/github">Set up the GitHub App</a>' in browser.get("/").text
+    assert '<a href="/admin/github">Set Up the GitHub App</a>' in browser.get("/").text
 
     secret = sql.execute(
         "insert into secrets (purpose, sealed, hint) values ('x', 'x', 'x') returning id"
@@ -93,7 +93,7 @@ def test_setup_checklist_asks_for_the_github_app_for_a_github_repo(app, admin, s
         (secret, secret),
     )
     page = browser.get("/").text
-    assert '<li class="is-done">Set up the GitHub App</li>' in page
+    assert '<li class="is-done">Set Up the GitHub App</li>' in page
 
 
 def test_setup_checklist_reopens_for_a_failed_check(app, admin, sql):
@@ -103,7 +103,7 @@ def test_setup_checklist_reopens_for_a_failed_check(app, admin, sql):
         " check_error = 'MotherDuck refused the token.'"
     )
     c = sql.execute("select id from connections where name = 'Prod writer'").fetchone()["id"]
-    assert f'<a href="/admin/connections/{c}">Fix Prod writer&#39;s token</a>' in browser.get("/").text
+    assert f'<a href="/admin/connections/{c}">Fix Prod writer&#39;s Token</a>' in browser.get("/").text
 
     sql.execute("update connections set check_error = null")
     sql.execute("update projects set repo_url = 'https://github.com/acme/analytics.git'")

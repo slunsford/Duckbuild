@@ -11,7 +11,7 @@
   </div>
   {% if not finished %}
   <form method="post" action="/tasks/{{ task.id }}/cancel">
-    <button class="button button-danger" {% if task.cancel_requested %}disabled{% endif %}>{% if task.cancel_requested %}Cancelling…{% else %}<i class="fa-solid fa-stop" aria-hidden="true"></i>Cancel task{% endif %}</button>
+    <button class="button button-danger" {% if task.cancel_requested %}disabled{% endif %}>{% if task.cancel_requested %}Cancelling…{% else %}<i class="fa-solid fa-stop" aria-hidden="true"></i>Cancel Task{% endif %}</button>
   </form>
   {% endif %}
 </header>
@@ -24,7 +24,7 @@
     <dt>Commit</dt><dd>{% if task.git_sha %}<code>{{ task.git_ref }}</code> at {{ commit(task, 12) }}{% else %}—{% endif %}</dd>
     <dt>Versions</dt><dd>{% if task.dbt_version %}dbt {{ task.dbt_version }}, DuckDB {{ task.duckdb_version }}{% else %}—{% endif %}</dd>
     {% else %}
-    <dt>Pull request</dt><dd>{% if task.pr_url %}<a href="{{ task.pr_url }}">#{{ task.pr_number }}</a>{% else %}#{{ task.pr_number }}{% endif %}{% if task.database_override %} · database <code>{{ task.database_override }}</code>{% elif task.schema_override %} · schemas <code>{{ task.schema_override }}*</code>{% endif %}</dd>
+    <dt>Pull Request</dt><dd>{% if task.pr_url %}<a href="{{ task.pr_url }}">#{{ task.pr_number }}</a>{% else %}#{{ task.pr_number }}{% endif %}{% if task.database_override %} · database <code>{{ task.database_override }}</code>{% elif task.schema_override %} · schemas <code>{{ task.schema_override }}*</code>{% endif %}</dd>
     {% endif %}
     <dt>Queued</dt><dd>{{ datetime(task.queued_at, exact=True) }}</dd>
     <dt>Started</dt><dd>{{ datetime(task.started_at, exact=True) }}</dd>
@@ -36,8 +36,8 @@
   <h2>Log</h2>
   <div class="code-block" data-copy-scope>
     <div class="code-actions">
-      {{ copy_button("Copy log", "pre") }}
-      <a class="icon-button" href="/tasks/{{ task.id }}/log.txt" download aria-label="Download log" title="Download log"><i class="fa-solid fa-download" aria-hidden="true"></i></a>
+      {{ copy_button("Copy Log", "pre") }}
+      <a class="icon-button" href="/tasks/{{ task.id }}/log.txt" download aria-label="Download Log" title="Download Log"><i class="fa-solid fa-download" aria-hidden="true"></i></a>
     </div>
     <pre class="run-log" id="log-lines">{% for l in lines %}{{ l.line|log_line }}
 {% endfor %}</pre>

@@ -22,11 +22,11 @@
     </select>
   </div>
   <div class="field when-hourly">
-    <label for="minute">At minute</label>
+    <label for="minute">At Minute</label>
     <input id="minute" name="minute" type="number" min="0" max="59" value="{{ form.get('minute', '0') }}">
   </div>
   <div class="field when-monthly">
-    <label for="day_of_month">On day</label>
+    <label for="day_of_month">On Day</label>
     <input id="day_of_month" name="day_of_month" type="number" min="1" max="28" value="{{ form.get('day_of_month', '1') }}">
   </div>
   <div class="field when-daily when-weekdays when-weekends when-weekly when-monthly">
@@ -46,11 +46,11 @@
     </select>
   </div>
   <div class="field when-cron field-grow">
-    <label for="cron">Cron expression</label>
+    <label for="cron">Cron Expression</label>
     <input id="cron" name="cron" value="{{ form.get('cron', '') }}" placeholder="0 6 * * 1-5" spellcheck="false" autocapitalize="off">
   </div>
   <div class="field">
-    <label for="schedule-timezone">Time zone</label>
+    <label for="schedule-timezone">Time Zone</label>
     {#- A flight's schedule in MotherDuck is in UTC, the only zone its cron reads. #}
     {% if form.get("in_motherduck") %}<input id="schedule-timezone" value="UTC" readonly><input type="hidden" name="timezone" value="UTC">
     {% else %}{{ timezone_select("schedule-timezone", "timezone", timezones, form.get("timezone", "UTC")) }}{% endif %}

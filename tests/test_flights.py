@@ -535,7 +535,7 @@ def test_flight_pages(app, admin, sql, keys, worker, repo):
     response = browser.post("/main/ingest/deploy", follow_redirects=False)
     run_id = int(response.headers["location"].rsplit("/", 1)[1])
     assert run_row(sql, run_id)["kind"] == "deploy"
-    assert "Deploy flights" in browser.get(f"/runs/{run_id}").text
+    assert "Deploy Flights" in browser.get(f"/runs/{run_id}").text
 
     sql.execute(
         "insert into flights (environment_id, name, path, flight_id, version) values (%s, 'orders', 'pipelines/orders',"
@@ -545,7 +545,7 @@ def test_flight_pages(app, admin, sql, keys, worker, repo):
     page = browser.get("/main/ingest").text
     assert 'href="/ingest/flights/orders"' in page or 'href="/main/ingest/flights/orders"' in page
     page = browser.get("/main/ingest/flights/orders").text
-    assert "No runs yet." in page and "Run now" in page and "pipelines/orders" in page
+    assert "No runs yet." in page and "Run Now" in page and "pipelines/orders" in page
 
     response = browser.post("/main/ingest/flights/orders/run", follow_redirects=False)
     assert response.status_code == 303

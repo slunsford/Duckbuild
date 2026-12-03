@@ -29,8 +29,8 @@ legacy = APIRouter(prefix="/environments")
 scoped = APIRouter(prefix="/{project}")
 
 REF_KINDS = {
-    "release": "Latest release",
-    "prerelease": "Latest release or prerelease",
+    "release": "Latest Release",
+    "prerelease": "Latest Release or Prerelease",
     "branch": "Branch",
     "tag": "Tag",
 }
@@ -577,7 +577,7 @@ def new_environment(project: str, ctx: Admin) -> Response:
         "flight_config": [],
     }
     if defaults["kind"] == "local":
-        defaults.update(name="Local development", slug="local", target_database="dbt_dev")
+        defaults.update(name="Local Development", slug="local", target_database="dbt_dev")
     # A project's first dbt environment is its production until another is marked.
     defaults["production"] = production_of(ctx.conn, ctx.project["id"]) is None if ctx.project else False
     return _form_page(ctx, None, defaults, {})

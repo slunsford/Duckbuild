@@ -501,7 +501,7 @@ def test_the_sidebar_lists_the_site_with_marts_down_to_each_one_and_metrics_by_d
     # Metrics can run to hundreds, so they're listed by domain, never one by one; with just the one domain, not even
     # that.
     assert "/docs/prod/metric/revenue/" not in nav and "folder-finance" not in nav
-    assert "Writing pages" in nav  # For operators and admins
+    assert "Writing Pages" in nav  # For operators and admins
     assert nav.index('class="docs-picker"') < nav.index('href="/docs/prod/"')  # The picker heads it
 
 
@@ -625,7 +625,7 @@ def test_docs_opens_production_and_the_picker_has_the_rest(served, sql):
     assert '<a href="/docs/prod/model/orders/" aria-current="page">Prod</a>' in picker
     assert '<a href="/docs/staging/model/orders/">Staging</a>' in picker
     # An open pull request's preview follows the environments, at the same page.
-    assert '<li class="docs-picker-group" role="presentation">Pull requests</li>' in picker
+    assert '<li class="docs-picker-group" role="presentation">Pull Requests</li>' in picker
     assert 'href="/docs/staging/pr-3/model/orders/" title="Change">#3</a>' in picker
     preview = served.get("/docs/staging/pr-3/").text
     assert "Main Docs · #3" in preview
@@ -634,10 +634,10 @@ def test_docs_opens_production_and_the_picker_has_the_rest(served, sql):
 
 def test_viewers_and_closed_pull_requests_are_left_out_of_the_picker(app, served, sql):
     viewer = make_viewer(app, served)
-    assert "Pull requests" not in viewer.get("/docs/prod/").text
+    assert "Pull Requests" not in viewer.get("/docs/prod/").text
     assert "pr-3" not in viewer.get("/docs/", follow_redirects=True).text
     sql.execute("update pull_requests set state = 'closed'")
-    assert "Pull requests" not in served.get("/docs/prod/").text
+    assert "Pull Requests" not in served.get("/docs/prod/").text
     assert "pr-3" not in served.get("/docs/", follow_redirects=True).text
 
 
@@ -663,7 +663,7 @@ def test_a_build_this_version_cannot_read_asks_for_a_rebuild(app, served, sql, w
         worker.settings.artifacts_dir / "docs" / str(row["environment_id"]) / row["build"] / "site.json"
     ).unlink()
     page = served.get("/docs/prod/")
-    assert page.status_code == 200 and "These docs need rebuilding" in page.text
+    assert page.status_code == 200 and "These Docs Need Rebuilding" in page.text
     assert served.get("/docs/prod/model/orders/", follow_redirects=False).headers["location"] == "/docs/prod/"
 
     runs_before = sql.execute("select count(*) as n from runs").fetchone()["n"]
@@ -681,7 +681,7 @@ def test_a_build_this_version_cannot_read_asks_for_a_rebuild(app, served, sql, w
     # Listed on its environment's page, under Maintenance, not with the runs.
     env_page = served.get("/main/prod").text
     assert "<h2>Maintenance</h2>" in env_page and f'href="/tasks/{task["id"]}"' in env_page
-    assert "Refresh docs" not in served.get("/runs").text
+    assert "Refresh Docs" not in served.get("/runs").text
     assert make_viewer(app, served).post("/docs/prod/rebuild").status_code in (403, 404)
 
 
@@ -693,7 +693,7 @@ def test_model_pages_have_a_filter_over_their_tables(served):
 
 def test_graphs_are_colored_by_status_or_by_layer_as_the_reader_last_chose(app, served):
     page = served.get("/docs/prod/model/orders/").text
-    assert '<input type="radio" name="graph-color" value="status" checked>' in page and "Color by" in page
+    assert '<input type="radio" name="graph-color" value="status" checked>' in page and "Color By" in page
     assert '<span class="docs-swatch layer-mart"></span>Mart' in page
     served.cookies.set("duckbuild_graph_color", "layer")
     page = served.get("/docs/prod/lineage/").text
@@ -705,7 +705,7 @@ def test_the_filters_hint_gives_way_to_a_clear_button(served):
     page = served.get("/docs/prod/model/orders/").text
     box = page[page.index("data-docs-filter") : page.index("filter-box-empty")]
     assert '<kbd class="filter-box-hint" aria-hidden="true">/</kbd>' in box
-    assert 'class="filter-box-clear" type="button" aria-label="Clear the filter" hidden' in box
+    assert 'class="filter-box-clear" type="button" aria-label="Clear the Filter" hidden' in box
 
 
 def test_a_node_skipped_after_an_upstream_failure_keeps_its_last_real_result(sql, keys):

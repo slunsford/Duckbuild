@@ -12,7 +12,7 @@
     {% if r.label %}<dt>Name</dt><dd><code>{{ r.name }}</code></dd>{% endif %}
     <dt>Type</dt><dd>{{ v.type or "—" }}</dd>
     {% if v.measures %}<dt>Measure{{ "s" if v.measures|length > 1 }}</dt><dd>{% for m in v.measures %}<code>{{ m }}</code>{{ ", " if not loop.last }}{% endfor %}</dd>{% endif %}
-    {% if v.inputs %}<dt>Built from</dt><dd>{% for i in v.inputs %}{% if i.path %}<a href="{{ link(i.path) }}">{{ i.title }}</a>{% else %}<code>{{ i.title }}</code>{% endif %}{{ ", " if not loop.last }}{% endfor %}</dd>{% endif %}
+    {% if v.inputs %}<dt>Built From</dt><dd>{% for i in v.inputs %}{% if i.path %}<a href="{{ link(i.path) }}">{{ i.title }}</a>{% else %}<code>{{ i.title }}</code>{% endif %}{{ ", " if not loop.last }}{% endfor %}</dd>{% endif %}
     {% if v.filter %}<dt>Filter</dt><dd><code>{{ v.filter }}</code></dd>{% endif %}
     {% if v.model %}<dt>Model</dt><dd><a href="{{ link(v.model.path) }}">{{ v.model.title }}</a></dd>{% endif %}
   </dl>

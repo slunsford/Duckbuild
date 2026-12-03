@@ -350,7 +350,7 @@ def test_a_pull_request_run_diffs_its_models_and_reports_them(
     browser, _ = admin
     page = browser.get(f"/runs/{run['id']}").text
     assert 'id="data-diff"' in page and 'id="diff-orders"' in page
-    assert "Changed rows" in page and "<td>-1</td>" in page
+    assert "Changed Rows" in page and "<td>-1</td>" in page
 
     # So does the API, summary first and one model in full.
     client = agent(app, make_token(browser, scope="operate"))
@@ -543,7 +543,7 @@ def test_an_operator_saves_a_diff_through_the_queue(app, admin, sql, keys, worke
     page = operator.get(f"/runs/{run}").text
     assert "Saved to <code>analytics_ci_pr_7.duckbuild_diff</code>" in page
     assert "<code>orders__changed</code>" in page and "Save to MotherDuck" in page
-    assert "Save data diff" in operator.get(f"/runs/{save_run}").text
+    assert "Save Data Diff" in operator.get(f"/runs/{save_run}").text
 
     # A newer run of the job replaces the tables it compared, and a closed pull request has been cleaned up.
     sql.execute(

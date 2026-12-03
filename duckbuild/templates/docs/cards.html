@@ -24,7 +24,7 @@
 {% macro by_model(section) -%}
 {%- for m in section.models %}
 <section class="docs-model-group">
-  {% if m.title %}<h3>{{ m.title|breakable }}</h3>{% elif section.models|length > 1 %}<h3>No model</h3>{% endif %}
+  {% if m.title %}<h3>{{ m.title|breakable }}</h3>{% elif section.models|length > 1 %}<h3>No Model</h3>{% endif %}
   {{ cards(m.rows) }}
 </section>
 {%- endfor %}

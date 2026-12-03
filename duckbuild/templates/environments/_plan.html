@@ -29,7 +29,7 @@
   {% elif applying %}
     {% if o.outcome == "done" %}<span class="status status-ok"><i class="fa-solid fa-check" aria-hidden="true"></i>Done</span>
     {% elif o.outcome == "failed" %}<span class="status status-danger"><i class="fa-solid fa-xmark" aria-hidden="true"></i>Failed</span>
-    {% elif o.outcome == "skipped" %}<span class="status status-muted">Not chosen</span>
+    {% elif o.outcome == "skipped" %}<span class="status status-muted">Not Chosen</span>
     {% else %}<span class="status status-muted"><i class="fa-solid fa-hourglass-half" aria-hidden="true"></i>Waiting</span>{% endif %}
   {% elif o.kept %}
     <input type="checkbox" disabled aria-label="Kept, so it won't be dropped">
@@ -57,14 +57,14 @@
 
   {% if not environments %}
   <section class="empty-state">
-    <h2>No environments yet</h2>
+    <h2>No Environments Yet</h2>
     <p>Reconcile reads each environment's connection. Create an environment first.</p>
-    <a class="button button-primary" href="{{ ctx.environments_path() }}/new"><i class="fa-solid fa-plus" aria-hidden="true"></i>New environment</a>
+    <a class="button button-primary" href="{{ ctx.environments_path() }}/new"><i class="fa-solid fa-plus" aria-hidden="true"></i>New Environment</a>
   </section>
 
   {% elif plan is none %}
   <section class="empty-state">
-    <h2>Not checked yet</h2>
+    <h2>Not Checked Yet</h2>
     <p>A check reads {{ connections|join(", ") }} in MotherDuck. The first one records the databases and shares each environment already has, rather than recreating them.</p>
     {{ check_button("Check MotherDuck") }}
   </section>
@@ -90,7 +90,7 @@
       Read {{ datetime(plan.read_at) }}, {% if plan.requested_by_name %}by {{ plan.requested_by_name }}{% elif plan.run_id %}for blocked <a href="/runs/{{ plan.run_id }}">run #{{ plan.run_id }}</a>{% else %}by the regular drift check{% endif %}.
       {% endif %}
     </p>
-    {% if not in_progress %}{{ check_button("Check again") }}{% endif %}
+    {% if not in_progress %}{{ check_button("Check Again") }}{% endif %}
   </div>
 
   {% if plan.status == "superseded" %}
@@ -101,7 +101,7 @@
 
   {% if plan.imported %}
   <section class="panel">
-    <h2>Recorded on first read</h2>
+    <h2>Recorded on First Read</h2>
     <p class="panel-intro">These already existed in MotherDuck, so they were recorded as they are rather than recreated.</p>
     <ul class="plain-list">
       {% for item in plan.imported %}
@@ -135,21 +135,21 @@
   {% endif %}
   {% if confirm_ops %}
   <section class="panel confirm-panel">
-    <h2>Needs your confirmation</h2>
+    <h2>Needs Your Confirmation</h2>
     <p class="panel-intro">These drop or replace something in MotherDuck and can't be undone. Each one runs only if you tick it. Replacing a share recreates it with the new settings.</p>
     <ul class="operation-list">{% for o in confirm_ops %}{{ operation(o, false) }}{% endfor %}</ul>
   </section>
   {% endif %}
   {% if relation_ops %}
   <section class="panel confirm-panel">
-    <h2>No longer built by dbt</h2>
+    <h2>No Longer Built by dbt</h2>
     <p class="panel-intro">These are in the schemas dbt builds into, but the manifest of each environment's latest successful run doesn't list them, so they're probably left from models that were renamed or deleted. Tick one to drop it. Keep one that something other than dbt made, and reconcile won't offer it again.</p>
     <ul class="operation-list">{% for o in relation_ops %}{{ operation(o, false) }}{% endfor %}</ul>
   </section>
   {% endif %}
   <div class="form-actions">
     <button class="button button-primary" form="apply-plan" {% if plan.status != "ready" or plan.expired %}disabled{% endif %}>
-      <i class="fa-solid fa-play" aria-hidden="true"></i>{% if not plain_ops %}Apply the ticked ones{% else %}Apply {{ plain_ops|length }} change{{ "s" if plain_ops|length != 1 }}{% if confirm_ops or relation_ops %} and the ticked ones{% endif %}{% endif %}
+      <i class="fa-solid fa-play" aria-hidden="true"></i>{% if not plain_ops %}Apply the Ticked Ones{% else %}Apply {{ plain_ops|length }} Change{{ "s" if plain_ops|length != 1 }}{% if confirm_ops or relation_ops %} and the Ticked Ones{% endif %}{% endif %}
     </button>
   </div>
   {% else %}
@@ -161,7 +161,7 @@
   {% set problems = plan.findings|selectattr("kind", "equalto", "read_error")|list %}
   {% if problems %}
   <section class="panel">
-    <h2>Couldn't read</h2>
+    <h2>Couldn't Read</h2>
     <ul class="plain-list">
       {% for f in problems %}<li><strong>{{ f.connection }}</strong>: <span class="form-error">{{ f.detail }}</span> Its environments are left out of this plan.</li>{% endfor %}
     </ul>
@@ -171,7 +171,7 @@
   {% set unattachable = plan.findings|selectattr("kind", "equalto", "not_attachable")|list %}
   {% if unattachable %}
   <section class="panel">
-    <h2>Can't attach</h2>
+    <h2>Can't Attach</h2>
     <p class="panel-intro">Runs fail until these are shared with the environment's account, or the attachment changes.</p>
     <ul class="plain-list">
       {% for f in unattachable %}<li><strong>{{ f.environment }}</strong>: {{ f.detail }}</li>{% endfor %}
@@ -182,7 +182,7 @@
   {% set unchecked = plan.findings|selectattr("kind", "equalto", "relations_unchecked")|list %}
   {% if unchecked %}
   <section class="panel">
-    <h2>Tables not compared</h2>
+    <h2>Tables Not Compared</h2>
     <ul class="plain-list">
       {% for f in unchecked %}<li><strong>{{ f.environment }}</strong>: {{ f.detail }}</li>{% endfor %}
     </ul>
@@ -192,15 +192,15 @@
   {% set unrecorded = plan.findings|selectattr("kind", "in", ["unrecorded_database", "unrecorded_share"])|list %}
   {% if unrecorded %}
   <section class="panel">
-    <h2>In MotherDuck, not recorded</h2>
+    <h2>In MotherDuck, Not Recorded</h2>
     <p class="panel-intro">No environment records these. Adopting one records it as it is, without changing MotherDuck; one left here is never touched.</p>
     <table class="data-table">
-      <thead><tr><th>Name</th><th>Owned by</th><th><span class="visually-hidden">Adopt</span></th></tr></thead>
+      <thead><tr><th>Name</th><th>Owned By</th><th><span class="visually-hidden">Adopt</span></th></tr></thead>
       <tbody>
         {% for f in plan.findings %}{% if f.kind in ("unrecorded_database", "unrecorded_share") %}
         <tr>
           <td><i class="fa-solid {{ 'fa-database' if f.kind == 'unrecorded_database' else 'fa-share-nodes' }}" aria-hidden="true"></i> <code>{{ f.name }}</code>{% if f.share %} <span class="muted">from <code>{{ f.share.database }}</code></span>{% endif %}</td>
-          <td data-label="Owned by">{{ f.connection }}</td>
+          <td data-label="Owned By">{{ f.connection }}</td>
           <td class="row-actions">
             {% if f.adopted %}
             <span class="status status-ok"><i class="fa-solid fa-check" aria-hidden="true"></i>Recorded for {{ f.adopted }}</span>

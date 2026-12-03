@@ -7,9 +7,9 @@
 {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
 {% if invite_link %}
 <section class="panel invite-link" role="status">
-  <h2>Invite created</h2>
+  <h2>Invite Created</h2>
   <p>Send this link to the person you invited. It works once, for 7 days, and won't be shown again.</p>
-  {{ copy_field(invite_link, "Invite link", "Copy invite link") }}
+  {{ copy_field(invite_link, "Invite Link", "Copy Invite Link") }}
 </section>
 {% endif %}
 
@@ -19,7 +19,7 @@
     <button class="button button-primary button-small" type="button" popovertarget="invite"><i class="fa-solid fa-user-plus" aria-hidden="true"></i>Invite</button>
   </header>
   <table class="data-table">
-    <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Last sign-in</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+    <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Last Sign-in</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
     <tbody>
       {% for u in users %}
       <tr {% if u.disabled_at %}class="is-disabled"{% endif %}>
@@ -35,7 +35,7 @@
           </form>
           {% endif %}
         </td>
-        <td data-label="Last sign-in">{{ datetime(u.last_sign_in) }}</td>
+        <td data-label="Last Sign-in">{{ datetime(u.last_sign_in) }}</td>
         <td class="row-actions">
           {% if u.id != user.id %}
           <form method="post" action="/admin/users/{{ u.id }}/{{ 'enable' if u.disabled_at else 'disable' }}">
@@ -51,7 +51,7 @@
 
 {% if invites %}
 <section class="panel">
-  <h2>Pending invites</h2>
+  <h2>Pending Invites</h2>
   <table class="data-table">
     <thead><tr><th>Email</th><th>Role</th><th>Expires</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
     <tbody>
@@ -69,10 +69,10 @@
 {% endif %}
 {#- A popover, so it opens without script and closes on Escape or a tap outside. #}
 <div class="sheet" id="invite" popover>
-  <h2>Invite someone</h2>
+  <h2>Invite Someone</h2>
   <form method="post" action="/admin/users/invite">
     <div class="field">
-      <label for="email">Email address</label>
+      <label for="email">Email Address</label>
       <input id="email" name="email" type="email" required autocomplete="off">
     </div>
     <div class="field">
@@ -87,7 +87,7 @@
       <li><strong>Admin</strong> also manages environments, tokens, databases, shares, grants and people.</li>
     </ul>
     <div class="form-actions">
-      <button class="button button-primary">Create invite</button>
+      <button class="button button-primary">Create Invite</button>
       <button class="button" type="button" popovertarget="invite" popovertargetaction="hide">Cancel</button>
     </div>
   </form>

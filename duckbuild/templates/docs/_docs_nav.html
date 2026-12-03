@@ -29,7 +29,7 @@
       <h2 class="section-group-title">{% if "pages/" in site.views %}{{ item("pages/", site.views["pages/"].title, glyph=glyphs.page) }}{% else %}<span><i class="{{ glyphs.page }}" aria-hidden="true"></i>Pages</span>{% endif %}</h2>
       {{ page_tree(site.data.tree) }}
       {%- if ctx.can("operator") %}
-      <a class="docs-nav-guide" href="/writing-pages"><i class="fa-solid fa-pen-nib" aria-hidden="true"></i>Writing pages</a>
+      <a class="docs-nav-guide" href="/writing-pages"><i class="fa-solid fa-pen-nib" aria-hidden="true"></i>Writing Pages</a>
       {%- endif %}
     </section>
     {%- endif %}

@@ -1,48 +1,48 @@
 {% extends "base.html" %}
 {% from "_macros.html" import copy_field, sso_button %}
-{% block title %}Set up{% endblock %}
+{% block title %}Set Up{% endblock %}
 {% block page_class %}page-narrow{% endblock %}
 {% block content %}
 <section class="auth-card setup-sso">
-  <h1>Set up {{ instance.name }} with single sign-on</h1>
+  <h1>Set Up {{ instance.name }} with Single Sign-on</h1>
   {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
 
-  <h2>1. Register the app</h2>
+  <h2>1. Register the App</h2>
   <p>In your identity provider, such as Microsoft Entra ID, Okta or Keycloak, register Duckbuild as a web app with this redirect URI:</p>
-  {{ copy_field(redirect_uri, "Redirect URI", "Copy redirect URI") }}
+  {{ copy_field(redirect_uri, "Redirect URI", "Copy Redirect URI") }}
 
-  <h2>2. Connect to it</h2>
+  <h2>2. Connect to It</h2>
   <form class="form provider-form" method="post" action="/setup/sso">
     {% if code %}<input type="hidden" name="code" value="{{ code }}">{% else %}
     <div class="field">
-      <label for="code">Setup code</label>
+      <label for="code">Setup Code</label>
       <input id="code" name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX" aria-describedby="code-help">
       <p class="field-hint" id="code-help">The one-time code printed in the container log.</p>
     </div>
     {% endif %}
     {% with locked = False %}{% include "auth/_provider_fields.html" %}{% endwith %}
-    <button class="button {% if not key %}button-primary{% endif %}">{% if key %}Save changes{% else %}Continue{% endif %}</button>
+    <button class="button {% if not key %}button-primary{% endif %}">{% if key %}Save Changes{% else %}Continue{% endif %}</button>
   </form>
 
   {% if key %}
-  <h2 id="certificate">3. Upload the certificate</h2>
+  <h2 id="certificate">3. Upload the Certificate</h2>
   <p>Duckbuild proves itself to the provider with a certificate instead of a client secret. Upload it to the app registration (in Entra ID, under Certificates &amp; secrets), or give a provider that reads keys from a URL this one:</p>
   {{ copy_field(jwks_url, "JWKS URL", "Copy JWKS URL") }}
   <p class="setup-thumbprint">Thumbprint <code>{{ thumbprint }}</code></p>
-  <a class="button" href="/setup/sso/certificate.pem" download><i class="fa-solid fa-download" aria-hidden="true"></i>Download certificate</a>
+  <a class="button" href="/setup/sso/certificate.pem" download><i class="fa-solid fa-download" aria-hidden="true"></i>Download Certificate</a>
 
-  <h2>4. Sign in</h2>
+  <h2>4. Sign In</h2>
   <p>Whoever signs in now becomes the first admin. After that, people need an invite from them to sign in.</p>
   <form class="form" method="post" action="/setup/sso/sign-in">
     {% if code %}<input type="hidden" name="code" value="{{ code }}">{% else %}
     <div class="field">
-      <label for="sign_in_code">Setup code</label>
+      <label for="sign_in_code">Setup Code</label>
       <input id="sign_in_code" name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX">
     </div>
     {% endif %}
     {{ sso_button(provider_key, provider) }}
   </form>
   {% endif %}
-  <p class="auth-help"><a href="/setup">Set up with a passkey instead</a></p>
+  <p class="auth-help"><a href="/setup">Set Up with a Passkey Instead</a></p>
 </section>
 {% endblock %}

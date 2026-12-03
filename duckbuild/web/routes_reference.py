@@ -40,7 +40,7 @@ def writing_pages(ctx: Operator) -> Response:
     return ctx.render(
         "pages_guide.html",
         # Sanitized as any page is, though it's the package's own.
-        body_html=Markup(content.without_title(html, "Writing pages")),
+        body_html=Markup(content.without_title(html, "Writing Pages")),
         contents=contents,
         markdown=text,
     )

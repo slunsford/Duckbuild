@@ -351,8 +351,8 @@ def test_the_log_can_be_copied_or_downloaded(app, admin, sql, keys):
         sql.execute("insert into run_logs (run_id, seq, line) values (%s, %s, %s)", (run_id, seq, line))
 
     page = browser.get(f"/runs/{run_id}").text
-    assert 'aria-label="Copy log"' in page and f'href="/runs/{run_id}/log.txt" download' in page
-    assert 'aria-label="Download log"' in page
+    assert 'aria-label="Copy Log"' in page and f'href="/runs/{run_id}/log.txt" download' in page
+    assert 'aria-label="Download Log"' in page
 
     download = browser.get(f"/runs/{run_id}/log.txt")
     assert download.status_code == 200 and download.headers["content-type"].startswith("text/plain")

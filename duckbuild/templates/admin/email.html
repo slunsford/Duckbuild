@@ -10,47 +10,47 @@
   <h2>Resend</h2>
   <p class="panel-intro">Alerts are sent through <a href="https://resend.com/api-keys" target="_blank" rel="noopener">Resend</a>. The key is sealed so only the worker can read it.</p>
   <dl class="details">
-    <dt>API key</dt>
+    <dt>API Key</dt>
     <dd>{% if key %}
       <details class="rotate"{% if error %} open{% endif %}>
-        <summary>{{ secret_status(key.created_at, key.hint) }}<span class="button button-small"><i class="fa-solid fa-rotate" aria-hidden="true"></i>Rotate key</span></summary>
+        <summary>{{ secret_status(key.created_at, key.hint) }}<span class="button button-small"><i class="fa-solid fa-rotate" aria-hidden="true"></i>Rotate Key</span></summary>
         <form class="inline-form" method="post" action="/admin/email/key">
           <div class="field field-wide">
-            <label for="api_key">New API key</label>
+            <label for="api_key">New API Key</label>
             <input id="api_key" name="api_key" type="password" autocomplete="off" required placeholder="re_…">
           </div>
-          <button class="button">Save key</button>
+          <button class="button">Save Key</button>
         </form>
       </details>
-    {% else %}<span class="status status-warn">Not set</span>{% endif %}</dd>
+    {% else %}<span class="status status-warn">Not Set</span>{% endif %}</dd>
   </dl>
   {% if not key %}
   <form class="inline-form" method="post" action="/admin/email/key">
     <div class="field field-wide">
-      <label for="api_key">API key</label>
+      <label for="api_key">API Key</label>
       <input id="api_key" name="api_key" type="password" autocomplete="off" required placeholder="re_…">
     </div>
-    <button class="button">Save key</button>
+    <button class="button">Save Key</button>
   </form>
   {% endif %}
   <form class="save-form" method="post" action="/admin/email/sender">
     <div class="field {% if sender_error %}has-error{% endif %}">
-      <label for="sender_address">Sender address</label>
+      <label for="sender_address">Sender Address</label>
       <div class="save-row">
         <input id="sender_address" name="sender_address" type="email" value="{{ sender_value if sender_value is not none else (instance.sender_address or '') }}" placeholder="alerts@example.com" aria-describedby="sender-help">
-        <button class="button">Save sender</button>
+        <button class="button">Save Sender</button>
       </div>
       {% if sender_error %}<p class="field-error" id="sender-help">{{ sender_error }}</p>
       {% else %}<p class="field-hint" id="sender-help">Alerts are sent from this address. Its domain must be verified in Resend. The name shown is the app name from <a href="/admin/branding">Branding</a>.</p>{% endif %}
     </div>
   </form>
   <form class="inline-form" method="post" action="/admin/email/test">
-    <button class="button"><i class="fa-regular fa-paper-plane" aria-hidden="true"></i>Send a test email to {{ user.email }}</button>
+    <button class="button"><i class="fa-regular fa-paper-plane" aria-hidden="true"></i>Send a Test Email to {{ user.email }}</button>
   </form>
 </section>
 
 <section class="panel">
-  <h2>Recent deliveries</h2>
+  <h2>Recent Deliveries</h2>
   {% if deliveries %}
   <table class="data-table">
     <thead><tr><th>Alert</th><th>To</th><th>Status</th><th>Detail</th></tr></thead>

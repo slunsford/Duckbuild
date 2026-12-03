@@ -13,7 +13,7 @@
     <a class="button" href="{{ motherduck_url }}" target="_blank" rel="noopener"><i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>Open in MotherDuck</a>
     {% if ctx.can("operator") %}
     <form method="post" action="{{ url }}/run">
-      <button class="button"><i class="fa-solid fa-play" aria-hidden="true"></i>Run now</button>
+      <button class="button"><i class="fa-solid fa-play" aria-hidden="true"></i>Run Now</button>
     </form>
     {% endif %}
   </div>
@@ -33,7 +33,7 @@
   <p class="panel-intro">Duckbuild's scheduler starts the flight at these times, in their time zones, and skips a time while a run of the flight is still going. A schedule in MotherDuck is the flight's own cron there, in UTC.</p>
   {% if schedules %}
   <table class="data-table">
-    <thead><tr><th>When</th><th>Scheduled by</th><th>Next run</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+    <thead><tr><th>When</th><th>Scheduled By</th><th>Next Run</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
     <tbody>
       {% for s in schedules %}
       {% if s.id == editing %}
@@ -41,11 +41,11 @@
       <tr class="editing-row">
         <td colspan="4">
           <form class="form schedule-form" id="schedule-form" method="post" action="{{ url }}/schedules/{{ s.id }}">
-            <h3>Edit schedule</h3>
+            <h3>Edit Schedule</h3>
             {% include "flights/_schedule_picker.html" %}
             {% if errors.schedule %}<p class="form-error" role="alert">{{ errors.schedule }}</p>{% endif %}
             <div class="form-actions">
-              <button class="button button-primary">Save schedule</button><a class="button" href="{{ url }}#schedules">Cancel</a>
+              <button class="button button-primary">Save Schedule</button><a class="button" href="{{ url }}#schedules">Cancel</a>
             </div>
           </form>
         </td>
@@ -53,8 +53,8 @@
       {% else %}
       <tr {% if not s.enabled %}class="is-disabled"{% endif %}>
         <td class="card-head">{{ s.description }} <span class="muted">({{ s.timezone|zone }})</span><br><code class="muted">{{ s.cron }}</code></td>
-        <td data-label="Scheduled by">{% if s.in_motherduck %}MotherDuck{% else %}Duckbuild{% endif %}</td>
-        <td data-label="Next run">{% if s.next_at %}{{ datetime(s.next_at) }}{% else %}Paused{% endif %}</td>
+        <td data-label="Scheduled By">{% if s.in_motherduck %}MotherDuck{% else %}Duckbuild{% endif %}</td>
+        <td data-label="Next Run">{% if s.next_at %}{{ datetime(s.next_at) }}{% else %}Paused{% endif %}</td>
         <td class="row-actions">
           {% if ctx.can("operator") %}
           <a class="link-button" href="{{ url }}?edit={{ s.id }}#schedule-form">Edit</a>
@@ -73,13 +73,13 @@
   {% if ctx.can("operator") and not editing %}
   {#- Closed until asked for, so its fields aren't mistaken for a schedule that already exists. #}
   <details class="add-item add-schedule"{% if errors.schedule %} open{% endif %}>
-    <summary class="button"><i class="fa-solid fa-plus" aria-hidden="true"></i>Add a schedule</summary>
+    <summary class="button"><i class="fa-solid fa-plus" aria-hidden="true"></i>Add a Schedule</summary>
     <form class="form schedule-form" id="schedule-form" method="post" action="{{ url }}/schedules">
-      <h3>Add a schedule</h3>
+      <h3>Add a Schedule</h3>
       {% include "flights/_schedule_picker.html" %}
       {% if errors.schedule %}<p class="form-error" role="alert">{{ errors.schedule }}</p>{% endif %}
       <div class="form-actions">
-        <button class="button button-primary">Add schedule</button>
+        <button class="button button-primary">Add Schedule</button>
         <button type="button" class="button" data-close-details>Cancel</button>
       </div>
     </form>
@@ -94,7 +94,7 @@
 
 {% set back = url %}
 {% set subject = "flight" %}
-{% set alerts_heading = "Alert recipients" %}
+{% set alerts_heading = "Alert Recipients" %}
 {% set alerts_intro = "Emailed about this flight only: once when it starts failing and once when it recovers." %}
 {% set inherited_from = flight.environment_name %}
 {% set project_name = flight.project_name %}

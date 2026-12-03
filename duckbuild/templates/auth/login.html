@@ -1,26 +1,26 @@
 {% extends "base.html" %}
 {% from "_macros.html" import sso_button %}
-{% block title %}Sign in{% endblock %}
+{% block title %}Sign In{% endblock %}
 {% block og_title %}{{ instance.name }}{% endblock %}
 {% block og_path %}{{ next }}{% endblock %}
 {% block page_class %}page-narrow{% endblock %}
 {% block content %}
 <section class="auth-card">
-  <h1 class="visually-hidden">Sign in to {{ instance.name }}</h1>
+  <h1 class="visually-hidden">Sign In to {{ instance.name }}</h1>
   {% if instance.sign_in_method == "oidc" %}
   {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
   {{ sso_button(instance.oidc_provider, sso_name(instance), "/auth/oidc/start?next=" ~ next|urlencode) }}
   <form class="passkey-form passkey-alternative" data-passkey="login" data-options-url="/passkeys/login/options"
         data-finish-url="/passkeys/login?next={{ next|urlencode }}">
     <p class="form-error" role="alert" hidden></p>
-    <button class="button"><i class="fa-solid fa-key" aria-hidden="true"></i>Sign in with a passkey</button>
+    <button class="button"><i class="fa-solid fa-key" aria-hidden="true"></i>Sign In with a Passkey</button>
   </form>
   {% if instance.oidc_new_accounts == "invite" %}<p class="auth-help">New here? Ask an admin for an invite.</p>{% endif %}
   {% else %}
   <form class="passkey-form" data-passkey="login" data-options-url="/passkeys/login/options"
         data-finish-url="/passkeys/login?next={{ next|urlencode }}">
     <p class="form-error" role="alert" {% if not error %}hidden{% endif %}>{{ error or "" }}</p>
-    <button class="button button-primary"><i class="fa-solid fa-key" aria-hidden="true"></i>Sign in with a passkey</button>
+    <button class="button button-primary"><i class="fa-solid fa-key" aria-hidden="true"></i>Sign In with a Passkey</button>
   </form>
   <p class="auth-help">New here? Ask an admin for an invite.</p>
   {% endif %}

@@ -1,26 +1,26 @@
 {% extends "base.html" %}
-{% block title %}Set up{% endblock %}
+{% block title %}Set Up{% endblock %}
 {% block page_class %}page-narrow{% endblock %}
 {% block content %}
 <section class="auth-card">
-  <h1>Set up {{ instance.name }}</h1>
+  <h1>Set Up {{ instance.name }}</h1>
   <p>Enter the one-time code printed in the container log, then create the first admin account with a passkey.</p>
   <form class="passkey-form" data-passkey="register" data-options-url="/setup/options" data-finish-url="/passkeys/register">
     <div class="field">
-      <label for="code">Setup code</label>
+      <label for="code">Setup Code</label>
       <input id="code" name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX">
     </div>
     <div class="field">
-      <label for="display_name">Your name</label>
+      <label for="display_name">Your Name</label>
       <input id="display_name" name="display_name" required autocomplete="name">
     </div>
     <div class="field">
-      <label for="email">Email address</label>
+      <label for="email">Email Address</label>
       <input id="email" name="email" type="email" required autocomplete="email">
     </div>
     <p class="form-error" role="alert" hidden></p>
-    <button class="button button-primary">Create passkey</button>
+    <button class="button button-primary">Create Passkey</button>
   </form>
-  <p class="auth-help">Everyone signing in with your organization's accounts instead? <a href="/setup/sso">Set up with single sign-on</a></p>
+  <p class="auth-help">Everyone signing in with your organization's accounts instead? <a href="/setup/sso">Set Up with Single Sign-on</a></p>
 </section>
 {% endblock %}

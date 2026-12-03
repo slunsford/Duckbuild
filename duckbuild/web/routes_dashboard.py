@@ -42,29 +42,29 @@ def setup_steps(conn: Conn, project_id: int | None) -> list[dict[str, Any]]:
     ).fetchall()
     connection_step = {
         "done": row["connections"] > 0 and row["tokenless"] == 0,
-        "label": "Add a connection and give every one a token",
+        "label": "Add a Connection and Give Every One a Token",
         "href": "/admin/connections",
     }
     if row["tokenless"] == 0 and failed:
         connection_step = {
             "done": False,
-            "label": f"Fix {failed[0]['name']}'s token"
+            "label": f"Fix {failed[0]['name']}'s Token"
             if len(failed) == 1
-            else "Fix the tokens of "
+            else "Fix the Tokens of "
             + ", ".join(f["name"] for f in failed[:-1])
             + f" and {failed[-1]['name']}",
             "href": f"/admin/connections/{failed[0]['id']}" if len(failed) == 1 else "/admin/connections",
         }
     steps = [
-        {"done": row["projects"] > 0, "label": "Add a project", "href": "/admin/projects/new"},
+        {"done": row["projects"] > 0, "label": "Add a Project", "href": "/admin/projects/new"},
         connection_step,
-        {"done": row["environments"] > 0, "label": "Create an environment", "href": "/environments/new"},
-        {"done": row["jobs"] > 0, "label": "Add a job", "href": "/jobs"},
-        {"done": row["email"], "label": "Set up email for alerts", "href": "/admin/email"},
+        {"done": row["environments"] > 0, "label": "Create an Environment", "href": "/environments/new"},
+        {"done": row["jobs"] > 0, "label": "Add a Job", "href": "/jobs"},
+        {"done": row["email"], "label": "Set Up Email for Alerts", "href": "/admin/email"},
     ]
     if row["on_github"]:
         # Without it a private repository can't be read, and pull requests get no checks.
-        github = {"done": row["github"], "label": "Set up the GitHub App", "href": "/admin/github"}
+        github = {"done": row["github"], "label": "Set Up the GitHub App", "href": "/admin/github"}
         if row["github"] and checks.github_state(row) == "failed":
             github = {"done": False, "label": "Fix the GitHub App", "href": "/admin/github"}
         steps.insert(1, github)

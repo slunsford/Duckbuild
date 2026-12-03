@@ -4,11 +4,11 @@
 {% block title %}Jobs{% endblock %}
 {% block content %}
 {% if ctx.can("admin") and environments %}
-{% call deploy_header("/jobs") %}<a class="button button-primary" href="/jobs/new{% if environment %}?environment={{ environment }}{% endif %}"><i class="fa-solid fa-plus" aria-hidden="true"></i>New job</a>{% endcall %}
+{% call deploy_header("/jobs") %}<a class="button button-primary" href="/jobs/new{% if environment %}?environment={{ environment }}{% endif %}"><i class="fa-solid fa-plus" aria-hidden="true"></i>New Job</a>{% endcall %}
 {% else %}{{ deploy_header("/jobs") }}{% endif %}
 
 {% if environments|length > 1 %}
-<nav class="filter-bar" aria-label="Filter by environment">
+<nav class="filter-bar" aria-label="Filter by Environment">
   <a href="/jobs" {% if not environment %}aria-current="page"{% endif %}>All</a>
   {% for e in environments %}<a href="/jobs?environment={{ e.slug }}" {% if e.slug == environment %}aria-current="page"{% endif %}>{{ e.name }}</a>{% endfor %}
 </nav>
@@ -16,17 +16,17 @@
 
 {% if jobs %}
 <table class="data-table">
-  <thead><tr><th>Job</th><th>Environment</th><th>Next run</th><th>Last run</th>{% if ctx.can("operator") %}<th><span class="visually-hidden">Actions</span></th>{% endif %}</tr></thead>
+  <thead><tr><th>Job</th><th>Environment</th><th>Next Run</th><th>Last Run</th>{% if ctx.can("operator") %}<th><span class="visually-hidden">Actions</span></th>{% endif %}</tr></thead>
   <tbody>
     {% for j in jobs %}
     <tr {% if not j.enabled %}class="is-disabled"{% endif %}>
       <td class="card-head"><a href="/jobs/{{ j.id }}">{{ j.name }}</a> {{ job_type(j) }}
         {% if not j.enabled %} <span class="status status-muted"><i class="fa-solid fa-pause" aria-hidden="true"></i>Disabled</span>{% elif j.alert_state == "failing" %} <span class="status status-danger"><i class="fa-solid fa-circle-xmark" aria-hidden="true"></i>Failing</span>{% endif %}</td>
       <td data-label="Environment"><a href="{{ env_url(j.project_slug, j.slug) }}">{{ j.environment_name }}</a></td>
-      <td data-label="Next run">{% if j.enabled and j.next_run_at %}{{ datetime(j.next_run_at) }}{% else %}<span class="muted">{{ "Paused" if j.schedule_count else "On landing" if j.on_flights_landed else "On trigger" if j.on_pull_request or j.on_merges_and_releases else "Manually" }}</span>{% endif %}</td>
-      <td data-label="Last run">{% if j.last_id %}<a href="/runs/{{ j.last_id }}">{{ run_status(j.last_status) }}</a>{% else %}<span class="muted">Never</span>{% endif %}</td>
+      <td data-label="Next Run">{% if j.enabled and j.next_run_at %}{{ datetime(j.next_run_at) }}{% else %}<span class="muted">{{ "Paused" if j.schedule_count else "On Landing" if j.on_flights_landed else "On Trigger" if j.on_pull_request or j.on_merges_and_releases else "Manually" }}</span>{% endif %}</td>
+      <td data-label="Last Run">{% if j.last_id %}<a href="/runs/{{ j.last_id }}">{{ run_status(j.last_status) }}</a>{% else %}<span class="muted">Never</span>{% endif %}</td>
       {% if ctx.can("operator") %}
-      <td class="row-actions"><form method="post" action="/jobs/{{ j.id }}/run"><button class="button button-small"><i class="fa-solid fa-play" aria-hidden="true"></i>Run now</button></form></td>
+      <td class="row-actions"><form method="post" action="/jobs/{{ j.id }}/run"><button class="button button-small"><i class="fa-solid fa-play" aria-hidden="true"></i>Run Now</button></form></td>
       {% endif %}
     </tr>
     {% endfor %}

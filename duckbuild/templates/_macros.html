@@ -144,7 +144,7 @@
 {%- elif state == "failed" %}<span class="status status-danger"><i class="fa-solid fa-xmark" aria-hidden="true"></i>Failed</span>
 {%- elif state == "checking" %}<span class="status status-muted"><i class="spinner" aria-hidden="true"></i>Checking</span>
 {%- elif state == "missing" %}<span class="status status-warn"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>Missing</span>
-{%- else %}<span class="status status-muted">Not checked</span>{% endif %}
+{%- else %}<span class="status status-muted">Not Checked</span>{% endif %}
 {%- endmacro %}
 
 {# The button that signs in with the identity provider: Microsoft's own for Entra ID, as its branding guidelines
@@ -154,6 +154,6 @@
 {% if provider_key == "entra" -%}
 <{{ tag }} class="button sso-microsoft"{% if href %} href="{{ href }}"{% endif %}><svg viewBox="0 0 21 21" width="21" height="21" aria-hidden="true"><rect x="1" y="1" width="9" height="9" fill="#f25022"/><rect x="11" y="1" width="9" height="9" fill="#7fba00"/><rect x="1" y="11" width="9" height="9" fill="#00a4ef"/><rect x="11" y="11" width="9" height="9" fill="#ffb900"/></svg>Sign in with Microsoft</{{ tag }}>
 {%- else -%}
-<{{ tag }} class="button button-primary"{% if href %} href="{{ href }}"{% endif %}><i class="fa-solid fa-right-to-bracket" aria-hidden="true"></i>Sign in with {{ name }}</{{ tag }}>
+<{{ tag }} class="button button-primary"{% if href %} href="{{ href }}"{% endif %}><i class="fa-solid fa-right-to-bracket" aria-hidden="true"></i>Sign In with {{ "Single Sign-on" if name == "single sign-on" else name }}</{{ tag }}>
 {%- endif %}
 {%- endmacro %}

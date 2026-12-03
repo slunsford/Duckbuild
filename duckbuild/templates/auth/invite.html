@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import sso_button %}
-{% block title %}Accept invite{% endblock %}
+{% block title %}Accept Invite{% endblock %}
 {% block page_class %}page-narrow{% endblock %}
 {% block content %}
 <section class="auth-card">
@@ -13,15 +13,15 @@
   <p>You're invited as <strong>{{ invite.email }}</strong> with the {{ invite.role }} role. Create a passkey to finish.</p>
   <form class="passkey-form" data-passkey="register" data-options-url="/invite/{{ token }}/options" data-finish-url="/passkeys/register">
     <div class="field">
-      <label for="display_name">Your name</label>
+      <label for="display_name">Your Name</label>
       <input id="display_name" name="display_name" required autocomplete="name">
     </div>
     <p class="form-error" role="alert" hidden></p>
-    <button class="button button-primary">Create passkey</button>
+    <button class="button button-primary">Create Passkey</button>
   </form>
   {% endif %}
   {% else %}
-  <h1>This invite can't be used</h1>
+  <h1>This Invite Can't Be Used</h1>
   <p>It has expired or was already accepted. Ask an admin for a new one.</p>
   {% endif %}
 </section>

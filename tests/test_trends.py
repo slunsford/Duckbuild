@@ -74,5 +74,5 @@ def test_dashboard_renders_trends(app, admin, sql, keys):
         (run_id,),
     )
     page = browser.get("/?range=7").text
-    assert 'data-chart="stacked-days"' in page and "Show as a table" in page
+    assert 'data-chart="stacked-days"' in page and "Show as a Table" in page
     assert browser.get("/?range=999").status_code == 200  # Unknown ranges fall back to 30 days.

@@ -448,7 +448,7 @@ def test_a_guides_environment_from_the_form(admin, sql, worker, repo):
     page = browser.get("/guides")
     assert "Guides environment" in page.text and "<code>docs/guides/</code>" in page.text
     assert "Nothing published yet." in page.text and "/guides/publish" in page.text
-    assert "Builds into" not in page.text and "Attached" not in page.text
+    assert "Builds Into" not in page.text and "Attached" not in page.text
     assert "/guides/edit/databases" not in browser.get("/guides/edit").text
     assert browser.get("/guides/edit/databases").status_code == 404
     listed = browser.get("/environments").text
@@ -462,7 +462,7 @@ def test_a_guides_environment_from_the_form(admin, sql, worker, repo):
     published = browser.post("/guides/publish", follow_redirects=False)
     run_id = int(published.headers["location"].rsplit("/", 1)[1])
     assert sql.execute("select kind from runs where id = %s", (run_id,)).fetchone()["kind"] == "publish"
-    assert "Publish guides" in browser.get("/guides").text
+    assert "Publish Guides" in browser.get("/guides").text
 
 
 def test_a_dropped_guide_is_deleted_only_when_a_person_asks(admin, sql, worker, repo):
@@ -490,7 +490,7 @@ def test_a_dropped_guide_is_deleted_only_when_a_person_asks(admin, sql, worker, 
     nrr = sql.execute("select * from guides where path = 'nrr.md'").fetchone()
 
     page = browser.get("/guides").text
-    assert "Not in the repository" in page and f"/guides/guides/{joins['id']}/delete" in page
+    assert "Not in the Repository" in page and f"/guides/guides/{joins['id']}/delete" in page
     # A guide still in the repository can't be deleted here.
     assert browser.post(f"/guides/guides/{nrr['id']}/delete").status_code == 404
 

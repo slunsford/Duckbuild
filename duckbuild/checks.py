@@ -142,15 +142,15 @@ def github_findings(
         out.append(finding("Webhook", True, f"Events go to {webhook_url}."))
 
     if not secret_set:
-        out.append(finding("Webhook secret", False, "Make a webhook secret and paste it into the app."))
+        out.append(finding("Webhook Secret", False, "Make a webhook secret and paste it into the app."))
     elif last_delivery is None:
-        out.append(finding("Webhook secret", None, "Nothing has arrived yet to check it against."))
+        out.append(finding("Webhook Secret", None, "Nothing has arrived yet to check it against."))
     elif last_delivery["status"] == "rejected":
         out.append(
-            finding("Webhook secret", False, last_delivery["note"] or "The last delivery was rejected.")
+            finding("Webhook Secret", False, last_delivery["note"] or "The last delivery was rejected.")
         )
     else:
-        out.append(finding("Webhook secret", True, "The last delivery's signature matched."))
+        out.append(finding("Webhook Secret", True, "The last delivery's signature matched."))
 
     for repo, installation in repos.items():
         name = f"Installed on {repo}"

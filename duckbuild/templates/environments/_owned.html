@@ -1,13 +1,13 @@
 {% set base = env_url(env.project_slug, env.slug) ~ "/owned" %}
 {% set error_in = "databases" if "database_name" in form else "shares" %}
 {% set access_labels = {
-  "restricted": "Granted users and roles",
-  "organization": "Whole organization",
-  "unrestricted": "Anyone with the link",
+  "restricted": "Granted Users and Roles",
+  "organization": "Whole Organization",
+  "unrestricted": "Anyone with the Link",
 } %}
 {% macro share_settings(values, prefix) -%}
 <div class="field">
-  <label for="{{ prefix }}access">Who can attach it</label>
+  <label for="{{ prefix }}access">Who Can Attach It</label>
   <select id="{{ prefix }}access" name="access">
     {% for value, label in access_labels.items() %}<option value="{{ value }}" {% if values.access == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
   </select>
@@ -30,7 +30,7 @@
 <div id="owned" class="owned">
   {% if reconcile_project %}{% include "environments/_reconcile_prompt.html" %}{% endif %}
   <section class="panel">
-    <h2>Databases it owns</h2>
+    <h2>Databases It Owns</h2>
     <p class="panel-intro">Reconcile creates any that are missing, as <code>{{ env.service_account }}</code>. Removing one here doesn't drop it: the drop waits on the <a href="{{ ctx.environments_path(env.project_slug) }}/reconcile">reconcile plan</a> until someone ticks it.</p>
     <table class="data-table">
       <thead><tr><th>Database</th><th><span class="visually-hidden">Status</span></th><th><span class="visually-hidden">Actions</span></th></tr></thead>
@@ -59,13 +59,13 @@
       </tbody>
     </table>
     <details class="add-item"{% if error and error_in == "databases" %} open{% endif %}>
-    <summary class="button"><i class="fa-solid fa-plus" aria-hidden="true"></i>Add a database</summary>
+    <summary class="button"><i class="fa-solid fa-plus" aria-hidden="true"></i>Add a Database</summary>
     <form class="inline-form" method="post" action="{{ base }}/databases" hx-post="{{ base }}/databases" hx-target="#owned" hx-swap="outerHTML">
       <div class="field">
         <label for="database_name">Name</label>
         <input id="database_name" name="name" required value="{{ form.get('database_name', '') }}" placeholder="analytics_marts">
       </div>
-      <div class="form-actions"><button class="button button-primary">Add database</button><button type="button" class="button" data-close-details>Cancel</button></div>
+      <div class="form-actions"><button class="button button-primary">Add Database</button><button type="button" class="button" data-close-details>Cancel</button></div>
     </form>
     {% if error and error_in == "databases" %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
     </details>
@@ -73,10 +73,10 @@
 
   {% if owned.kept_relations %}
   <section class="panel">
-    <h2>Kept tables</h2>
+    <h2>Kept Tables</h2>
     <p class="panel-intro">The dbt project doesn't build these, but someone chose to keep them, so reconcile doesn't offer to drop them. If you stop keeping one, the next check offers the drop again.</p>
     <table class="data-table">
-      <thead><tr><th>Table or view</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+      <thead><tr><th>Table or View</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
       <tbody>
         {% for k in owned.kept_relations %}
         <tr>
@@ -84,7 +84,7 @@
           <td class="row-actions">
             {% set action = base ~ "/kept/" ~ k.id ~ "/remove" %}
             <form method="post" action="{{ action }}" hx-post="{{ action }}" hx-target="#owned" hx-swap="outerHTML">
-              <button class="link-button"><i class="fa-solid fa-xmark" aria-hidden="true"></i>Stop keeping</button>
+              <button class="link-button"><i class="fa-solid fa-xmark" aria-hidden="true"></i>Stop Keeping</button>
             </form>
           </td>
         </tr>
@@ -105,12 +105,12 @@
         {% if s.removed %}
         <span class="status status-danger"><i class="fa-regular fa-trash-can" aria-hidden="true"></i>Removed; drop waits for confirmation</span>
         {% else %}
-        {% if s.for_semantic %}<span class="status status-ok"><i class="fa-solid fa-chart-line" aria-hidden="true"></i>Kept for the semantic layer</span>
-        {% elif s.managed %}<span class="status status-ok"><i class="fa-solid fa-paper-plane" aria-hidden="true"></i>Kept for dbt readers</span>{% endif %}
+        {% if s.for_semantic %}<span class="status status-ok"><i class="fa-solid fa-chart-line" aria-hidden="true"></i>Kept for the Semantic Layer</span>
+        {% elif s.managed %}<span class="status status-ok"><i class="fa-solid fa-paper-plane" aria-hidden="true"></i>Kept for dbt Readers</span>{% endif %}
         {% if s.include_pattern is not none %}<span class="status status-muted" title="{{ s.include_pattern|join(', ') }}">{{ s.include_pattern|length }} table{{ "s" if s.include_pattern|length != 1 }}{% if s.secure_views %}, {{ s.secure_views|length }} with some columns{% endif %}</span>{% endif %}
         <span class="status status-type">{{ {"restricted": "Restricted", "organization": "Organization", "unrestricted": "Unrestricted"}[s.access] }}</span>
         <span class="status status-muted">{{ s.visibility|capitalize }}</span>
-        <span class="status status-muted">{{ s.update_mode|capitalize }} updates</span>
+        <span class="status status-muted">{{ s.update_mode|capitalize }} Updates</span>
         {% endif %}
         {% set action = base ~ "/shares/" ~ s.id ~ ("/restore" if s.removed else "/remove") %}
         {% if not s.managed or s.removed %}
@@ -153,10 +153,10 @@
       {% endif %}
       {% set mine = form.get("grant_share") == s.id %}
       <details class="add-item"{% if mine and error %} open{% endif %}>
-      <summary class="button button-small"><i class="fa-solid fa-plus" aria-hidden="true"></i>Grant access</summary>
+      <summary class="button button-small"><i class="fa-solid fa-plus" aria-hidden="true"></i>Grant Access</summary>
       <form class="inline-form" method="post" action="{{ base }}/shares/{{ s.id }}/grants" hx-post="{{ base }}/shares/{{ s.id }}/grants" hx-target="#owned" hx-swap="outerHTML">
         <div class="field field-narrow">
-          <label for="grantee_type_{{ s.id }}">Grant to</label>
+          <label for="grantee_type_{{ s.id }}">Grant To</label>
           <select id="grantee_type_{{ s.id }}" name="grantee_type">
             <option value="role" {% if mine and form.grantee_type == "role" %}selected{% endif %}>Role</option>
             <option value="user" {% if mine and form.grantee_type == "user" %}selected{% endif %}>User</option>
@@ -172,7 +172,7 @@
       {% endif %}
       {% if not s.managed %}
       <details class="share-settings">
-        <summary>Change settings</summary>
+        <summary>Change Settings</summary>
         <form class="inline-form" method="post" action="{{ base }}/shares/{{ s.id }}" hx-post="{{ base }}/shares/{{ s.id }}" hx-target="#owned" hx-swap="outerHTML">
           {{ share_settings(s, "share_" ~ s.id ~ "_") }}
           <button class="button">Save</button>
@@ -190,7 +190,7 @@
     {% set adding = error and error_in == "shares" and "share_name" in form %}
     {% set databases = [env.target_database] + owned.databases|rejectattr("removed")|map(attribute="name")|list %}
     <details class="add-item add-share"{% if adding %} open{% endif %}>
-      <summary class="button"><i class="fa-solid fa-plus" aria-hidden="true"></i>New share</summary>
+      <summary class="button"><i class="fa-solid fa-plus" aria-hidden="true"></i>New Share</summary>
       <form class="inline-form new-share" method="post" action="{{ base }}/shares" hx-post="{{ base }}/shares" hx-target="#owned" hx-swap="outerHTML">
         <div class="field">
           <label for="share_database">From</label>
@@ -206,7 +206,7 @@
         </div>
         {{ share_settings(form if "share_name" in form else {}, "new_") }}
         <div class="form-actions">
-          <button class="button button-primary">Add share</button>
+          <button class="button button-primary">Add Share</button>
           <button type="button" class="button" data-close-details>Cancel</button>
         </div>
       </form>

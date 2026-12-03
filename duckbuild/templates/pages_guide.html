@@ -1,10 +1,10 @@
 {% extends "base.html" %}
-{% block title %}Writing pages{% endblock %}
+{% block title %}Writing Pages{% endblock %}
 {% block page_class %}docs-page{% endblock %}
 {% block content %}
 <header class="page-header">
   <div>
-    <h1>Writing pages</h1>
+    <h1>Writing Pages</h1>
     <p class="page-subtitle">Markdown and HTML pages published with the docs, and the styles they can use.</p>
   </div>
   <div class="header-actions" data-copy-scope>
@@ -24,7 +24,7 @@
   </article>
   <aside class="docs-pages-aside">
     <nav class="docs-contents" aria-labelledby="docs-contents-title">
-      <h2 id="docs-contents-title">On this page</h2>
+      <h2 id="docs-contents-title">On This Page</h2>
       <ol>{% for h in contents %}<li><a href="#{{ h.id }}">{{ h.title }}</a></li>{% endfor %}</ol>
     </nav>
   </aside>

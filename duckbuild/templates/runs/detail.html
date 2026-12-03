@@ -12,7 +12,7 @@
   </div>
   {% if not finished and ctx.can("operator") %}
   <form method="post" action="/runs/{{ run.id }}/cancel">
-    <button class="button button-danger" {% if run.cancel_requested %}disabled{% endif %}>{% if run.cancel_requested %}Cancelling…{% else %}<i class="fa-solid fa-stop" aria-hidden="true"></i>Cancel run{% endif %}</button>
+    <button class="button button-danger" {% if run.cancel_requested %}disabled{% endif %}>{% if run.cancel_requested %}Cancelling…{% else %}<i class="fa-solid fa-stop" aria-hidden="true"></i>Cancel Run{% endif %}</button>
   </form>
   {% endif %}
 </header>
@@ -23,8 +23,8 @@
 <section class="panel">
   <dl class="details">
     <dt>Commit</dt><dd>{% if run.git_sha %}<code>{{ run.git_ref }}</code> at {{ commit(run, 12) }}{% else %}—{% endif %}</dd>
-    {% if run.pr_number %}<dt>Pull request</dt><dd>{% if run.pr_url %}<a href="{{ run.pr_url }}">#{{ run.pr_number }}</a>{% else %}#{{ run.pr_number }}{% endif %}{% if run.database_override %} · database <code>{{ run.database_override }}</code>{% elif run.schema_override %} · schema <code>{{ run.schema_override }}</code>{% endif %}</dd>{% endif %}
-    {% if run.defer_run_id %}<dt>Deferred to</dt><dd><a href="/runs/{{ run.defer_run_id }}">Run #{{ run.defer_run_id }}</a></dd>{% endif %}
+    {% if run.pr_number %}<dt>Pull Request</dt><dd>{% if run.pr_url %}<a href="{{ run.pr_url }}">#{{ run.pr_number }}</a>{% else %}#{{ run.pr_number }}{% endif %}{% if run.database_override %} · database <code>{{ run.database_override }}</code>{% elif run.schema_override %} · schema <code>{{ run.schema_override }}</code>{% endif %}</dd>{% endif %}
+    {% if run.defer_run_id %}<dt>Deferred To</dt><dd><a href="/runs/{{ run.defer_run_id }}">Run #{{ run.defer_run_id }}</a></dd>{% endif %}
     {% if landed %}{{ landed_rows(landed) }}{% endif %}
     {% if run.kind == "dbt" %}<dt>Versions</dt><dd>{% if run.dbt_version %}dbt {{ run.dbt_version }}, DuckDB {{ run.duckdb_version }}{% else %}—{% endif %}</dd>{% endif %}
     <dt>Queued</dt><dd>{{ datetime(run.queued_at, exact=True) }}</dd>
@@ -63,8 +63,8 @@
   <h2>Log</h2>
   <div class="code-block" data-copy-scope>
     <div class="code-actions">
-      {{ copy_button("Copy log", "pre") }}
-      <a class="icon-button" href="/runs/{{ run.id }}/log.txt" download aria-label="Download log" title="Download log"><i class="fa-solid fa-download" aria-hidden="true"></i></a>
+      {{ copy_button("Copy Log", "pre") }}
+      <a class="icon-button" href="/runs/{{ run.id }}/log.txt" download aria-label="Download Log" title="Download Log"><i class="fa-solid fa-download" aria-hidden="true"></i></a>
     </div>
     <pre class="run-log" id="log-lines">{% for l in lines %}{{ l.line|log_line }}
 {% endfor %}</pre>

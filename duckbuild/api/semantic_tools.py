@@ -84,7 +84,7 @@ def _where(project: dict[str, Any], env: dict[str, Any]) -> dict[str, Any]:
 @tool(
     "list_metrics",
     "query",
-    "List metrics",
+    "List Metrics",
     "The metrics the project's semantic layer serves, with their labels, descriptions and domains.",
     {
         "project": PROJECT,
@@ -104,7 +104,7 @@ def list_metrics(call: Call) -> dict[str, Any]:
 @tool(
     "get_dimensions",
     "query",
-    "Get dimensions",
+    "Get Dimensions",
     "The dimensions the given metrics can all be grouped and filtered by. A time dimension lists the grains it can be"
     " grouped by.",
     {"project": PROJECT, "environment": ENVIRONMENT, "metrics": METRICS, "search": SEARCH},
@@ -121,7 +121,7 @@ def get_dimensions(call: Call) -> dict[str, Any]:
 @tool(
     "get_entities",
     "query",
-    "Get entities",
+    "Get Entities",
     "The entities the given metrics can be grouped by, such as customer or order.",
     {"project": PROJECT, "environment": ENVIRONMENT, "metrics": METRICS, "search": SEARCH},
     ("metrics",),
@@ -137,7 +137,7 @@ def get_entities(call: Call) -> dict[str, Any]:
 @tool(
     "query_metrics",
     "query",
-    "Query metrics",
+    "Query Metrics",
     "Run a metric query and return its rows: metrics grouped by dimensions or entities, filtered, ordered and"
     " limited. It runs read-only in MotherDuck, as the project's semantic layer connection, against what the"
     " environment last built, with a 60 second timeout. Read-only replicas can lag a build by a few minutes.",
@@ -189,7 +189,7 @@ def _log(
 @tool(
     "get_metrics_compiled_sql",
     "query",
-    "Get a metric query's SQL",
+    "Get a Metric Query's SQL",
     "The DuckDB SQL a metric query compiles to, without running it. Takes the same arguments as query_metrics.",
     {k: v for k, v in QUERY.items()},
     ("metrics",),

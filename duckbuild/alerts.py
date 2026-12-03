@@ -133,7 +133,7 @@ def test_message(conn: Conn, base_url: str) -> mail.Message:
             ),
         ],
         link=f"{base_url}/admin/email",
-        link_label="Open email settings",
+        link_label="Open Email Settings",
         note="You won't get another email for this job until it succeeds again.",
     )
 
@@ -231,7 +231,7 @@ def on_deploy_finished(conn: Conn, run_id: int, base_url: str) -> int | None:
             f" succeed since {since} failed{when}.",
             facts=_run_facts(run, link),
             link=link,
-            link_label="View run",
+            link_label="View Run",
         )
     else:
         lines = conn.execute(
@@ -254,7 +254,7 @@ def on_deploy_finished(conn: Conn, run_id: int, base_url: str) -> int | None:
             facts=_run_facts(run, link),
             error="\n".join(r["line"] for r in lines) or run["error"],
             link=link,
-            link_label="View run",
+            link_label="View Run",
             note=f"You won't get another email about {doing.lower()} these {things} until a {attempt} succeeds"
             " again.",
         )
@@ -327,7 +327,7 @@ def on_flight_run_finished(
             + f". It's the first success since {since} failed{when}.",
             facts=facts,
             link=link,
-            link_label="View run",
+            link_label="View Run",
         )
     else:
         how = (
@@ -346,7 +346,7 @@ def on_flight_run_finished(
             facts=facts,
             error=tail,
             link=link,
-            link_label="View run",
+            link_label="View Run",
             note="You won't get another email for this flight until it succeeds again.",
         )
     to = recipients(conn, flight_id=run["flight_id"], environment_id=run["environment_id"])
@@ -426,7 +426,7 @@ def _failure(conn: Conn, run: dict[str, Any], base_url: str) -> mail.Message:
         nodes=[mail.Node(n["unique_id"], n["status"], n["message"]) for n in failing[:10]],
         more_nodes=len(failing) > 10,
         link=link,
-        link_label="View run",
+        link_label="View Run",
         note="You won't get another email for this job until it succeeds again.",
     )
 
@@ -446,7 +446,7 @@ def _recovery(conn: Conn, run: dict[str, Any], changed: dict[str, Any], base_url
         intro=f"Run #{run['id']} succeeded. It's the first success since {since} failed{when}.",
         facts=_run_facts(run, link),
         link=link,
-        link_label="View run",
+        link_label="View Run",
     )
 
 

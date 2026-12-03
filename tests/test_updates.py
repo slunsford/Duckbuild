@@ -403,7 +403,7 @@ def test_the_updates_page_saves_the_mode_and_window(admin, sql):
     browser, _ = admin
     page = browser.get("/admin/updates")
     assert page.status_code == 200
-    assert "Not running" in page.text
+    assert "Not Running" in page.text
     response = browser.post(
         "/admin/updates",
         data={

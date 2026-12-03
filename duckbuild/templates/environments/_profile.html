@@ -4,7 +4,7 @@
 {% set download = env_url(env.project_slug, env.slug) ~ "/profiles.yml" %}
 <section class="panel local-profile" id="profile-{{ env.slug }}">
   <header class="panel-header">
-    <h2>{{ heading or "Set up your machine" }}</h2>
+    <h2>{{ heading or "Set Up Your Machine" }}</h2>
     <a class="button button-primary" href="{{ download }}" download="profiles.yml"><i class="fa-solid fa-download" aria-hidden="true"></i>Download profiles.yml</a>
   </header>
   <p class="panel-intro">The profile is the same for everyone: it names no person, and you connect with your own MotherDuck token. It's built from the current settings each time it's downloaded, and they last changed {{ datetime(profile.changed_at) }}.</p>
@@ -49,12 +49,12 @@
   </ol>
 
   <table class="data-table profile-targets">
-    <thead><tr><th>Target</th><th>Builds into</th></tr></thead>
+    <thead><tr><th>Target</th><th>Builds Into</th></tr></thead>
     <tbody>
       {% for t in profile.targets %}
       <tr>
         <td class="card-head"><code>{{ t.name }}</code>{% if t.default %} <span class="status status-type">Default</span>{% endif %}</td>
-        <td data-label="Builds into">{{ t.where }}</td>
+        <td data-label="Builds Into">{{ t.where }}</td>
       </tr>
       {% endfor %}
     </tbody>
@@ -64,7 +64,7 @@
     <p class="profile-entry-title">The <code>{{ profile.profile_name }}</code> entry{% if not profile.profile_known %}, named for the project until a run reads the name <code>dbt_project.yml</code> gives{% endif %}</p>
     <div class="code-block">
       <div class="code-actions">
-        {{ copy_button("Copy entry", "pre") }}
+        {{ copy_button("Copy Entry", "pre") }}
         <a class="icon-button" href="{{ download }}" download="profiles.yml" aria-label="Download profiles.yml" title="Download profiles.yml"><i class="fa-solid fa-download" aria-hidden="true"></i></a>
       </div>
       <pre><code>{{ profile.entry }}</code></pre>

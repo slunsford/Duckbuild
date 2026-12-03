@@ -20,8 +20,8 @@ CHANNEL_HINTS = {
 }
 MODES = {
     "off": "Off",
-    "notify": "Tell admins",
-    "auto": "Install automatically",
+    "notify": "Tell Admins",
+    "auto": "Install Automatically",
 }
 VERSION = re.compile(r"^\d+\.\d+\.\d+[0-9A-Za-z.+-]*$")
 

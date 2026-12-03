@@ -30,7 +30,7 @@ CHOICES = [
     {"kind": RELEASE, "title": "Release", "text": "Builds what changed when a release is published."},
     {
         "kind": FLIGHTS,
-        "title": "Flights landed",
+        "title": "Flights Landed",
         "text": "Builds what reads the data flights just loaded, after each landing or on a schedule.",
     },
 ]

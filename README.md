@@ -62,7 +62,7 @@ CI runs as a GitHub App. In **Settings → GitHub**, make a webhook secret, then
 
 ## Building when flights land
 
-A *Flights landed* job runs dbt when the flights it watches succeed, once all of them have landed or after each one. It builds only the dbt sources that read the tables those flights loaded rows into, and what's downstream of them. To know which tables those are, a flight prints MotherDuck's `@flight-run` progress lines with `effect=table:…` and `rows=…`. Without them it builds everything the job builds. Each run's page lists the flights that landed for it, the sources it built from and the tables that got no rows.
+A *Flights Landed* job runs dbt when the flights it watches succeed, once all of them have landed or after each one. It builds only the dbt sources that read the tables those flights loaded rows into, and what's downstream of them. To know which tables those are, a flight prints MotherDuck's `@flight-run` progress lines with `effect=table:…` and `rows=…`. Without them it builds everything the job builds. Each run's page lists the flights that landed for it, the sources it built from and the tables that got no rows.
 
 [Writing flights](duckbuild/flights_guide.md) explains what Duckbuild reads from a flight. Agents get the same guide from `get_flights_guide`.
 
@@ -82,7 +82,7 @@ Agents and apps use Duckbuild through its MCP server at `/mcp` or the same tools
 claude mcp add --transport http duckbuild https://<your host>/mcp --header "Authorization: Bearer <token>"
 ```
 
-The JSON API names resources by path: `GET /api/v1/projects`, `GET /api/v1/projects/<project>/runs?status=failed`, `POST /api/v1/jobs/<id>/runs` and so on, with the token in an `Authorization: Bearer` header. `GET /api/v1` lists the routes a token may call, and the **API reference** page in the app documents each one.
+The JSON API names resources by path: `GET /api/v1/projects`, `GET /api/v1/projects/<project>/runs?status=failed`, `POST /api/v1/jobs/<id>/runs` and so on, with the token in an `Authorization: Bearer` header. `GET /api/v1` lists the routes a token may call, and the **API Reference** page in the app documents each one.
 
 ## Development
 

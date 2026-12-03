@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 from cronsim import CronSim, CronSimError
 
-DAY_SETS = {"every_day": "Every day", "weekdays": "Weekdays", "weekends": "Weekends"}
+DAY_SETS = {"every_day": "Every Day", "weekdays": "Weekdays", "weekends": "Weekends"}
 # Cron day-of-week numbers, Monday first as people read a week.
 WEEKDAYS = (("1", "Mon"), ("2", "Tue"), ("3", "Wed"), ("4", "Thu"), ("5", "Fri"), ("6", "Sat"), ("0", "Sun"))
 HOUR_STEPS = (1, 2, 3, 4, 6, 8, 12)
@@ -133,7 +133,7 @@ def next_run(expr: str, timezone: str, after: datetime) -> datetime | None:
 
 
 FREQUENCIES = {
-    "minutes": "Every few minutes",
+    "minutes": "Every Few Minutes",
     "hourly": "Hourly",
     "daily": "Daily",
     "weekdays": "Weekdays",

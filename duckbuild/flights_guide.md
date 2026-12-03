@@ -1,4 +1,4 @@
-# Writing flights
+# Writing Flights
 
 Flights are MotherDuck's Python jobs. Duckbuild deploys them from the repository, runs them on their schedules, watches their runs, and starts dbt builds when they land. This guide covers what Duckbuild reads from a flight. MotherDuck's own guide covers writing the Python.
 
@@ -20,7 +20,7 @@ flights/
 - It can also set three keys of Duckbuild's own: `run_grantees` (who may run it besides its owner: `role:<name>`, `user:<name>` or `organization`), and `run_on_deploy` and `run_on_pull_request`, both true unless set false.
 - Schedules are set on the flight's page in Duckbuild, not in the file. A schedule in the file is ignored.
 
-## The database
+## The Database
 
 Read the database to write to from config, never from a name in the code:
 
@@ -36,7 +36,7 @@ When a pull request changes a flight, Duckbuild runs it against a clone of the d
 
 A flight that fails must exit non-zero, for example by letting an exception escape `main()`. Duckbuild alerts on a run that fails, and only a run that succeeds counts as landed.
 
-## Saying what it loaded
+## Saying What It Loaded
 
 When a flight a dbt job watches succeeds, the job builds only the dbt sources that read the tables the flight loaded rows into, and what's downstream of them. To know which tables those are, Duckbuild reads MotherDuck's `@flight-run` progress lines from the flight's log. Print one when a step starts and one when it ends, each on its own flushed line:
 

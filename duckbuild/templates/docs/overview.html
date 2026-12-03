@@ -9,7 +9,7 @@
 <section class="docs-featured" aria-labelledby="docs-pages">
   <div class="docs-featured-head">
     <h2 id="docs-pages">Pages</h2>
-    {% if page_count > pages|length %}<a href="{{ link('pages/') }}">All {{ page_count }} pages</a>{% endif %}
+    {% if page_count > pages|length %}<a href="{{ link('pages/') }}">All {{ page_count }} Pages</a>{% endif %}
   </div>
   <ul class="docs-cards docs-lanes">
     {%- for p in pages %}
@@ -40,7 +40,7 @@
 <section class="docs-featured" aria-labelledby="docs-marts">
   <div class="docs-featured-head">
     <h2 id="docs-marts">Marts</h2>
-    {% if mart_count > marts|length %}<a href="{{ link('marts/') }}">All {{ mart_count }} marts</a>{% endif %}
+    {% if mart_count > marts|length %}<a href="{{ link('marts/') }}">All {{ mart_count }} Marts</a>{% endif %}
   </div>
   <ul class="docs-cards docs-lanes">
     {%- for r in marts %}
@@ -60,7 +60,7 @@
 <section class="docs-featured" aria-labelledby="docs-metrics">
   <div class="docs-featured-head">
     <h2 id="docs-metrics">Metrics</h2>
-    {% if metric_count > metrics|length %}<a href="{{ link('metrics/') }}">All {{ metric_count }} metrics</a>{% endif %}
+    {% if metric_count > metrics|length %}<a href="{{ link('metrics/') }}">All {{ metric_count }} Metrics</a>{% endif %}
   </div>
   <ul class="docs-cards docs-lanes">
     {%- for m in metrics %}
@@ -79,7 +79,7 @@
 
 {% if not pages and not marts and not metrics %}
 <section class="empty-state">
-  <h2>Nothing documented yet</h2>
+  <h2>Nothing Documented Yet</h2>
   <p>This environment's manifest has no models, sources or metrics.</p>
 </section>
 {% endif %}

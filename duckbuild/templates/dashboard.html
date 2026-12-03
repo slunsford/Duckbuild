@@ -7,7 +7,7 @@
 
 {% if setup %}
 <section class="panel setup-checklist">
-  <h2>Finish setting up</h2>
+  <h2>Finish Setting Up</h2>
   <ol class="checklist">
     {% for step in setup %}
     <li class="{{ 'is-done' if step.done }}">{% if step.done %}{{ step.label }}{% else %}<a href="{{ step.href }}">{{ step.label }}</a>{% endif %}</li>
@@ -48,7 +48,7 @@
   </section>
 
   <section class="panel">
-    <h2>Coming up</h2>
+    <h2>Coming Up</h2>
     {% if upcoming %}
     <ul class="plain-list run-feed">
       {% for s in upcoming %}
@@ -63,17 +63,17 @@
 </div>
 
 <section class="panel">
-  <header class="panel-header"><h2>Environments</h2><a href="/environments">All environments</a></header>
+  <header class="panel-header"><h2>Environments</h2><a href="/environments">All Environments</a></header>
   {% if environments %}
   <table class="data-table">
-    <thead><tr><th>Environment</th><th>Follows</th><th>Last run</th><th>Last success</th></tr></thead>
+    <thead><tr><th>Environment</th><th>Follows</th><th>Last Run</th><th>Last Success</th></tr></thead>
     <tbody>
       {% for e in environments %}
       <tr>
         <td class="card-head"><a href="{{ env_url(e.project_slug, e.slug) }}">{{ e.name }}</a></td>
         <td data-label="Follows">{{ ref_kinds[e.ref_kind] }}{% if e.ref_name %} <code>{{ e.ref_name }}</code>{% endif %}</td>
-        <td data-label="Last run">{% if e.last_id %}<a href="/runs/{{ e.last_id }}">{{ run_status(e.last_status) }}</a>{% else %}<span class="muted">Never</span>{% endif %}</td>
-        <td data-label="Last success">{{ datetime(e.last_success) }}</td>
+        <td data-label="Last Run">{% if e.last_id %}<a href="/runs/{{ e.last_id }}">{{ run_status(e.last_status) }}</a>{% else %}<span class="muted">Never</span>{% endif %}</td>
+        <td data-label="Last Success">{{ datetime(e.last_success) }}</td>
       </tr>
       {% endfor %}
     </tbody>
@@ -84,7 +84,7 @@
 </section>
 
 <section class="panel">
-  <header class="panel-header"><h2>Recent runs</h2><a href="/runs">All runs</a></header>
+  <header class="panel-header"><h2>Recent Runs</h2><a href="/runs">All Runs</a></header>
   {% if recent_runs %}
   <table class="data-table">
     <tbody>
@@ -109,11 +109,11 @@
   <h2 id="trends-heading">Trends</h2>
   <div class="filter-row">
     <nav class="filter-bar" aria-label="Range">
-      {% for r in trend_ranges %}<a href="{{ trend_link(r, trend_environment) }}" {% if r == t.days %}aria-current="page"{% endif %}>Last {{ r }} days</a>{% endfor %}
+      {% for r in trend_ranges %}<a href="{{ trend_link(r, trend_environment) }}" {% if r == t.days %}aria-current="page"{% endif %}>Last {{ r }} Days</a>{% endfor %}
     </nav>
     {% if environment_options|length > 1 %}
     <nav class="filter-bar" aria-label="Environment">
-      <a href="{{ trend_link(t.days, '') }}" {% if not trend_environment %}aria-current="page"{% endif %}>All environments</a>
+      <a href="{{ trend_link(t.days, '') }}" {% if not trend_environment %}aria-current="page"{% endif %}>All Environments</a>
       {% for e in environment_options %}<a href="{{ trend_link(t.days, e.slug) }}" {% if e.slug == trend_environment %}aria-current="page"{% endif %}>{{ e.name }}</a>{% endfor %}
     </nav>
     {% endif %}
@@ -131,7 +131,7 @@
   {% else %}
   <div class="chart-grid">
     <figure class="panel chart-card">
-      <figcaption><h3>Runs per day</h3><p class="chart-sub">Finished runs, UTC days. Cancelled runs aren't counted.</p></figcaption>
+      <figcaption><h3>Runs per Day</h3><p class="chart-sub">Finished runs, UTC days. Cancelled runs aren't counted.</p></figcaption>
       <ul class="chart-legend">
         <li><span class="key key-rect series-success"></span>Succeeded</li>
         <li><span class="key key-rect series-failure"></span>Failed</li>
@@ -139,7 +139,7 @@
       <div class="chart" data-chart="stacked-days" role="img" aria-label="Runs per day, succeeded and failed">
         <script type="application/json">{{ t.per_day|tojson }}</script>
       </div>
-      <details class="chart-table"><summary>Show as a table</summary>
+      <details class="chart-table"><summary>Show as a Table</summary>
         <table class="data-table"><thead><tr><th>Day</th><th>Succeeded</th><th>Failed</th></tr></thead><tbody>
           {% for d in t.per_day|reverse %}{% if d.success or d.failed %}<tr><td>{{ d.day }}</td><td data-label="Succeeded">{{ d.success }}</td><td data-label="Failed">{{ d.failed }}</td></tr>{% endif %}{% endfor %}
         </tbody></table>
@@ -147,7 +147,7 @@
     </figure>
 
     <figure class="panel chart-card">
-      <figcaption><h3>Run time</h3><p class="chart-sub">Median per day, by {{ t.run_time_by }}.</p></figcaption>
+      <figcaption><h3>Run Time</h3><p class="chart-sub">Median per day, by {{ t.run_time_by }}.</p></figcaption>
       {% if t.run_time|length > 1 %}
       <ul class="chart-legend">
         {% for s in t.run_time %}<li><span class="key key-line series-{{ s.slot or 'other' }}"></span>{{ s.name }}</li>{% endfor %}
@@ -156,7 +156,7 @@
       <div class="chart" data-chart="lines" data-start="{{ t.start }}" role="img" aria-label="Median run time per day by {{ t.run_time_by }}">
         <script type="application/json">{{ t.run_time|tojson }}</script>
       </div>
-      <details class="chart-table"><summary>Show as a table</summary>
+      <details class="chart-table"><summary>Show as a Table</summary>
         <table class="data-table"><thead><tr><th>Day</th>{% for s in t.run_time %}<th>{{ s.name }}</th>{% endfor %}</tr></thead><tbody>
           {% for row in t.run_time_rows %}<tr><td>{{ row.day }}</td>{% for v in row["values"] %}<td data-label="{{ t.run_time[loop.index0].name }}">{{ v|duration }}</td>{% endfor %}</tr>{% endfor %}
         </tbody></table>
@@ -164,12 +164,12 @@
     </figure>
 
     <figure class="panel chart-card">
-      <figcaption><h3>Failures by job</h3><p class="chart-sub">Failed or errored runs, most first.</p></figcaption>
+      <figcaption><h3>Failures by Job</h3><p class="chart-sub">Failed or errored runs, most first.</p></figcaption>
       {% if t.failures %}
-      <div class="chart" data-chart="bars" data-series="failure" data-format="count" role="img" aria-label="Failures by job">
+      <div class="chart" data-chart="bars" data-series="failure" data-format="count" role="img" aria-label="Failures by Job">
         <script type="application/json">{{ t.failures|tojson }}</script>
       </div>
-      <details class="chart-table"><summary>Show as a table</summary>
+      <details class="chart-table"><summary>Show as a Table</summary>
         <table class="data-table"><thead><tr><th>Job</th><th>Failures</th><th>Runs</th></tr></thead><tbody>
           {% for j in t.failures %}<tr><td><a href="/jobs/{{ j.id }}">{{ j.label }}</a></td><td data-label="Failures">{{ j.value }}</td><td data-label="Runs">{{ j.runs }}</td></tr>{% endfor %}
         </tbody></table>
@@ -180,12 +180,12 @@
     </figure>
 
     <figure class="panel chart-card">
-      <figcaption><h3>Slowest jobs</h3><p class="chart-sub">Median run time; the 90th percentile is in the tooltip and table.</p></figcaption>
+      <figcaption><h3>Slowest Jobs</h3><p class="chart-sub">Median run time; the 90th percentile is in the tooltip and table.</p></figcaption>
       <div class="chart" data-chart="bars" data-series="1" data-format="duration" role="img" aria-label="Slowest jobs by median run time">
         <script type="application/json">{{ t.slowest|tojson }}</script>
       </div>
-      <details class="chart-table"><summary>Show as a table</summary>
-        <table class="data-table"><thead><tr><th>Job</th><th>Median</th><th>90th percentile</th><th>Runs</th></tr></thead><tbody>
+      <details class="chart-table"><summary>Show as a Table</summary>
+        <table class="data-table"><thead><tr><th>Job</th><th>Median</th><th>90th Percentile</th><th>Runs</th></tr></thead><tbody>
           {% for j in t.slowest %}<tr><td><a href="/jobs/{{ j.id }}">{{ j.label }}</a></td><td data-label="Median">{{ j.value|duration }}</td><td data-label="90th percentile">{{ j.p90|duration }}</td><td data-label="Runs">{{ j.runs }}</td></tr>{% endfor %}
         </tbody></table>
       </details>

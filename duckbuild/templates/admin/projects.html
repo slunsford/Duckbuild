@@ -4,23 +4,23 @@
 {% include "admin/_settings_header.html" %}
 {% if request.query_params.get("saved") %}<p class="flash" role="status">Saved.</p>{% endif %}
 <p class="page-intro">A project is one dbt repository: the dbt project, <code>flights/</code>, <code>guides/</code> and curated docs pages. Its environments each choose which branch, tag or release to follow, and which connection to run as.</p>
-<p class="header-actions"><a class="button button-primary" href="/admin/projects/new"><i class="fa-solid fa-plus" aria-hidden="true"></i>New project</a>
+<p class="header-actions"><a class="button button-primary" href="/admin/projects/new"><i class="fa-solid fa-plus" aria-hidden="true"></i>New Project</a>
   <a class="button" href="/admin/projects/import"><i class="fa-solid fa-file-import" aria-hidden="true"></i>Import</a></p>
 {% if rows %}
 <table class="data-table">
-  <thead><tr><th>Project</th><th>Repository</th><th>dbt directory</th><th>Environments</th></tr></thead>
+  <thead><tr><th>Project</th><th>Repository</th><th>dbt Directory</th><th>Environments</th></tr></thead>
   <tbody>
     {% for p in rows %}
     <tr>
       <td><a href="/admin/projects/{{ p.slug }}">{{ p.name }}</a></td>
       <td data-label="Repository"><code>{{ p.repo_url }}</code></td>
-      <td data-label="dbt directory"><code>{{ p.dbt_project_dir }}</code></td>
+      <td data-label="dbt Directory"><code>{{ p.dbt_project_dir }}</code></td>
       <td data-label="Environments">{{ p.environment_count }}</td>
     </tr>
     {% endfor %}
   </tbody>
 </table>
 {% else %}
-<section class="empty-state"><h2>No projects yet</h2><p>Add the repository you build from.</p></section>
+<section class="empty-state"><h2>No Projects Yet</h2><p>Add the repository you build from.</p></section>
 {% endif %}
 {% endblock %}

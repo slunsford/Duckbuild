@@ -13,12 +13,12 @@ from duckbuild.db import Conn
 
 MODES = {
     "off": "Off",
-    "notify": "Tell admins",
-    "auto": "Install automatically",
+    "notify": "Tell Admins",
+    "auto": "Install Automatically",
 }
 TRACKS = {
     "stable": "Releases",
-    "main": "Every push to main",
+    "main": "Every Push to main",
 }
 # An updater that hasn't reported in this long isn't running.
 UPDATER_STALE_AFTER = timedelta(minutes=2)
@@ -211,7 +211,7 @@ def _message(
         intro=intro,
         facts=facts,
         link=link,
-        link_label="Open update settings",
+        link_label="Open Update Settings",
         error=error,
     )
 

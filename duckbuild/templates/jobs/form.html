@@ -1,15 +1,15 @@
 {% extends "base.html" %}
 {% from "_macros.html" import field, environment_breadcrumbs with context %}
 {% from "_status.html" import job_type %}
-{% block title %}{% if job %}Edit {{ job.name }}{% else %}New job{% endif %}{% endblock %}
+{% block title %}{% if job %}Edit {{ job.name }}{% else %}New Job{% endif %}{% endblock %}
 {% block content %}
 {% if job %}
 {% include "jobs/_edit_header.html" %}
 {% else %}
-{{ environment_breadcrumbs(env, "New job") }}
+{{ environment_breadcrumbs(env, "New Job") }}
 <header class="page-header">
   <div>
-    <h1>New job {{ job_type({"on_pull_request": job_kind == "ci", "on_merges_and_releases": job_kind in ("merge", "release"), "on_flights_landed": job_kind == "flights", "ref_kind": env.ref_kind}) }}</h1>
+    <h1>New Job {{ job_type({"on_pull_request": job_kind == "ci", "on_merges_and_releases": job_kind in ("merge", "release"), "on_flights_landed": job_kind == "flights", "ref_kind": env.ref_kind}) }}</h1>
   </div>
 </header>
 {% endif %}
@@ -62,24 +62,24 @@
       {% for step in (values.get('steps') or ['']) %}
       {% set err = (errors.get('step_errors') or {}).get(loop.index0) %}
       <li class="step-row {% if err %}has-error{% endif %}">
-        <button type="button" class="drag-handle" data-drag-step aria-label="Drag to reorder; or focus and use the arrow keys" title="Drag to reorder"></button>
+        <button type="button" class="drag-handle" data-drag-step aria-label="Drag to reorder; or focus and use the arrow keys" title="Drag to Reorder"></button>
         <label class="step-prefix" for="step-{{ loop.index }}">dbt</label>
         <input id="step-{{ loop.index }}" name="steps" value="{{ step }}" autocomplete="off" autocapitalize="off"
                spellcheck="false" placeholder="build --select tag:daily" aria-describedby="steps-help">
-        <button type="button" class="button button-small" data-remove-step aria-label="Remove step">Remove</button>
+        <button type="button" class="button button-small" data-remove-step aria-label="Remove Step">Remove</button>
         {% if err %}<p class="field-error">{{ err }}</p>{% endif %}
       </li>
       {% endfor %}
     </ol>
-    <button type="button" class="button" data-add-step>Add step</button>
+    <button type="button" class="button" data-add-step>Add Step</button>
   </fieldset>
 
   <fieldset>
-    <legend>State and defer</legend>
+    <legend>State and Defer</legend>
     <div class="field {% if errors.get('defer_environment_id') %}has-error{% endif %}">
-      <label for="defer_environment_id">Defer to</label>
+      <label for="defer_environment_id">Defer To</label>
       <select id="defer_environment_id" name="defer_environment_id" aria-describedby="defer-help">
-        <option value="">Don't defer</option>
+        <option value="">Don't Defer</option>
         {% for e in environments %}<option value="{{ e.id }}" {% if values.get('defer_environment_id') == e.id %}selected{% endif %}>{{ e.name }}</option>{% endfor %}
       </select>
       <p class="field-hint" id="defer-help">Passes --state and --defer using that environment's latest successful run, so state:modified selectors and unbuilt references work.{% if not values.get('defer_environment_id') and values.get('steps') and 'state:' in values.steps|join(' ') %} A <code>state:</code> selector has nothing to compare against until you choose one.{% endif %}</p>
@@ -102,13 +102,13 @@
   {#- Paced by schedules when it has any: on the New job form, when the box below is ticked. #}
   {% set paced = job.schedule_total > 0 if job else form.get('add_schedule') %}
   <fieldset class="landed-trigger">
-    <legend>Flights landed</legend>
+    <legend>Flights Landed</legend>
     <input type="hidden" name="on_flights_landed" value="on">
     {% if flights_source and landable %}
     <div class="choice-group {% if errors.get('landed_flights') %}has-error{% endif %}" role="group" aria-labelledby="landed-flights-label">
       <p class="choice-label" id="landed-flights-label">Flights</p>
       {#- All keeps the job watching every flight there, including ones deployed later; the others step aside. #}
-      <label class="check landed-all"><input type="checkbox" name="landed_all_flights" {% if values.get('landed_all_flights') %}checked{% endif %}> All, including flights deployed later</label>
+      <label class="check landed-all"><input type="checkbox" name="landed_all_flights" {% if values.get('landed_all_flights') %}checked{% endif %}> All, Including Flights Deployed Later</label>
       {% for f in landable %}
       <label class="check"><input type="checkbox" name="landed_flights" value="{{ f.id }}" {% if f.id in values.get('landed_flights', []) %}checked{% endif %}> {{ f.name }}{% if f.missing_since %} <span class="muted">(not in the repository)</span>{% endif %}</label>
       {% endfor %}
@@ -116,18 +116,18 @@
     </div>
     <div class="choice-group" role="radiogroup" aria-labelledby="landed-mode-label">
       <p class="choice-label" id="landed-mode-label">Start</p>
-      <label class="check"><input type="radio" name="landed_mode" value="all" {% if values.get('on_flights_landed') != 'each' %}checked{% endif %}> Once all of them have landed</label>
-      <label class="check"><input type="radio" name="landed_mode" value="each" {% if values.get('on_flights_landed') == 'each' %}checked{% endif %}> After each one lands</label>
+      <label class="check"><input type="radio" name="landed_mode" value="all" {% if values.get('on_flights_landed') != 'each' %}checked{% endif %}> Once All of Them Have Landed</label>
+      <label class="check"><input type="radio" name="landed_mode" value="each" {% if values.get('on_flights_landed') == 'each' %}checked{% endif %}> After Each One Lands</label>
     </div>
-    <div class="landed-deadline">{{ field("landed_deadline_hours", "Start anyway after", values, errors, type="number", hint="Hours after the first landing. If a flight still hasn't landed by then, for example because it keeps failing, the run builds what has. Leave empty to wait as long as it takes.", attrs='min="1" max="168"') }}</div>
-    {{ field("landed_wait_minutes", "Wait for more landings", values, errors, type="number", hint="Minutes without another landing before it starts, so flights that land close together start one run.", attrs='min="0" max="1440"') }}
+    <div class="landed-deadline">{{ field("landed_deadline_hours", "Start Anyway After", values, errors, type="number", hint="Hours after the first landing. If a flight still hasn't landed by then, for example because it keeps failing, the run builds what has. Leave empty to wait as long as it takes.", attrs='min="1" max="168"') }}</div>
+    {{ field("landed_wait_minutes", "Wait for More Landings", values, errors, type="number", hint="Minutes without another landing before it starts, so flights that land close together start one run.", attrs='min="0" max="1440"') }}
     {% elif flights_source %}
     {% if errors.get('landed_flights') %}<p class="form-error" role="alert">{{ errors.landed_flights }}</p>{% endif %}
     <p class="field-hint">{{ flights_source.name }} hasn't deployed any flights yet. Deploy them from <a href="{{ env_url(flights_source.project_slug, flights_source.slug) }}">its page</a>, then choose them here.</p>
     {% else %}
     {% if errors.get('landed_flights') %}<p class="form-error" role="alert">{{ errors.landed_flights }}</p>{% endif %}
     {% set job_env = (environments|selectattr('id', 'equalto', job_environment)|first) or env %}
-    <p class="field-hint">{{ job_env.name }} doesn't read raw data from a flights environment, so there are no flights to choose. {% if ctx.can("admin") %}Choose one under Reads data from in <a href="{{ env_url(job_env.project_slug, job_env.slug) }}/edit">its settings</a>{% else %}An admin can choose one in its settings{% endif %}; a project with exactly one flights environment reads from it on its own.</p>
+    <p class="field-hint">{{ job_env.name }} doesn't read raw data from a flights environment, so there are no flights to choose. {% if ctx.can("admin") %}Choose one under Reads Data From in <a href="{{ env_url(job_env.project_slug, job_env.slug) }}/edit">its settings</a>{% else %}An admin can choose one in its settings{% endif %}; a project with exactly one flights environment reads from it on its own.</p>
     {% endif %}
     <p class="field-hint" id="landed-help">When a chosen flight succeeds, Duckbuild makes its new data visible through the share and builds only the dbt sources that read the tables it wrote, and what's downstream of them, in each build, run or test step that doesn't choose its own <code>--select</code>. If it can't tell which tables a flight wrote, it builds everything the job builds.</p>
   </fieldset>
@@ -137,38 +137,38 @@
     {% if job %}
     <p class="field-hint">{% if paced %}It runs at most once per time on <a href="/jobs/{{ job.id }}/edit/schedule">its schedule</a>: after the landings in the window before each time, or at the time itself with whatever has landed. If nothing has landed since its last run, it skips the time.{% else %}Without <a href="/jobs/{{ job.id }}/edit/schedule">a schedule</a> it runs after every landing. Give it one to run at most once per time, by that time.{% endif %}</p>
     {% else %}
-    <label class="check"><input type="checkbox" name="add_schedule" {% if paced %}checked{% endif %}> Run on a schedule</label>
+    <label class="check"><input type="checkbox" name="add_schedule" {% if paced %}checked{% endif %}> Run on a Schedule</label>
     <p class="field-hint">Each time is when the data has to be fresh, for example before a dashboard refreshes. The job runs after the landings in the window before it, or at the time itself with whatever has landed. If nothing has landed since its last run, it skips the time. More schedules can be added after the job is created.</p>
     <div class="schedule-fields">
       {% include "jobs/_schedule_fields.html" %}
       {% if errors.get('schedule') %}<p class="form-error" role="alert">{{ errors.schedule }}</p>{% endif %}
     </div>
     {% endif %}
-    <div class="landed-window">{{ field("landed_window_minutes", "Window before each time", values, errors, type="number", hint="Minutes before each time when landings can start it.", attrs='min="0" max="1440"') }}</div>
+    <div class="landed-window">{{ field("landed_window_minutes", "Window Before Each Time", values, errors, type="number", hint="Minutes before each time when landings can start it.", attrs='min="0" max="1440"') }}</div>
   </fieldset>
   {% endif %}
 
   {% if job_kind == 'ci' %}
   <fieldset>
-    <legend>Pull requests</legend>
+    <legend>Pull Requests</legend>
     <input type="hidden" name="on_pull_request" value="on">
     <p class="field-hint" id="pr-help">Builds each pull request's latest commit and reports the result on the pull request. Each pull request builds into a database of its own, and deferring above to an environment with a successful build means only what changed is built, for example <code>build --select state:modified+</code>. A pull request's own run never counts as that build. Pull requests from forks don't run.</p>
     <div class="field">
-      <label for="pr_isolation">Build each pull request into</label>
+      <label for="pr_isolation">Build Each Pull Request Into</label>
       <select id="pr_isolation" name="pr_isolation" aria-describedby="isolation-help">
-        <option value="database" {% if values.get('pr_isolation') != 'schema' %}selected{% endif %}>Its own database</option>
-        <option value="schema" {% if values.get('pr_isolation') == 'schema' %}selected{% endif %}>Its own schemas</option>
+        <option value="database" {% if values.get('pr_isolation') != 'schema' %}selected{% endif %}>Its Own Database</option>
+        <option value="schema" {% if values.get('pr_isolation') == 'schema' %}selected{% endif %}>Its Own Schemas</option>
       </select>
       <p class="field-hint" id="isolation-help">A database is <code>&lt;target database&gt;_pr_&lt;number&gt;</code>, and models keep the schemas they would have anywhere else. Schemas are <code>ci_pr_&lt;number&gt;</code> (and <code>ci_pr_&lt;number&gt;_&lt;custom schema&gt;</code>) in the target database. Closing the pull request drops what its runs made: a database only if Duckbuild made it, and otherwise just those schemas.</p>
     </div>
-    {{ field("diff_samples", "Diff sample rows", values, errors, type="number", hint="How many rows added, removed and changed the diff keeps for each model, from 0 to 100. They're shown to operators and admins, and kept in Duckbuild's database, so use 0 for data that shouldn't leave MotherDuck. Saving a diff to MotherDuck writes every differing row however many are kept here.", attrs='min="0" max="100"') }}
+    {{ field("diff_samples", "Diff Sample Rows", values, errors, type="number", hint="How many rows added, removed and changed the diff keeps for each model, from 0 to 100. They're shown to operators and admins, and kept in Duckbuild's database, so use 0 for data that shouldn't leave MotherDuck. Saving a diff to MotherDuck writes every differing row however many are kept here.", attrs='min="0" max="100"') }}
   </fieldset>
   {% endif %}
 
   {% if job_kind == 'scheduled' and not job %}
   <fieldset class="schedule-form">
     <legend>Schedule</legend>
-    <label class="check"><input type="checkbox" name="add_schedule" {% if form.get('add_schedule') %}checked{% endif %}> Run on a schedule</label>
+    <label class="check"><input type="checkbox" name="add_schedule" {% if form.get('add_schedule') %}checked{% endif %}> Run on a Schedule</label>
     <p class="field-hint">Without one it runs only when started by hand. Blackout windows and more schedules can be added after the job is created.</p>
     <div class="schedule-fields">
       {% include "jobs/_schedule_fields.html" %}
@@ -178,16 +178,16 @@
   {% endif %}
 
   <div class="form-actions">
-    <button class="button button-primary">{% if job %}Save{% else %}Create job{% endif %}</button>
+    <button class="button button-primary">{% if job %}Save{% else %}Create Job{% endif %}</button>
     <a class="button" href="{% if job %}/jobs/{{ job.id }}{% else %}{{ env_url(env.project_slug, env.slug) }}#jobs{% endif %}">Cancel</a>
   </div>
 </form>
 
 {% if job %}
 <section class="panel danger-zone">
-  <h2>Delete job</h2>
+  <h2>Delete Job</h2>
   <p>Its past runs stay in the run history.</p>
-  <form method="post" action="/jobs/{{ job.id }}/delete"><button class="button button-danger">Delete job</button></form>
+  <form method="post" action="/jobs/{{ job.id }}/delete"><button class="button button-danger">Delete Job</button></form>
 </section>
 {% endif %}
 {% endblock %}

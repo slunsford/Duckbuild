@@ -68,11 +68,11 @@ def test_a_local_environment_has_no_connection_and_generates_the_developers_prof
 
     page = browser.get("/local").text
     assert "Local environment" in page and "create database if not exists &#34;dbt_dev&#34;;" in page
-    assert "<code>*.duckdb</code>" in page and "New job" not in page
+    assert "<code>*.duckdb</code>" in page and "New Job" not in page
     # It's listed in its project, and has no jobs or runs.
     assert "Each developer's own" in browser.get("/environments").text
     assert browser.get("/local/jobs/new").status_code == 404
-    assert "Local development" not in browser.get("/").text
+    assert "Local Development" not in browser.get("/").text
 
     # The flights environment lists it as a reader.
     assert "by developers, none listed yet" in browser.get("/ingest").text
@@ -201,14 +201,14 @@ def test_operators_can_download_the_profile_and_viewers_are_not_offered_it(app, 
     assert viewer.get("/local/edit").status_code == 403
     assert viewer.get("/local/profiles.yml").status_code == 200
     account = viewer.get("/account").text
-    assert "Develop Main locally" in account and 'href="/local/profiles.yml"' in account
+    assert "Develop Main Locally" in account and 'href="/local/profiles.yml"' in account
     # Viewers don't build the project, so they get neither.
     page = browser.post("/admin/users/invite", data={"email": "lin@example.com", "role": "viewer"})
     path = re.search(r'value="(http://testserver/invite/[^"]+)"', page.text).group(1).removeprefix(ORIGIN)
     reader = app.browser()
     app.register(reader, f"{path}/options", {"display_name": "Lin"}, Authenticator(ORIGIN))
     assert reader.get("/local/profiles.yml").status_code == 403
-    assert "Develop Main locally" not in reader.get("/account").text
+    assert "Develop Main Locally" not in reader.get("/account").text
     # Only a local environment has a profile to download.
     assert browser.get("/ingest/profiles.yml").status_code == 404
     assert app.browser().get("/local/profiles.yml", follow_redirects=False).status_code in (302, 303)
@@ -219,7 +219,7 @@ def test_owned_databases_cant_be_added_to_a_local_environment(admin, sql):
     with_raw_data(browser, sql)
     assert browser.post("/local/owned/databases", data={"name": "extra"}).status_code == 404
     page = browser.get("/local/edit/databases").text
-    assert "Developers" in page and "Databases it owns" not in page
+    assert "Developers" in page and "Databases It Owns" not in page
 
 
 def test_export_and_import_keep_a_local_environment(admin, sql):

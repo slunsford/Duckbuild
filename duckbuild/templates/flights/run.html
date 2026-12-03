@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_macros.html" import breadcrumbs, copy_button, datetime with context %}
 {% from "_status.html" import flight_started, flight_status %}
-{% set label = "Run #" ~ run.run_number if run.run_number else "New run" %}
+{% set label = "Run #" ~ run.run_number if run.run_number else "New Run" %}
 {% block title %}{{ label }} · {{ flight.name }}{% endblock %}
 {% block content %}
 {{ breadcrumbs([
@@ -20,7 +20,7 @@
     {% if motherduck_url %}<a class="button" href="{{ motherduck_url }}" target="_blank" rel="noopener"><i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>Open in MotherDuck</a>{% endif %}
     {% if not finished and ctx.can("operator") %}
     <form method="post" action="{{ url }}/runs/{{ run.id }}/cancel">
-      <button class="button button-danger" {% if run.cancel_requested %}disabled{% endif %}>{% if run.cancel_requested %}Cancelling…{% else %}<i class="fa-solid fa-stop" aria-hidden="true"></i>Cancel run{% endif %}</button>
+      <button class="button button-danger" {% if run.cancel_requested %}disabled{% endif %}>{% if run.cancel_requested %}Cancelling…{% else %}<i class="fa-solid fa-stop" aria-hidden="true"></i>Cancel Run{% endif %}</button>
     </form>
     {% endif %}
   </div>
@@ -61,7 +61,7 @@
   {% if run.log is not none %}
   {% if run.log_truncated %}<p class="muted">Only the last {{ log_lines }} lines are kept.</p>{% endif %}
   <div class="code-block" data-copy-scope>
-    <div class="code-actions">{{ copy_button("Copy log", "pre") }}</div>
+    <div class="code-actions">{{ copy_button("Copy Log", "pre") }}</div>
     <pre class="run-log">{% for line in run.log.splitlines() %}{{ line|log_line }}
 {% endfor %}</pre>
   </div>

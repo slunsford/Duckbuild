@@ -6,7 +6,7 @@
     <p class="page-subtitle"><code>{{ env.slug }}</code></p>
   </div>
 </header>
-<nav class="tabs" aria-label="Environment settings">
+<nav class="tabs" aria-label="Environment Settings">
   {% if ctx.can("admin") %}
   <a href="{{ env_url(env.project_slug, env.slug) }}/edit" {% if tab == "environment" %}aria-current="page"{% endif %}>Environment</a>
   {% if env.kind != "guides" %}<a href="{{ env_url(env.project_slug, env.slug) }}/edit/databases" {% if tab == "databases" %}aria-current="page"{% endif %}>Databases</a>{% endif %}

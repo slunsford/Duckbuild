@@ -29,7 +29,7 @@
   {% if errors.get('accent_color') %}<p class="field-error">{{ errors.accent_color }}</p>{% endif %}
 </div>
 
-<p class="muted">The email sender address is set under <a href="/admin/email">Email settings</a>.</p>
+<p class="muted">The email sender address is set under <a href="/admin/email">Email Settings</a>.</p>
 
 {% with kind="icon", label="Icon", dimensions="512 × 512 px", hint="Shown beside the app's name, in browser tabs, on phone home screens and in notifications. PNG, JPEG, WebP, GIF or ICO, up to 5 MB.", accept="image/png,image/jpeg,image/webp,image/gif,image/x-icon", current=icon_url(instance, "icon.png"), uploaded=icon_version not in built_in_icons|map(attribute="version") %}
 {% include "admin/_brand_image.html" %}

@@ -7,7 +7,7 @@
     <h1>Edit {{ job.name }} {{ job_type(job) }}</h1>
   </div>
 </header>
-<nav class="tabs" aria-label="Job settings">
+<nav class="tabs" aria-label="Job Settings">
   {% if ctx.can("admin") %}<a href="/jobs/{{ job.id }}/edit" {% if tab == "job" %}aria-current="page"{% endif %}>Job</a>{% endif %}
   {#- A merge or CI job starts from git, so it has no Schedule tab. #}
   {% if job_takes_schedules(job) %}<a href="/jobs/{{ job.id }}/edit/schedule" {% if tab == "schedule" %}aria-current="page"{% endif %}>Schedule</a>{% endif %}

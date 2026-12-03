@@ -97,7 +97,7 @@ def test_flight_schedules_start_runs(app, admin, sql, settings):
         (env["id"], str(uuid.uuid4())),
     ).fetchone()["id"]
     page = browser.get("/main/ingest/flights/orders").text
-    assert "No schedules yet." in page and "Add a schedule" in page
+    assert "No schedules yet." in page and "Add a Schedule" in page
     added = browser.post(
         "/main/ingest/flights/orders/schedules",
         data={"every": "daily", "at": "06:30", "timezone": "Europe/Paris"},
@@ -198,7 +198,7 @@ def test_flight_blackouts_skip_scheduled_times(app, admin, sql, settings):
         follow_redirects=False,
     )
     assert added.status_code == 303, added.text
-    assert "Every day 06:00–07:00 UTC" in browser.get("/main/ingest/flights/orders").text
+    assert "Every Day 06:00–07:00 UTC" in browser.get("/main/ingest/flights/orders").text
 
     schedule = sql.execute("select * from flight_schedules").fetchone()
     scheduler = Scheduler(settings)
@@ -295,7 +295,7 @@ def test_a_schedule_moves_to_motherduck_and_back(app, admin, sql, settings):
 
     # Its edit form holds it in UTC with the box checked; saved unchecked and unchanged, it gets its zone back.
     edit = browser.get(f"/main/ingest/flights/orders?edit={md['id']}").text
-    assert "Edit schedule" in edit and 'name="from_timezone" value="America/New_York"' in edit
+    assert "Edit Schedule" in edit and 'name="from_timezone" value="America/New_York"' in edit
     browser.post(
         f"/main/ingest/flights/orders/schedules/{md['id']}",
         data={"every": "cron", "cron": "0 1 * * 2-6", "timezone": "UTC"},

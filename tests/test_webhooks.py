@@ -258,7 +258,7 @@ def test_webhooks_on_the_job_and_environment(app, admin, sql, keys):
 
     # The environment's Webhooks tab lists them with the jobs that call them, and adds them for no job yet.
     env_tab = browser.get("/main/prod/edit/webhooks").text
-    assert "Webhooks for jobs in" in env_tab and "Merge build" in env_tab
+    assert "Webhooks for Jobs in" in env_tab and "Merge build" in env_tab
     browser.post(
         "/main/prod/webhooks",
         data={"name": "Log it", "url": "https://hooks.example.com/x", "fires_on": "finished"},

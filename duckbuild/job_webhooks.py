@@ -25,7 +25,7 @@ from duckbuild.settings import Settings
 
 log = logging.getLogger(__name__)
 
-WHEN = {"success": "On success", "failure": "On failure", "finished": "Always"}
+WHEN = {"success": "On Success", "failure": "On Failure", "finished": "Always"}
 FIRES = {
     "success": ("success",),
     "failure": ("failed", "error", "blocked"),

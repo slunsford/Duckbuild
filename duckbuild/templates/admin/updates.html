@@ -23,7 +23,7 @@
     <dd>
       {% if updater_running %}<span class="status status-ok">Running</span>
       {% elif i.updater_seen_at %}<span class="status status-warn">Stopped</span> <span class="muted">Last seen {{ datetime(i.updater_seen_at) }}</span>
-      {% else %}<span class="status status-warn">Not running</span>{% endif %}
+      {% else %}<span class="status status-warn">Not Running</span>{% endif %}
     </dd>
     {% if i.update_checked_at %}
     <dt>Checked</dt>
@@ -54,14 +54,14 @@
     {% else %}{{ active.to_version }} didn't start properly, so {{ active.from_version }} is going back on.{% endif %}
   </p>
   {% if active.status == "waiting" %}
-  <form method="post" action="/admin/updates/cancel"><button class="button">Cancel update</button></form>
+  <form method="post" action="/admin/updates/cancel"><button class="button">Cancel Update</button></form>
   {% endif %}
   {% elif updater_running %}
   <div class="form-actions">
     {% if available and not i.update_blocked %}
     <form method="post" action="/admin/updates/install"><button class="button button-primary" {% if i.update_install_requested_at %}disabled{% endif %}>{% if i.update_install_requested_at %}Starting…{% else %}Install {{ i.update_available_version }}{% endif %}</button></form>
     {% endif %}
-    <form method="post" action="/admin/updates/check"><button class="button" {% if i.update_check_requested_at %}disabled{% endif %}><i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i>{% if i.update_check_requested_at %}Checking…{% else %}Check now{% endif %}</button></form>
+    <form method="post" action="/admin/updates/check"><button class="button" {% if i.update_check_requested_at %}disabled{% endif %}><i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i>{% if i.update_check_requested_at %}Checking…{% else %}Check Now{% endif %}</button></form>
   </div>
   {% endif %}
 </section>
@@ -69,15 +69,15 @@
 <section class="panel update-version" id="dbt" {{ poll("dbt", dbt.busy) }}>
   <h2>dbt</h2>
   <dl class="details">
-    <dt>In use</dt>
-    <dd>{% if i.dbt_version %}dbt {{ i.dbt_version }}{% set d = dbt_installs.get(i.dbt_version) %}{% if d and d.duckdb_version %} <span class="muted">· DuckDB {{ d.duckdb_version }}</span>{% endif %}{% else %}<span class="status status-warn">Not installed yet</span> <span class="muted">The worker installs it when it starts.</span>{% endif %}</dd>
+    <dt>In Use</dt>
+    <dd>{% if i.dbt_version %}dbt {{ i.dbt_version }}{% set d = dbt_installs.get(i.dbt_version) %}{% if d and d.duckdb_version %} <span class="muted">· DuckDB {{ d.duckdb_version }}</span>{% endif %}{% else %}<span class="status status-warn">Not Installed Yet</span> <span class="muted">The worker installs it when it starts.</span>{% endif %}</dd>
     {% if i.dbt_checked_at %}
-    <dt>{{ dbt_channels[i.dbt_channel] }} channel</dt>
+    <dt>{{ dbt_channels[i.dbt_channel] }} Channel</dt>
     <dd>{% if dbt_available %}<span class="status status-type">dbt {{ i.dbt_available }}</span>{% elif i.dbt_available %}Up to date{% else %}—{% endif %} <span class="muted">· Checked {{ datetime(i.dbt_checked_at) }}</span></dd>
     {% endif %}
     {% if dbt_pinned %}
     <dt>Pinned</dt>
-    <dd><ul class="plain-list">{% for version, envs in dbt_pinned.items() %}{% set d = dbt_installs.get(version) %}<li>dbt {{ version }} <span class="muted">· {{ envs|join(", ") }}</span>{% if d and d.status == "failed" %} <span class="status status-danger">Couldn't install</span>{% elif not d or d.status != "installed" %} <span class="status status-warn">Installing</span>{% endif %}</li>{% endfor %}</ul></dd>
+    <dd><ul class="plain-list">{% for version, envs in dbt_pinned.items() %}{% set d = dbt_installs.get(version) %}<li>dbt {{ version }} <span class="muted">· {{ envs|join(", ") }}</span>{% if d and d.status == "failed" %} <span class="status status-danger">Couldn't Install</span>{% elif not d or d.status != "installed" %} <span class="status status-warn">Installing</span>{% endif %}</li>{% endfor %}</ul></dd>
     {% endif %}
   </dl>
   {% if i.dbt_check_error %}<p class="form-error" role="alert">{{ i.dbt_check_error }}</p>{% endif %}
@@ -86,7 +86,7 @@
     {% if dbt_available and not i.dbt_blocked and i.dbt_version %}
     <form method="post" action="/admin/updates/dbt/install"><button class="button button-primary" {% if i.dbt_install_requested_at %}disabled{% endif %}>{% if i.dbt_install_requested_at %}Installing…{% else %}Install dbt {{ i.dbt_available }}{% endif %}</button></form>
     {% endif %}
-    <form method="post" action="/admin/updates/dbt/check"><button class="button" {% if i.dbt_check_requested_at %}disabled{% endif %}><i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i>{% if i.dbt_check_requested_at %}Checking…{% else %}Check now{% endif %}</button></form>
+    <form method="post" action="/admin/updates/dbt/check"><button class="button" {% if i.dbt_check_requested_at %}disabled{% endif %}><i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i>{% if i.dbt_check_requested_at %}Checking…{% else %}Check Now{% endif %}</button></form>
   </div>
 </section>
 
@@ -106,18 +106,18 @@
     <p class="field-hint">Checked every five minutes. Before installing, the updater waits for running runs to finish and backs up Postgres to <code>backups/</code> beside <code>.env</code>, keeping the last five; if the new version doesn't start, it goes back to the old one. A version behind this database's migrations is never installed.</p>
     <div class="inline-form">
       {{ picker("track", "Track", tracks, "Releases follow main until the repository has one.") }}
-      {{ picker("mode", "New versions", modes, "Tell admins sends each new version as an alert.") }}
+      {{ picker("mode", "New Versions", modes, "Tell Admins sends each new version as an alert.") }}
     </div>
     <h3>dbt</h3>
     <p class="field-hint">Checked every hour. A new version installs only when MotherDuck supports the DuckDB it comes with. Every environment runs this dbt unless it pins one, and versions nothing uses are removed.</p>
     <div class="inline-form">
-      {{ picker("dbt_channel", "Release channel", dbt_channels, "Stable is what dbt Labs recommends, Latest every release, and Extended releases supported for longer.") }}
-      {{ picker("dbt_mode", "New versions", dbt_modes, "Off keeps every environment on the dbt it runs now.") }}
+      {{ picker("dbt_channel", "Release Channel", dbt_channels, "Stable is what dbt Labs recommends, Latest every release, and Extended releases supported for longer.") }}
+      {{ picker("dbt_mode", "New Versions", dbt_modes, "Off keeps every environment on the dbt it runs now.") }}
     </div>
 
     {% set auto_off = form.mode != "auto" and form.dbt_mode != "auto" %}
     {% set when_auto = 'data-enabled-when="mode:auto|dbt_mode:auto"' ~ (" disabled" if auto_off else "") %}
-    <h3 id="window-label">Update window</h3>
+    <h3 id="window-label">Update Window</h3>
     <p class="field-hint">Automatic updates, of Duckbuild and of dbt, start only between these times. Leave them empty to allow any time.</p>
     <div class="update-window" role="group" aria-labelledby="window-label">
       <div class="inline-form">
@@ -132,7 +132,7 @@
           {% if errors.window_end %}<p class="field-error">{{ errors.window_end }}</p>{% endif %}
         </div>
         <div class="field {% if errors.timezone %}has-error{% endif %} {% if auto_off %}is-disabled{% endif %}">
-          <label for="update-timezone">Time zone</label>
+          <label for="update-timezone">Time Zone</label>
           {{ timezone_select("update-timezone", "timezone", timezones, form.timezone, when_auto) }}
           {% if errors.timezone %}<p class="field-error">{{ errors.timezone }}</p>{% endif %}
         </div>
@@ -153,9 +153,9 @@
         <td>{{ u.from_version }} → {{ u.to_version }}<br><span class="muted">{{ datetime(u.started_at) }}{% if u.requested_by_name %} · {{ u.requested_by_name }}{% endif %}</span></td>
         <td data-label="Status">
           {% if u.status == "done" %}<span class="status status-ok">Installed</span>
-          {% elif u.status in ("failed", "rolled_back") %}<span class="status status-danger">{{ "Rolled back" if u.status == "rolled_back" else "Failed" }}</span>
+          {% elif u.status in ("failed", "rolled_back") %}<span class="status status-danger">{{ "Rolled Back" if u.status == "rolled_back" else "Failed" }}</span>
           {% elif u.status == "cancelled" %}<span class="status status-muted">Cancelled</span>
-          {% else %}<span class="status status-warn">In progress</span>{% endif %}
+          {% else %}<span class="status status-warn">In Progress</span>{% endif %}
         </td>
         <td data-label="Detail">
           {% if u.error %}<span class="update-error">{{ u.error }}</span>{% endif %}

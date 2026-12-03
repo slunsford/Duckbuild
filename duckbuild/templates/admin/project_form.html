@@ -1,22 +1,22 @@
 {% extends "base.html" %}
 {% from "_macros.html" import field, breadcrumbs %}
-{% block title %}{% if project %}{{ project.name }}{% else %}New project{% endif %}{% endblock %}
+{% block title %}{% if project %}{{ project.name }}{% else %}New Project{% endif %}{% endblock %}
 {% block content %}
 {% if project %}
 {{ breadcrumbs([(project.name, "/admin/projects/" ~ project.slug), ("Edit", None)]) }}
 <header class="page-header"><h1>Edit {{ project.name }}</h1></header>
 {% else %}
-<header class="page-header"><h1>New project</h1></header>
+<header class="page-header"><h1>New Project</h1></header>
 {% endif %}
 <form class="form" method="post" action="{% if project %}/admin/projects/{{ project.slug }}{% else %}/admin/projects{% endif %}">
   {{ field("name", "Name", values, errors, required=True, hint="Shown in the project picker, e.g. Analytics.") }}
   {{ field("slug", "Slug", values, errors, required=True, hint="Used in environment URLs, e.g. analytics. Follows the name until you set your own. Changing it changes those URLs.", attrs='data-slug-from="name"') }}
   {{ field("repo_url", "Repository URL", values, errors, required=True, hint="e.g. https://github.com/acme/analytics.git") }}
-  {{ field("dbt_project_dir", "dbt project directory", values, errors, required=True, hint="Where dbt_project.yml lives, relative to the repository root.") }}
-  {{ field("pages_dir", "Docs pages directory", values, errors, required=True, hint="Markdown and HTML pages published with the docs, relative to the repository root.") }}
+  {{ field("dbt_project_dir", "dbt Project Directory", values, errors, required=True, hint="Where dbt_project.yml lives, relative to the repository root.") }}
+  {{ field("pages_dir", "Docs Pages Directory", values, errors, required=True, hint="Markdown and HTML pages published with the docs, relative to the repository root.") }}
   {% if project %}
   <fieldset>
-    <legend>Semantic layer</legend>
+    <legend>Semantic Layer</legend>
     <p class="field-hint">Agents and apps with a token that can query metrics use it to list this project's metrics and run metric queries, against what an environment last built. It needs a MotherDuck Business or Enterprise plan, for the read-only tokens queries run with.</p>
     <div class="field {% if errors.get('semantic_environment_id') %}has-error{% endif %}">
       <label for="semantic_environment_id">Environment</label>
@@ -31,7 +31,7 @@
     <div class="field {% if errors.get('semantic_connection_id') %}has-error{% endif %}">
       <label for="semantic_connection_id">Connection</label>
       <select id="semantic_connection_id" name="semantic_connection_id">
-        <option value="">Choose one</option>
+        <option value="">Choose One</option>
         {% for c in semantic_connections %}<option value="{{ c.id }}" {% if values.get('semantic_connection_id') == c.id %}selected{% endif %}>{{ c.name }}{% if c.organization %} ({{ c.organization }}){% endif %}</option>{% endfor %}
       </select>
       {% if errors.get('semantic_connection_id') %}<p class="field-error">{{ errors.semantic_connection_id }}</p>
@@ -47,9 +47,9 @@
     </div>
   </fieldset>
   <fieldset>
-    <legend>Run history</legend>
+    <legend>Run History</legend>
     <div class="field {% if errors.get('history_connection_id') %}has-error{% endif %}">
-      <label for="history_connection_id">Copy to MotherDuck as</label>
+      <label for="history_connection_id">Copy to MotherDuck As</label>
       <select id="history_connection_id" name="history_connection_id">
         <option value="">None: keep it in Duckbuild only</option>
         {% for c in semantic_connections %}<option value="{{ c.id }}" {% if values.get('history_connection_id') == c.id %}selected{% endif %}>{{ c.name }}{% if c.organization %} ({{ c.organization }}){% endif %}</option>{% endfor %}
@@ -60,13 +60,13 @@
   </fieldset>
   {% endif %}
   <div class="form-actions">
-    <button class="button button-primary">{% if project %}Save{% else %}Create project{% endif %}</button>
+    <button class="button button-primary">{% if project %}Save{% else %}Create Project{% endif %}</button>
     <a class="button" href="/admin/projects{% if project %}/{{ project.slug }}{% endif %}">Cancel</a>
   </div>
 </form>
 {% if project %}
 <section class="panel danger-zone">
-  <h2>Delete project</h2>
+  <h2>Delete Project</h2>
   {% if errors.get("delete") %}<p class="field-error">{{ errors.delete }}</p>{% endif %}
   <p>This removes Duckbuild's record of the project. The repository and MotherDuck are left as they are. A project with environments can't be deleted.</p>
   <form class="inline-form" method="post" action="/admin/projects/{{ project.slug }}/delete">

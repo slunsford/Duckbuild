@@ -62,7 +62,7 @@ def test_alerts_on_new_failure_and_recovery_only(worker, sql, repo, job):
     html = sent[0]["html"]
     assert ">Failed</span>" in html and "Nightly in Main › Prod failed" in html
     assert "1 of 1: dbt build" in html and "model.analytics.orders" in html
-    assert f'href="http://testserver/runs/{first_failure}"' in html and ">View run</a>" in html
+    assert f'href="http://testserver/runs/{first_failure}"' in html and ">View Run</a>" in html
 
     run_job(worker, sql, job)
     assert len(deliveries(sql)) == 2  # Still failing: no more email.
@@ -432,13 +432,13 @@ def test_a_key_that_is_set_shows_only_a_rotate_button(app, admin, sql):
     browser, _ = admin
     before = browser.get("/admin/email").text
     assert (
-        "Rotate key" not in before and 'for="api_key">API key</label>' in before
+        "Rotate Key" not in before and 'for="api_key">API Key</label>' in before
     )  # Not set: the field is right there.
 
     browser.post("/admin/email/key", data={"api_key": RESEND_KEY})
     after = browser.get("/admin/email").text
-    assert '<details class="rotate">' in after and "Rotate key" in after and "New API key" in after
-    assert "Replace API key" not in after and RESEND_KEY not in after
+    assert '<details class="rotate">' in after and "Rotate Key" in after and "New API Key" in after
+    assert "Replace API Key" not in after and RESEND_KEY not in after
 
     failed = browser.post("/admin/email/key", data={"api_key": "   "})
     assert (

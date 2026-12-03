@@ -271,7 +271,7 @@ def test_non_admins_see_environments_but_cannot_change_them(app, admin, sql):
     for path in ("/prod/edit", "/prod/edit/alerts", "/projects/main/environments/new"):
         assert operator.get(path).status_code == 403, path
     page = operator.get("/environments").text
-    assert "New environment" not in page and "Reconcile" not in page
+    assert "New Environment" not in page and "Reconcile" not in page
     for path in ("/", "/jobs", f"/jobs/{job}"):
         assert 'href="/prod"' in operator.get(path).text, path
 
@@ -317,12 +317,12 @@ def test_every_trail_is_the_same_breadcrumbs(admin, sql):
     # Each page's trail is its parent's with one more step.
     assert trail("/prod") == ["Environments", "Production"]
     assert trail("/prod/edit") == ["Environments", "Production", "Edit"]
-    assert trail("/prod/jobs/new") == ["Environments", "Production", "New job"]
+    assert trail("/prod/jobs/new") == ["Environments", "Production", "New Job"]
     assert trail(f"/jobs/{job['id']}") == ["Environments", "Production", "Deploy Prod"]
     assert trail(f"/jobs/{job['id']}/edit") == ["Environments", "Production", "Deploy Prod", "Edit"]
     assert trail(f"/runs/{by_job}") == ["Environments", "Production", "Deploy Prod", f"Run #{by_job}"]
     assert trail(f"/runs/{on_its_own}") == ["Environments", "Production", f"Run #{on_its_own}"]
-    assert trail("/projects/main/environments/new") == ["Environments", "New environment"]
+    assert trail("/projects/main/environments/new") == ["Environments", "New Environment"]
     assert trail("/projects/main/environments/reconcile") == ["Environments", "Reconcile with MotherDuck"]
     assert trail("/admin/projects/main/edit") == ["Main", "Edit"]
     # A page with nothing above it has no trail.

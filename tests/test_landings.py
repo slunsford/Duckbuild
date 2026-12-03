@@ -268,7 +268,7 @@ def test_the_job_form_sets_the_flights_trigger(app, admin, sql, keys, worker, re
 
     page = browser.get("/main/prod/jobs/new?type=flights").text
     assert (
-        "Flights landed" in page
+        "Flights Landed" in page
         and 'id="landed-flights-label">Flights</p>' in page
         and 'value="orders"' not in page
     )
@@ -324,7 +324,7 @@ def test_a_job_can_watch_all_flights_including_later_ones(app, admin, sql):
 
     orders = add_flight("orders")
     page = browser.get("/main/prod/jobs/new?type=flights").text
-    assert "All, including flights deployed later" in page
+    assert "All, Including Flights Deployed Later" in page
     created = browser.post(
         "/main/prod/jobs",
         data={

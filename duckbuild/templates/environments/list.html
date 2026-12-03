@@ -5,7 +5,7 @@
 {% if ctx.can("admin") and ctx.project %}
 {% call deploy_header("/environments") %}
   {% if environments %}<a class="button" href="{{ ctx.environments_path() }}/reconcile"><i class="fa-solid fa-scale-balanced" aria-hidden="true"></i>Reconcile</a>{% endif %}
-  <a class="button button-primary" href="{{ ctx.environments_path() }}/new"><i class="fa-solid fa-plus" aria-hidden="true"></i>New environment</a>
+  <a class="button button-primary" href="{{ ctx.environments_path() }}/new"><i class="fa-solid fa-plus" aria-hidden="true"></i>New Environment</a>
 {% endcall %}
 {% else %}{{ deploy_header("/environments") }}{% endif %}
 

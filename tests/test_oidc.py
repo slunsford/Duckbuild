@@ -177,7 +177,7 @@ def test_set_up_test_switch_and_sign_in(app, admin, sql, provider):
     # The sign-in page offers the provider, and a passkey beside it.
     visitor = app.browser()
     login = visitor.get("/login").text
-    assert "Sign in with Example" in login and "Sign in with a passkey" in login
+    assert "Sign In with Example" in login and "Sign In with a Passkey" in login
 
     ada, landed = sign_in(app, provider, **ADA)
     assert landed.headers["location"] == "/account"
@@ -278,7 +278,7 @@ def test_rotating_the_certificate(app, admin, sql, provider):
     browser.post("/admin/sign-in/keys")  # Only one waits at a time.
     rows = sql.execute("select id, verified_at from oidc_keys order by id").fetchall()
     assert len(rows) == 2 and rows[1]["verified_at"] is None
-    assert "Waiting for a test sign-in" in browser.get("/admin/sign-in").text
+    assert "Waiting for a Test Sign-in" in browser.get("/admin/sign-in").text
     jwks = app.browser().get("/oidc/jwks.json").json()
     assert len(jwks["keys"]) == 2 and all(k["kid"] and k["x5c"] for k in jwks["keys"])
     pem = browser.get(f"/admin/sign-in/keys/{rows[1]['id']}/certificate.pem")
@@ -319,7 +319,7 @@ def test_a_new_instance_set_up_with_single_sign_on_only(app, sql, provider):
     )
 
     saved = browser.post("/setup/sso", data={"code": app.setup_code, **provider_form})
-    assert saved.status_code == 200 and "Sign in with Example" in saved.text
+    assert saved.status_code == 200 and "Sign In with Example" in saved.text
     assert "PRIVATE KEY" not in saved.text
     assert browser.get("/setup/sso/certificate.pem").text.startswith("-----BEGIN CERTIFICATE-----")
     # Saving again keeps the certificate, which may be uploaded by now.
@@ -331,7 +331,7 @@ def test_a_new_instance_set_up_with_single_sign_on_only(app, sql, provider):
     started = browser.post("/setup/sso/sign-in", data={"code": app.setup_code}, follow_redirects=False)
     failed = provider.sign_in(browser, started.headers["location"], **ADA)
     assert failed.status_code == 400 and "the certificate isn&#39;t registered" in failed.text
-    assert "Setup code" in failed.text  # The code wasn't carried back; it's asked for again.
+    assert "Setup Code" in failed.text  # The code wasn't carried back; it's asked for again.
 
     provider.trust(sql)
     started = browser.post("/setup/sso/sign-in", data={"code": app.setup_code}, follow_redirects=False)
@@ -437,7 +437,7 @@ def test_passkeys_alongside_single_sign_on(app, admin, sql, provider):
     # Ada signed in at the provider just now (the test), so her passkey works.
     assert app.sign_in(app.browser(), authenticator).status_code == 200
     page = browser.get("/account").text
-    assert "Add a passkey" in page and "Yours work until" in page
+    assert "Add a Passkey" in page and "Yours work until" in page
 
     # A month on without signing in at the provider, it doesn't: removing her there locks her out here too.
     sql.execute("update users set oidc_signed_in_at = now() - interval '31 days'")

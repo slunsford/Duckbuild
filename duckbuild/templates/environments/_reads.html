@@ -1,5 +1,5 @@
 {#- As the form's Reads data from section: the flights environment's raw data, then what's attached by hand. #}
-<dt>Reads data from</dt>
+<dt>Reads Data From</dt>
 <dd>{% if reads or reads_from or attachments %}<ul class="plain-list">
   {%- if reads %}<li><a href="{{ env_url(reads.flights.project_slug, reads.flights.slug) }}">{{ reads.flights.name }}</a>{% if reads.flights.project_slug != env.project_slug %} <span class="muted">in {{ reads.flights.project_name }}</span>{% endif %}: share <code>{{ reads.source[3:] }}</code>{% if reads.alias != reads.source[3:] %} as <code>{{ reads.alias }}</code>{% endif %}</li>
   {%- elif reads_from %}<li>{{ reads_from.name }} <span class="muted">(it has no share yet)</span></li>{% endif %}

@@ -1,17 +1,17 @@
 {% extends "base.html" %}
-{% block title %}Add a passkey{% endblock %}
+{% block title %}Add a Passkey{% endblock %}
 {% block page_class %}page-narrow{% endblock %}
 {% block content %}
 <section class="auth-card">
   {% if recovery and instance.sign_in_method == "passkeys" %}
-  <h1>Get back into {{ instance.name }}</h1>
+  <h1>Get Back into {{ instance.name }}</h1>
   <p>Create a passkey for <strong>{{ recovery.email }}</strong>. You'll sign in with it from now on.</p>
   <form class="passkey-form" data-passkey="register" data-options-url="/recover/{{ token }}/options" data-finish-url="/passkeys/register">
     <p class="form-error" role="alert" hidden></p>
-    <button class="button button-primary"><i class="fa-solid fa-key" aria-hidden="true"></i>Create passkey</button>
+    <button class="button button-primary"><i class="fa-solid fa-key" aria-hidden="true"></i>Create Passkey</button>
   </form>
   {% else %}
-  <h1>This link can't be used</h1>
+  <h1>This Link Can't Be Used</h1>
   <p>It has expired or was already used. Run <code>duckbuild use-passkeys</code> in the web container for a new one.</p>
   {% endif %}
 </section>

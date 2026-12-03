@@ -1,10 +1,10 @@
-# Writing pages
+# Writing Pages
 
 Hand-written pages sit beside the generated model, source and metric pages in each environment's docs. They live in the project's pages directory (`pages` unless the project sets another) and are published from the same commit as the environment's build, so a pull request's docs preview shows the pages it changes.
 
 Write in Markdown wherever you can. Everything on this page that works in plain Markdown also renders on GitHub, so a page reads well in the repository too. Reach for HTML only for what Markdown can't say: badges, cards, columns, collapsible sections and merged table cells.
 
-## Files and paths
+## Files and Paths
 
 - A `.md` file is rendered from Markdown. An `.html` file is used as written, from inside its `<body>` if it has one.
 - A file's path in the directory is its path in the docs: `pages/onboarding/metrics.md` is at `…/pages/onboarding/metrics/`.
@@ -37,7 +37,7 @@ Don't repeat the title as a `# Heading` when front matter sets it: the page's he
 
 A link that leads nowhere is listed on the run that built the docs, without failing it.
 
-A page with three or more `##` headings gets an "On this page" list beside it, so don't write a contents list by hand.
+A page with three or more `##` headings gets an "On This Page" list beside it, so don't write a contents list by hand.
 
 ## Headings
 
@@ -73,7 +73,7 @@ A plain quote, without a kind, is a quiet aside:
 
 > Comparing actuals with the original target keeps forecasts honest.
 
-## Diagrams and images
+## Diagrams and Images
 
 An image on a line of its own is shown as a framed figure. Its title, in quotes after the path, is its caption:
 
@@ -92,7 +92,7 @@ Markdown tables are styled like the app's. A wide one scrolls sideways rather th
 | Gross revenue | `orders.amount` | `payments.amount` | 0 |
 | Discounts | `orders.discount` | `payments.discount` | `refunds.discount` |
 
-## Collapsible sections
+## Collapsible Sections
 
 Use `<details>` for detail most readers can skip, and `open` for one that should start open. Leave a blank line after `<summary>` and before `</details>` so the Markdown between them is rendered.
 
@@ -127,7 +127,7 @@ A badge is a short label: a line's kind, a source system, a status. `<span class
 
 Use the same tone for the same meaning throughout a page. When a tone has to match something outside the docs, such as a system's brand color, set `style="color: …; background-color: …"` on the badge.
 
-## Cards and columns
+## Cards and Columns
 
 `<div class="cards">` lays out `<div class="card">`s in a grid, as many to a row as fit. A card takes the same tones as a badge, shown as a stripe across its top. `<div class="columns">` puts its `<div>`s side by side. Both fall to one column on a phone.
 
@@ -195,7 +195,7 @@ Currency rates kept in the repository.
 
 Leave a blank line inside each `<div>`, as with `<details>`, so its Markdown is rendered.
 
-## Other markup
+## Other Markup
 
 - `<p class="lead">` for a page's opening paragraph, set a little larger.
 - `<kbd>` for a key: <kbd>/</kbd> focuses a model page's filter.
@@ -203,7 +203,7 @@ Leave a blank line inside each `<div>`, as with `<details>`, so its Markdown is 
 - `<dl>`, `<dt>` and `<dd>` for a list of terms.
 - Code blocks with three backticks, inline code with one.
 
-## What's removed
+## What's Removed
 
 Pages are shown to people signed in to Duckbuild, so anything that could run is removed when the docs are built: scripts, `<style>` elements, event handlers such as `onclick`, `javascript:` links, forms, frames, embedded objects and inline `<svg>`. Inline `style` attributes keep only colors, spacing, borders, sizes and simple grid or flex layout.
 

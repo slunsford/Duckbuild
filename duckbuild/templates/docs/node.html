@@ -13,11 +13,11 @@
   <h2>Details</h2>
   <dl class="details">
     {% if r.result %}
-    <dt>Last {{ "test" if r.kind == "source" else "build" }}</dt>
+    <dt>Last {{ "Test" if r.kind == "source" else "Build" }}</dt>
     <dd>{{ result_chip(r.result) }} {{ datetime(r.result.finished_at) }}{% if r.result.run_id and ctx.can("operator") %} · <a href="/runs/{{ r.result.run_id }}">Run #{{ r.result.run_id }}</a>{% endif %}</dd>
     {% endif %}
     {% if r.result and r.result.rows is not none %}<dt>Rows</dt><dd>{{ "{:,}".format(r.result.rows) }} in the last build</dd>{% endif %}
-    {% if v.row_count is not none %}<dt>Row count</dt><dd>{{ v.row_count }}</dd>{% endif %}
+    {% if v.row_count is not none %}<dt>Row Count</dt><dd>{{ v.row_count }}</dd>{% endif %}
     {% if r.layer %}<dt>Layer</dt><dd>{{ r.layer|capitalize }} <span class="muted">· {{ layer_from[r.layer_from] }}</span></dd>{% endif %}
     {% if v.materialized %}<dt>Materialized</dt><dd>{{ v.materialized }}</dd>{% endif %}
     {% if v.loader %}<dt>Loader</dt><dd>{{ v.loader }}</dd>{% endif %}
@@ -49,7 +49,7 @@
         <td data-label="Column"><code>{{ c.name }}</code></td>
         <td data-label="Type">{% if c.type %}<code class="docs-type">{{ c.type|lower }}</code>{% endif %}</td>
         <td data-label="Description" class="docs-prose">{{ c.description_html }}</td>
-        <td data-label="Tests">{% for t in c.tests %}<span class="status status-{{ t.status|docs_status }}" title="{{ t.status or 'Not run yet' }}">{{ t.name }}</span> {% endfor %}</td>
+        <td data-label="Tests">{% for t in c.tests %}<span class="status status-{{ t.status|docs_status }}" title="{{ t.status or 'Not Run Yet' }}">{{ t.name }}</span> {% endfor %}</td>
       </tr>
       {%- endfor %}
     </tbody>
@@ -72,7 +72,7 @@
 
 {% for sm in v.semantic_models %}
 <section class="panel docs-semantic" data-filter-group>
-  <h2>Semantic model <code>{{ sm.name }}</code></h2>
+  <h2>Semantic Model <code>{{ sm.name }}</code></h2>
   {% if sm.description_html %}<div class="docs-prose">{{ sm.description_html }}</div>{% endif %}
   {% for title, items in (("Entities", sm.entities), ("Dimensions", sm.dimensions), ("Measures", sm.measures)) if items %}
   <div data-filter-group>
@@ -97,11 +97,11 @@
   {{ lineage_graph(v) }}
   <div class="docs-lineage-columns">
     <div data-filter-group>
-      <h3>Built from</h3>
+      <h3>Built From</h3>
       {% if v.parents %}<ul class="plain-list">{% for p in v.parents %}<li data-filter-row>{{ resource_link(p) }}</li>{% endfor %}</ul>{% else %}<p class="muted">Nothing upstream.</p>{% endif %}
     </div>
     <div data-filter-group>
-      <h3>Used by</h3>
+      <h3>Used By</h3>
       {% if v.children %}<ul class="plain-list">{% for c in v.children %}<li data-filter-row>{{ resource_link(c) }}</li>{% endfor %}</ul>{% else %}<p class="muted">Nothing downstream.</p>{% endif %}
     </div>
   </div>

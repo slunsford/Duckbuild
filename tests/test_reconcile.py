@@ -291,7 +291,7 @@ def test_editing_what_an_environment_owns(admin, sql):
     assert "Restore the database" in browser.post(f"{owned}/shares/{share_id}/restore").text
 
     page = browser.get("/prod/edit/databases").text
-    assert "Databases it owns" in page and "analytics_marts" in page
+    assert "Databases It Owns" in page and "analytics_marts" in page
     protected = browser.post(f"{owned}/databases", data={"name": "my_db"})
     assert "MotherDuck&#39;s default database" in protected.text
     assert (
@@ -318,7 +318,7 @@ def test_check_then_apply(admin, sql, worker):
     worker.run_statements = lambda token, statements, work_dir: ran.append((token, statements))
 
     page = browser.get("/projects/main/environments/reconcile")
-    assert "Not checked yet" in page.text and "Prod writer" in page.text
+    assert "Not Checked Yet" in page.text and "Prod writer" in page.text
 
     assert browser.post("/projects/main/environments/reconcile", follow_redirects=False).status_code == 303
     # A second request while one is under way doesn't queue another.
@@ -342,7 +342,7 @@ def test_check_then_apply(admin, sql, worker):
         "Grant read on marts to role analysts",
     ]
     page = browser.get("/projects/main/environments/reconcile").text
-    assert "Recorded on first read" in page and "Apply 3 changes" in page and "every 2s" not in page
+    assert "Recorded on First Read" in page and "Apply 3 Changes" in page and "every 2s" not in page
 
     # Mark one of the imported databases removed, so the next plan has a drop that needs confirming.
     stale_id = sql.execute("select id from environment_databases where name = 'stale_db'").fetchone()["id"]
@@ -359,7 +359,7 @@ def test_check_then_apply(admin, sql, worker):
     drop = next(o for o in plan["operations"] if o["action"] == "drop_database")
     assert (
         drop["confirm"]
-        and "Needs your confirmation" in browser.get("/projects/main/environments/reconcile").text
+        and "Needs Your Confirmation" in browser.get("/projects/main/environments/reconcile").text
     )
 
     # Applied without ticking the drop: everything else runs, the drop doesn't.
@@ -626,7 +626,7 @@ def test_checking_finds_leftovers_from_the_latest_run(admin, sql, worker):
         "Drop table analytics_prod.main.hand_made",
         "Drop view analytics_prod.main.old_orders",
     }
-    assert "No longer built by dbt" in browser.get(page).text
+    assert "No Longer Built by dbt" in browser.get(page).text
 
     # Keeping the hand-made table leaves it alone, now and in later checks.
     browser.post(
@@ -649,7 +649,7 @@ def test_checking_finds_leftovers_from_the_latest_run(admin, sql, worker):
 
     # The environment's Databases tab lists what's kept, and stopping keeping it offers the drop again.
     tab = browser.get("/prod/edit/databases").text
-    assert "Kept tables" in tab and "analytics_prod.main.hand_made" in tab
+    assert "Kept Tables" in tab and "analytics_prod.main.hand_made" in tab
     kept_id = sql.execute("select id from kept_relations").fetchone()["id"]
     browser.post(f"/prod/owned/kept/{kept_id}/remove")
     assert sql.execute("select count(*) as n from kept_relations").fetchone()["n"] == 0
@@ -836,9 +836,9 @@ def test_a_blocked_run_offers_its_fix_then_runs_again(admin, sql, worker):
     assert {s["status"] for s in sql.execute("select status::text as status from run_steps")} == {"skipped"}
 
     page = browser.get(run_path).text
-    assert "Blocked" in page and "What's blocking it" in page
+    assert "Blocked" in page and "What's Blocking It" in page
     assert "Attach share ingest, which Production&#39;s runs read as ingest" in page
-    assert "Apply and run again" in page and "every 2s" not in page
+    assert "Apply and Run Again" in page and "every 2s" not in page
 
     # The plan shows on the reconcile page too, as read for this run.
     assert (
@@ -898,7 +898,7 @@ def test_operators_can_fix_a_blocked_run_but_only_what_adds(admin, app, sql, wor
     operator = make_viewer(app, browser, role="operator")
     page = operator.get(run_path).text
     assert (
-        "Apply and run again" in page and "See the whole plan" not in page
+        "Apply and Run Again" in page and "See the Whole Plan" not in page
     )  # The plan's page is for admins.
     assert "stale_db" not in page
     operator.post(f"{run_path}/fix")

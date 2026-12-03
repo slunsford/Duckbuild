@@ -11,7 +11,7 @@
 {% set shown_outcomes = blocked.state in ("applying", "applied", "failed") %}
 <section id="blocked" class="panel reconcile-plan blocked-run" aria-live="polite"
   {% if blocked.active %}hx-get="/runs/{{ run.id }}/fix" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
-  <h2>What's blocking it</h2>
+  <h2>What's Blocking It</h2>
   <p class="run-error form-error" role="alert">{{ run.error }}</p>
 
   <div class="plan-status">
@@ -38,7 +38,7 @@
     </p>
     {% if blocked.state in ("none", "out_of_date", "failed") or (blocked.state == "ready" and not blocked.operations) %}
     <form method="post" action="/runs/{{ run.id }}/fix/check">
-      <button class="button"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>Check again</button>
+      <button class="button"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>Check Again</button>
     </form>
     {% endif %}
   </div>
@@ -64,7 +64,7 @@
   {% endif %}
 
   {% if blocked.findings and blocked.state not in ("none", "reading") %}
-  <h3>Can't be fixed from here</h3>
+  <h3>Can't Be Fixed from Here</h3>
   <ul class="plain-list">
     {% for f in blocked.findings %}
     {% if f.kind == "read_error" %}
@@ -78,8 +78,8 @@
 
   {% if blocked.state == "ready" and blocked.operations %}
   <form class="form-actions" method="post" action="/runs/{{ run.id }}/fix">
-    <button class="button button-primary"><i class="fa-solid fa-wrench" aria-hidden="true"></i>Apply and run again</button>
-    {% if ctx.can("admin") %}<a href="{{ ctx.environments_path(run.project_slug) }}/reconcile">See the whole plan</a>{% endif %}
+    <button class="button button-primary"><i class="fa-solid fa-wrench" aria-hidden="true"></i>Apply and Run Again</button>
+    {% if ctx.can("admin") %}<a href="{{ ctx.environments_path(run.project_slug) }}/reconcile">See the Whole Plan</a>{% endif %}
   </form>
   {% endif %}
 </section>

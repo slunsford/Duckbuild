@@ -58,7 +58,7 @@ def failure_message():
 def test_a_device_is_turned_on_from_the_account_page(app, admin, sql, keys):
     browser, _ = admin
     page = browser.get("/account").text
-    assert 'id="notifications"' in page and "Turn on for this device" in page
+    assert 'id="notifications"' in page and "Turn On for This Device" in page
     instance = sql.execute("select vapid_public_key, vapid_secret_id from instance").fetchone()
     assert instance["vapid_public_key"] and f'data-push-key="{instance["vapid_public_key"]}"' in page
     sealed = sql.execute(

@@ -27,7 +27,7 @@ def test_a_photo_is_cropped_square_and_shown(app, admin, sql):
 
     url = f"/avatars/{user['id']}?v={user['photo_version']}"
     page = browser.get("/account").text
-    assert f'<img src="{url}"' in page and "Change photo" in page and "Remove photo" in page
+    assert f'<img src="{url}"' in page and "Change Photo" in page and "Remove Photo" in page
     assert "tab-avatar" in page
     assert url in browser.get("/admin/users").text
 

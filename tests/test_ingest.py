@@ -45,7 +45,7 @@ def test_a_flights_environment_holds_raw_data_and_keeps_a_share(admin, sql):
 
     page = browser.get("/ingest").text
     assert (
-        "Flights environment" in page and "No dbt or local environment yet" in page and "New job" not in page
+        "Flights environment" in page and "No dbt or local environment yet" in page and "New Job" not in page
     )
     # A flights environment has no jobs, and job forms don't offer it.
     assert browser.get("/ingest/jobs/new").status_code == 404
@@ -89,10 +89,10 @@ def test_a_dbt_environment_reads_the_projects_flights_environment(admin, sql):
         {"grantee_type": "user", "grantee": "prod_sa", "environments": ["Production"], "connection_ids": [1]}
     ]
     assert (
-        "Read by" in browser.get("/ingest").text and "prod_sa" in browser.get("/ingest/edit/databases").text
+        "Read By" in browser.get("/ingest").text and "prod_sa" in browser.get("/ingest/edit/databases").text
     )
     page = browser.get("/prod").text
-    assert "Reads data from" in page and "share <code>ingest</code></li>" in page
+    assert "Reads Data From" in page and "share <code>ingest</code></li>" in page
 
     # The alias belongs to the raw data, so it can't also be attached by hand.
     clash = browser.post("/prod", data={**ENV, "attach_alias": "ingest", "attach_source": "md:other"})

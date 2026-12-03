@@ -8,7 +8,7 @@
       {% if motherduck_taken %}disabled{% endif %}
       hx-post="{{ url }}/schedules/convert" hx-include="closest form" hx-target="closest .schedule-picker" hx-swap="outerHTML"> Schedule in MotherDuck</label>
     <span class="info-tip">
-      <button type="button" class="info-tip-button" aria-expanded="false" aria-label="How scheduling in MotherDuck differs"><i class="fa-solid fa-circle-info" aria-hidden="true"></i></button>
+      <button type="button" class="info-tip-button" aria-expanded="false" aria-label="How Scheduling in MotherDuck Differs"><i class="fa-solid fa-circle-info" aria-hidden="true"></i></button>
       <span class="info-tip-text" role="tooltip">
         <span>MotherDuck starts it on the flight's own cron, so it keeps going while Duckbuild is down. But:</span>
         <span>It's in UTC only, and doesn't follow daylight saving.</span>

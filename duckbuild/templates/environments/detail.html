@@ -18,32 +18,32 @@
   <dl class="details">
     <dt>Follows</dt><dd>{{ ref_kinds[env.ref_kind] }}{% if env.ref_name %} <code>{{ env.ref_name }}</code>{% endif %}</dd>
     <dt>Connection</dt><dd>{% if ctx.can("admin") %}<a href="/admin/connections/{{ env.connection_id }}">{{ env.connection_name }}</a>{% else %}{{ env.connection_name }}{% endif %}{% if env.organization %} <span class="muted">in {{ env.organization }}</span>{% endif %}</dd>
-    <dt>Service account</dt><dd><code>{{ env.service_account }}</code></dd>
+    <dt>Service Account</dt><dd><code>{{ env.service_account }}</code></dd>
     {% if env.kind == "flights" %}
-    <dt>Flights write to</dt><dd><code>{{ env.target_database }}</code></dd>
-    <dt>Flights directory</dt><dd><code>{{ env.flights_dir }}/</code></dd>
-    <dt>Database config key</dt><dd>{% if env.flight_database_key %}<code>{{ env.flight_database_key }}</code>{% else %}None{% endif %}</dd>
-    <dt>Deploy snapshots</dt><dd>Kept {{ env.snapshot_keep_days }} days{% if env.deploy_without_snapshot %}; deploys go ahead without one when it can&#39;t be taken{% endif %}</dd>
-    <dt>Pull request runs</dt><dd>Up to {{ env.pr_flight_minutes }} minutes each</dd>
-    <dt>dbt sources call it</dt><dd><code>{{ env.source_name }}</code></dd>
+    <dt>Flights Write To</dt><dd><code>{{ env.target_database }}</code></dd>
+    <dt>Flights Directory</dt><dd><code>{{ env.flights_dir }}/</code></dd>
+    <dt>Database Config Key</dt><dd>{% if env.flight_database_key %}<code>{{ env.flight_database_key }}</code>{% else %}None{% endif %}</dd>
+    <dt>Deploy Snapshots</dt><dd>Kept {{ env.snapshot_keep_days }} days{% if env.deploy_without_snapshot %}; deploys go ahead without one when it can&#39;t be taken{% endif %}</dd>
+    <dt>Pull Request Runs</dt><dd>Up to {{ env.pr_flight_minutes }} minutes each</dd>
+    <dt>dbt Sources Call It</dt><dd><code>{{ env.source_name }}</code></dd>
     <dt>Share</dt><dd>{% if flights and flights.share_name %}<code>{{ flights.share_name }}</code>, kept by Duckbuild{% else %}None yet{% endif %}</dd>
-    <dt>Read by</dt>
+    <dt>Read By</dt>
     <dd>{% if readers %}<ul class="plain-list">{% for r in readers %}<li><a href="{{ env_url(r.project_slug, r.slug) }}">{{ r.name }}</a>{% if r.project_slug != env.project_slug %} <span class="muted">in {{ r.project_name }}</span>{% endif %} {% if r.kind == "local" %}<span class="muted">by developers{% if r.developers %}: {% for d in r.developers %}{{ d.grantee_type }} <code>{{ d.grantee }}</code>{{ ", " if not loop.last }}{% endfor %}{% else %}, none listed yet{% endif %}</span>{% else %}<span class="muted">as <code>{{ r.service_account }}</code></span>{% endif %}</li>{% endfor %}</ul>{% else %}No dbt or local environment yet{% endif %}</dd>
     {% elif env.kind == "guides" %}
-    <dt>Guides directory</dt><dd><code>{{ env.guides_dir }}/</code></dd>
+    <dt>Guides Directory</dt><dd><code>{{ env.guides_dir }}/</code></dd>
     {% else %}
-    <dt>Builds into</dt><dd><code>{{ env.target_database }}.{{ env.dbt_schema or "main" }}</code>{% if not env.dbt_schema %} <span class="muted">(dbt's default schema)</span>{% endif %}</dd>
-    <dt>dbt target</dt><dd><code>{{ env.dbt_target }}</code></dd>
-    <dt>dbt version</dt><dd>{% if env.dbt_version %}{{ env.dbt_version }} <span class="muted">(pinned)</span>{% elif dbt_instance %}{{ dbt_instance }} <span class="muted">(default)</span>{% else %}Default{% endif %}</dd>
+    <dt>Builds Into</dt><dd><code>{{ env.target_database }}.{{ env.dbt_schema or "main" }}</code>{% if not env.dbt_schema %} <span class="muted">(dbt's default schema)</span>{% endif %}</dd>
+    <dt>dbt Target</dt><dd><code>{{ env.dbt_target }}</code></dd>
+    <dt>dbt Version</dt><dd>{% if env.dbt_version %}{{ env.dbt_version }} <span class="muted">(pinned)</span>{% elif dbt_instance %}{{ dbt_instance }} <span class="muted">(default)</span>{% else %}Default{% endif %}</dd>
     {% include "environments/_reads.html" %}
     {% endif %}
     <dt>Token</dt>
     <dd>{% if env.token_hint is not none %}{{ secret_status(env.token_set_at, env.token_hint) }}
       {% else %}<span class="status status-warn">Not set. Runs can't start until one is.</span>{% endif %}</dd>
     {% if recipients or project_recipients or ctx.can("admin") %}
-    <dt>{{ {"flights": "Alerts for every flight", "guides": "Alerts about publishing"}.get(env.kind, "Alerts for every job") }}</dt>
+    <dt>{{ {"flights": "Alerts for Every Flight", "guides": "Alerts About Publishing"}.get(env.kind, "Alerts for Every Job") }}</dt>
     <dd>{% set project_link %}{% if ctx.can("admin") %}<a href="/admin/projects/{{ env.project_slug }}#project-alerts">{{ env.project_name }}</a>{% else %}{{ env.project_name }}{% endif %}{% endset %}
-      {{ alert_recipients(recipients, [(project_recipients or [], project_link)], fact_edit(env_url(env.project_slug, env.slug) ~ "/edit/alerts", "Edit alerts", "admin")) }}</dd>
+      {{ alert_recipients(recipients, [(project_recipients or [], project_link)], fact_edit(env_url(env.project_slug, env.slug) ~ "/edit/alerts", "Edit Alerts", "admin")) }}</dd>
     {% endif %}
   </dl>
 </section>
@@ -59,12 +59,12 @@
   </header>
   {% if env_flights %}
   <table class="data-table">
-    <thead><tr><th>Flight</th><th>Last run</th><th>Started</th><th>Version</th></tr></thead>
+    <thead><tr><th>Flight</th><th>Last Run</th><th>Started</th><th>Version</th></tr></thead>
     <tbody>
       {% for f in env_flights %}
       <tr {% if f.missing_since %}class="is-disabled"{% endif %}>
-        <td class="card-head"><a href="{{ env_url(env.project_slug, env.slug) }}/flights/{{ f.name|urlencode }}">{{ f.name }}</a>{% if f.missing_since %} <span class="status status-muted">Not in the repository</span>{% endif %}</td>
-        <td data-label="Last run">{% if f.last_status %}{{ flight_status(f.last_status) }}{% else %}<span class="muted">Never</span>{% endif %}</td>
+        <td class="card-head"><a href="{{ env_url(env.project_slug, env.slug) }}/flights/{{ f.name|urlencode }}">{{ f.name }}</a>{% if f.missing_since %} <span class="status status-muted">Not in the Repository</span>{% endif %}</td>
+        <td data-label="Last Run">{% if f.last_status %}{{ flight_status(f.last_status) }}{% else %}<span class="muted">Never</span>{% endif %}</td>
         <td data-label="Started">{% if f.last_run_at %}{{ datetime(f.last_run_at) }}{% else %}—{% endif %}</td>
         <td data-label="Version">{{ f.version or "—" }}</td>
       </tr>
@@ -83,12 +83,12 @@
   </header>
   {% if env_guides %}
   <table class="data-table">
-    <thead><tr><th>Guide</th><th>Shared with</th><th>Published</th><th>Version</th>{% if ctx.can("admin") %}<th><span class="visually-hidden">Actions</span></th>{% endif %}</tr></thead>
+    <thead><tr><th>Guide</th><th>Shared With</th><th>Published</th><th>Version</th>{% if ctx.can("admin") %}<th><span class="visually-hidden">Actions</span></th>{% endif %}</tr></thead>
     <tbody>
       {% for g in env_guides %}
       <tr {% if g.missing_since %}class="is-disabled"{% endif %}>
-        <td class="card-head"><span>{{ g.title }} <code class="guide-path">{{ g.path }}</code></span>{% if g.missing_since %} <span class="status status-muted">Not in the repository</span>{% endif %}</td>
-        <td data-label="Shared with">{{ "Organization" if g.access == "organization" else "Owner only" }}</td>
+        <td class="card-head"><span>{{ g.title }} <code class="guide-path">{{ g.path }}</code></span>{% if g.missing_since %} <span class="status status-muted">Not in the Repository</span>{% endif %}</td>
+        <td data-label="Shared With">{{ "Organization" if g.access == "organization" else "Owner Only" }}</td>
         <td data-label="Published">{% if g.published_at %}{{ datetime(g.published_at) }}{% if g.published_sha %} from <code>{{ g.published_sha[:12] }}</code>{% endif %}{% else %}—{% endif %}</td>
         <td data-label="Version">{{ g.version or "—" }}</td>
         {% if ctx.can("admin") %}
@@ -111,20 +111,20 @@
 <section class="panel" id="jobs">
   <header class="panel-header">
     <h2>Jobs</h2>
-    {% if ctx.can("admin") %}<a class="button" href="{{ env_url(env.project_slug, env.slug) }}/jobs/new"><i class="fa-solid fa-plus" aria-hidden="true"></i>New job</a>{% endif %}
+    {% if ctx.can("admin") %}<a class="button" href="{{ env_url(env.project_slug, env.slug) }}/jobs/new"><i class="fa-solid fa-plus" aria-hidden="true"></i>New Job</a>{% endif %}
   </header>
   {% if jobs %}
   <table class="data-table">
-    <thead><tr><th>Job</th><th>Command</th><th>Defers to</th><th>Last run</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+    <thead><tr><th>Job</th><th>Command</th><th>Defers To</th><th>Last Run</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
     <tbody>
       {% for j in jobs %}
       <tr {% if not j.enabled %}class="is-disabled"{% endif %}>
         <td class="card-head"><a href="/jobs/{{ j.id }}">{{ j.name }}</a>{% if not j.enabled %} <span class="status status-muted"><i class="fa-solid fa-pause" aria-hidden="true"></i>Disabled</span>{% endif %}</td>
         <td data-label="Command"><code>dbt {{ j.steps[0] }}</code>{% if j.steps|length > 1 %} <span class="muted">+ {{ j.steps|length - 1 }} more</span>{% endif %}</td>
-        <td data-label="Defers to">{{ j.defer_name or "—" }}</td>
-        <td data-label="Last run">{% if j.last_status %}{{ run_status(j.last_status) }}{% else %}<span class="muted">Never</span>{% endif %}</td>
+        <td data-label="Defers To">{{ j.defer_name or "—" }}</td>
+        <td data-label="Last Run">{% if j.last_status %}{{ run_status(j.last_status) }}{% else %}<span class="muted">Never</span>{% endif %}</td>
         <td class="row-actions">
-          {% if ctx.can("operator") %}<form method="post" action="/jobs/{{ j.id }}/run"><button class="button button-small"><i class="fa-solid fa-play" aria-hidden="true"></i>Run now</button></form>{% endif %}
+          {% if ctx.can("operator") %}<form method="post" action="/jobs/{{ j.id }}/run"><button class="button button-small"><i class="fa-solid fa-play" aria-hidden="true"></i>Run Now</button></form>{% endif %}
         </td>
       </tr>
       {% endfor %}
@@ -139,8 +139,8 @@
 {% if recent_runs %}
 <section class="panel">
   <header class="panel-header">
-    <h2>Recent runs</h2>
-    <a href="/runs?environment={{ env.slug }}">All runs</a>
+    <h2>Recent Runs</h2>
+    <a href="/runs?environment={{ env.slug }}">All Runs</a>
   </header>
   <table class="data-table">
     <tbody>

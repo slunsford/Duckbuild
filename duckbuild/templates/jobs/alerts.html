@@ -3,7 +3,7 @@
 {% block content %}
 {% include "jobs/_edit_header.html" %}
 {% set back = "/jobs/" ~ job.id ~ "/edit/alerts" %}
-{% set alerts_heading = "Alert recipients" %}
+{% set alerts_heading = "Alert Recipients" %}
 {% set alerts_intro = "Emailed about this job only: once when it starts failing and once when it recovers." %}
 {% set inherited_from = job.environment_name %}
 {% set project_name = job.project_name %}
@@ -15,14 +15,14 @@
 {% set recipients_url = "/recipients/environment/" ~ job.environment_id %}
 {% set inherited_from = none %}
 {% set project_name = none %}
-{% set alerts_heading = "Alert recipients for every job in " ~ job.environment_name %}
+{% set alerts_heading = "Alert Recipients for Every Job in " ~ job.environment_name %}
 {% set alerts_intro = "Emailed about every job in this environment, in addition to each job's own recipients." %}
 {% include "_recipients.html" %}
 {# And the project-wide ones, since only admins can open the project's page. #}
 {% set section_id = "project-alerts" %}
 {% set recipients = project_recipients %}
 {% set recipients_url = "/recipients/project/" ~ job.project_id %}
-{% set alerts_heading = "Alert recipients for everything in " ~ job.project_name %}
+{% set alerts_heading = "Alert Recipients for Everything in " ~ job.project_name %}
 {% set alerts_intro = "Emailed about every job, flight, deploy and publish in every environment of this project." %}
 {% include "_recipients.html" %}
 {% endblock %}

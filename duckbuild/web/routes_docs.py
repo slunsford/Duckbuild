@@ -215,7 +215,7 @@ def _pickers(ctx: Ctx, row: dict[str, Any], env: dict[str, Any], rest: str) -> l
                 "meta": p["environment_name"] if named else None,
                 "url": url,
                 "current": p["environment_id"] == env["id"] and row["pr_number"] == p["pr_number"],
-                "group": "Pull requests",
+                "group": "Pull Requests",
             }
         )
     return out

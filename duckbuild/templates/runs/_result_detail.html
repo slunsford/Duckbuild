@@ -4,15 +4,15 @@
 <dl class="result-facts">
   <dt>Result</dt><dd><code>{{ n.unique_id }}</code></dd>
   {% if step_command %}<dt>Step</dt><dd><code>dbt {{ step_command }}</code></dd>{% endif %}
-  {% if d.file %}<dt>Defined in</dt><dd><code>{{ d.file }}</code></dd>{% endif %}
+  {% if d.file %}<dt>Defined In</dt><dd><code>{{ d.file }}</code></dd>{% endif %}
   {% if check %}<dt>Checks</dt><dd>{{ check }}</dd>{% endif %}
   {% if severity %}<dt>Severity</dt><dd>{{ severity }}</dd>{% endif %}
-  {% if where %}<dt>Only rows where</dt><dd><code>{{ where }}</code></dd>{% endif %}
-  {% if d.materialized %}<dt>Built as</dt><dd>{{ d.materialized }}</dd>{% endif %}
+  {% if where %}<dt>Only Rows Where</dt><dd><code>{{ where }}</code></dd>{% endif %}
+  {% if d.materialized %}<dt>Built As</dt><dd>{{ d.materialized }}</dd>{% endif %}
   {% if d.relation %}<dt>Relation</dt><dd><code>{{ d.relation }}</code></dd>{% endif %}
-  {% if d.rows is defined %}<dt>Rows written</dt><dd>{{ "{:,}".format(d.rows) }}</dd>{% endif %}
+  {% if d.rows is defined %}<dt>Rows Written</dt><dd>{{ "{:,}".format(d.rows) }}</dd>{% endif %}
   {% if d.description %}<dt>Description</dt><dd>{{ d.description }}</dd>{% endif %}
-  {% if depends_on %}<dt>Built from</dt><dd>{% for name in depends_on %}<code>{{ name }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
+  {% if depends_on %}<dt>Built From</dt><dd>{% for name in depends_on %}<code>{{ name }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
   {% if timing %}<dt>Timing</dt><dd>{{ timing }}</dd>{% endif %}
 </dl>
 {% if d.sql %}

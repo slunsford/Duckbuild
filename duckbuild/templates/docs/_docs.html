@@ -57,7 +57,7 @@
     <input type="search" placeholder="{{ placeholder }}" aria-label="{{ placeholder }}" autocomplete="off" spellcheck="false">
   </label>
   <kbd class="filter-box-hint" aria-hidden="true">/</kbd>
-  <button class="filter-box-clear" type="button" aria-label="Clear the filter" hidden><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+  <button class="filter-box-clear" type="button" aria-label="Clear the Filter" hidden><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
   <span class="filter-box-count" aria-live="polite"></span>
 </div>
 <p class="filter-box-empty muted" hidden>Nothing on this page matches.</p>
@@ -70,7 +70,7 @@
 {%- set GRAPH_GROUP_LABELS = {"mart": "Mart", "metric": "Metric", "intermediate": "Intermediate", "staging": "Staging", "source": "Source", "seed": "Seed", "snapshot": "Snapshot", "other": "Other"} %}
 <div class="docs-graph-block">
   <div class="docs-graph-bar">
-    <span class="docs-graph-color-label" id="graph-color-label">Color by</span>
+    <span class="docs-graph-color-label" id="graph-color-label">Color By</span>
     <div class="docs-graph-color" role="radiogroup" aria-labelledby="graph-color-label">
       <label><input type="radio" name="graph-color" value="status" {% if graph_color != "layer" %}checked{% endif %}><span>Status</span></label>
       <label><input type="radio" name="graph-color" value="layer" {% if graph_color == "layer" %}checked{% endif %}><span>Layer</span></label>

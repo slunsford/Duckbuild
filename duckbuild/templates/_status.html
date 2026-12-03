@@ -52,7 +52,7 @@
   "failed": ("Failed", "fa-solid fa-circle-xmark", "failed"),
   "interrupted": ("Interrupted", "fa-solid fa-plug-circle-xmark", "error"),
   "cancelled": ("Cancelled", "fa-solid fa-ban", "cancelled"),
-  "error": ("Didn't start", "fa-solid fa-triangle-exclamation", "error"),
+  "error": ("Didn't Start", "fa-solid fa-triangle-exclamation", "error"),
 }.get(status, (status, "fa-regular fa-circle", "queued")) -%}
 <span class="status run-status run-status-{{ look }}"><i class="{{ glyph }}" aria-hidden="true"></i>{{ label }}</span>
 {%- endmacro %}

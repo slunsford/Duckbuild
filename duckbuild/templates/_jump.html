@@ -19,8 +19,8 @@
   </section>
   {% if several %}
   {#- Every project but the one showing. #}
-  <section class="jump-group" aria-label="Switch project">
-    <h2>Switch project</h2>
+  <section class="jump-group" aria-label="Switch Project">
+    <h2>Switch Project</h2>
     <form method="post" action="/projects/switch">
       <input type="hidden" name="next" value="/">
       <ul>
@@ -52,7 +52,7 @@
     <h2>Settings</h2>
     <ul>
       {% for href, label, glyph, terms in settings %}{{ entry(href, label, glyph, "Settings", "admin " ~ terms) }}{% endfor %}
-      {% if several %}{% for p in ctx.projects %}{{ entry(ctx.project_path(p.slug), p.name, "fa-brands fa-git-alt", "Project settings", "project " ~ p.slug) }}{% endfor %}{% endif %}
+      {% if several %}{% for p in ctx.projects %}{{ entry(ctx.project_path(p.slug), p.name, "fa-brands fa-git-alt", "Project Settings", "project " ~ p.slug) }}{% endfor %}{% endif %}
     </ul>
   </section>
   {% endif %}
