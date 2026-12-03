@@ -30,7 +30,7 @@
 {# While a run goes, the live log's poll swaps this panel for a fresh one as results come in (oob). #}
 <section class="panel results" id="results"{% if oob %} hx-swap-oob="outerHTML"{% endif %}>
   <h2>Results <span class="result-total">{% if progress %}{{ progress.done }}/{{ progress.total }}{% else %}{{ result_total }}{% endif %}</span></h2>
-  {% if progress %}<progress class="result-progress" value="{{ progress.done }}" max="{{ progress.total }}" aria-label="Progress"></progress>{% endif %}
+  {% if progress %}<div class="result-progress" role="progressbar" aria-label="Progress" aria-valuenow="{{ progress.done }}" aria-valuemin="0" aria-valuemax="{{ progress.total }}"><span style="width: {{ "%.2f"|format(100 * progress.done / progress.total) }}%"></span></div>{% endif %}
   <p class="panel-intro">Open a result to see what it checked, its SQL and why it warned or failed.</p>
   <div class="result-groups">
     {% for b in buckets %}

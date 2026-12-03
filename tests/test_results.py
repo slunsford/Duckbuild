@@ -118,11 +118,11 @@ def test_run_page_shows_progress_while_a_step_runs(app, admin, sql, keys):
         )
     page = browser.get(f"/runs/{run_id}").text
     assert '<span class="result-total">3/8</span>' in page
-    assert '<progress class="result-progress" value="3" max="8"' in page
+    assert 'aria-valuenow="3" aria-valuemin="0" aria-valuemax="8"><span style="width: 37.50%">' in page
 
     sql.execute("update run_steps set status = 'success' where run_id = %s", (run_id,))
     page = browser.get(f"/runs/{run_id}").text
-    assert '<span class="result-total">4</span>' in page and "<progress" not in page
+    assert '<span class="result-total">4</span>' in page and "result-progress" not in page
 
 
 def test_notes_drop_a_message_that_only_repeats_the_status():

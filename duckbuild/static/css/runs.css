@@ -98,20 +98,47 @@
 /* Results: sections by outcome, each collapsible, with its count and what it holds in the header. */
 .results {
   .result-total { margin-left: 0.4rem; color: var(--text-muted); font-size: 0.85em; font-weight: 500; font-variant-numeric: tabular-nums; }
+  /* Squares flow along what's done: small ones, thicker in places, behind a few bigger, faster ones. Each layer is the
+     accent's tint seen through a tile of squares that slides by its own width, so it loops without a seam. The bar is
+     four small squares tall, or two big ones. */
   .result-progress {
-    appearance: none;
-    display: block;
-    width: 100%;
-    height: 0.4rem;
-    margin: 0.5rem 0 0.75rem;
-    border: 0;
-    border-radius: 999px;
-    background: var(--border);
-    overflow: hidden;
+    height: 16px;
+    margin: 0.6rem 0 0.9rem;
+    border-radius: 5px;
+    background: color-mix(in oklab, var(--text), transparent 91%);
+    box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.18);
 
-    &::-webkit-progress-bar { background: var(--border); }
-    &::-webkit-progress-value { background: var(--accent); border-radius: 999px; }
-    &::-moz-progress-bar { background: var(--accent); border-radius: 999px; }
+    span {
+      position: relative;
+      display: block;
+      height: 100%;
+      min-width: 16px;
+      max-width: 100%;
+      border-radius: inherit;
+      background: var(--accent);
+      overflow: hidden;
+      /* Safari only clips a moving layer to rounded corners in its own stacking context. */
+      isolation: isolate;
+
+      &::before, &::after {
+        content: "";
+        position: absolute;
+        inset: 0 0 0 calc(-1 * var(--tile));
+        background: oklch(from var(--accent) calc(l + 0.14) c h);
+        mask: var(--squares) 0 0 / var(--tile) 16px;
+        animation: progress-flow var(--pace) linear infinite;
+      }
+      &::before {
+        --tile: 320px;
+        --pace: 13s;
+        --squares: url("/static/img/squares-small.svg");
+      }
+      &::after {
+        --tile: 480px;
+        --pace: 10s;
+        --squares: url("/static/img/squares-large.svg");
+      }
+    }
   }
   .result-groups { display: grid; gap: 0.5rem; }
 
@@ -243,6 +270,9 @@
   color: var(--text-muted);
   cursor: help;
 }
+
+@keyframes progress-flow { to { transform: translateX(var(--tile)); } }
+@media (prefers-reduced-motion: reduce) { .results .result-progress span { &::before, &::after { animation: none; } } }
 
 /* The data diff: a row per model, opening to what changed in it. It shares the results' disclosure rows. Added is
    green, changed blue and removed red throughout, which stay apart for color-blind readers; a sign or a word always
