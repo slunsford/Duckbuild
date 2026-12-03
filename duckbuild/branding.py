@@ -6,6 +6,8 @@ and a bounded size.
 
 import hashlib
 import io
+import math
+import re
 from dataclasses import dataclass, field
 from functools import lru_cache
 from importlib import resources
@@ -223,13 +225,13 @@ def icon_file(source: bytes, name: str) -> tuple[str, bytes]:
 
 def og_image_url(instance: dict[str, Any]) -> str:
     """The OpenGraph Image: the uploaded one, or the one made from what it shows, so its URL changes when they do."""
-    made_from = f"{icon_url(instance, 'icon.png')} {instance['accent_color']} {instance['name']}"
+    made_from = f"squares {icon_url(instance, 'icon.png')} {instance['accent_color']} {instance['name']}"
     return f"/brand/og-image.jpg?v={instance['og_image_version'] or image_version(made_from.encode())}"
 
 
 @lru_cache(maxsize=4)
 def default_og_image(icon: bytes, name: str, accent: str) -> bytes:
-    """The icon and name on the accent color, as a JPEG."""
+    """The icon and name on the accent color, with squares behind them, as a JPEG."""
     width, height = OG_SIZE
     side, gap, text_width = 240, 56, 720
     red, green, blue = (int(accent[i : i + 2], 16) for i in (1, 3, 5))
@@ -242,6 +244,12 @@ def default_og_image(icon: bytes, name: str, accent: str) -> bytes:
     x = round((width - side - (gap + right - left if lines else 0)) / 2)
     y = (height - side) // 2
 
+    # White, unless the accent is too light for it.
+    channels = [c / 3294.6 if c <= 10 else ((c / 255 + 0.055) / 1.055) ** 2.4 for c in (red, green, blue)]
+    luminance = 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+    color = "white" if 1.05 / (luminance + 0.05) >= 3 else "#18181b"
+    _draw_squares(image, color)
+
     square = Image.open(io.BytesIO(icon_file(icon, "icon.png")[1])).convert("RGBA")
     square = square.resize((side, side), Image.Resampling.LANCZOS)
     if square.getextrema()[3][0] == 255:  # One with its own background has its corners rounded.
@@ -251,16 +259,33 @@ def default_og_image(icon: bytes, name: str, accent: str) -> bytes:
     image.paste(square, (x, y), square)
 
     if lines:
-        # White, unless the accent is too light for it.
-        channels = [c / 3294.6 if c <= 10 else ((c / 255 + 0.055) / 1.055) ** 2.4 for c in (red, green, blue)]
-        luminance = 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
-        color = "white" if 1.05 / (luminance + 0.05) >= 3 else "#18181b"
         if len(lines) == 1:  # By its capitals, so a letter hanging below the line doesn't lift the rest.
             _, top, _, bottom = font.getbbox("H")
         draw.multiline_text((x + side + gap - left, (height - top - bottom) / 2), text, font=font, fill=color)
     out = io.BytesIO()
     image.save(out, "JPEG", quality=92, subsampling=0, optimize=True)
     return out.getvalue()
+
+
+def _draw_squares(image: Image.Image, color: str) -> None:
+    """The app's pattern of squares (squares.css), packed into the bottom right corner and thinning out from there."""
+    tile = resources.files("duckbuild").joinpath("static", "img", "squares-sparse.svg").read_text()
+    columns, rows = 48, 30  # The tile's size, in squares.
+    cell = image.width // columns
+    strengths: dict[tuple[int, int], float] = {}
+    for opacity, path in re.findall(r"<path opacity='([\d.]+)' d='([^']+)'", tile):
+        for column, row in re.findall(r"M(\d+) (\d+)", path):
+            for layer in range(3):  # The tile again, shifted, each time closer to the corner.
+                at = (int(column) + 17 * layer) % columns, (int(row) + 11 * layer) % rows
+                away = math.hypot(1 - at[0] * cell / image.width, 1 - at[1] * cell / image.height)
+                strength = float(opacity) * min(1.4 * max(1 - away * (1.1 + 0.5 * layer), 0), 1)
+                strengths[at] = max(strengths.get(at, 0), strength)
+    mask = Image.new("L", image.size)
+    draw = ImageDraw.Draw(mask)
+    for (column, row), strength in strengths.items():
+        x, y = column * cell, row * cell
+        draw.rectangle((x, y, x + cell - 5, y + cell - 5), fill=round(255 * 0.4 * strength))
+    image.paste(color, (0, 0), mask)
 
 
 def _wordmark(name: str, width: int) -> tuple[list[str], ImageFont.FreeTypeFont]:

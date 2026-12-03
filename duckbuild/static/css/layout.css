@@ -33,7 +33,7 @@
   gap: 0.5rem;
   height: calc(3.25rem + env(safe-area-inset-top));
   padding: env(safe-area-inset-top) max(var(--gutter), env(safe-area-inset-right)) 0 max(var(--gutter), env(safe-area-inset-left));
-  background: color-mix(in oklab, var(--bg), transparent 15%);
+  background: color-mix(in oklab, var(--sidebar-bg), transparent 15%);
   backdrop-filter: saturate(1.6) blur(14px);
   -webkit-backdrop-filter: saturate(1.6) blur(14px);
   border-bottom: 1px solid var(--border);
@@ -190,7 +190,7 @@
   /* In the top bar the name is hidden (kept for screen readers), so a long one never crowds the brand; the list
      opens beneath, from the right. */
   &.topbar-picker {
-    summary { box-shadow: none; background: color-mix(in oklab, var(--surface), transparent 30%); }
+    summary { box-shadow: none; background: color-mix(in oklab, var(--sidebar-raised), var(--sidebar-bg) 30%); }
     .project-picker-name { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
     form { left: auto; width: max-content; max-width: calc(100vw - 2 * var(--gutter)); }
   }
@@ -337,7 +337,7 @@
   width: min(22rem, calc(100vw - 2rem));
   padding: 0.35rem;
   translate: -50% 0;
-  background: color-mix(in oklab, var(--surface), transparent 18%);
+  background: color-mix(in oklab, var(--sidebar-bg), transparent 18%);
   backdrop-filter: saturate(1.8) blur(18px);
   -webkit-backdrop-filter: saturate(1.8) blur(18px);
   border: 1px solid var(--border);

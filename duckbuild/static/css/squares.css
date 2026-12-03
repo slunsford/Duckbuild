@@ -1,0 +1,76 @@
+/* Squares: the progress bar's pixels (runs.css) as an accent in a few places. Each is the accent color seen through a tile of
+   squares, faded out toward any words. They stand still, except behind the sign-in card. */
+
+body:has(.auth-card)::before, .empty-state::before, .setup-checklist::before, .account-menu::before,
+.section-nav::before, .topbar::before {
+  --size: 576px;
+  --fade: linear-gradient(#000, #000);
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: inherit;
+  background: color-mix(in oklab, var(--accent), transparent 78%);
+  mask: url("/static/img/squares-sparse.svg") 0 0 / var(--size) auto, var(--fade);
+  mask-composite: intersect;
+  pointer-events: none;
+}
+.empty-state, .setup-checklist { position: relative; isolation: isolate; }
+
+/* Behind the sign-in and setup cards, drifting slowly past. It slides by its tile's width, so it loops without a seam. */
+body:has(.auth-card)::before {
+  --size: 1344px;
+  position: fixed;
+  left: calc(-1 * var(--size));
+  background: color-mix(in oklab, var(--accent), transparent 84%);
+  animation: squares-drift 80s linear infinite;
+}
+@keyframes squares-drift { to { transform: translateX(var(--size)); } }
+@media (prefers-reduced-motion: reduce) { body:has(.auth-card)::before { animation: none; } }
+/* At both sides. */
+.empty-state::before { --fade: linear-gradient(to right, #000, transparent 28% 72%, #000); }
+/* In from the right. */
+.setup-checklist::before { --fade: linear-gradient(to left, #000, transparent 45%); }
+
+/* Up from the foot of the sidebar, and of the column Settings and Docs open beside it. Both show the same field of squares,
+   fixed to the window: it only uncovers more as the sidebar widens. It's strongest along the rail and faint where the
+   expanded sidebar has labels. It's on the account menu since section-nav.css animates the sidebar's own ::before and
+   ::after. */
+.account-menu::before, .section-nav::before {
+  --left: 0px; /* Where this part of the field starts, from the window's edge. */
+  --fade:
+    linear-gradient(to top, #000 15%, transparent),
+    linear-gradient(to right, #000 calc(2.5rem - var(--left)), rgb(0 0 0 / 0.25) calc(4rem - var(--left)) calc(8.5rem - var(--left)), rgb(0 0 0 / 0.6) calc(12rem - var(--left)));
+  top: 55%;
+  background: color-mix(in oklab, var(--accent), transparent 60%);
+  mask-position: calc(-1 * var(--left)) 0, 0 0, 0 0;
+}
+.section-nav::before { --left: var(--drawer-left, 0px); }
+/* Solid, so no square shows through it. */
+.account-menu .avatar { background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--sidebar-bg); }
+
+/* The column slides out from under the rail, and back (section-nav.css). The squares hold still meanwhile. */
+@media (width >= 64rem) and (prefers-reduced-motion: no-preference) {
+  :root.rail.section-opening .has-section .section-nav::before { animation: squares-hold 280ms cubic-bezier(0.3, 0.7, 0.3, 1) both; }
+  :root.section-closing .has-sidebar .account-menu::before { animation: squares-cover 280ms cubic-bezier(0.3, 0.7, 0.3, 1) both; }
+  :root.rail.section-closing { --uncovered: 16rem; }
+  :root.section-closing:not(.rail) { --uncovered: calc(3.25rem + 16rem - var(--sidebar-full-width)); }
+}
+@keyframes squares-hold { from { translate: 100% 0; } }
+@keyframes squares-cover { from { right: calc(-1 * var(--uncovered)); } }
+
+/* A phone's top bar, between the name and the buttons. */
+.topbar::before {
+  --fade: linear-gradient(to right, transparent 25%, #000 60%);
+  background: color-mix(in oklab, var(--accent), transparent 65%);
+}
+
+/* A running step in a flight's timeline. */
+.workflow-bar-running::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: color-mix(in oklab, var(--accent-strong), white 35%);
+  mask: url("/static/img/squares-small.svg") 0 0 / 320px 32px;
+}

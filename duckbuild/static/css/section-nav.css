@@ -377,7 +377,11 @@
     }
   }
 }
-@keyframes section-edge-out { from { clip-path: inset(0 calc(-1 * var(--from-expanded)) 0 0); } }
+/* Unclipped only at the very end: a clip can't slide to none, it jumps. */
+@keyframes section-edge-out {
+  from { clip-path: inset(0 calc(-1 * var(--from-expanded)) 0 0); }
+  99% { clip-path: inset(0); }
+}
 @keyframes section-links-in { from { opacity: 0; } }
 @keyframes section-label-out { from { opacity: 1; } }
 /* The sidebar's width less its padding, to the rail's square, and back. */
@@ -424,6 +428,7 @@
       top: 0;
       bottom: 0;
       left: 100%;
+      z-index: -2;
       width: 0;
       background: var(--sidebar-bg);
       animation: section-edge-in 280ms cubic-bezier(0.3, 0.7, 0.3, 1) both;
@@ -462,7 +467,11 @@
 @keyframes section-tool-down { from { translate: 0 -2.7rem; } }
 @keyframes section-tool-up { from { translate: 0 2.7rem; } }
 
-@keyframes section-slide-out { from { translate: -100% 0; } }
+/* Clipped until it's out, since its squares hold still and would show past its edge (squares.css). */
+@keyframes section-slide-out {
+  from { translate: -100% 0; clip-path: inset(0); }
+  99% { clip-path: inset(0); }
+}
 @keyframes section-page-over { from { translate: calc(-1 * var(--section-width)) 0; } }
 @keyframes section-slide-back { from { translate: 0 0; } }
 @keyframes section-page-back { from { translate: 16rem 0; } }
