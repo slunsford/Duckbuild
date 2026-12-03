@@ -496,7 +496,7 @@ def test_the_sidebar_lists_the_site_with_marts_down_to_each_one_and_metrics_by_d
     ]
     assert [nav.index(o) for o in order] == sorted(nav.index(o) for o in order)
     # Marts go down to each one; the current page is marked, and its group with it.
-    assert 'href="/docs/prod/model/orders/" title="orders" aria-current="page"' in nav
+    assert 'href="/docs/prod/model/orders/" aria-current="page"' in nav
     assert 'href="/docs/prod/marts/" aria-current="true"' in nav
     # Metrics can run to hundreds, so they're listed by domain, never one by one; with just the one domain, not even
     # that.

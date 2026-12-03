@@ -130,6 +130,48 @@
   document.addEventListener("focusout", hideTip);
   document.addEventListener("click", hideTip);
 
+  // In a docs site's links, hovering or focusing a name that's cut short shows all of it, over the name itself.
+  const nameTip = document.createElement("div");
+  nameTip.className = "name-tip";
+  nameTip.setAttribute("aria-hidden", "true");
+  let nameTimer;
+
+  function showName(link) {
+    if (!link.isConnected || link.scrollWidth <= link.clientWidth) return;
+    if (!nameTip.isConnected) document.body.append(nameTip);
+    const box = link.getBoundingClientRect();
+    const style = getComputedStyle(link);
+    nameTip.textContent = link.textContent;
+    nameTip.style.fontWeight = style.fontWeight;
+    nameTip.style.setProperty("--name-left", `${box.left + parseFloat(style.paddingLeft)}px`);
+    nameTip.style.setProperty("--name-middle", `${box.top + box.height / 2}px`);
+    nameTip.classList.add("is-shown");
+  }
+
+  function hideName() {
+    clearTimeout(nameTimer);
+    nameTip.classList.remove("is-shown");
+  }
+
+  // A moment's wait, so sweeping the pointer down the list doesn't flash every name.
+  function queueName(event) {
+    hideName();
+    const link = event.target.closest?.(".docs-leaf");
+    if (link) nameTimer = setTimeout(showName, 80, link);
+  }
+
+  document.addEventListener("pointerover", (event) => {
+    if (event.pointerType !== "touch") queueName(event);
+  });
+  document.addEventListener("focusin", (event) => {
+    if (event.target.matches(":focus-visible")) queueName(event);
+  });
+  document.documentElement.addEventListener("pointerleave", hideName);
+  document.addEventListener("focusout", hideName);
+  document.addEventListener("pointerdown", hideName);
+  // Scrolling moves the name from under its tip. One still waiting is placed when it shows, so it can stay.
+  document.addEventListener("scroll", () => nameTip.classList.remove("is-shown"), { capture: true, passive: true });
+
   // Tab strips scroll sideways when they don't fit. Bring the current tab into view, and fade whichever edge has
   // more tabs past it, so it's clear there's more to scroll to.
   const strips = ".tabs, .filter-bar";

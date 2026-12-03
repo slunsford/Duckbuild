@@ -41,7 +41,7 @@
       {%- if g.loose or g.folders %}
       <ul class="docs-tree docs-models">
         {%- for row in g.loose %}
-        <li><a class="docs-leaf" href="{{ link(row.path) }}" title="{{ row.title }}"{% if here == row.path %} aria-current="page"{% endif %}>{{ row.title }}</a></li>
+        <li><a class="docs-leaf" href="{{ link(row.path) }}"{% if here == row.path %} aria-current="page"{% endif %}>{{ row.title }}</a></li>
         {%- endfor %}
         {%- for f in g.folders %}
         {%- set in_folder = in_group and f.rows|selectattr("path", "equalto", here)|list %}
@@ -51,7 +51,7 @@
             <summary><span>{{ f.title }}</span><span class="section-count">{{ f.rows|length }}</span></summary>
             <ul class="docs-tree">
               {%- for row in f.rows %}
-              <li><a class="docs-leaf" href="{{ link(row.path) }}" title="{{ row.title }}"{% if here == row.path %} aria-current="page"{% endif %}>{{ row.title }}</a></li>
+              <li><a class="docs-leaf" href="{{ link(row.path) }}"{% if here == row.path %} aria-current="page"{% endif %}>{{ row.title }}</a></li>
               {%- endfor %}
             </ul>
           </details>

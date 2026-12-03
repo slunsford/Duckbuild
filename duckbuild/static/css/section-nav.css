@@ -236,15 +236,35 @@
   .docs-tree { margin-left: 1.25rem; border-left: 1px solid var(--border); }
   .docs-tree > li > a { padding-left: 1.225rem; }
 }
-/* Models' and metrics' names are smaller than their folders', and one line each, cut short with an ellipsis (the
-   whole name is their tooltip).
-   */
+/* Models' and metrics' names are smaller than their folders', and one line each, cut short with an ellipsis
+   (hovering one shows the whole name: .name-tip). */
 .docs-tree .docs-leaf {
   display: block;
   font-size: 0.82rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* The whole of a name that's cut short, laid over it so the letters don't move (nav.js places it). */
+.name-tip {
+  --name-tip-inset: 0.4rem;
+  position: fixed;
+  z-index: 70;
+  max-width: calc(100vw - var(--name-left) + var(--name-tip-inset) - 0.5rem);
+  left: calc(var(--name-left) - var(--name-tip-inset));
+  top: var(--name-middle);
+  padding: 0.2rem var(--name-tip-inset);
+  font-size: 0.82rem;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  background: var(--sidebar-raised);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-float), inset 0 0 0 1px var(--border);
+  pointer-events: none;
+  translate: 0 -50%;
+  visibility: hidden;
+
+  &.is-shown { visibility: visible; }
 }
 /* The guide to writing pages, for operators, after the pages. */
 .docs-nav-guide {
