@@ -2,7 +2,7 @@
 found by its title or the words after it, which name the settings it holds."""
 
 SETTINGS_SECTIONS = [
-    ("/admin/projects", "Projects", "fa-brands fa-git-alt", "repository repo git dbt directory branch"),
+    ("/admin/projects", "Projects", "fa-solid fa-folder-tree", "repository repo git dbt directory branch"),
     (
         "/admin/connections",
         "Connections",
@@ -22,7 +22,7 @@ SETTINGS_SECTIONS = [
         "single sign-on sso oidc entra okta passkeys certificate identity provider",
     ),
     ("/admin/github", "GitHub", "fa-brands fa-github", "app webhook secret deliveries pull requests ci"),
-    ("/admin/email", "Email", "fa-regular fa-envelope", "resend api key sender address alerts deliveries"),
+    ("/admin/email", "Email", "fa-solid fa-envelope", "resend api key sender address alerts deliveries"),
     (
         "/admin/branding",
         "Branding",
