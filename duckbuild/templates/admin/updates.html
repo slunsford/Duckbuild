@@ -8,13 +8,15 @@
 {% set version_busy = i.update_check_requested_at or i.update_install_requested_at or active %}
 {% set dbt = namespace(busy=i.dbt_check_requested_at or i.dbt_install_requested_at or not i.dbt_version) %}
 {% for version in dbt_pinned %}{% set d = dbt_installs.get(version) %}{% if not d or d.status not in ("installed", "failed") %}{% set dbt.busy = True %}{% endif %}{% endfor %}
+{# A branch build's version ends in its commit: main · 3f2a9c1. #}
+{% macro build(version) %}{% set name, dot, sha = (version or "unknown").partition(" · ") %}{{ name }}{% if sha %} · <code>{{ sha }}</code>{% endif %}{% endmacro %}
 {% macro poll(id, busy, update=None) %}{% if busy %}hx-get="/admin/updates{% if update %}?installing={{ update.id }}{% endif %}" hx-trigger="every 3s" hx-select="#{{ id }}" hx-target="this" hx-swap="outerHTML"{% endif %}{% endmacro %}
 
 <section class="panel update-version" id="version" {{ poll("version", version_busy, active) }}>
   <h2>Version</h2>
   <dl class="details">
     <dt>Running</dt>
-    <dd>{{ running or i.update_running_version or "A development build" }}</dd>
+    <dd>{{ build(running or i.update_running_version or "A development build") }}</dd>
     {% if i.update_image %}
     <dt>Image</dt>
     <dd><code>{{ i.update_image }}</code></dd>
@@ -35,7 +37,7 @@
     {% endif %}
     {% if available %}
     <dt>Available</dt>
-    <dd><span class="status status-type">{{ i.update_available_version }}</span></dd>
+    <dd><span class="status status-type"><span>{{ build(i.update_available_version) }}</span></span></dd>
     {% elif i.update_checked_at and not i.update_check_error %}
     <dt>Available</dt>
     <dd>Up to date</dd>
@@ -48,18 +50,18 @@
   {% if available and i.update_blocked %}<p class="form-error" role="alert">{{ i.update_blocked }}</p>{% endif %}
 
   {% if active %}
-  <p class="flash" role="status">
-    {% if active.status == "waiting" %}Updating to {{ active.to_version }} once {{ waiting_on }} running run{{ "" if waiting_on == 1 else "s" }} finish{{ "es" if waiting_on == 1 else "" }}. New runs wait until then.
-    {% elif active.status == "installing" %}Installing {{ active.to_version }}. The app restarts on its own, and may be unreachable for a minute.
-    {% else %}{{ active.to_version }} didn't start properly, so {{ active.from_version }} is going back on.{% endif %}
-  </p>
+  <p class="flash" role="status"><span>
+    {% if active.status == "waiting" %}Updating to {{ build(active.to_version) }} once {{ waiting_on }} running run{{ "" if waiting_on == 1 else "s" }} finish{{ "es" if waiting_on == 1 else "" }}. New runs wait until then.
+    {% elif active.status == "installing" %}Installing {{ build(active.to_version) }}. The app restarts on its own, and may be unreachable for a minute.
+    {% else %}{{ build(active.to_version) }} didn't start properly, so {{ build(active.from_version) }} is going back on.{% endif %}
+  </span></p>
   {% if active.status == "waiting" %}
   <form method="post" action="/admin/updates/cancel"><button class="button">Cancel Update</button></form>
   {% endif %}
   {% elif updater_running %}
   <div class="form-actions">
     {% if available and not i.update_blocked %}
-    <form method="post" action="/admin/updates/install"><button class="button button-primary" {% if i.update_install_requested_at %}disabled{% endif %}>{% if i.update_install_requested_at %}Starting…{% else %}Install {{ i.update_available_version }}{% endif %}</button></form>
+    <form method="post" action="/admin/updates/install"><button class="button button-primary" {% if i.update_install_requested_at %}disabled{% endif %}>{% if i.update_install_requested_at %}Starting…{% else %}<span>Install {{ build(i.update_available_version) }}</span>{% endif %}</button></form>
     {% endif %}
     <form method="post" action="/admin/updates/check"><button class="button" {% if i.update_check_requested_at %}disabled{% endif %}><i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i>{% if i.update_check_requested_at %}Checking…{% else %}Check Now{% endif %}</button></form>
   </div>
@@ -150,7 +152,7 @@
     <tbody>
       {% for u in history %}
       <tr>
-        <td>{{ u.from_version }} → {{ u.to_version }}<br><span class="muted">{{ datetime(u.started_at) }}{% if u.requested_by_name %} · {{ u.requested_by_name }}{% endif %}</span></td>
+        <td>{{ build(u.from_version) }} → {{ build(u.to_version) }}<br><span class="muted">{{ datetime(u.started_at) }}{% if u.requested_by_name %} · {{ u.requested_by_name }}{% endif %}</span></td>
         <td data-label="Status">
           {% if u.status == "done" %}<span class="status status-ok">Installed</span>
           {% elif u.status in ("failed", "rolled_back") %}<span class="status status-danger">{{ "Rolled Back" if u.status == "rolled_back" else "Failed" }}</span>

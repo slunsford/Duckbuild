@@ -44,8 +44,8 @@ a {
 
 code, pre { font-family: var(--font-mono); font-size: 0.86em; }
 code { overflow-wrap: anywhere; }
-/* Inline code sits on a faint chip; code in a block, a field or a status doesn't. */
-:not(pre, .status, .copy-row) > code {
+/* Inline code sits on a faint chip; code in a block, a field, a status, a button or a message doesn't. */
+:not(pre, .status, .button, .flash, .copy-row, :is(.status, .button, .flash) *) > code {
   padding: 0.1em 0.35em;
   background: color-mix(in oklab, var(--text), transparent 94%);
   border-radius: 4px;
@@ -131,4 +131,5 @@ a + .status-icon { margin-left: -2.25rem; }
   font-weight: 500;
 
   &::before { content: "\f00c"; font: var(--fa-font-solid); }
+  .panel > &:last-child { margin-bottom: 0; }
 }

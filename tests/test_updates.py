@@ -430,14 +430,14 @@ def test_the_updates_page_shows_an_available_update_and_starts_it(admin, sql, up
     browser, _ = admin
     up.tick(NOON)
     page = browser.get("/admin/updates").text
-    assert "Install main · 2222222" in page
+    assert "Install main · <code>2222222</code>" in page
     browser.post("/admin/updates/install")
     assert instance(sql)["update_install_requested_at"] is not None
     up.tick(NOON)
     u = latest(sql)
     assert u["status"] == "installing"
     assert u["requested_by"] is not None
-    assert "Installing main · 2222222" in browser.get("/admin/updates").text
+    assert "Installing main · <code>2222222</code>" in browser.get("/admin/updates").text
 
 
 def test_the_page_follows_a_check_or_install_until_it_settles(admin, sql):
