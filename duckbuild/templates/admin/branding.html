@@ -6,7 +6,7 @@
 
 <form class="save-form" method="post" action="/admin/branding">
   <div class="field {% if errors.get('name') %}has-error{% endif %}">
-    <label for="name">App name</label>
+    <label for="name">App Name</label>
     <div class="save-row">
       <input id="name" name="name" value="{{ values.name or '' }}" required aria-describedby="name-help">
       <button class="button">Save</button>
@@ -18,12 +18,12 @@
 
 {# The accent color saves itself when it's set; the page shows it as you pick (js/color-reset.js). #}
 <div class="field branding-accent {% if errors.get('accent_color') %}has-error{% endif %}">
-  <label for="accent_color">Accent color</label>
+  <label for="accent_color">Accent Color</label>
   <div class="color-input">
     <input id="accent_color" name="accent_color" type="color" value="{{ values.accent_color }}" data-css-var="--accent"
            hx-post="/admin/branding/accent" hx-trigger="change" hx-target="next .color-status" hx-swap="innerHTML">
-    <input class="color-hex" type="text" value="{{ values.accent_color }}" data-color-hex="accent_color" aria-label="Accent color hex code" maxlength="9" autocomplete="off" spellcheck="false">
-    <button class="button button-small" type="button" data-color-reset="accent_color" data-default="#0b6a94"{% if values.accent_color|lower == "#0b6a94" %} hidden{% endif %}><i class="fa-solid fa-rotate-left" aria-hidden="true"></i>Reset to default</button>
+    <input class="color-hex" type="text" value="{{ values.accent_color }}" data-color-hex="accent_color" aria-label="Accent Color Hex Code" maxlength="9" autocomplete="off" spellcheck="false">
+    <button class="button button-small" type="button" data-color-reset="accent_color" data-default="#0b6a94"{% if values.accent_color|lower == "#0b6a94" %} hidden{% endif %}><i class="fa-solid fa-rotate-left" aria-hidden="true"></i>Reset to Default</button>
     <span class="color-status" role="status" aria-live="polite"></span>
   </div>
   {% if errors.get('accent_color') %}<p class="field-error">{{ errors.accent_color }}</p>{% endif %}
@@ -34,7 +34,7 @@
 {% with kind="icon", label="Icon", dimensions="512 × 512 px", hint="Shown beside the app's name, in browser tabs, on phone home screens and in notifications. PNG, JPEG, WebP, GIF or ICO, up to 5 MB.", accept="image/png,image/jpeg,image/webp,image/gif,image/x-icon", current=icon_url(instance, "icon.png"), uploaded=icon_version not in built_in_icons|map(attribute="version") %}
 {% include "admin/_brand_image.html" %}
 {% endwith %}
-{% with kind="og_image", label="OpenGraph Image", dimensions="1200 × 630 px", hint="Shown in the preview when someone shares a link to the app. Without one, the icon is used. PNG, JPEG or WebP, up to 5 MB.", accept="image/png,image/jpeg,image/webp", current="/brand/og-image.jpg?v=" ~ instance.og_image_version if instance.og_image_version, uploaded=instance.og_image_version %}
+{% with kind="og_image", label="OpenGraph Image", dimensions="1200 × 630 px", hint="Shown in the preview when someone shares a link to the app. Without one, it's made from the app's icon, name and accent color. PNG, JPEG or WebP, up to 5 MB.", accept="image/png,image/jpeg,image/webp", current=og_image_url(instance), uploaded=instance.og_image_version %}
 {% include "admin/_brand_image.html" %}
 {% endwith %}
 {% endblock %}

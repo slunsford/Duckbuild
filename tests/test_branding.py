@@ -115,9 +115,23 @@ def test_a_shared_link_previews_with_the_og_image(app, admin):
         return dict(re.findall(r'<meta (?:property|name)="((?:og|twitter):[^"]+)" content="([^"]*)"', page))
 
     plain = preview()
-    assert "/brand/icon-512.png" in plain["og:image"] and plain["twitter:card"] == "summary"
+    made = app.browser().get(plain["og:image"])
+    assert Image.open(io.BytesIO(made.content)).size == (1200, 630)
     assert plain["og:title"] == plain["og:site_name"] == "Duckbuild" and plain["og:description"]
     assert plain["og:url"] == "http://testserver/runs?status=failed"
+
+    # It's made from the icon, name and accent color, so changing one changes it, and its URL with it.
+    changes = [
+        ("/admin/branding", {"name": "Acme"}),
+        ("/admin/branding/accent", {"accent_color": "#ff6600"}),
+        ("/admin/branding/icon/pick", {"icon": "mallard"}),
+    ]
+    seen = {plain["og:image"]: made.content}
+    for url, data in changes:
+        browser.post(url, data=data)
+        image_url = preview()["og:image"]
+        seen[image_url] = app.browser().get(image_url).content
+    assert len(seen) == len(set(seen.values())) == 4
 
     files = {"file": ("og.png", png((1200, 630)), "image/png")}
     browser.post("/admin/branding/og_image/upload", files=files)
@@ -127,3 +141,13 @@ def test_a_shared_link_previews_with_the_og_image(app, admin):
     assert tags["twitter:card"] == "summary_large_image"
     image = app.browser().get(tags["og:image"])
     assert image.headers["content-type"] == tags["og:image:type"] == "image/jpeg"
+
+
+def test_the_default_og_image_fits_any_name():
+    _, short = branding._wordmark("Acme", 720)
+    lines, font = branding._wordmark("The Extremely Long Company Name Analytics Platform", 720)
+    assert short.size == 128 and 1 < len(lines) <= 3 and all(font.getlength(line) <= 720 for line in lines)
+    assert branding._wordmark("W" * 60, 720)[0] == []
+    assert branding._wordmark("Acme 🦆", 720)[0] == ["Acme"]
+    assert branding._wordmark("株式会社", 720)[0] == []  # Not in the font, so it's the icon alone.
+    assert branding.default_og_image(branding.DEFAULT_ICON.data, "株式会社", "#ffffff")

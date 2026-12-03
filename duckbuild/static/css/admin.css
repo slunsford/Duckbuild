@@ -69,15 +69,12 @@
     background: var(--surface-sunken);
     border: 1px solid var(--border);
     border-radius: var(--radius);
-    &:not(.has-photo) { padding: 0; border: 0; }
   }
-  .photo-zone img, .photo-placeholder { width: 100%; object-fit: contain; border-radius: 4px; }
-  .photo-placeholder { display: grid; place-items: center; border-radius: inherit; }
+  .photo-zone img { width: 100%; object-fit: contain; border-radius: 4px; }
   .photo-hover { border-radius: inherit; }
   .photo-remove { top: -0.6rem; right: -0.6rem; }
   &.brand-image-icon .photo-zone { width: 7.5rem; aspect-ratio: 1; }
   &.brand-image-og_image .photo-zone { width: 24rem; max-width: 100%; }
-  &.brand-image-og_image .photo-placeholder { aspect-ratio: 1200 / 630; }
 }
 
 .check-list {

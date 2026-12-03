@@ -169,6 +169,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.templates.env.filters["github_check"] = checks.github_state
     app.state.templates.env.globals["commit_url"] = github.commit_url
     app.state.templates.env.globals["icon_url"] = branding.icon_url
+    app.state.templates.env.globals["og_image_url"] = branding.og_image_url
     app.state.templates.env.globals["env_url"] = _env_url
     app.state.templates.env.globals["settings_sections"] = settings_sections.SETTINGS_SECTIONS
     app.state.templates.env.globals["docs_title"] = routes_docs.docs_title

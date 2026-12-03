@@ -1,30 +1,31 @@
 {# One uploadable image, which is its own control as a profile photo is: click it to choose a file, or drop one on it
-   (photo.js). Expects kind, label, dimensions (the ideal ones), hint, accept, current (its URL, if there's one to show)
+   (photo.js). Expects kind, label, dimensions (the ideal ones), hint, accept, current (its URL)
    and uploaded (whether it can be removed), and the page's warnings and upload_errors, by kind. #}
-{% set action = ("Change " if current else "Add ") ~ label %}
-<section class="panel" id="{{ kind }}">
+{% set action = "Change " ~ label %}
+{# Its forms swap in the new section without leaving the page, and the OpenGraph Image's too, since an icon may be in it. #}
+<section class="panel" id="{{ kind }}" hx-target="#{{ kind }}" hx-select="#{{ kind }}" hx-swap="outerHTML"{% if kind == "icon" %} hx-select-oob="#og_image"{% endif %}>
   <h2>{{ label }}</h2>
   <p class="panel-intro">{{ hint }}</p>
   <div class="brand-image-row">
   <div class="photo-field brand-image brand-image-{{ kind }}">
-    <form method="post" action="/admin/branding/{{ kind }}/upload" enctype="multipart/form-data" data-photo-drop>
-      <label class="photo-zone {{ 'has-photo' if current }}" title="{{ action }}">
-        {% if current %}<img src="{{ current }}" alt="">
-        {% else %}<span class="photo-placeholder" aria-hidden="true"><i class="fa-regular fa-image"></i></span>{% endif %}
+    <form method="post" action="/admin/branding/{{ kind }}/upload" enctype="multipart/form-data" data-photo-drop
+          hx-post="/admin/branding/{{ kind }}/upload" hx-encoding="multipart/form-data">
+      <label class="photo-zone has-photo" title="{{ action }}">
+        <img id="{{ kind }}_current" src="{{ current }}" alt="">
         <span class="photo-hover" aria-hidden="true"><i class="fa-regular fa-image"></i></span>
         <input class="visually-hidden" type="file" name="file" accept="{{ accept }}" aria-label="{{ action }}"
                aria-describedby="{{ kind }}_size" onchange="this.form.requestSubmit()">
       </label>
     </form>
     {% if uploaded %}
-    <form class="photo-remove" method="post" action="/admin/branding/{{ kind }}/remove">
+    <form class="photo-remove" method="post" action="/admin/branding/{{ kind }}/remove" hx-post="/admin/branding/{{ kind }}/remove">
       <button aria-label="Remove {{ label }}" title="Remove {{ label }}"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
     </form>
     {% endif %}
   </div>
   {% if kind == "icon" %}
-  <form class="icon-picker" method="post" action="/admin/branding/icon/pick" role="group" aria-label="Built-in icons">
-    {% for icon in built_in_icons %}<button name="icon" value="{{ icon.name }}" title="{{ icon.label }}" aria-label="{{ icon.label }}" aria-pressed="{{ 'true' if icon.version == icon_version else 'false' }}"><img src="{{ asset('img/duck-' ~ icon.name ~ '.svg') }}" alt=""></button>
+  <form class="icon-picker" method="post" action="/admin/branding/icon/pick" role="group" aria-label="Built-in Icons" hx-post="/admin/branding/icon/pick">
+    {% for icon in built_in_icons %}<button id="icon-{{ icon.name }}" name="icon" value="{{ icon.name }}" title="{{ icon.label }}" aria-label="{{ icon.label }}" aria-pressed="{{ 'true' if icon.version == icon_version else 'false' }}"><img src="{{ asset('img/duck-' ~ icon.name ~ '.svg') }}" alt=""></button>
     {% endfor %}
   </form>
   {% endif %}

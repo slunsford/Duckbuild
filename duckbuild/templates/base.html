@@ -65,21 +65,12 @@
   <meta property="og:title" content="{% block og_title %}{{ self.title() }} · {{ instance.name }}{% endblock %}">
   <meta property="og:description" content="{{ description }}">
   <meta property="og:url" content="{{ ctx.settings.base_url }}{% block og_path %}{{ request.scope.get('duckbuild_original_path', request.url.path) }}{% endblock %}">
-  {%- if instance.og_image_version %}
-  <meta property="og:image" content="{{ ctx.settings.base_url }}/brand/og-image.jpg?v={{ instance.og_image_version }}">
+  <meta property="og:image" content="{{ ctx.settings.base_url }}{{ og_image_url(instance) }}">
   <meta property="og:image:type" content="image/jpeg">
-  <meta property="og:image:width" content="{{ instance.og_image_width }}">
-  <meta property="og:image:height" content="{{ instance.og_image_height }}">
+  <meta property="og:image:width" content="{{ instance.og_image_width or 1200 }}">
+  <meta property="og:image:height" content="{{ instance.og_image_height or 630 }}">
   <meta property="og:image:alt" content="{{ brand }}">
   <meta name="twitter:card" content="summary_large_image">
-  {%- else %}
-  <meta property="og:image" content="{{ ctx.settings.base_url }}{{ icon_url(instance, 'icon-512.png') }}">
-  <meta property="og:image:type" content="image/png">
-  <meta property="og:image:width" content="512">
-  <meta property="og:image:height" content="512">
-  <meta property="og:image:alt" content="{{ brand }}">
-  <meta name="twitter:card" content="summary">
-  {%- endif %}
   {%- endif %}
   {#- Swap 422 responses too, so htmx forms can show their validation errors. #}
   <meta name="htmx-config" content='{"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},{"code":"422","swap":true},{"code":"[45]..","swap":false,"error":true}]}'>

@@ -4,7 +4,7 @@ import re
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Form, UploadFile
-from fastapi.responses import RedirectResponse, Response
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from psycopg import sql
 
 from duckbuild import audit, auth, branding
@@ -80,7 +80,12 @@ async def save_accent(ctx: Admin, accent_color: Annotated[str, Form()]) -> Respo
             None,
             {"accent_color": {"from": ctx.instance["accent_color"], "to": color}},
         )
-    return Response("Saved.", media_type="text/plain")
+    saved = "Saved."
+    if not ctx.instance["og_image_version"]:
+        # The OpenGraph Image on the page is made with this color, so it's swapped for the new one.
+        url = branding.og_image_url({**ctx.instance, "accent_color": color})
+        saved += f'<img id="og_image_current" src="{url}" alt="" hx-swap-oob="true">'
+    return HTMLResponse(saved)
 
 
 # Branding images: an upload that passes its checks is live straight away.
@@ -301,15 +306,20 @@ def brand_image(name: str, ctx: Public, v: str = "") -> Response:
     kind = "icon" if name in branding.ICON_FILES else "og_image" if name == "og-image.jpg" else None
     if kind is None:
         raise NotFound()
-    row = ctx.conn.execute("select content_type, data from brand_images where kind = %s", (kind,)).fetchone()
+    images = {
+        row["kind"]: row
+        for row in ctx.conn.execute(
+            "select kind, content_type, data from brand_images where kind in ('icon', %s)", (kind,)
+        ).fetchall()
+    }
+    icon = bytes(images["icon"]["data"]) if "icon" in images else branding.DEFAULT_ICON.data
     if kind == "icon":
-        content_type, data = branding.icon_file(
-            bytes(row["data"]) if row else branding.DEFAULT_ICON.data, name
-        )
-    elif row:
-        content_type, data = row["content_type"], bytes(row["data"])
+        content_type, data = branding.icon_file(icon, name)
+    elif kind in images:
+        content_type, data = images[kind]["content_type"], bytes(images[kind]["data"])
     else:
-        raise NotFound()
+        content_type = "image/jpeg"
+        data = branding.default_og_image(icon, ctx.instance["name"], ctx.instance["accent_color"])
     return _image_response(content_type, data, immutable=bool(v))
 
 

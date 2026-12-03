@@ -11,7 +11,7 @@ from functools import lru_cache
 from importlib import resources
 from typing import Any
 
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageDraw, ImageFont, ImageOps, UnidentifiedImageError
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 MAX_SIDE = 4096
@@ -162,9 +162,9 @@ def image_version(data: bytes) -> str:
 
 # The icons to pick from instead of uploading one. The first is the default.
 BUILT_IN_ICONS = [
-    _built_in("yellow", "Yellow duck"),
+    _built_in("yellow", "Yellow Duck"),
     _built_in("mallard", "Mallard"),
-    _built_in("blue", "Blue duck"),
+    _built_in("blue", "Blue Duck"),
 ]
 DEFAULT_ICON = BUILT_IN_ICONS[0]
 
@@ -219,6 +219,75 @@ def icon_file(source: bytes, name: str) -> tuple[str, bytes]:
         # iOS draws a transparent icon on black, so this one is on white.
         return "image/png", _png(_on_white(scaled))
     return "image/png", _png(scaled)
+
+
+def og_image_url(instance: dict[str, Any]) -> str:
+    """The OpenGraph Image: the uploaded one, or the one made from what it shows, so its URL changes when they do."""
+    made_from = f"{icon_url(instance, 'icon.png')} {instance['accent_color']} {instance['name']}"
+    return f"/brand/og-image.jpg?v={instance['og_image_version'] or image_version(made_from.encode())}"
+
+
+@lru_cache(maxsize=4)
+def default_og_image(icon: bytes, name: str, accent: str) -> bytes:
+    """The icon and name on the accent color, as a JPEG."""
+    width, height = OG_SIZE
+    side, gap, text_width = 240, 56, 720
+    red, green, blue = (int(accent[i : i + 2], 16) for i in (1, 3, 5))
+    image = Image.new("RGB", OG_SIZE, (red, green, blue))
+    draw = ImageDraw.Draw(image)
+
+    lines, font = _wordmark(name, text_width)
+    text = "\n".join(lines)
+    left, top, right, bottom = draw.multiline_textbbox((0, 0), text, font=font) if lines else (0, 0, 0, 0)
+    x = round((width - side - (gap + right - left if lines else 0)) / 2)
+    y = (height - side) // 2
+
+    square = Image.open(io.BytesIO(icon_file(icon, "icon.png")[1])).convert("RGBA")
+    square = square.resize((side, side), Image.Resampling.LANCZOS)
+    if square.getextrema()[3][0] == 255:  # One with its own background has its corners rounded.
+        mask = Image.new("L", (side * 4, side * 4))
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, side * 4 - 1, side * 4 - 1), side, fill=255)
+        square.putalpha(mask.resize((side, side), Image.Resampling.LANCZOS))
+    image.paste(square, (x, y), square)
+
+    if lines:
+        # White, unless the accent is too light for it.
+        channels = [c / 3294.6 if c <= 10 else ((c / 255 + 0.055) / 1.055) ** 2.4 for c in (red, green, blue)]
+        luminance = 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+        color = "white" if 1.05 / (luminance + 0.05) >= 3 else "#18181b"
+        if len(lines) == 1:  # By its capitals, so a letter hanging below the line doesn't lift the rest.
+            _, top, _, bottom = font.getbbox("H")
+        draw.multiline_text((x + side + gap - left, (height - top - bottom) / 2), text, font=font, fill=color)
+    out = io.BytesIO()
+    image.save(out, "JPEG", quality=92, subsampling=0, optimize=True)
+    return out.getvalue()
+
+
+def _wordmark(name: str, width: int) -> tuple[list[str], ImageFont.FreeTypeFont]:
+    """The name in the largest type that fits, over up to three lines. No lines if it can't be written."""
+    file = (
+        resources.files("duckbuild")
+        .joinpath("static", "vendor", "inter", "InterDisplay-Bold.ttf")
+        .read_bytes()
+    )
+    font = ImageFont.truetype(io.BytesIO(file), 128)
+    missing = bytes(font.getmask("\U0010ffff"))
+    unwritable = {c for c in name if bytes(font.getmask(c)) == missing}
+    if any(c.isalnum() for c in unwritable):
+        return [], font
+    words = "".join(c for c in name if c not in unwritable).split()  # Emoji are left out.
+    for size in range(128, 16, -4):
+        font = font.font_variant(size=size)
+        lines: list[str] = []
+        for word in words:
+            if lines and font.getlength(f"{lines[-1]} {word}") <= width:
+                lines[-1] += f" {word}"
+            else:
+                lines.append(word)
+        # One line down to 88px, and then more lines rather than smaller type.
+        if len(lines) <= (1 if size > 88 else 3) and all(font.getlength(line) <= width for line in lines):
+            return lines, font
+    return [], font
 
 
 def check_photo(data: bytes) -> Checked:

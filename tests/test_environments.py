@@ -189,7 +189,7 @@ def test_branding_sets_name_and_accent(admin):
         browser.post("/admin/branding/accent", data={"accent_color": "javascript:alert(1)"}).status_code
         == 422
     )
-    assert browser.post("/admin/branding/accent", data={"accent_color": "#FF6600"}).text == "Saved."
+    assert browser.post("/admin/branding/accent", data={"accent_color": "#FF6600"}).text.startswith("Saved.")
     page = browser.get("/environments").text
     assert "--accent: #ff6600" in page and "Acme Data" in page
 
