@@ -1,6 +1,5 @@
 """Instance administration: branding, people and the audit log."""
 
-import hashlib
 import re
 from typing import Annotated, Any
 
@@ -27,6 +26,8 @@ def _branding_page(ctx: Ctx, *, values=None, errors=None, upload_errors=None, st
         values=values or ctx.instance,
         errors=errors or {},
         upload_errors=upload_errors or {},
+        built_in_icons=branding.BUILT_IN_ICONS,
+        icon_version=ctx.instance["icon_version"] or branding.DEFAULT_ICON.version,
         warnings={i["kind"]: branding.image_warnings(**i) for i in images},
         status_code=status,
     )
@@ -94,15 +95,31 @@ async def upload_image(kind: str, file: UploadFile, ctx: Admin) -> Response:
     result = IMAGE_CHECKS[kind](await file.read(branding.MAX_UPLOAD_BYTES + 1))
     if not result.ok:
         return _branding_page(ctx, upload_errors={kind: result.errors}, status=422)
-    image = result.renditions[0]
+    _save_image(ctx, kind, result.renditions[0])
+    return RedirectResponse("/admin/branding", status_code=303)
+
+
+@router.post("/branding/icon/pick")
+def pick_icon(ctx: Admin, icon: Annotated[str, Form()]) -> Response:
+    """Use one of the built-in icons."""
+    picked = next((i for i in branding.BUILT_IN_ICONS if i.name == icon), None)
+    if picked is None:
+        raise NotFound()
+    if picked is branding.DEFAULT_ICON:
+        return remove_image("icon", ctx)
+    side = branding.ICON_MAX
+    _save_image(ctx, "icon", branding.Rendition("icon", "image/png", picked.data, side, side))
+    return RedirectResponse("/admin/branding", status_code=303)
+
+
+def _save_image(ctx: Ctx, kind: str, image: branding.Rendition) -> None:
     ctx.conn.execute(
         "insert into brand_images (kind, content_type, data, width, height) values (%s, %s, %s, %s, %s)"
         " on conflict (kind) do update set content_type = excluded.content_type, data = excluded.data,"
         " width = excluded.width, height = excluded.height, created_at = now()",
         (kind, image.content_type, image.data, image.width, image.height),
     )
-    _set_image_version(ctx, kind, hashlib.sha256(image.data).hexdigest()[:10])
-    return RedirectResponse("/admin/branding", status_code=303)
+    _set_image_version(ctx, kind, branding.image_version(image.data))
 
 
 @router.post("/branding/{kind}/remove")
@@ -286,7 +303,9 @@ def brand_image(name: str, ctx: Public, v: str = "") -> Response:
         raise NotFound()
     row = ctx.conn.execute("select content_type, data from brand_images where kind = %s", (kind,)).fetchone()
     if kind == "icon":
-        content_type, data = branding.icon_file(bytes(row["data"]) if row else branding.DEFAULT_ICON, name)
+        content_type, data = branding.icon_file(
+            bytes(row["data"]) if row else branding.DEFAULT_ICON.data, name
+        )
     elif row:
         content_type, data = row["content_type"], bytes(row["data"])
     else:

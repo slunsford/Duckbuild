@@ -31,7 +31,7 @@
 
 <p class="muted">The email sender address is set under <a href="/admin/email">Email settings</a>.</p>
 
-{% with kind="icon", label="Icon", dimensions="512 × 512 px", hint="Shown beside the app's name, in browser tabs, on phone home screens and in notifications. PNG, JPEG, WebP, GIF or ICO, up to 5 MB.", accept="image/png,image/jpeg,image/webp,image/gif,image/x-icon", current=icon_url(instance, "icon.png"), uploaded=instance.icon_version %}
+{% with kind="icon", label="Icon", dimensions="512 × 512 px", hint="Shown beside the app's name, in browser tabs, on phone home screens and in notifications. PNG, JPEG, WebP, GIF or ICO, up to 5 MB.", accept="image/png,image/jpeg,image/webp,image/gif,image/x-icon", current=icon_url(instance, "icon.png"), uploaded=icon_version not in built_in_icons|map(attribute="version") %}
 {% include "admin/_brand_image.html" %}
 {% endwith %}
 {% with kind="og_image", label="OpenGraph Image", dimensions="1200 × 630 px", hint="Shown in the preview when someone shares a link to the app. Without one, the icon is used. PNG, JPEG or WebP, up to 5 MB.", accept="image/png,image/jpeg,image/webp", current="/brand/og-image.jpg?v=" ~ instance.og_image_version if instance.og_image_version, uploaded=instance.og_image_version %}

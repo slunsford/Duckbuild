@@ -90,6 +90,23 @@ def test_an_uploaded_icon_replaces_the_default_everywhere(admin):
     assert linked_icons(browser) == list(default)
 
 
+def test_a_built_in_icon_can_be_picked(admin):
+    browser, _ = admin
+
+    def picked() -> list[str]:
+        page = browser.get("/admin/branding").text
+        assert "Remove Icon" not in page  # Only an uploaded one is removed; these are swapped for each other.
+        return re.findall(r'value="(\w+)" title="[^"]+" aria-label="[^"]+" aria-pressed="true"', page)
+
+    assert picked() == ["yellow"]
+    default = browser.get("/brand/icon.png").content
+    browser.post("/admin/branding/icon/pick", data={"icon": "mallard"})
+    assert picked() == ["mallard"] and browser.get("/brand/icon.png").content != default
+    browser.post("/admin/branding/icon/pick", data={"icon": "yellow"})
+    assert picked() == ["yellow"] and browser.get("/brand/icon.png").content == default
+    assert browser.post("/admin/branding/icon/pick", data={"icon": "goose"}).status_code == 404
+
+
 def test_a_shared_link_previews_with_the_og_image(app, admin):
     browser, _ = admin
 

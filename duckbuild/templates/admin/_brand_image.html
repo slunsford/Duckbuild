@@ -5,6 +5,7 @@
 <section class="panel" id="{{ kind }}">
   <h2>{{ label }}</h2>
   <p class="panel-intro">{{ hint }}</p>
+  <div class="brand-image-row">
   <div class="photo-field brand-image brand-image-{{ kind }}">
     <form method="post" action="/admin/branding/{{ kind }}/upload" enctype="multipart/form-data" data-photo-drop>
       <label class="photo-zone {{ 'has-photo' if current }}" title="{{ action }}">
@@ -20,6 +21,13 @@
       <button aria-label="Remove {{ label }}" title="Remove {{ label }}"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
     </form>
     {% endif %}
+  </div>
+  {% if kind == "icon" %}
+  <form class="icon-picker" method="post" action="/admin/branding/icon/pick" role="group" aria-label="Built-in icons">
+    {% for icon in built_in_icons %}<button name="icon" value="{{ icon.name }}" title="{{ icon.label }}" aria-label="{{ icon.label }}" aria-pressed="{{ 'true' if icon.version == icon_version else 'false' }}"><img src="{{ asset('img/duck-' ~ icon.name ~ '.svg') }}" alt=""></button>
+    {% endfor %}
+  </form>
+  {% endif %}
   </div>
   <p class="field-hint" id="{{ kind }}_size">Ideal size: {{ dimensions }}</p>
   {% for message in upload_errors.get(kind, []) %}<p class="field-error" role="alert">{{ message }}</p>{% endfor %}

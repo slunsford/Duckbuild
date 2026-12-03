@@ -142,16 +142,38 @@ def image_warnings(kind: str, width: int, height: int) -> list[str]:
     return warnings
 
 
-# The icon of an instance that hasn't uploaded one. static/img/icon.svg is the drawing it's exported from.
-DEFAULT_ICON = resources.files("duckbuild").joinpath("static", "img", "icon.png").read_bytes()
-DEFAULT_ICON_VERSION = hashlib.sha256(DEFAULT_ICON).hexdigest()[:10]
+@dataclass(frozen=True)
+class BuiltInIcon:
+    name: str
+    label: str
+    data: bytes
+    version: str
+
+
+def _built_in(name: str, label: str) -> BuiltInIcon:
+    # Each PNG is exported from the SVG beside it, which the picker shows.
+    data = resources.files("duckbuild").joinpath("static", "img", f"duck-{name}.png").read_bytes()
+    return BuiltInIcon(name, label, data, image_version(data))
+
+
+def image_version(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()[:10]
+
+
+# The icons to pick from instead of uploading one. The first is the default.
+BUILT_IN_ICONS = [
+    _built_in("yellow", "Yellow duck"),
+    _built_in("mallard", "Mallard"),
+    _built_in("blue", "Blue duck"),
+]
+DEFAULT_ICON = BUILT_IN_ICONS[0]
 
 
 def icon_url(instance: dict[str, Any] | None, name: str) -> str:
     """Where a page finds one of ICON_FILES. An error page doesn't know the instance, so its icons aren't cached."""
     if instance is None:
         return f"/brand/{name}"
-    return f"/brand/{name}?v={instance['icon_version'] or DEFAULT_ICON_VERSION}"
+    return f"/brand/{name}?v={instance['icon_version'] or DEFAULT_ICON.version}"
 
 
 def _on_white(image: Image.Image) -> Image.Image:
