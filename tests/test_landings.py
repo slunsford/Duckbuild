@@ -297,9 +297,7 @@ def test_the_job_form_sets_the_flights_trigger(app, admin, sql, keys, worker, re
     assert (job["on_flights_landed"], job["landed_wait_minutes"]) == ("all", 3)
     assert sql.execute("select flight_id from job_flights").fetchone()["flight_id"] == orders
     page = browser.get(f"/jobs/{job['id']}").text
-    assert (
-        "Once all of <code>orders</code> have landed and nothing else has for 3 minutes. If one still" in page
-    )
+    assert "After <code>orders</code> lands<" in page
     assert "fa-plane-arrival" in page
 
 
@@ -341,10 +339,7 @@ def test_a_job_can_watch_all_flights_including_later_ones(app, admin, sql):
     job = sql.execute("select id, landed_all_flights from jobs").fetchone()
     assert job["landed_all_flights"]
     assert [r["flight_id"] for r in sql.execute("select flight_id from job_flights")] == [orders]
-    assert (
-        "Once all flights have landed, including ones deployed later"
-        in browser.get(f"/jobs/{job['id']}").text
-    )
+    assert "After all flights land" in browser.get(f"/jobs/{job['id']}").text
 
     # A flight deployed later is watched too, as a deploy would leave it.
     events = add_flight("events")

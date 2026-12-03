@@ -117,11 +117,71 @@ def validate_cron(expr: str) -> str:
     return expr
 
 
-def describe(expr: str) -> str:
+def describe(expr: str, at: str = "at") -> str:
+    """A cron in a few words: Weekdays at 05:20 and 17:20. `at` is the word before its times, such as "by"."""
     try:
-        return CronSim(expr, datetime(2026, 1, 1)).explain()
+        return _short(expr, at)
+    except ValueError:
+        pass
+    try:
+        text = CronSim(expr, datetime(2026, 1, 1)).explain()
     except Exception:
         return expr
+    return f"{at.capitalize()} {text[3:]}" if text.startswith("At ") else text
+
+
+# More times a day than this are said as how often, between the first and the last.
+_TIMES_LISTED = 6
+
+
+def _short(expr: str, at: str) -> str:
+    """Raises ValueError for a cron that has no short form, such as one in chosen months."""
+    minute, hour, dom, month, dow = expr.split()
+    if month != "*" or (dom != "*" and dow != "*"):
+        raise ValueError(expr)
+    minutes, hours = _field_values(minute, 0, 59), _field_values(hour, 0, 23)
+    if dom != "*":
+        days = f"Monthly on day {int(dom)}"
+    else:
+        chosen = {d % 7 for d in _field_values(dow, 0, 7)}
+        names = [name for number, name in WEEKDAYS if int(number) in chosen]
+        named = {
+            7: "Daily",
+            5: "Weekdays" if not chosen & {0, 6} else "",
+            2: "Weekends" if chosen == {0, 6} else "",
+        }
+        days = named.get(len(chosen)) or _and(names)
+
+    times = [f"{h:02d}:{m:02d}" for h in hours for m in minutes]
+    if len(times) <= _TIMES_LISTED:
+        return f"{days} {at} {_and(times)}"
+    span = f", {times[0]}–{times[-1]}"
+    if len(minutes) == 1:
+        step = _step(hours)
+        often = "every hour" if step == 1 else f"every {step} hours"
+        if len(hours) == 24:
+            span = f" at :{minutes[0]:02d}"
+    else:
+        step = _step(minutes)
+        # The same gap has to carry over from one hour to the next.
+        if step * len(minutes) != 60 or (len(hours) > 1 and _step(hours) != 1):
+            raise ValueError(expr)
+        often = "every minute" if step == 1 else f"every {step} minutes"
+        if len(hours) == 24:
+            span = ""
+    return (often.capitalize() if days == "Daily" else f"{days} {often}") + span
+
+
+def _step(values: list[int]) -> int:
+    """The gap between evenly spaced values. Raises ValueError if they aren't."""
+    gaps = {b - a for a, b in pairwise(values)}
+    if len(gaps) != 1:
+        raise ValueError(values)
+    return gaps.pop()
+
+
+def _and(items: list[str]) -> str:
+    return " and ".join(filter(None, (", ".join(items[:-1]), items[-1])))
 
 
 def next_run(expr: str, timezone: str, after: datetime) -> datetime | None:

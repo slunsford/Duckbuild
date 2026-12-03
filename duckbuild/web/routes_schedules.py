@@ -25,6 +25,8 @@ def _schedules(ctx: Ctx, job: dict[str, Any]) -> list[dict[str, Any]]:
         {
             **s,
             "description": schedules.describe(s["cron"]),
+            # After flights land, a schedule's times are when the job has to have run by.
+            "due": schedules.describe(s["cron"], "by"),
             "next_at": s["next_run_at"] if s["enabled"] and not job["schedules_paused"] else None,
         }
         for s in rows
@@ -35,6 +37,7 @@ def _schedules(ctx: Ctx, job: dict[str, Any]) -> list[dict[str, Any]]:
 def show_job(job_id: int, ctx: Operator) -> Response:
     """The job as it is: its steps, when it runs, who hears about it, and what it did."""
     job = _job(ctx.conn, job_id)
+    rows = _schedules(ctx, job)
     triggers = ctx.conn.execute(
         "select at, kind, due_at, outcome, reason, run_id from trigger_log"
         " where job_id = %s order by id desc limit 50",
@@ -51,7 +54,8 @@ def show_job(job_id: int, ctx: Operator) -> Response:
     return ctx.render(
         "jobs/detail.html",
         job=job,
-        schedules=_schedules(ctx, job),
+        schedules=rows,
+        next_at=min((s["next_at"] for s in rows if s["next_at"]), default=None),
         blackouts=blackouts_for(ctx.conn, "job_blackouts", "job_id", job_id),
         triggers=triggers,
         recent_runs=recent,

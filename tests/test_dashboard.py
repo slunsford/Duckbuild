@@ -13,6 +13,13 @@ def test_dashboard_setup_checklist_and_overview(app, admin, sql):
     browser.post("/main/prod/jobs", data={"name": "Nightly", "steps": ["build"], "enabled": "on"})
     job_id = sql.execute("select id from jobs").fetchone()["id"]
     browser.post(f"/jobs/{job_id}/schedules", data={"every": "daily", "at": "06:00", "timezone": "UTC"})
+    browser.post(f"/jobs/{job_id}/schedules", data={"every": "daily", "at": "06:30", "timezone": "UTC"})
+    sql.execute(
+        "update job_schedules set next_run_at = date_trunc('day', now(), 'UTC') + interval '1 day 6 hours'"
+    )
+    sql.execute(
+        "update job_schedules set next_run_at = next_run_at + interval '30 minutes' where cron like '30 %'"
+    )
     run_id = runs.enqueue_job(sql, job_id, "manual")
     sql.execute("update jobs set alert_state = 'failing', failing_since_run_id = %s", (run_id,))
 
@@ -22,6 +29,7 @@ def test_dashboard_setup_checklist_and_overview(app, admin, sql):
     assert f'href="/runs/{run_id}">Nightly</a>' in page  # queued, under Now
     assert 'Failing</span> <a href="/jobs/' in page and f"run #{run_id}" in page
     assert "Upcoming Runs" in page and "06:00 UTC" in page
+    assert "06:30 UTC" not in page  # Only the job's next run, not one for each schedule.
 
     viewer = make_viewer(app, browser)
     assert "Setup Checklist" not in viewer.get("/").text

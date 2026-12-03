@@ -22,6 +22,33 @@ def test_weekday_and_weekend_schedules():
     assert schedules.next_run("0 6 * * 6,0", "UTC", friday_night) == datetime(2026, 11, 14, 6, tzinfo=UTC)
 
 
+@pytest.mark.parametrize(
+    ("cron", "words"),
+    [
+        ("20 5-20/4 * * 1,2,3,4,5", "Weekdays at 05:20, 09:20, 13:20 and 17:20"),
+        ("20 5 * * 0,6", "Weekends at 05:20"),
+        ("0 6 * * *", "Daily at 06:00"),
+        ("0 6 * * 1,3", "Mon and Wed at 06:00"),
+        ("0 6 * * 5-7", "Fri, Sat and Sun at 06:00"),
+        ("0 6 1 * *", "Monthly on day 1 at 06:00"),
+        ("5 * * * *", "Every hour at :05"),
+        ("0 8-18 * * 1-5", "Weekdays every hour, 08:00–18:00"),
+        ("*/15 * * * *", "Every 15 minutes"),
+        ("*/15 8-17 * * 1-5", "Weekdays every 15 minutes, 08:00–17:45"),
+        # No short form, so the cron library's words.
+        ("0 6 * 1 *", "At 06:00 every day in January"),
+        ("not a cron", "not a cron"),
+    ],
+)
+def test_schedules_in_words(cron, words):
+    assert schedules.describe(cron) == words
+
+
+def test_schedules_in_words_as_times_to_be_done_by():
+    assert schedules.describe("20 5 * * 0,6", "by") == "Weekends by 05:20"
+    assert schedules.describe("0 6 * 1 *", "by") == "By 06:00 every day in January"
+
+
 def test_schedule_builder():
     every_day = [d for d, _ in schedules.WEEKDAYS]
     build = schedules.build_cron
@@ -279,9 +306,9 @@ def test_schedule_management(app, admin, sql):
     assert sql.execute("select cron from job_schedules").fetchone()["cron"] == "0 6 * * 1-5"
     page = browser.get(f"/jobs/{job}").text
     # The job page only shows the schedule; editing it is on the Schedule tab.
-    assert "At 06:00" in page and "(America/New York)" in page and 'action="/schedules/' not in page
+    assert "Weekdays at 06:00" in page and "(America/New York)" in page and 'action="/schedules/' not in page
     # The next run is a moment the browser shows as a relative date; without script it reads in UTC.
-    assert re.search(r'next <time datetime="[^"]+">[^<]+ UTC</time>', page)
+    assert re.search(r'Next run <time datetime="[^"]+">[^<]+ UTC</time>', page)
     assert 'action="/schedules/' in browser.get(f"/jobs/{job}/edit/schedule").text
 
     schedule = sql.execute("select id, next_run_at from job_schedules").fetchone()

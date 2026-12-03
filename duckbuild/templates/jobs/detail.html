@@ -5,6 +5,17 @@
 {# A small pen after a fact's value (after the first line, for a list), straight to the tab that edits it;
    operators and admins edit both. #}
 {% block content %}
+{# What starts the job besides the time, if anything, then its schedules and the one time it runs next. #}
+{% macro schedule_list(words, after=None) %}
+<ul class="plain-list">
+  {% if after %}<li>{{ after }}</li>{% endif %}
+  {% for s in schedules %}
+  <li {% if not s.enabled %}class="muted"{% endif %}>{{ s[words] }} <span class="muted">({{ s.timezone|zone }})</span>{% if not s.enabled %} · paused{% endif %}
+    {%- if loop.first %}{{ fact_edit("/jobs/%d/edit/schedule"|format(job.id), "Edit Schedule") }}{% endif %}</li>
+  {% endfor %}
+  {% if next_at %}<li>Next run {{ datetime(next_at) }}</li>{% endif %}
+</ul>
+{% endmacro %}
 {{ job_breadcrumbs(job) }}
 <header class="page-header">
   <div>
@@ -31,37 +42,18 @@
       {% if job.on_pull_request %}On each pull request's latest commit, in its own {{ job.pr_isolation }}
       {%- elif job.on_merges_and_releases %}{{ {"branch": "After a merge to " ~ (job.ref_name or "its branch"), "tag": "When the tag " ~ (job.ref_name or "") ~ " is pushed", "release": "When a release is published", "prerelease": "When a release or prerelease is published"}[job.ref_kind] }}
       {%- elif job.on_flights_landed %}
-        {%- set names %}{% for name in landed %}<code>{{ name }}</code>{{ " and " if loop.revindex == 2 else ", " if not loop.last }}{% endfor %}{% endset -%}
-        {%- set wait = job.landed_wait_minutes ~ " minute" ~ ("s" if job.landed_wait_minutes != 1 else "") -%}
-        {%- if job.landed_all_flights and job.on_flights_landed == "each" -%}
-        After any flight lands, including ones deployed later{% if job.landed_wait_minutes %}, once nothing else has landed for {{ wait }}{% endif %}
-        {%- elif job.landed_all_flights -%}
-        Once all flights have landed, including ones deployed later{% if job.landed_wait_minutes %}, and nothing else has for {{ wait }}{% endif %}
-        {%- elif job.on_flights_landed == "each" -%}
-        After {{ "each of " if landed|length > 1 }}{{ names }} lands{% if job.landed_wait_minutes %}, once nothing else has landed for {{ wait }}{% endif %}
-        {%- else -%}
-        Once all of {{ names }} have landed{% if job.landed_wait_minutes %} and nothing else has for {{ wait }}{% endif %}
-        {%- endif -%}
-        {%- if schedules %}, at most once per time below.
-        <ul class="plain-list">
-          {% for s in schedules %}
-          <li {% if not s.enabled %}class="muted"{% endif %}>{% if s.description.startswith("At ") %}By {{ s.description[3:] }}{% else %}{{ s.description }}, as the time to be done by{% endif %} <span class="muted">({{ s.timezone|zone }})</span>, from {{ job.landed_window_minutes }} minutes before
-            · {% if s.enabled and not job.schedules_paused %}next {{ datetime(s.next_run_at) }}{% else %}paused{% endif %}
-            {%- if loop.first %}{{ fact_edit("/jobs/%d/edit/schedule"|format(job.id), "Edit Schedule") }}{% endif %}</li>
-          {% endfor %}
-        </ul>
+        {%- set any = job.on_flights_landed == "each" -%}
+        {%- set names %}{% for name in landed %}<code>{{ name }}</code>{{ (" or " if any else " and ") if loop.revindex == 2 else ", " if not loop.last }}{% endfor %}{% endset -%}
+        {%- set after %}{% if job.landed_all_flights %}After {{ "any flight lands" if any else "all flights land" }}
+        {%- else %}After {{ names }} {{ "lands" if any or landed|length == 1 else "land" }}{% endif %}{% endset -%}
+        {%- if schedules %}
+        {{ schedule_list("due", after) }}
         <span class="fact-note">It skips a time if nothing has landed since its last run.</span>
         {%- else -%}
-        .{% if job.on_flights_landed == "all" %}{% if job.landed_deadline_hours %} If one still hasn't landed {{ job.landed_deadline_hours }} hour{{ "s" if job.landed_deadline_hours != 1 }} after the first, it builds what has.{% else %} It waits as long as that takes.{% endif %}{% endif %}{{ fact_edit("/jobs/%d/edit/schedule"|format(job.id), "Add a Schedule") }}
+        {{ after }}{% if not any and job.landed_deadline_hours and (job.landed_all_flights or landed|length > 1) %}, or {{ job.landed_deadline_hours }} hour{{ "s" if job.landed_deadline_hours != 1 }} after the first{% endif %}{{ fact_edit("/jobs/%d/edit/schedule"|format(job.id), "Add a Schedule") }}
         {%- endif %}
       {%- elif schedules %}
-      <ul class="plain-list">
-        {% for s in schedules %}
-        <li {% if not s.enabled %}class="muted"{% endif %}>{{ s.description }} <span class="muted">({{ s.timezone|zone }})</span>
-          · {% if s.enabled and not job.schedules_paused %}next {{ datetime(s.next_run_at) }}{% else %}paused{% endif %}
-          {%- if loop.first %}{{ fact_edit("/jobs/%d/edit/schedule"|format(job.id), "Edit Schedule") }}{% endif %}</li>
-        {% endfor %}
-      </ul>
+      {{ schedule_list("description") }}
       {%- else %}Only when started by hand{{ fact_edit("/jobs/%d/edit/schedule"|format(job.id), "Edit Schedule") }}{% endif %}
       {% if job.schedules_paused and schedules %}<span class="fact-note">All paused, so the scheduler won't start this job.</span>{% endif %}
     </dd>
