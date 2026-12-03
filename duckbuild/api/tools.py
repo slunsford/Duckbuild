@@ -1169,6 +1169,28 @@ def cancel_run(call: Call) -> dict[str, Any]:
 
 
 @tool(
+    "rerun_run",
+    "operate",
+    "Rerun a Run",
+    "Run a finished run again, with its job's steps as they are now. A pull request's run builds the pull request's"
+    " newest commit and reports to it, so CI can be tried again without a push; only the latest run of each job or"
+    " check for an open pull request can be rerun. Any other run builds what its environment follows, as run_job"
+    " does. It waits in the environment's queue. Returns the new run's id; follow it with get_run.",
+    {"run_id": RUN_ID},
+    ("run_id",),
+    read_only=False,
+    open_world=True,
+)
+def rerun_run(call: Call) -> dict[str, Any]:
+    run = _run(call, call.required_number("run_id"))
+    try:
+        new_id = operations.rerun(call.conn, run["id"], call.actor_id, call.via)
+    except operations.CantRerun as e:
+        raise ToolError("invalid", str(e)) from None
+    return {"run_id": new_id, "status": "queued", "rerun_of": run["id"], "url": _url(call, f"/runs/{new_id}")}
+
+
+@tool(
     "save_data_diff",
     "operate",
     "Save a Data Diff to MotherDuck",

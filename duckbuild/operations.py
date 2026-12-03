@@ -7,7 +7,7 @@ e.g. {"via": "api", "token": "Claude Code", "tool": "run_job"}, so an agent's ch
 from datetime import UTC, datetime
 from typing import Any
 
-from duckbuild import audit, diffs, ingest, job_types, runs, schedules
+from duckbuild import audit, diffs, ingest, job_types, reruns, runs, schedules
 from duckbuild.db import Conn
 
 
@@ -37,6 +37,21 @@ def cancel_run(conn: Conn, run_id: int, actor_id: int, via: dict[str, Any] | Non
     if status:
         record(conn, actor_id, "run.cancel", "run", run_id, {}, via)
     return status
+
+
+class CantRerun(ValueError):
+    """Why a run can't be run again, as a sentence."""
+
+
+def rerun(conn: Conn, run_id: int, actor_id: int, via: dict[str, Any] | None = None) -> int:
+    """Queue a finished run again. Returns the new run's id. Raises CantRerun with the reason."""
+    # One at a time, so a double click doesn't build a pull request twice.
+    conn.execute("select 1 from runs where id = %s for update", (run_id,))
+    if (reason := reruns.blocker(conn, run_id)) is not None:
+        raise CantRerun(reason)
+    new_id = reruns.start(conn, run_id, actor_id)
+    record(conn, actor_id, "run.rerun", "run", new_id, {"rerun_of": run_id}, via)
+    return new_id
 
 
 class CantSave(ValueError):

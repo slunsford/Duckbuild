@@ -41,6 +41,9 @@ async def receive_webhook(request: Request, conn: Annotated[Conn, Depends(get_co
         return PlainTextResponse("Not a GitHub delivery.", status_code=400)
     if event not in webhooks.EVENTS:
         return Response(status_code=204)
+    # Unverified, but this only decides what to drop: the worker checks what's kept.
+    if event in webhooks.CHECK_EVENTS and b'"rerequested"' not in body:
+        return Response(status_code=204)
     pending = conn.execute("select count(*) as n from webhook_deliveries where status = 'pending'").fetchone()
     if pending and pending["n"] >= MAX_PENDING:
         return PlainTextResponse("Busy.", status_code=429)

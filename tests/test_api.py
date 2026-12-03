@@ -633,6 +633,7 @@ def test_every_result_matches_its_output_schema(app, admin, sql, monkeypatch):
         ("resume_schedule", {"schedule_id": schedule}),
         ("run_job", {"job_id": job}),
         ("cancel_run", {"run_id": run}),
+        ("rerun_run", {"run_id": run}),
         (
             "create_job",
             {

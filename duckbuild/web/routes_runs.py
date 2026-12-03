@@ -19,6 +19,7 @@ from duckbuild import (
     landings,
     operations,
     reconcile,
+    reruns,
     run_artifacts,
     runs,
     schedules,
@@ -590,6 +591,7 @@ def show_run(run_id: int, ctx: Viewer) -> Response:
         diff_save=_diff_save(ctx.conn, run_id),
         artifacts=run_artifacts.listing(ctx.settings.artifacts_dir, run_id),
         finished=run["status"] in runs.FINISHED,
+        can_rerun=reruns.blocker(ctx.conn, run_id) is None,
         blocked=_blocked(ctx.conn, run) if run["status"] == "blocked" else None,
     )
 
@@ -784,3 +786,14 @@ def cancel_run(run_id: int, ctx: Operator) -> Response:
     assert ctx.user is not None
     operations.cancel_run(ctx.conn, run_id, ctx.user["id"])
     return RedirectResponse(f"/runs/{run_id}", status_code=303)
+
+
+@router.post("/runs/{run_id}/rerun")
+def rerun(run_id: int, ctx: Operator) -> Response:
+    _run(ctx.conn, run_id)
+    assert ctx.user is not None
+    try:
+        new_id = operations.rerun(ctx.conn, run_id, ctx.user["id"])
+    except operations.CantRerun as e:
+        return PlainTextResponse(str(e), status_code=409)
+    return RedirectResponse(f"/runs/{new_id}", status_code=303)

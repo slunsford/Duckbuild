@@ -74,33 +74,6 @@ def enqueue(
     return row["id"]
 
 
-def rerun(conn: Conn, run_id: int, triggered_by: int | None) -> int:
-    """Run a finished dbt run again with the same steps, started by a person.
-
-    A pull request's run builds the same commit into the same place, and reports to the pull request as before.
-    Any other run starts manually; a job's run picks up what has landed since, as any of its runs does.
-    """
-    run = conn.execute("select * from runs where id = %s", (run_id,)).fetchone()
-    if run is None:
-        raise LookupError(f"No run {run_id}")
-    run_steps = conn.execute(
-        "select args from run_steps where run_id = %s order by position", (run_id,)
-    ).fetchall()
-    return enqueue(
-        conn,
-        environment_id=run["environment_id"],
-        steps=[s["args"] for s in run_steps],
-        trigger="ci" if run["pr_number"] is not None else "manual",
-        triggered_by=triggered_by,
-        job_id=run["job_id"],
-        pr_number=run["pr_number"],
-        pr_sha=run["pr_sha"],
-        schema_override=run["schema_override"],
-        database_override=run["database_override"],
-        installation_id=run["installation_id"],
-    )
-
-
 def request_cancel(conn: Conn, run_id: int) -> str | None:
     """Cancel a queued run now, or ask the worker to stop a running one. Returns the new status."""
     row = conn.execute(

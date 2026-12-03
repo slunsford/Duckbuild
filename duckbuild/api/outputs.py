@@ -601,6 +601,12 @@ OUTPUTS: dict[str, dict[str, Any]] = {
         url=URL,
     ),
     "cancel_run": obj(run_id=field("integer"), result=RESULT),
+    "rerun_run": obj(
+        run_id=field("integer", "The new run; follow it with get_run."),
+        status=RUN_STATUS,
+        rerun_of=field("integer", "The run it runs again."),
+        url=URL,
+    ),
     "save_data_diff": obj(
         run_id=field("integer", "The pull request run whose diff is saved."),
         save_run_id=field("integer", "The run that writes it; follow it with get_run."),

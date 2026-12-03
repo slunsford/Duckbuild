@@ -84,6 +84,39 @@ def check_name(job_name: str) -> str:
     return f"Duckbuild: {job_name}"
 
 
+def enqueue_build(
+    conn: Conn,
+    job_id: int,
+    number: int,
+    sha: str,
+    installation: int | None,
+    triggered_by: int | None = None,
+) -> int:
+    """Queue a job's run of a pull request's commit, into a database or schemas of the pull request's own."""
+    job = conn.execute(
+        "select j.steps, j.environment_id, j.pr_isolation, e.target_database from jobs j"
+        " join environments e on e.id = j.environment_id where j.id = %s",
+        (job_id,),
+    ).fetchone()
+    if job is None:
+        raise LookupError(f"No job {job_id}")
+    return runs.enqueue(
+        conn,
+        environment_id=job["environment_id"],
+        steps=[steps.parse(line) for line in job["steps"]],
+        trigger="ci",
+        triggered_by=triggered_by,
+        job_id=job_id,
+        pr_number=number,
+        pr_sha=sha,
+        schema_override=schema_prefix(number) if job["pr_isolation"] == "schema" else None,
+        database_override=(
+            pr_database(job["target_database"], number) if job["pr_isolation"] == "database" else None
+        ),
+        installation_id=installation,
+    )
+
+
 # Handling pull request events
 
 
@@ -128,8 +161,7 @@ class Dispatcher:
 
     def _build(self, number: int, pr: dict[str, Any], installation: int | None) -> tuple[str, str]:
         jobs = self.conn.execute(
-            "select j.id, j.name, j.steps, j.environment_id, j.pr_isolation, e.target_database from jobs j"
-            " join environments e on e.id = j.environment_id"
+            "select j.id, j.name from jobs j join environments e on e.id = j.environment_id"
             " where j.on_pull_request and j.enabled and e.project_id = %s order by j.id",
             (self.project_id,),
         ).fetchall()
@@ -155,20 +187,7 @@ class Dispatcher:
             if from_fork:
                 self._skipped_check(installation, job["name"], sha)
                 continue
-            run_id = runs.enqueue(
-                self.conn,
-                environment_id=job["environment_id"],
-                steps=[steps.parse(line) for line in job["steps"]],
-                trigger="ci",
-                job_id=job["id"],
-                pr_number=number,
-                pr_sha=sha,
-                schema_override=schema_prefix(number) if job["pr_isolation"] == "schema" else None,
-                database_override=(
-                    pr_database(job["target_database"], number) if job["pr_isolation"] == "database" else None
-                ),
-                installation_id=installation,
-            )
+            run_id = enqueue_build(self.conn, job["id"], number, sha, installation)
             self._report(run_id, lambda reporter, run_id=run_id: reporter.queued(run_id))
             started += 1
         guides_note = (
@@ -372,15 +391,18 @@ class Reporter:
 
     def queued(self, run_id: int) -> None:
         run = self._run(run_id)
-        if run is None:
-            return
+        if run is not None:
+            self._create(run, "queued")
+
+    def _create(self, run: dict[str, Any], status: str) -> None:
+        run_id = run["id"]
         try:
             check = self.app.create_check_run(
                 run["installation_id"],
                 self.repo,
                 name=check_name(run["job_name"]),
                 head_sha=run["pr_sha"],
-                status="queued",
+                status=status,
                 details_url=f"{self.base_url}/runs/{run_id}",
                 external_id=str(run_id),
             )
@@ -391,7 +413,11 @@ class Reporter:
 
     def started(self, run_id: int) -> None:
         run = self._run(run_id)
-        if run is None or run["check_run_id"] is None:
+        if run is None:
+            return
+        if run["check_run_id"] is None:
+            # The web app queues reruns, and it can't sign in to GitHub, so their check starts here.
+            self._create(run, "in_progress")
             return
         try:
             self.app.update_check_run(

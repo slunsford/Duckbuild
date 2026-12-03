@@ -68,6 +68,7 @@ ROUTES = (
     Route("GET", "/projects/{project}/pull-requests/{pull_request}/ci", "get_ci_report"),
     Route("POST", "/jobs/{job_id}/runs", "run_job"),
     Route("POST", "/runs/{run_id}/cancel", "cancel_run"),
+    Route("POST", "/runs/{run_id}/rerun", "rerun_run"),
     Route("POST", "/runs/{run_id}/diff/save", "save_data_diff"),
     Route("POST", "/jobs/{job_id}/pause", "pause_job"),
     Route("POST", "/jobs/{job_id}/resume", "resume_job"),

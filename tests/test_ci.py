@@ -363,6 +363,111 @@ def test_a_new_commit_replaces_the_queued_run(app, sql, keys, worker, hub, githu
     assert sql.execute("select head_sha from pull_requests").fetchone()["head_sha"] == second
 
 
+def rerequest(check_run_id: int | None = None, sha: str | None = None, action: str = "rerequested") -> dict:
+    """What GitHub sends when someone presses Re-run on one check, or on all of them."""
+    about = {"check_run": {"id": check_run_id}} if check_run_id else {"check_suite": {"head_sha": sha}}
+    return {"action": action, **about, "repository": {"full_name": REPO}, "installation": {"id": 555}}
+
+
+def test_a_pull_request_run_can_be_rerun_from_its_page(
+    app, admin, sql, keys, worker, hub, github_setup, repo
+):
+    browser, _ = admin
+    _, job_id = ci_job(sql, keys)
+    sha = branch(repo, "feature")
+    deliver(app, pull_request("opened", sha))
+    worker.process_webhooks()
+    assert "/runs/1/rerun" not in browser.get("/runs/1").text  # It hasn't finished.
+    assert browser.post("/runs/1/rerun").status_code == 409
+    worker.run_once()
+    assert "/runs/1/rerun" in browser.get("/runs/1").text
+
+    # The job was what was wrong, so its steps as they are now are what run.
+    sql.execute("update jobs set steps = '{build}' where id = %s", (job_id,))
+    hub.calls.clear()
+    response = browser.post("/runs/1/rerun", follow_redirects=False)
+    assert response.headers["location"] == "/runs/2"
+    run = sql.execute("select * from runs where id = 2").fetchone()
+    assert (run["trigger"], run["kind"], run["job_id"], run["pr_number"], run["pr_sha"]) == (
+        "ci",
+        "dbt",
+        job_id,
+        7,
+        sha,
+    )
+    assert run["database_override"] == "analytics_ci_pr_7" and run["triggered_by"]
+    assert sql.execute("select args from run_steps where run_id = 2").fetchall() == [{"args": ["build"]}]
+    assert "for pull request #7" in browser.get("/runs/2").text
+
+    # The web app can't reach GitHub, so the new check starts with the run.
+    assert worker.run_once()
+    [check] = hub.to("/check-runs", "POST")
+    assert (check["head_sha"], check["status"]) == (sha, "in_progress")
+    assert hub.to("/check-runs/", "PATCH")[-1]["conclusion"] == "success"
+
+    # Only the latest run can be rerun, and only while the pull request is open.
+    assert "newer run" in browser.post("/runs/1/rerun").text
+    deliver(app, pull_request("closed", sha))
+    worker.process_webhooks()
+    assert "/runs/2/rerun" not in browser.get("/runs/2").text
+    assert "closed" in browser.post("/runs/2/rerun").text
+
+
+def test_a_job_run_reruns_as_a_manual_run(admin, sql, keys, worker, repo):
+    browser, _ = admin
+    job_id = make_job(sql, make_env(sql, keys))
+    run_id = runs.enqueue_job(sql, job_id, "schedule")
+    worker.run_once()
+    browser.post(f"/runs/{run_id}/rerun")
+    new = sql.execute("select trigger, job_id, pr_number from runs order by id desc limit 1").fetchone()
+    assert new == {"trigger": "manual", "job_id": job_id, "pr_number": None}
+
+
+def test_github_re_run_buttons_rerun_checks(app, sql, keys, worker, hub, github_setup, repo):
+    _, job_id = ci_job(sql, keys)
+    sha = branch(repo, "feature")
+    deliver(app, pull_request("opened", sha))
+    worker.process_webhooks()
+    worker.run_once()
+
+    def press(**about) -> int:
+        event = "check_run" if "check_run_id" in about else "check_suite"
+        sql.execute("delete from webhook_deliveries")
+        assert deliver(app, rerequest(**about), event=event).status_code == 202
+        worker.process_webhooks()
+        return sql.execute("select count(*) as n from runs").fetchone()["n"]
+
+    check = sql.execute("select check_run_id from runs").fetchone()["check_run_id"]
+    assert press(check_run_id=check) == 2
+    assert hub.to("/check-runs", "POST")[-1]["status"] == "queued"
+    assert press(check_run_id=check) == 2  # The new run is already waiting.
+    worker.run_once()
+    assert press(sha=sha) == 3  # Re-run all checks starts only the latest run again.
+    worker.run_once()
+    sql.execute("update jobs set enabled = false where id = %s", (job_id,))
+    assert press(sha=sha) == 3
+
+    # The other changes GitHub sends about checks aren't kept.
+    assert deliver(app, rerequest(sha=sha, action="completed"), event="check_suite").status_code == 204
+
+
+def test_guides_checks_can_be_rerun(sql, keys, admin):
+    browser, _ = admin
+    env_id = make_env(sql, keys)
+    sql.execute(
+        "insert into pull_requests (project_id, number, title, url, head_sha, state)"
+        " select project_id, 7, 't', 'u', 'abc', 'open' from environments where id = %s",
+        (env_id,),
+    )
+    run_id = runs.enqueue(
+        sql, environment_id=env_id, steps=[], trigger="ci", kind="guides_check", pr_number=7, pr_sha="abc"
+    )
+    sql.execute("update runs set status = 'failed' where id = %s", (run_id,))
+    browser.post(f"/runs/{run_id}/rerun")
+    new = sql.execute("select kind, pr_number, pr_sha from runs order by id desc limit 1").fetchone()
+    assert new == {"kind": "guides_check", "pr_number": 7, "pr_sha": "abc"}
+
+
 def test_pull_requests_from_forks_do_not_run(app, sql, keys, worker, hub, github_setup, repo):
     ci_job(sql, keys)
     deliver(app, pull_request("opened", branch(repo, "forked"), head_repo="stranger/analytics"))
