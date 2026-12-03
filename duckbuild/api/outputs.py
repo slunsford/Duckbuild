@@ -64,7 +64,12 @@ DIFF_MODEL = obj(
             base_type=field("string?", "Null when the column is new."),
             head_type=field("string?", "Null when the column was dropped."),
             changed=field(
-                "integer?", "Matched rows whose value differs. Null for a key or one-sided column."
+                "integer?",
+                "Matched rows whose value differs. Null for a key, a one-sided column or a skipped one.",
+            ),
+            skipped=field(
+                "string?",
+                "Set when the column was left out because it changed with time alone: how it moved, e.g. +1 day.",
             ),
         ),
         "Every column on either side.",
@@ -203,6 +208,10 @@ JOB = obj(
         pull_requests=field("boolean"),
         pull_request_builds_into=field("string?", "database or schema, when it runs on pull requests."),
         diff_sample_rows=field("integer?", "Sample rows of each kind its data diff keeps per model."),
+        diff_skip_time_columns=field(
+            "boolean?",
+            "Whether its data diff leaves out day counts and metadata timestamps that changed with time alone.",
+        ),
         merges_and_releases=field(
             "boolean",
             "Whether it runs on merges and releases: a merge to the branch the environment follows, a push of its tag, or a published release.",

@@ -229,46 +229,137 @@
   cursor: help;
 }
 
-/* The data diff: a row per model, opening to its columns and sample rows. It shares the results' disclosure rows. */
+/* The data diff: a row per model, opening to what changed in it. It shares the results' disclosure rows. Added is
+   green, changed blue and removed red throughout, which stay apart for color-blind readers; a sign or a word always
+   says the same. */
 .data-diff {
+  --added: var(--series-3);
+  --changed: var(--series-1);
+  --removed: var(--series-8);
+
   .diff-rows { margin-top: 0.25rem; }
   .diff-head, .diff-model > summary {
     display: grid;
-    grid-template-columns: 1rem minmax(0, 1fr) minmax(6rem, 12rem) repeat(3, 5rem);
+    grid-template-columns: 1rem minmax(0, 1fr) minmax(8rem, 14rem) repeat(3, 5.5rem);
     gap: 0 1rem;
-    align-items: baseline;
-    padding: 0.5rem 0.25rem;
+    align-items: center;
+    padding: 0.6rem 0.25rem;
   }
   .diff-head { color: var(--text-muted); font-size: 0.85em; font-weight: 600; border-bottom: 1px solid var(--border); }
   .diff-head > :nth-child(n + 3) { text-align: right; }
+  .diff-key-added, .diff-key-changed, .diff-key-removed {
+    &::before {
+      content: "";
+      display: inline-block;
+      width: 0.55em;
+      height: 0.55em;
+      margin-right: 0.45em;
+      border-radius: 2px;
+      background: var(--key);
+    }
+  }
+  .diff-key-added { --key: var(--added); }
+  .diff-key-changed { --key: var(--changed); }
+  .diff-key-removed { --key: var(--removed); }
+
   .diff-model { border-bottom: 1px solid var(--border); }
   .diff-model > summary { color: var(--text); }
-  .diff-model > summary::before { align-self: start; margin-top: 0.4em; }
   .diff-model[open] { background: color-mix(in oklab, var(--text), transparent 97%); }
   .diff-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .diff-size { display: grid; gap: 0.3rem; }
   .diff-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .diff-label { grid-column: 3 / -1; color: var(--text-muted); }
-  /* What changed reads first: an unchanged model's numbers step back. */
-  .diff-compared:not(.diff-differs) > summary .diff-num { color: var(--text-muted); }
-  .diff-added .diff-label, .diff-removed .diff-label { color: var(--warn); }
-  .diff-error .diff-label { color: var(--danger); }
+  .diff-none { color: var(--text-faint); }
+  .diff-label { grid-column: 3 / -1; text-align: right; }
+  .diff-added-text, .diff-changed-text, .diff-removed-text { font-weight: 600; color: color-mix(in oklab, var(--tone), var(--text) 30%); }
+  .diff-added-text { --tone: var(--added); }
+  .diff-changed-text { --tone: var(--changed); }
+  .diff-removed-text { --tone: var(--removed); }
 
-  .diff-detail { padding: 0.25rem 0.5rem 1rem 2.25rem; }
+  /* A bar's parts are as wide as their share of the rows, but never too thin to see. */
+  .diff-bar {
+    display: flex;
+    gap: 2px;
+    height: 6px;
+    > * { flex: 0 1 0; min-width: 3px; border-radius: 2px; }
+  }
+  .diff-bar-added { background: var(--added); }
+  .diff-bar-changed { background: var(--changed); }
+  .diff-bar-removed { background: var(--removed); }
+  .diff-bar-unchanged { background: var(--border-strong); }
+
+  .diff-detail {
+    padding: 0.25rem 0.5rem 1rem 2.25rem;
+    > .result-facts { margin: 1.25rem 0 0; font-size: 0.85rem; }
+  }
   .diff-note { margin: 0 0 0.75rem; }
-  .diff-sample-title { margin: 1rem 0 0.35rem; font-size: 0.85em; font-weight: 600; color: var(--text-muted); }
+  .diff-sample-title { margin: 1.25rem 0 0.35rem; font-size: 0.85em; font-weight: 600; color: var(--text-muted); }
+  .diff-detail > .diff-sample-title:first-child { margin-top: 0.5rem; }
+
+  .diff-columns {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: 0.85rem;
+
+    li {
+      display: grid;
+      grid-template-columns: 5.5rem minmax(8rem, 1fr) minmax(0, 1.5fr) 12rem;
+      gap: 0.25rem 1rem;
+      align-items: center;
+      padding: 0.45rem 0;
+      border-top: 1px solid var(--border);
+      &:first-child { border-top: 0; }
+    }
+    .status { justify-self: start; }
+    .diff-column-name { justify-self: start; }
+    .diff-how { min-width: 0; overflow-wrap: anywhere; }
+    .diff-share { display: grid; gap: 0.3rem; text-align: right; font-variant-numeric: tabular-nums; }
+  }
+  .status {
+    &.diff-tag-added { --tone: color-mix(in oklab, var(--added), var(--text) 30%); }
+    &.diff-tag-changed, &.diff-tag-retyped { --tone: color-mix(in oklab, var(--changed), var(--text) 30%); }
+    &.diff-tag-removed { --tone: color-mix(in oklab, var(--removed), var(--text) 30%); }
+  }
+
+  /* A value before, struck through in red, and after, in green. */
+  del, ins {
+    padding: 0.1em 0.35em;
+    border-radius: 4px;
+    text-decoration: none;
+    background: color-mix(in oklab, var(--tone), transparent 82%);
+  }
+  del { --tone: var(--removed); text-decoration: line-through; text-decoration-color: color-mix(in oklab, currentColor, transparent 50%); }
+  ins { --tone: var(--added); }
+
   .table-scroll { overflow-x: auto; }
-  .diff-columns, .diff-sample {
+  .diff-sample {
     font-size: 0.85rem;
     th, td { padding: 0.4rem 0.7rem; }
+    th { text-transform: none; letter-spacing: 0; }
+    td { white-space: nowrap; max-width: 20rem; overflow: hidden; text-overflow: ellipsis; }
+    /* The first and last columns are values like any other, on a phone too, where tables otherwise make it a card's title. */
+    tbody tr > td:is(:first-child, :last-child) { padding: 0.4rem 0.7rem; font-size: inherit; font-weight: inherit; }
+    thead tr > th:first-child { padding-left: 0.7rem; }
   }
-  .diff-sample td { white-space: nowrap; max-width: 20rem; overflow: hidden; text-overflow: ellipsis; }
-  .diff-column-changed td { font-weight: 600; }
+  .diff-sample-added, .diff-sample-removed {
+    tbody td { background: color-mix(in oklab, var(--tone), transparent 90%); }
+    tbody td:first-child { box-shadow: inset 3px 0 var(--tone); }
+  }
+  .diff-sample-added { --tone: var(--added); }
+  .diff-sample-removed { --tone: var(--removed); }
+
+  .diff-unchanged > summary { gap: 1.45rem; padding: 0.6rem 0.25rem; color: var(--text-muted); }
 
   /* On a phone the row keeps the name and the rows; the opened model has the rest. */
-  @media (width < 40rem) {
-    .diff-head, .diff-model > summary { grid-template-columns: 1rem minmax(0, 1fr) auto; }
-    .diff-head > :nth-child(n + 4), .diff-model > summary > .diff-num:nth-child(n + 3) { display: none; }
+  @media (width < 48rem) {
+    .diff-head, .diff-model > summary { grid-template-columns: 1rem minmax(0, 1fr) minmax(7rem, auto); }
+    .diff-head > :nth-child(n + 4), .diff-model > summary > .diff-num { display: none; }
     .diff-label { grid-column: 3; }
+    .diff-detail { padding-left: 0.75rem; }
+    .diff-columns li { grid-template-columns: 5.5rem minmax(0, 1fr); }
+    .diff-columns :is(.diff-how, .diff-share) { grid-column: 2; }
+    .diff-columns .diff-how:empty { display: none; }
+    .diff-columns .diff-share { text-align: left; }
   }
 }
 

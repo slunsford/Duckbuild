@@ -33,6 +33,7 @@ JOB_FIELDS = (
     "on_pull_request",
     "pr_isolation",
     "diff_samples",
+    "diff_skip_time_columns",
     "on_merges_and_releases",
     "on_flights_landed",
     "landed_wait_minutes",
@@ -497,6 +498,7 @@ def _check_job(check: _Checker, j: dict[str, Any], env_where: str) -> dict[str, 
         "diff_samples": j["diff_samples"]
         if isinstance(j.get("diff_samples"), int) and 0 <= j["diff_samples"] <= 100
         else 20,
+        "diff_skip_time_columns": j.get("diff_skip_time_columns", True) is True,
         "on_merges_and_releases": j.get("on_merges_and_releases") is True,
         "on_flights_landed": j.get("on_flights_landed")
         if j.get("on_flights_landed") in ("each", "all")
@@ -786,9 +788,9 @@ def _fill_environment(conn: Conn, env: dict[str, Any], env_ids: dict[str, int]) 
         v = job["values"]
         created = conn.execute(
             "insert into jobs (environment_id, name, steps, defer_environment_id, enabled, schedules_paused,"
-            " on_pull_request, pr_isolation, diff_samples, on_merges_and_releases, on_flights_landed,"
-            " landed_wait_minutes, landed_deadline_hours, landed_window_minutes, landed_all_flights)"
-            " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id",
+            " on_pull_request, pr_isolation, diff_samples, diff_skip_time_columns, on_merges_and_releases,"
+            " on_flights_landed, landed_wait_minutes, landed_deadline_hours, landed_window_minutes, landed_all_flights)"
+            " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id",
             (
                 row["id"],
                 v["name"],
@@ -799,6 +801,7 @@ def _fill_environment(conn: Conn, env: dict[str, Any], env_ids: dict[str, int]) 
                 v["on_pull_request"],
                 v["pr_isolation"],
                 v["diff_samples"],
+                v["diff_skip_time_columns"],
                 v["on_merges_and_releases"],
                 v["on_flights_landed"],
                 v["landed_wait_minutes"],

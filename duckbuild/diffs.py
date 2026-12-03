@@ -99,6 +99,8 @@ def load(conn: Conn, run_id: int) -> dict[str, Any] | None:
         return None
     models = conn.execute(f"select {COLUMNS} from data_diff_models where run_id = %s", (run_id,)).fetchall()
     for m in models:
+        for c in m["columns"]:
+            c.setdefault("skipped", None)  # Diffs made before columns could be skipped.
         m["differs"] = differs(m)
         m["column_changes"] = column_changes(m) if m["change"] == "compared" else []
     models.sort(key=lambda m: (ORDER.get(m["change"], 9), not m["differs"], m["name"]))
@@ -153,6 +155,54 @@ def rows_summary(m: dict[str, Any]) -> str:
     if m["base_rows"] == m["head_rows"]:
         return f"{m['head_rows']:,}"
     return f"{m['base_rows']:,} → {m['head_rows']:,} ({signed(m['head_rows'] - m['base_rows'])})"
+
+
+# How the run page draws a model
+
+
+def bar(m: dict[str, Any]) -> list[dict[str, Any]]:
+    """The model's rows on either side, split by what happened to them, each with its share in percent."""
+    added, removed, changed = (m[k] or 0 for k in ("added_rows", "removed_rows", "changed_rows"))
+    same = max((m["head_rows"] or 0) - added - changed, 0)
+    total = same + added + removed + changed
+    parts = [("added", added), ("changed", changed), ("removed", removed), ("unchanged", same)]
+    return [{"kind": k, "rows": n, "share": 100 * n / total} for k, n in parts if n]
+
+
+def changed_columns(m: dict[str, Any]) -> list[dict[str, Any]]:
+    """Only the columns that changed: added, removed and retyped ones, then those with changed values, most first.
+
+    Each has the share of matched rows it changed in and, if the samples have one, a value before and after."""
+    examples: dict[str, dict[str, Any]] = {}
+    for row in m["samples"].get("changed") or []:
+        for v in row["values"]:
+            examples.setdefault(v["column"], v)
+    out = []
+    for c in m["columns"]:
+        if c["base_type"] is None:
+            kind = "added"
+        elif c["head_type"] is None:
+            kind = "removed"
+        elif c["base_type"] != c["head_type"]:
+            kind = "retyped"
+        elif c["changed"]:
+            kind = "changed"
+        else:
+            continue
+        share = 100 * (c["changed"] or 0) / m["matched_rows"] if m["matched_rows"] else 0
+        out.append({**c, "kind": kind, "share": share, "example": examples.get(c["name"])})
+    order = ["added", "removed", "retyped", "changed"]
+    return sorted(out, key=lambda c: (order.index(c["kind"]), -(c["changed"] or 0)))
+
+
+def changed_rows(m: dict[str, Any]) -> dict[str, Any]:
+    """The sampled changed rows as a table: the columns that changed in any of them, and each row's changes by column."""
+    rows = [
+        {"key": r["key"], "cells": {v["column"]: v for v in r["values"]}}
+        for r in m["samples"].get("changed") or []
+    ]
+    seen = {name for r in rows for name in r["cells"]}
+    return {"columns": [c["name"] for c in m["columns"] if c["name"] in seen], "rows": rows}
 
 
 def save_blocker(conn: Conn, run_id: int) -> str | None:

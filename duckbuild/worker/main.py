@@ -8,6 +8,7 @@ import shutil
 import socket
 import threading
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -606,7 +607,7 @@ class Worker:
         """
         try:
             row = conn.execute(
-                "select r.defer_run_id, j.diff_samples from runs r left join jobs j on j.id = r.job_id"
+                "select r.defer_run_id, r.started_at, j.diff_samples, j.diff_skip_time_columns from runs r left join jobs j on j.id = r.job_id"
                 " where r.id = %s",
                 (run_id,),
             ).fetchone()
@@ -644,6 +645,13 @@ class Worker:
             to_compare, others = data_diff.plan(head, base, built)
             samples = row["diff_samples"] if row and row["diff_samples"] is not None else data_diff.SAMPLES
             to_compare = [{**e, "sample_rows": samples} for e in to_compare]
+            if row and row["diff_skip_time_columns"]:
+                head_built = (row["started_at"], datetime.now(UTC))
+                built_at = self._built_at(conn, base_run_id, [e["unique_id"] for e in to_compare])
+                for e in to_compare:
+                    e["skip_time_columns"] = True
+                    if base_built := built_at.get(e["unique_id"]):
+                        e["days_between"] = data_diff.days_between(base_built, head_built)
             if to_compare:
                 log_writer.write(
                     f"Comparing {len(to_compare)} model{'s' if len(to_compare) != 1 else ''}"
@@ -663,6 +671,26 @@ class Worker:
             log.exception("The data diff of run %s failed unexpectedly", run_id)
             log_writer.write("No data diff: an internal error; see the worker log.")
             diffs.store(conn, run_id, "error", note=f"Internal error: {type(e).__name__}")
+
+    def _built_at(
+        self, conn: Conn, base_run_id: int, unique_ids: list[str]
+    ) -> dict[str, tuple[datetime, datetime]]:
+        """When the environment a run deferred to last built each model: its run's start and end.
+
+        That can be well before the run deferred to, which may have built only what changed.
+        """
+        return {
+            r["unique_id"]: (r["started_at"], r["finished_at"])
+            for r in conn.execute(
+                "select distinct on (n.unique_id) n.unique_id, r.started_at, r.finished_at"
+                " from run_nodes n join runs r on r.id = n.run_id"
+                " where r.environment_id = (select environment_id from runs where id = %s)"
+                " and r.kind = 'dbt' and r.pr_number is null and n.status = 'success'"
+                " and r.started_at is not null and r.finished_at is not null and n.unique_id = any(%s)"
+                " order by n.unique_id, r.finished_at desc",
+                (base_run_id, unique_ids),
+            ).fetchall()
+        }
 
     def _checkout(
         self,

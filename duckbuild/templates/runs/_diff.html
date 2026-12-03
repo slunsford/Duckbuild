@@ -1,19 +1,91 @@
 {#
-  A pull request run's data diff: one row per model, opening to its columns and sample rows. The samples are the
-  data itself and are shown as text.
+  A pull request run's data diff: the models that changed, each opening to the columns that changed and sample rows,
+  then the unchanged ones folded away. The samples are the data itself and are shown as text.
 #}
-{% macro sample_table(rows) %}
+{% macro shown_value(v) %}{% if v is none %}<span class="muted">null</span>{% else %}{{ v }}{% endif %}{% endmacro %}
+{% macro before_after(before, after) %}<del>{{ shown_value(before) }}</del> <ins>{{ shown_value(after) }}</ins>{% endmacro %}
+{% macro count(n, kind, sign) %}<span class="diff-num{% if n %} diff-{{ kind }}-text{% endif %}">{% if n %}{{ sign }}{{ "{:,}".format(n) }}{% else %}<span class="diff-none">0</span>{% endif %}</span>{% endmacro %}
+{% macro sample_table(rows, kind) %}
 {% set names = rows[0].keys()|list %}
 <div class="table-scroll">
-  <table class="data-table keeps-columns diff-sample">
+  <table class="data-table keeps-columns diff-sample diff-sample-{{ kind }}">
     <thead><tr>{% for n in names %}<th>{{ n }}</th>{% endfor %}</tr></thead>
     <tbody>
-      {% for r in rows %}<tr>{% for n in names %}<td>{% if r[n] is none %}<span class="muted">null</span>{% else %}{{ r[n] }}{% endif %}</td>{% endfor %}</tr>{% endfor %}
+      {% for r in rows %}<tr>{% for n in names %}<td>{{ shown_value(r[n]) }}</td>{% endfor %}</tr>{% endfor %}
     </tbody>
   </table>
 </div>
 {% endmacro %}
-{% macro shown_value(v) %}{% if v is none %}<span class="muted">null</span>{% else %}{{ v }}{% endif %}{% endmacro %}
+{% macro model_row(m, open=false) %}
+{% set columns = m|diff_columns if m.change == "compared" else [] %}
+<details class="diff-model diff-{{ m.change }}" id="diff-{{ m.name }}"{% if open %} open{% endif %}>
+  <summary>
+    <span class="diff-name"><code title="{{ m.unique_id }}">{{ m.name }}</code></span>
+    {% if m.change == "compared" %}
+    <span class="diff-size">
+      <span class="diff-num">{{ m|diff_rows }}</span>
+      <span class="diff-bar" aria-hidden="true">{% for part in m|diff_bar %}<span class="diff-bar-{{ part.kind }}" style="flex-grow: {{ '%.3f'|format(part.share) }}" title="{{ '{:,}'.format(part.rows) }} {{ part.kind }}"></span>{% endfor %}</span>
+    </span>
+    {{ count(m.added_rows, "added", "+") }}
+    {% if m.primary_key %}{{ count(m.changed_rows, "changed", "~") }}{% else %}<span class="diff-num diff-none">—</span>{% endif %}
+    {{ count(m.removed_rows, "removed", "−") }}
+    {% else %}
+    <span class="diff-label"><span class="status {{ {"added": "diff-tag-added", "removed": "diff-tag-removed", "error": "status-danger", "skipped": "status-muted"}[m.change] }}">{{ {"added": "New Model", "removed": "Removed Model", "error": "Error", "skipped": "Skipped"}[m.change] }}</span></span>
+    {% endif %}
+  </summary>
+  <div class="diff-detail">
+    {% if m.note %}<p class="diff-note">{{ m.note }}</p>{% endif %}
+    {% if columns %}
+    <h3 class="diff-sample-title">Changed Columns</h3>
+    <ul class="diff-columns">
+      {% for c in columns %}
+      <li>
+        <span class="status diff-tag-{{ c.kind }}">{{ c.kind|title }}</span>
+        <code class="diff-column-name">{{ c.name }}</code>
+        <span class="diff-how">
+          {%- if c.kind == "retyped" %}<del>{{ c.base_type }}</del> <ins>{{ c.head_type }}</ins>
+          {%- elif c.kind in ("added", "removed") %}{{ c.head_type or c.base_type }}
+          {%- elif c.example %}<span class="muted">e.g.</span> {{ before_after(c.example.base, c.example.head) }}{% endif -%}
+        </span>
+        {% if c.changed %}
+        <span class="diff-share">
+          <span>{{ "{:,}".format(c.changed) }} row{{ "s" if c.changed != 1 }} ({% if c.share < 1 %}&lt;1{% else %}{{ c.share|int }}{% endif %}%)</span>
+          <span class="diff-bar" aria-hidden="true"><span class="diff-bar-changed" style="flex-grow: {{ '%.3f'|format(c.share) }}"></span>{% if c.share < 100 %}<span class="diff-bar-unchanged" style="flex-grow: {{ '%.3f'|format(100 - c.share) }}"></span>{% endif %}</span>
+        </span>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {% set rows = m|diff_changed_rows %}
+    {% if rows.rows %}
+    <h3 class="diff-sample-title">Changed Rows</h3>
+    <div class="table-scroll">
+      <table class="data-table keeps-columns diff-sample diff-sample-changed">
+        <thead><tr>{% for k in m.primary_key %}<th>{{ k }}</th>{% endfor %}{% for c in rows.columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+        <tbody>
+          {% for r in rows.rows %}
+          <tr>{% for k in m.primary_key %}<td>{{ shown_value(r.key[k]) }}</td>{% endfor %}
+            {%- for c in rows.columns %}<td>{% if c in r.cells %}{{ before_after(r.cells[c].base, r.cells[c].head) }}{% endif %}</td>{% endfor %}</tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+    {% if m.samples.added %}<h3 class="diff-sample-title">Added Rows</h3>{{ sample_table(m.samples.added, "added") }}{% endif %}
+    {% if m.samples.removed %}<h3 class="diff-sample-title">Removed Rows</h3>{{ sample_table(m.samples.removed, "removed") }}{% endif %}
+    <dl class="result-facts">
+      {% set skipped = m.columns|selectattr("skipped")|list %}
+      {% if skipped %}<dt>Skipped Columns</dt><dd>{% for c in skipped %}<code>{{ c.name }}</code> <span class="muted">({{ c.skipped }})</span>{% if not loop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
+      {% if m.change == "compared" %}
+      <dt>Key</dt><dd>{% if m.primary_key %}{% for k in m.primary_key %}<code>{{ k }}</code>{% if not loop.last %}, {% endif %}{% endfor %} <span class="muted">({{ m.key_source }})</span>{% else %}None (whole rows compared){% endif %}</dd>
+      {% endif %}
+      {% if m.head_relation %}<dt>PR Relation</dt><dd><code>{{ m.head_relation }}</code></dd>{% endif %}
+      {% if m.base_relation %}<dt>Base Relation</dt><dd><code>{{ m.base_relation }}</code></dd>{% endif %}
+    </dl>
+  </div>
+</details>
+{% endmacro %}
 <section class="panel results data-diff" id="data-diff">
   <header class="panel-header">
     <h2>Data Diff</h2>
@@ -35,74 +107,20 @@
     {% else %}Save failed: <a href="/runs/{{ diff_save.save_run_id }}">Run #{{ diff_save.save_run_id }}</a>.{% endif %}
   </p>
   {% endif %}
-  {% if diff.models %}
+  {% set unchanged = diff.models|selectattr("change", "equalto", "compared")|rejectattr("differs")|list %}
+  {% set shown = diff.models|reject("in", unchanged)|list %}
+  {% if shown %}
   <div class="diff-rows">
     <div class="diff-head" aria-hidden="true">
-      <span></span><span>Model</span><span>Rows</span><span>Added</span><span>Removed</span><span>Changed</span>
+      <span></span><span>Model</span><span>Rows</span><span class="diff-key-added">Added</span><span class="diff-key-changed">Changed</span><span class="diff-key-removed">Removed</span>
     </div>
-    {% for m in diff.models %}
-    <details class="diff-model diff-{{ m.change }}{% if m.differs %} diff-differs{% endif %}" id="diff-{{ m.name }}"{% if diff.models|length == 1 %} open{% endif %}>
-      <summary>
-        <span class="diff-name"><code title="{{ m.unique_id }}">{{ m.name }}</code></span>
-        {% if m.change == "compared" %}
-        <span class="diff-num">{{ m|diff_rows }}</span>
-        <span class="diff-num">{{ "{:,}".format(m.added_rows or 0) }}</span>
-        <span class="diff-num">{{ "{:,}".format(m.removed_rows or 0) }}</span>
-        <span class="diff-num">{% if m.primary_key %}{{ "{:,}".format(m.changed_rows or 0) }}{% else %}—{% endif %}</span>
-        {% else %}
-        <span class="diff-label">{{ {"added": "Added", "removed": "Removed", "error": "Error", "skipped": "Skipped"}[m.change] }}</span>
-        {% endif %}
-      </summary>
-      <div class="diff-detail">
-        {% if m.note %}<p class="diff-note">{{ m.note }}</p>{% endif %}
-        <dl class="result-facts">
-          <dt>Model</dt><dd><code>{{ m.unique_id }}</code></dd>
-          {% if m.head_relation %}<dt>PR Relation</dt><dd><code>{{ m.head_relation }}</code></dd>{% endif %}
-          {% if m.base_relation %}<dt>Base Relation</dt><dd><code>{{ m.base_relation }}</code></dd>{% endif %}
-          {% if m.change == "compared" %}
-          <dt>Key</dt><dd>{% if m.primary_key %}{% for k in m.primary_key %}<code>{{ k }}</code>{% if not loop.last %}, {% endif %}{% endfor %} <span class="muted">({{ m.key_source }})</span>{% else %}None (whole rows compared){% endif %}</dd>
-          {% endif %}
-          {% if m.column_changes %}<dt>Columns</dt><dd>{{ m.column_changes|join(", ") }}</dd>{% endif %}
-        </dl>
-        {% if m.change == "compared" and m.primary_key and m.columns %}
-        <div class="table-scroll">
-          <table class="data-table keeps-columns diff-columns">
-            <thead><tr><th>Column</th><th>Type</th><th class="diff-num">Rows Changed</th></tr></thead>
-            <tbody>
-              {% for c in m.columns %}
-              <tr{% if c.changed %} class="diff-column-changed"{% endif %}>
-                <td><code>{{ c.name }}</code></td>
-                <td>{% if c.base_type == c.head_type %}{{ c.head_type }}{% elif c.base_type is none %}{{ c.head_type }} <span class="muted">(added)</span>{% elif c.head_type is none %}{{ c.base_type }} <span class="muted">(dropped)</span>{% else %}{{ c.base_type }} → {{ c.head_type }}{% endif %}</td>
-                <td class="diff-num">{% if c.changed is none %}<span class="muted">{% if c.name in m.primary_key %}key{% else %}—{% endif %}</span>{% else %}{{ "{:,}".format(c.changed) }}{% endif %}</td>
-              </tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        </div>
-        {% endif %}
-        {% if m.samples.changed %}
-        <h3 class="diff-sample-title">Changed Rows</h3>
-        <div class="table-scroll">
-          <table class="data-table keeps-columns diff-sample">
-            <thead><tr><th>Key</th><th>Column</th><th>Before</th><th>After</th></tr></thead>
-            <tbody>
-              {% for r in m.samples.changed %}{% for v in r["values"] %}
-              <tr>
-                <td>{% if loop.first %}{% for k, kv in r.key.items() %}<code>{{ k }}</code> {{ shown_value(kv) }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}</td>
-                <td><code>{{ v.column }}</code></td>
-                <td>{{ shown_value(v.base) }}</td>
-                <td>{{ shown_value(v.head) }}</td>
-              </tr>
-              {% endfor %}{% endfor %}
-            </tbody>
-          </table>
-        </div>
-        {% endif %}
-        {% if m.samples.added %}<h3 class="diff-sample-title">Added Rows</h3>{{ sample_table(m.samples.added) }}{% endif %}
-        {% if m.samples.removed %}<h3 class="diff-sample-title">Removed Rows</h3>{{ sample_table(m.samples.removed) }}{% endif %}
-      </div>
-    </details>
-    {% endfor %}
+    {% for m in shown %}{{ model_row(m, open=shown|length == 1) }}{% endfor %}
   </div>
+  {% endif %}
+  {% if unchanged %}
+  <details class="diff-unchanged">
+    <summary>{{ unchanged|length }} Unchanged Model{{ "s" if unchanged|length != 1 }}</summary>
+    {% for m in unchanged %}{{ model_row(m) }}{% endfor %}
+  </details>
   {% endif %}
 </section>

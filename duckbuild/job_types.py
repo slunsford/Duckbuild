@@ -56,6 +56,7 @@ def starting_values(kind: str, env: dict[str, Any]) -> dict[str, Any]:
         "enabled": True,
         "pr_isolation": "database",
         "diff_samples": 20,
+        "diff_skip_time_columns": True,
         "landed_wait_minutes": 2,
         "landed_deadline_hours": 3,
         "landed_window_minutes": 120,

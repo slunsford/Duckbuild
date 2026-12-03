@@ -11,15 +11,21 @@ else dbt_utils' unique_combination_of_columns, else the model's unique_key, else
 with a `where` covers only some rows, so it doesn't count. A key that turns out not to be unique gives way to the
 next one.
 
+Some columns change with time alone: a count of days since or until a date, or a metadata timestamp such as when a row was synced. When the job
+says so, they're left out of the comparison. The name has to read as one and the values have to bear it out: every
+changed day count moved by the same number of days, as many as could lie between the two builds, and every changed
+metadata timestamp moved later.
+
 What's stored is small and JSON-safe: counts, the columns with how many rows changed in each, and some sample
 rows with long values cut short. The samples are the data itself, so only operators and admins see a diff, and
 whoever reads them treats them as data.
 """
 
 import json
+import re
 import threading
 from collections.abc import Callable
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -39,6 +45,28 @@ MAX_VALUE = 120
 # Columns shown in a sample row of rows added or removed.
 SAMPLE_COLUMNS = 12
 DIFFABLE = {"table", "view", "incremental", "snapshot", "materialized_view", "dynamic_table"}
+# Words that make a column's name read as a day count, e.g. days_since_order or account_age.
+DAY_WORDS = {"days", "age", "aging", "ageing", "tenure", "recency"}
+# Words that make a timestamp's name read as when the pipeline handled the row, e.g. synced_at or _dbt_loaded_at.
+# Not updated or created: those are usually business data, unless an underscore in front says otherwise.
+METADATA_WORDS = {
+    *(
+        "synced",
+        "sync",
+        "loaded",
+        "load",
+        "ingested",
+        "imported",
+        "extracted",
+        "inserted",
+        "refreshed",
+        "replicated",
+    ),
+    *("etl", "elt", "dbt", "fivetran", "airbyte", "dlt"),
+}
+# What a snapshot records about its rows' history, which is its data.
+SNAPSHOT_COLUMNS = {"dbt_valid_from", "dbt_valid_to"}
+NUMERIC = re.compile(r"U?(TINY|SMALL|BIG|HUGE)?INT(EGER)?|DECIMAL\(.*\)|FLOAT|DOUBLE")
 
 
 def short_name(unique_id: str) -> str:
@@ -173,6 +201,38 @@ def plan(
     return compare, other
 
 
+# Columns that change with time alone
+
+
+def _words(name: str) -> set[str]:
+    return {w.lower() for w in re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+", name)}
+
+
+def is_metadata_time(name: str) -> bool:
+    """Whether a timestamp's name reads as metadata about the row, such as when it was synced, not business data."""
+    return name.lower() not in SNAPSHOT_COLUMNS and (
+        name.startswith("_") or bool(_words(name) & METADATA_WORDS)
+    )
+
+
+def is_day_count(name: str) -> bool:
+    """Whether a column's name reads as a count of days up to or from today. One over a window (orders_last_7_days)
+    or a rate (age_per_visit) doesn't: those change with the data."""
+    words = _words(name)
+    return bool(words & DAY_WORDS) and "per" not in words and not any(w.isdigit() for w in words)
+
+
+def days_between(base: tuple[datetime, datetime], head: tuple[datetime, datetime]) -> tuple[int, int] | None:
+    """The fewest and most midnights between two builds, each known by when its run started and ended.
+
+    The models' time zone isn't known, so this covers any. None when no midnight can lie between them.
+    """
+    day = timedelta(days=1)
+    least = max(head[0] - base[1], timedelta(0)) // day
+    most = -((base[0] - head[1]) // day)
+    return (max(least, 1), most) if most >= 1 else None
+
+
 # Comparing
 
 
@@ -219,7 +279,13 @@ def compare(conn: duckdb.DuckDBPyConnection, entry: dict[str, Any]) -> dict[str,
     base_types, head_types = dict(base_cols), dict(head_cols)
     common = [name for name, _ in head_cols if name in base_types]
     columns = [
-        {"name": name, "base_type": base_types.get(name), "head_type": head_types.get(name), "changed": None}
+        {
+            "name": name,
+            "base_type": base_types.get(name),
+            "head_type": head_types.get(name),
+            "changed": None,
+            "skipped": None,
+        }
         for name in [*(n for n, _ in head_cols), *(n for n, _ in base_cols if n not in head_types)]
     ]
     # The job's setting; 0 keeps no rows at all, only counts.
@@ -255,6 +321,12 @@ def compare(conn: duckdb.DuckDBPyConnection, entry: dict[str, Any]) -> dict[str,
             key = out["primary_key"] = candidate
             out["key_source"] = source
             break
+    if entry.get("skip_time_columns"):
+        same = {c: head_types[c] for c in common if c not in (key or []) and base_types[c] == head_types[c]}
+        skipped = _time_columns(conn, base_sql, head_sql, key, same, entry.get("days_between"))
+        for column in columns:
+            column["skipped"] = skipped.get(column["name"])
+        common = [c for c in common if c not in skipped]
     if key:
         out.update(_compare_by_key(conn, base_sql, head_sql, key, common, columns, expr, sample_rows))
     else:
@@ -263,6 +335,50 @@ def compare(conn: duckdb.DuckDBPyConnection, entry: dict[str, Any]) -> dict[str,
             out["note"] = f"{', '.join(problems)}, so whole rows were compared."
         out.update(_compare_rows(conn, base_sql, head_sql, common, expr, sample_rows))
     out["columns"] = columns
+    return out
+
+
+def _time_columns(conn, base_sql, head_sql, key, types, days) -> dict[str, str]:
+    """The columns that changed with time alone, and how they moved. `types` has those with one type on both sides.
+
+    A day count may not have moved in every row, such as one that stops at zero or when an order closes. Without a
+    key there are no pairs of values to check, so day counts are compared as usual, and a metadata timestamp only has
+    to have a later latest value.
+    """
+    stamps = [c for c, t in types.items() if t.startswith(("TIMESTAMP", "DATE")) and is_metadata_time(c)]
+    counts = [c for c, t in types.items() if key and days and NUMERIC.fullmatch(t) and is_day_count(c)]
+    if not stamps and not counts:
+        return {}
+    if not key:
+        later = [
+            f"(select max({quote(c)}) from {head_sql}) > (select max({quote(c)}) from {base_sql})"
+            for c in stamps
+        ]
+        row = conn.execute(f"select {', '.join(later)}").fetchone()
+        return {c: "later" for c, moved in zip(stamps, row, strict=True) if moved}
+
+    join = " and ".join(f"b.{quote(k)} is not distinct from h.{quote(k)}" for k in key)
+    parts = []
+    for c in [*stamps, *counts]:
+        b, h = f"b.{quote(c)}", f"h.{quote(c)}"
+        differs = f"filter (where {b} is distinct from {h})"
+        parts.append(f"count(*) {differs}")
+        if c in stamps:
+            parts += [f"count(*) filter (where {h} > {b})", "null", "null"]
+        else:
+            # A value that became null, or stopped being null, has no difference, so this counts fewer.
+            moved = f"round(cast({h} as double) - cast({b} as double), 6)"
+            parts += [f"{f}({moved}) {differs}" for f in ("count", "min", "max")]
+    row = conn.execute(f"select {', '.join(parts)} from {base_sql} b join {head_sql} h on {join}").fetchone()
+    out: dict[str, str] = {}
+    for i, c in enumerate([*stamps, *counts]):
+        changed, fitting, low, high = row[4 * i : 4 * i + 4]
+        if not changed or changed != fitting:
+            continue
+        if c in stamps:
+            out[c] = "later"
+        elif low == high and days[0] <= abs(low) <= days[1] and low == int(low):
+            out[c] = f"{int(low):+d} day{'s' if abs(low) != 1 else ''}"
     return out
 
 
@@ -443,7 +559,8 @@ def save_statements(model: dict[str, Any], location: list[str]) -> list[tuple[st
     base = ".".join(quote(p) for p in _split(model["base_relation"]))
     head = ".".join(quote(p) for p in _split(model["head_relation"]))
     types = {c["name"]: (c["base_type"], c["head_type"]) for c in model["columns"]}
-    common = [n for n, (b, h) in types.items() if b is not None and h is not None]
+    skipped = {c["name"] for c in model["columns"] if c.get("skipped")}
+    common = [n for n, (b, h) in types.items() if b is not None and h is not None and n not in skipped]
     if not common:
         return []
 
