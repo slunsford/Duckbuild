@@ -18,7 +18,7 @@ def opened(source: bytes, name: str) -> Image.Image:
 
 def test_an_icon_makes_the_sizes_each_platform_asks_for():
     result = branding.check_icon(png((600, 400)))
-    assert result.ok and any("isn't square" in w for w in result.warnings)
+    assert result.ok
     source = result.renditions[0].data
     for name, side in branding.ICON_FILES.items():
         if name != "favicon.ico":
@@ -39,48 +39,55 @@ def test_an_icon_that_is_not_usable_is_rejected():
     assert not branding.check_icon(b"").ok
     assert not branding.check_icon(b"not an image").ok
     assert not branding.check_icon(png((16, 16))).ok
-    assert any("smaller than 512×512" in w for w in branding.check_icon(png((64, 64))).warnings)
 
 
 def test_an_og_image_is_checked_and_scaled_to_what_previews_use():
-    ideal = branding.check_og_image(png((1200, 630)))
-    assert ideal.ok and not ideal.warnings
     large = branding.check_og_image(png((2400, 1260)))
-    assert not large.warnings
     image = large.renditions[0]
     assert (image.content_type, image.width, image.height) == ("image/jpeg", 1200, 630)
     assert not branding.check_og_image(png((400, 210))).ok
     assert not branding.check_og_image(b"<svg/>").ok
-    assert any("crop" in w for w in branding.check_og_image(png((1200, 1200))).warnings)
-    assert any("soft" in w for w in branding.check_og_image(png((800, 420))).warnings)
 
 
-def test_upload_is_held_until_applied(admin):
-    browser, _ = admin
-    bad = browser.post("/admin/branding/icon/upload", files={"file": ("x.png", b"nope", "image/png")})
-    assert bad.status_code == 422 and "read" in bad.text
+def test_images_that_are_not_ideal_have_warnings():
+    assert not branding.image_warnings("icon", 512, 512) and not branding.image_warnings(
+        "og_image", 1200, 630
+    )
+    assert "isn't square" in branding.image_warnings("icon", 600, 400)[0]
+    assert "smaller than 512×512" in branding.image_warnings("icon", 64, 64)[0]
+    assert "crop" in branding.image_warnings("og_image", 1200, 1200)[0]
+    assert "soft" in branding.image_warnings("og_image", 800, 420)[0]
 
-    files = {"file": ("icon.png", png(), "image/png")}
-    assert browser.post("/admin/branding/icon/upload", files=files, follow_redirects=False).status_code == 303
-    page = browser.get("/admin/branding").text
-    assert "Review the new icon" in page and "Use this icon" in page
-    assert browser.get("/brand/icon.png").status_code == 404  # Not live yet.
-    assert browser.get("/manifest.webmanifest").json().get("icons") is None
-    pending = browser.get("/admin/branding/icon/pending?name=apple-touch-icon.png")
-    assert pending.headers["content-type"] == "image/png"
 
-    browser.post("/admin/branding/icon/apply")
-    assert browser.get("/favicon.ico").headers["content-type"] == "image/x-icon"
-    assert browser.get("/apple-touch-icon.png").status_code == 200
+def linked_icons(browser) -> list[str]:
     head = browser.get("/environments").text.split("</head>")[0]
     linked = re.findall(r'<link rel="(?:icon|apple-touch-icon)" href="([^"]+)"', head)
     icons = browser.get("/manifest.webmanifest").json()["icons"]
     assert len(linked) == 4 and [i["purpose"] for i in icons] == ["any", "any", "maskable"]
-    for url in linked + [i["src"] for i in icons]:
-        assert browser.get(url).status_code == 200, url
+    return sorted({*linked, *(i["src"] for i in icons)})
+
+
+def test_an_uploaded_icon_replaces_the_default_everywhere(admin):
+    browser, _ = admin
+    default = {url: browser.get(url) for url in linked_icons(browser)}
+    assert all(r.status_code == 200 for r in default.values())
+    assert "Remove Icon" not in browser.get("/admin/branding").text
+
+    bad = browser.post("/admin/branding/icon/upload", files={"file": ("x.png", b"nope", "image/png")})
+    assert bad.status_code == 422 and "read" in bad.text
+
+    browser.post("/admin/branding/icon/upload", files={"file": ("icon.png", png((600, 400)), "image/png")})
+    page = browser.get("/admin/branding").text
+    assert "Remove Icon" in page and "isn&#39;t square" in page
+    uploaded = linked_icons(browser)
+    assert not set(uploaded) & set(default)
+    for url, before in zip(uploaded, default.values(), strict=True):
+        assert browser.get(url).content != before.content
+    assert browser.get("/favicon.ico").headers["content-type"] == "image/x-icon"
+    assert browser.get("/apple-touch-icon.png").status_code == 200
 
     browser.post("/admin/branding/icon/remove")
-    assert browser.get("/favicon.ico").status_code == 404
+    assert linked_icons(browser) == list(default)
 
 
 def test_a_shared_link_previews_with_the_og_image(app, admin):
@@ -91,16 +98,12 @@ def test_a_shared_link_previews_with_the_og_image(app, admin):
         return dict(re.findall(r'<meta (?:property|name)="((?:og|twitter):[^"]+)" content="([^"]*)"', page))
 
     plain = preview()
-    assert "og:image" not in plain and plain["twitter:card"] == "summary"
+    assert "/brand/icon-512.png" in plain["og:image"] and plain["twitter:card"] == "summary"
     assert plain["og:title"] == plain["og:site_name"] == "Duckbuild" and plain["og:description"]
     assert plain["og:url"] == "http://testserver/runs?status=failed"
 
     files = {"file": ("og.png", png((1200, 630)), "image/png")}
     browser.post("/admin/branding/og_image/upload", files=files)
-    browser.post("/admin/branding/og_image/discard")
-    assert "Review the new OpenGraph Image" not in browser.get("/admin/branding").text
-    browser.post("/admin/branding/og_image/upload", files=files)
-    browser.post("/admin/branding/og_image/apply")
 
     tags = preview()
     assert (tags["og:image:width"], tags["og:image:height"]) == ("1200", "630")

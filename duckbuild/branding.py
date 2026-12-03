@@ -4,15 +4,18 @@ Uploads are decoded and re-encoded, so what's stored and served is a clean image
 and a bounded size.
 """
 
+import hashlib
 import io
 from dataclasses import dataclass, field
 from functools import lru_cache
+from importlib import resources
+from typing import Any
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 MAX_SIDE = 4096
-RASTER_FORMATS = {"PNG": "PNG", "JPEG": "JPEG", "WEBP": "WebP", "GIF": "GIF", "ICO": "ICO"}
+RASTER_FORMATS = {"PNG", "JPEG", "WEBP", "GIF", "ICO"}
 OG_SIZE = (1200, 630)  # What link previews are drawn at, 1.91:1.
 OG_MIN = (600, 315)  # Under this, sites show a small thumbnail or nothing.
 ICON_MIN = 32
@@ -35,11 +38,9 @@ class Rendition:
 
 @dataclass
 class Checked:
-    """The result of validating an upload: errors reject it, warnings are shown for the admin to weigh."""
+    """The result of validating an upload: any errors reject it."""
 
     errors: list[str] = field(default_factory=list)
-    warnings: list[str] = field(default_factory=list)
-    facts: list[str] = field(default_factory=list)
     renditions: list[Rendition] = field(default_factory=list)
 
     @property
@@ -78,7 +79,6 @@ def _open(data: bytes, result: Checked) -> tuple[Image.Image, str] | None:
         result.errors.append(f"The image is {image.width}×{image.height}; the limit is {MAX_SIDE}px a side.")
         return None
     image = ImageOps.exif_transpose(image).convert("RGBA")
-    result.facts.append(f"{RASTER_FORMATS[fmt]}, {image.width}×{image.height}px, {len(data) / 1024:.0f} KB")
     return image, fmt
 
 
@@ -95,10 +95,6 @@ def check_og_image(data: bytes) -> Checked:
             f"The image is {image.width}×{image.height}; use {width}×{height}, or at least {OG_MIN[0]}×{OG_MIN[1]}."
         )
         return result
-    if abs(image.width / image.height / (width / height) - 1) > 0.03:
-        result.warnings.append(f"The image isn't {width}×{height} or the same shape, so sites may crop it.")
-    if image.width < width or image.height < height:
-        result.warnings.append(f"The image is smaller than {width}×{height} and may look soft.")
     scale = max(width / image.width, height / image.height)
     if scale < 1:
         size = (round(image.width * scale), round(image.height * scale))
@@ -120,15 +116,42 @@ def check_icon(data: bytes) -> Checked:
     if edge < ICON_MIN:
         result.errors.append(f"The image is {image.width}×{image.height}; use {ICON_IDEAL}×{ICON_IDEAL}.")
         return result
-    if image.width != image.height:
-        result.warnings.append("The image isn't square, so it is centered on a transparent square.")
-    if edge < ICON_IDEAL:
-        result.warnings.append(
-            f"The image is smaller than {ICON_IDEAL}×{ICON_IDEAL}, so larger icons may look soft."
-        )
     image.thumbnail((ICON_MAX, ICON_MAX), Image.Resampling.LANCZOS)
     result.renditions.append(Rendition("icon", "image/png", _png(image), image.width, image.height))
     return result
+
+
+def image_warnings(kind: str, width: int, height: int) -> list[str]:
+    """What's less than ideal about a live image, shown beside it. Images are stored in the shape they came in."""
+    warnings = []
+    if kind == "icon":
+        if width != height:
+            warnings.append("The image isn't square, so it is centered on a transparent square.")
+        if max(width, height) < ICON_IDEAL:
+            warnings.append(
+                f"The image is smaller than {ICON_IDEAL}×{ICON_IDEAL}, so larger icons may look soft."
+            )
+        return warnings
+    ideal_width, ideal_height = OG_SIZE
+    if abs(width / height / (ideal_width / ideal_height) - 1) > 0.03:
+        warnings.append(
+            f"The image isn't the same shape as {ideal_width}×{ideal_height}, so sites may crop it."
+        )
+    if width < ideal_width or height < ideal_height:
+        warnings.append(f"The image is smaller than {ideal_width}×{ideal_height} and may look soft.")
+    return warnings
+
+
+# The icon of an instance that hasn't uploaded one. static/img/icon.svg is the drawing it's exported from.
+DEFAULT_ICON = resources.files("duckbuild").joinpath("static", "img", "icon.png").read_bytes()
+DEFAULT_ICON_VERSION = hashlib.sha256(DEFAULT_ICON).hexdigest()[:10]
+
+
+def icon_url(instance: dict[str, Any] | None, name: str) -> str:
+    """Where a page finds one of ICON_FILES. An error page doesn't know the instance, so its icons aren't cached."""
+    if instance is None:
+        return f"/brand/{name}"
+    return f"/brand/{name}?v={instance['icon_version'] or DEFAULT_ICON_VERSION}"
 
 
 def _on_white(image: Image.Image) -> Image.Image:

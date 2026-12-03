@@ -11,7 +11,7 @@ from typing import Any
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
-from duckbuild import audit, push
+from duckbuild import audit, branding, push
 from duckbuild.web.context import NotFound, Public, Viewer
 
 router = APIRouter()
@@ -65,20 +65,19 @@ def manifest(ctx: Public) -> Response:
         "theme_color": ctx.instance["accent_color"],
         "background_color": "#ffffff",
     }
-    if version := ctx.instance["icon_version"]:
-        body["icons"] = [
-            {
-                "src": f"/brand/{name}?v={version}",
-                "sizes": f"{size}x{size}",
-                "type": "image/png",
-                "purpose": purpose,
-            }
-            for name, size, purpose in (
-                ("icon-192.png", 192, "any"),
-                ("icon-512.png", 512, "any"),
-                ("icon-maskable-512.png", 512, "maskable"),
-            )
-        ]
+    body["icons"] = [
+        {
+            "src": branding.icon_url(ctx.instance, name),
+            "sizes": f"{size}x{size}",
+            "type": "image/png",
+            "purpose": purpose,
+        }
+        for name, size, purpose in (
+            ("icon-192.png", 192, "any"),
+            ("icon-512.png", 512, "any"),
+            ("icon-maskable-512.png", 512, "maskable"),
+        )
+    ]
     return Response(json.dumps(body), media_type="application/manifest+json")
 
 

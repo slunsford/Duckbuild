@@ -1,10 +1,8 @@
 {% from "_macros.html" import avatar %}
 {%- set brand = instance.name if instance else "Duckbuild" -%}
 {%- macro brand_link() -%}
-{#- The icon beside the name or, without one, the name's first letter on an accent tile. #}
 <a class="brand" href="/">
-  {%- if instance and instance.icon_version %}<img class="brand-icon" src="/brand/icon.png?v={{ instance.icon_version }}" alt="">
-  {%- else %}<span class="brand-mark" aria-hidden="true">{{ brand[:1] }}</span>{% endif %}
+  <img class="brand-icon" src="{{ icon_url(instance, 'icon.png') }}" alt="">
   <span class="brand-name">{{ brand }}</span>
 </a>
 {%- endmacro -%}
@@ -53,12 +51,10 @@
   <link rel="stylesheet" href="{{ asset('css/main.css') }}">
   <link rel="manifest" href="/manifest.webmanifest">
   {% if instance %}<style>:root { --accent: {{ instance.accent_color }}; }</style>{% endif %}
-  {%- if instance and instance.icon_version %}
-  <link rel="icon" href="/brand/favicon.ico?v={{ instance.icon_version }}" sizes="16x16 32x32 48x48">
-  <link rel="icon" href="/brand/icon-32.png?v={{ instance.icon_version }}" type="image/png" sizes="32x32">
-  <link rel="icon" href="/brand/icon-192.png?v={{ instance.icon_version }}" type="image/png" sizes="192x192">
-  <link rel="apple-touch-icon" href="/brand/apple-touch-icon.png?v={{ instance.icon_version }}" sizes="180x180">
-  {%- endif %}
+  <link rel="icon" href="{{ icon_url(instance, 'favicon.ico') }}" sizes="16x16 32x32 48x48">
+  <link rel="icon" href="{{ icon_url(instance, 'icon-32.png') }}" type="image/png" sizes="32x32">
+  <link rel="icon" href="{{ icon_url(instance, 'icon-192.png') }}" type="image/png" sizes="192x192">
+  <link rel="apple-touch-icon" href="{{ icon_url(instance, 'apple-touch-icon.png') }}" sizes="180x180">
   {%- if instance and ctx %}
   {#- What other sites show for a link here. They aren't signed in, so it's the sign-in page they read, which gives the
       address it was asked for and the app's name as its title. #}
@@ -77,13 +73,11 @@
   <meta property="og:image:alt" content="{{ brand }}">
   <meta name="twitter:card" content="summary_large_image">
   {%- else %}
-  {%- if instance.icon_version %}
-  <meta property="og:image" content="{{ ctx.settings.base_url }}/brand/icon-512.png?v={{ instance.icon_version }}">
+  <meta property="og:image" content="{{ ctx.settings.base_url }}{{ icon_url(instance, 'icon-512.png') }}">
   <meta property="og:image:type" content="image/png">
   <meta property="og:image:width" content="512">
   <meta property="og:image:height" content="512">
   <meta property="og:image:alt" content="{{ brand }}">
-  {%- endif %}
   <meta name="twitter:card" content="summary">
   {%- endif %}
   {%- endif %}
@@ -106,7 +100,6 @@
   <script src="{{ asset('js/confirm.js') }}" defer></script>
   <script src="{{ asset('js/info-tip.js') }}" defer></script>
   <script src="{{ asset('js/dropzone.js') }}" defer></script>
-  <script src="{{ asset('js/image-drop.js') }}" defer></script>
   <script src="{{ asset('js/nav.js') }}" defer></script>
   <script src="{{ asset('js/jump.js') }}" defer></script>
   <script src="{{ asset('js/docs.js') }}" defer></script>

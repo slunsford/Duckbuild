@@ -21,31 +21,15 @@ EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 def _branding_page(ctx: Ctx, *, values=None, errors=None, upload_errors=None, status: int = 200) -> Response:
-    pending = {
-        row["kind"]: row
-        for row in ctx.conn.execute(
-            "select kind, content_type, width, height, filename, length(data) as bytes, created_at"
-            " from brand_images where state = 'pending'"
-        ).fetchall()
-    }
+    images = ctx.conn.execute("select kind, width, height from brand_images").fetchall()
     return ctx.render(
         "admin/branding.html",
         values=values or ctx.instance,
         errors=errors or {},
-        pending=pending,
-        checks={kind: _check(ctx, kind) for kind in pending},
         upload_errors=upload_errors or {},
+        warnings={i["kind"]: branding.image_warnings(**i) for i in images},
         status_code=status,
     )
-
-
-def _check(ctx: Ctx, kind: str) -> branding.Checked:
-    """Re-run the checks on a pending upload so the review shows its warnings and facts."""
-    row = ctx.conn.execute(
-        "select data from brand_images where kind = %s and state = 'pending'", (kind,)
-    ).fetchone()
-    assert row is not None
-    return IMAGE_CHECKS[kind](bytes(row["data"]))
 
 
 @router.get("/branding")
@@ -83,7 +67,7 @@ async def save_accent(ctx: Admin, accent_color: Annotated[str, Form()]) -> Respo
     """Saved as soon as it's set, from the color input itself; the reply is the note shown beside it."""
     color = accent_color.strip().lower()
     if not HEX_COLOR.match(color):
-        return Response("A hex color such as #0d7f7a.", status_code=422)
+        return Response("A hex color such as #0b6a94.", status_code=422)
     if color != ctx.instance["accent_color"]:
         ctx.conn.execute("update instance set accent_color = %s", (color,))
         assert ctx.user is not None
@@ -98,7 +82,7 @@ async def save_accent(ctx: Admin, accent_color: Annotated[str, Form()]) -> Respo
     return Response("Saved.", media_type="text/plain")
 
 
-# Branding images: an upload is checked and held as pending until an admin reviews it and applies it.
+# Branding images: an upload that passes its checks is live straight away.
 
 IMAGE_CHECKS = {"icon": branding.check_icon, "og_image": branding.check_og_image}
 
@@ -110,49 +94,14 @@ async def upload_image(kind: str, file: UploadFile, ctx: Admin) -> Response:
     result = IMAGE_CHECKS[kind](await file.read(branding.MAX_UPLOAD_BYTES + 1))
     if not result.ok:
         return _branding_page(ctx, upload_errors={kind: result.errors}, status=422)
-    ctx.conn.execute("delete from brand_images where state = 'pending' and kind = %s", (kind,))
     image = result.renditions[0]
     ctx.conn.execute(
-        "insert into brand_images (kind, state, content_type, data, width, height, filename)"
-        " values (%s, 'pending', %s, %s, %s, %s, %s)",
-        (kind, image.content_type, image.data, image.width, image.height, (file.filename or "")[:200]),
+        "insert into brand_images (kind, content_type, data, width, height) values (%s, %s, %s, %s, %s)"
+        " on conflict (kind) do update set content_type = excluded.content_type, data = excluded.data,"
+        " width = excluded.width, height = excluded.height, created_at = now()",
+        (kind, image.content_type, image.data, image.width, image.height),
     )
-    return RedirectResponse(f"/admin/branding#{kind}", status_code=303)
-
-
-@router.get("/branding/{kind}/pending")
-def pending_image(kind: str, ctx: Admin, name: str = "") -> Response:
-    """An upload waiting for review; for an icon, `name` picks one of the files made from it."""
-    row = ctx.conn.execute(
-        "select content_type, data from brand_images where kind = %s and state = 'pending'", (kind,)
-    ).fetchone()
-    if row is None:
-        raise NotFound()
-    content_type, data = row["content_type"], bytes(row["data"])
-    if kind == "icon" and name in branding.ICON_FILES:
-        content_type, data = branding.icon_file(data, name)
-    return _image_response(content_type, data, immutable=False)
-
-
-@router.post("/branding/{kind}/apply")
-def apply_image(kind: str, ctx: Admin) -> Response:
-    if kind not in IMAGE_CHECKS:
-        raise NotFound()
-    row = ctx.conn.execute(
-        "select data from brand_images where kind = %s and state = 'pending'", (kind,)
-    ).fetchone()
-    if row is not None:
-        ctx.conn.execute("delete from brand_images where state = 'active' and kind = %s", (kind,))
-        ctx.conn.execute("update brand_images set state = 'active' where kind = %s", (kind,))
-        _set_image_version(ctx, kind, hashlib.sha256(bytes(row["data"])).hexdigest()[:10])
-    return RedirectResponse("/admin/branding", status_code=303)
-
-
-@router.post("/branding/{kind}/discard")
-def discard_image(kind: str, ctx: Admin) -> Response:
-    if kind not in IMAGE_CHECKS:
-        raise NotFound()
-    ctx.conn.execute("delete from brand_images where state = 'pending' and kind = %s", (kind,))
+    _set_image_version(ctx, kind, hashlib.sha256(image.data).hexdigest()[:10])
     return RedirectResponse("/admin/branding", status_code=303)
 
 
@@ -333,18 +282,15 @@ public = APIRouter()
 @public.get("/brand/{name}")
 def brand_image(name: str, ctx: Public, v: str = "") -> Response:
     kind = "icon" if name in branding.ICON_FILES else "og_image" if name == "og-image.jpg" else None
-    row = (
-        ctx.conn.execute(
-            "select content_type, data from brand_images where kind = %s and state = 'active'", (kind,)
-        ).fetchone()
-        if kind
-        else None
-    )
-    if row is None:
+    if kind is None:
         raise NotFound()
-    content_type, data = row["content_type"], bytes(row["data"])
+    row = ctx.conn.execute("select content_type, data from brand_images where kind = %s", (kind,)).fetchone()
     if kind == "icon":
-        content_type, data = branding.icon_file(data, name)
+        content_type, data = branding.icon_file(bytes(row["data"]) if row else branding.DEFAULT_ICON, name)
+    elif row:
+        content_type, data = row["content_type"], bytes(row["data"])
+    else:
+        raise NotFound()
     return _image_response(content_type, data, immutable=bool(v))
 
 

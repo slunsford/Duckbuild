@@ -1,4 +1,4 @@
-// A photo field (a form marked data-photo-drop) also takes an image dropped on it, uploading it straight away as
+// A photo or branding image (a form marked data-photo-drop) also takes an image dropped on it, uploading it straight away as
 // choosing one through the file browser does.
 (() => {
   for (const form of document.querySelectorAll("[data-photo-drop]")) {

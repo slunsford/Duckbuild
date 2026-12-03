@@ -1,7 +1,7 @@
 :root {
   color-scheme: light dark;
 
-  --accent: #0d7f7a;
+  --accent: #0b6a94;
   --accent-strong: color-mix(in oklab, var(--accent), black 18%);
   --accent-soft: color-mix(in oklab, var(--accent), transparent 88%);
   --accent-ring: color-mix(in oklab, var(--accent), transparent 70%);
@@ -72,7 +72,7 @@
 @media (prefers-color-scheme: dark) {
   :root {
     /* Links and accent text: the accent at a fixed lightness, keeping its hue and chroma, so any brand color reads
-       clearly on the dark surface (about 8:1 for the default teal). Mixing with white instead washes it out. */
+       clearly on the dark surface (about 8:1 for the default blue). Mixing with white instead washes it out. */
     --accent-strong: color-mix(in oklab, var(--accent), white 40%);
     --accent-strong: oklch(from var(--accent) 0.75 c h);
     --accent-soft: color-mix(in oklab, var(--accent), transparent 80%);

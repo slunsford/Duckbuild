@@ -111,7 +111,7 @@ def current_project(projects: list[dict[str, Any]], slug: str | None) -> dict[st
 def get_ctx(request: Request, conn: Annotated[Conn, Depends(get_conn)]) -> Ctx:
     instance = conn.execute(
         "select instance.*, o.width as og_image_width, o.height as og_image_height from instance"
-        " left join brand_images o on o.kind = 'og_image' and o.state = 'active'"
+        " left join brand_images o on o.kind = 'og_image'"
     ).fetchone()
     assert instance is not None
     projects = conn.execute("select id, slug, name from projects order by lower(name), id").fetchall()

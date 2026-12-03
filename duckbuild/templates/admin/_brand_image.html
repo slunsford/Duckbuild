@@ -1,56 +1,31 @@
-{# One uploadable image: what's live, the form to upload a new one, and the review of a pending upload.
-   Expects kind, label, noun (the label mid-sentence), dimensions (the ideal ones), hint, accept and current (the live
-   URL), and the page's pending, checks and upload_errors, by kind. #}
-{% set upload = pending.get(kind) %}
-{% set errors = upload_errors.get(kind, []) %}
-<section class="panel brand-image" id="{{ kind }}">
+{# One uploadable image, which is its own control as a profile photo is: click it to choose a file, or drop one on it
+   (photo.js). Expects kind, label, dimensions (the ideal ones), hint, accept, current (its URL, if there's one to show)
+   and uploaded (whether it can be removed), and the page's warnings and upload_errors, by kind. #}
+{% set action = ("Change " if current else "Add ") ~ label %}
+<section class="panel" id="{{ kind }}">
   <h2>{{ label }}</h2>
   <p class="panel-intro">{{ hint }}</p>
-
-  {% if upload %}
-  <div class="image-review">
-    <h3>Review the new {{ noun }}</h3>
-    <div class="image-previews">
-      {% if kind == "icon" %}
-      <figure class="image-preview"><img src="/admin/branding/icon/pending" alt=""><figcaption>On light</figcaption></figure>
-      <figure class="image-preview image-preview-dark"><img src="/admin/branding/icon/pending" alt=""><figcaption>On dark</figcaption></figure>
-      <figure class="image-preview"><img src="/admin/branding/icon/pending?name=icon-32.png" alt="" width="32" height="32"><figcaption>Browser tab</figcaption></figure>
-      <figure class="image-preview image-preview-dark"><img class="icon-touch" src="/admin/branding/icon/pending?name=apple-touch-icon.png" alt=""><figcaption>iPhone</figcaption></figure>
-      <figure class="image-preview image-preview-dark"><img class="icon-round" src="/admin/branding/icon/pending?name=icon-maskable-512.png" alt=""><figcaption>Android</figcaption></figure>
-      {% else %}
-      <img class="og-preview" src="/admin/branding/og_image/pending" alt="">
-      {% endif %}
-    </div>
-    <ul class="check-list">
-      <li class="check-ok"><i class="fa-solid fa-circle-check" aria-hidden="true"></i>{{ upload.filename or "Upload" }} is a valid image.</li>
-      {% for fact in checks[kind].facts %}<li class="check-ok"><i class="fa-solid fa-circle-check" aria-hidden="true"></i>{{ fact }}</li>{% endfor %}
-      {% for warning in checks[kind].warnings %}<li class="check-warn"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>{{ warning }}</li>{% endfor %}
-    </ul>
-    <div class="form-actions">
-      <form method="post" action="/admin/branding/{{ kind }}/apply"><button class="button button-primary">Use this {{ noun }}</button></form>
-      <form method="post" action="/admin/branding/{{ kind }}/discard"><button class="button">Discard</button></form>
-    </div>
+  <div class="photo-field brand-image brand-image-{{ kind }}">
+    <form method="post" action="/admin/branding/{{ kind }}/upload" enctype="multipart/form-data" data-photo-drop>
+      <label class="photo-zone {{ 'has-photo' if current }}" title="{{ action }}">
+        {% if current %}<img src="{{ current }}" alt="">
+        {% else %}<span class="photo-placeholder" aria-hidden="true"><i class="fa-regular fa-image"></i></span>{% endif %}
+        <span class="photo-hover" aria-hidden="true"><i class="fa-regular fa-image"></i></span>
+        <input class="visually-hidden" type="file" name="file" accept="{{ accept }}" aria-label="{{ action }}"
+               aria-describedby="{{ kind }}_size" onchange="this.form.requestSubmit()">
+      </label>
+    </form>
+    {% if uploaded %}
+    <form class="photo-remove" method="post" action="/admin/branding/{{ kind }}/remove">
+      <button aria-label="Remove {{ label }}" title="Remove {{ label }}"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+    </form>
+    {% endif %}
   </div>
+  <p class="field-hint" id="{{ kind }}_size">Ideal size: {{ dimensions }}</p>
+  {% for message in upload_errors.get(kind, []) %}<p class="field-error" role="alert">{{ message }}</p>{% endfor %}
+  {% if warnings.get(kind) %}
+  <ul class="check-list">
+    {% for warning in warnings[kind] %}<li class="check-warn"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>{{ warning }}</li>{% endfor %}
+  </ul>
   {% endif %}
-
-  {% if current %}
-  <div class="image-current">
-    <img src="{{ current }}" alt="Current {{ noun }}" class="current-{{ kind }}">
-    <form method="post" action="/admin/branding/{{ kind }}/remove"><button class="button button-small button-danger"><i class="fa-solid fa-trash" aria-hidden="true"></i>Remove</button></form>
-  </div>
-  {% endif %}
-
-  <form class="brand-upload" method="post" action="/admin/branding/{{ kind }}/upload" enctype="multipart/form-data">
-    <div class="field {% if errors %}has-error{% endif %}">
-      <label for="{{ kind }}_file">{% if current or upload %}Replace with{% else %}Upload{% endif %} an image</label>
-      <div class="dropzone" data-imagezone>
-        <p class="dropzone-prompt"><i class="fa-regular fa-image" aria-hidden="true"></i>Drop an image here, or choose one:</p>
-        <input id="{{ kind }}_file" name="file" type="file" accept="{{ accept }}" required aria-describedby="{{ kind }}_size">
-        <p class="dropzone-status" data-imagezone-status role="status" aria-live="polite"></p>
-      </div>
-      <p class="field-hint" id="{{ kind }}_size">Ideal size: {{ dimensions }}</p>
-      {% for message in errors %}<p class="field-error">{{ message }}</p>{% endfor %}
-    </div>
-    <button class="button" data-imagezone-fallback>Upload and check</button>
-  </form>
 </section>

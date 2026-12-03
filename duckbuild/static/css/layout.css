@@ -17,21 +17,6 @@
   .brand-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 
-/* Without an icon, the brand's first letter on an accent tile. */
-.brand-mark {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 1.75rem;
-  height: 1.75rem;
-  font-size: 0.9rem;
-  font-weight: 700;
-  color: var(--on-accent);
-  background: linear-gradient(160deg, color-mix(in oklab, var(--accent), white 15%), var(--accent-strong));
-  border-radius: 7px;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), 0 1px 2px rgb(0 0 0 / 0.15);
-}
-
 /* Signed out: just the brand, centered above the page. */
 .site-header {
   display: flex;

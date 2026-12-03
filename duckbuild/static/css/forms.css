@@ -308,6 +308,7 @@ input[type="radio"] { width: 1rem; height: 1rem; margin: 0; accent-color: var(--
     &::-moz-color-swatch { border: 0; border-radius: 5px; }
     &:focus-visible { outline: none; border-color: var(--accent); box-shadow: var(--focus-ring); }
   }
+  input.color-hex[type="text"] { flex: none; width: 7rem; font-family: var(--font-mono); font-size: 0.9em; }
 }
 
 .copy-field {
@@ -457,8 +458,7 @@ details.rotate {
   textarea { width: 100%; font-family: var(--font-mono); font-size: 0.85em; }
 }
 
-[data-dropzone].is-over .dropzone,
-.dropzone[data-imagezone].is-over {
+[data-dropzone].is-over .dropzone {
   border-color: var(--accent);
   background: var(--accent-soft);
 }
