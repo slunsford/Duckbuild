@@ -314,7 +314,10 @@
 @media (width >= 64rem) {
   :root.rail .has-section {
     --section-width: 16rem;
-    .drawer-scrim, .section-nav-close, .sidebar-tools .rail-toggle { display: none; }
+    .drawer-scrim, .section-nav-close { display: none; }
+    /* Out of the way but still there, so it can fade out; the theme's toggle takes its place. */
+    .sidebar-tools { position: relative; }
+    .sidebar-tools .rail-toggle { position: absolute; bottom: 0; left: 0; width: 100%; opacity: 0; visibility: hidden; }
     .section-nav {
       top: 0;
       bottom: 0;
@@ -439,6 +442,26 @@
     }
   }
 }
+
+/* At the foot of the sidebar, the collapse button fades out as the theme's toggle slides down into its place, and
+   leaving, fades back in as the toggle slides up. */
+@media (width >= 64rem) and (prefers-reduced-motion: no-preference) {
+  :root.rail:is(.section-opening, .section-from-expanded) .has-section {
+    .rail-toggle { animation: section-tool-out 220ms ease-out both; }
+    .theme-toggle { animation: section-tool-down 220ms cubic-bezier(0.3, 0.7, 0.3, 1) both; }
+  }
+  /* It fades as it was, still pointing left. */
+  :root.rail.section-from-expanded .has-section .rail-toggle i { rotate: none; }
+  :root.section-closing .has-sidebar {
+    .rail-toggle { animation: section-links-in 220ms ease-out both; }
+    .theme-toggle { animation: section-tool-up 220ms cubic-bezier(0.3, 0.7, 0.3, 1) both; }
+  }
+}
+@keyframes section-tool-out { from { opacity: 1; visibility: visible; } }
+/* A row and the gap between them. */
+@keyframes section-tool-down { from { translate: 0 -2.7rem; } }
+@keyframes section-tool-up { from { translate: 0 2.7rem; } }
+
 @keyframes section-slide-out { from { translate: -100% 0; } }
 @keyframes section-page-over { from { translate: calc(-1 * var(--section-width)) 0; } }
 @keyframes section-slide-back { from { translate: 0 0; } }
