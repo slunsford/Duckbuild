@@ -46,6 +46,12 @@
 {% if keys %}
 <section class="panel" id="certificate">
   <h2>Certificate</h2>
+  {% if unencrypted %}
+  <div class="key-warning">
+    <p><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>The certificate's private key isn't encrypted. Run this beside <code>.env</code> on the host:</p>
+    {{ copy_field("docker compose run --rm web duckbuild keygen sign-in >> .env && docker compose up -d", "Command", "Copy Command") }}
+  </div>
+  {% endif %}
   <p class="panel-intro">Upload this certificate to the provider, or give it this URL:</p>
   {{ copy_field(jwks_url, "JWKS URL", "Copy JWKS URL") }}
   <table class="data-table key-table">

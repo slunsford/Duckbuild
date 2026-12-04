@@ -4,10 +4,11 @@ import re
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Form, UploadFile
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from psycopg import sql
 
-from duckbuild import audit, auth, branding, invites
+from duckbuild import audit, auth, branding, directory, invites
+from duckbuild.oidc import OIDCError
 from duckbuild.web.context import Admin, Ctx, NotFound, Public
 
 router = APIRouter(prefix="/admin")
@@ -186,6 +187,7 @@ def _users_page(
         users=users,
         invites=pending,
         can_email=invites.can_email(ctx.instance, ctx.settings),
+        from_directory=directory.available(ctx.instance),
         roles=auth.ROLES,
         invite_link=invite_link,
         invited=invited,
@@ -199,11 +201,45 @@ def users_page(ctx: Admin) -> Response:
     return _users_page(ctx)
 
 
+@router.get("/users/directory")
+def search_directory(ctx: Admin, q: str = "") -> Response:
+    """People at the identity provider who don't have an account here, for the invite form's suggestions."""
+    if not directory.available(ctx.instance):
+        raise NotFound()
+    try:
+        found = directory.search(ctx.conn, ctx.instance, ctx.settings.sign_in_key, q[:100])
+    except directory.NotPermitted:
+        return JSONResponse(
+            {"people": [], "note": f"To suggest people, grant the app {directory.PERMISSION} in Entra ID."}
+        )
+    except OIDCError as e:
+        return JSONResponse({"people": [], "note": str(e)})
+    have = {
+        r["email"]
+        for r in ctx.conn.execute(
+            "select email from users where email = any(%s)", ([p.email for p in found],)
+        )
+    }
+    people = [{"name": p.name, "email": p.email} for p in found if p.email not in have]
+    return JSONResponse({"people": people, "note": None if people else "No matches"})
+
+
 @router.post("/users/invite")
 def invite_user(email: Annotated[str, Form()], role: Annotated[str, Form()], ctx: Admin) -> Response:
     email = email.strip().lower()
     if not EMAIL.match(email) or role not in auth.ROLES:
         return _users_page(ctx, error="Enter an email address and choose a role.", status=422)
+    if directory.available(ctx.instance):
+        try:
+            person = directory.find(ctx.conn, ctx.instance, ctx.settings.sign_in_key, email)
+        except directory.NotPermitted:
+            pass  # Nobody can be looked up until it's granted, so any address is taken.
+        except OIDCError as e:
+            return _users_page(ctx, error=f"Couldn't look up {email}. {e}", status=502)
+        else:
+            if person is None:
+                return _users_page(ctx, error=f"{email} isn't in your organization's directory.", status=422)
+            email = person.email
     if ctx.conn.execute("select 1 from users where email = %s", (email,)).fetchone():
         return _users_page(ctx, error=f"{email} already has an account.", status=422)
     assert ctx.user is not None

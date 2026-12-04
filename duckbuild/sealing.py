@@ -10,6 +10,8 @@ import base64
 from dataclasses import dataclass
 
 from nacl.public import PrivateKey, PublicKey, SealedBox
+from nacl.secret import SecretBox
+from nacl.utils import random
 
 
 @dataclass(frozen=True)
@@ -32,6 +34,19 @@ def seal(public_key_b64: str, plaintext: str) -> bytes:
 
 def open_sealed(private_key_b64: str, sealed: bytes) -> str:
     return SealedBox(PrivateKey(base64.b64decode(private_key_b64))).decrypt(sealed).decode()
+
+
+def generate_key() -> str:
+    return base64.b64encode(random(SecretBox.KEY_SIZE)).decode()
+
+
+def encrypt(key_b64: str, plaintext: str) -> bytes:
+    """Encrypt something the same process reads back, with a key only it holds."""
+    return bytes(SecretBox(base64.b64decode(key_b64)).encrypt(plaintext.encode()))
+
+
+def decrypt(key_b64: str, encrypted: bytes) -> str:
+    return SecretBox(base64.b64decode(key_b64)).decrypt(encrypted).decode()
 
 
 def hint(plaintext: str) -> str:

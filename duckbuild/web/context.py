@@ -73,6 +73,12 @@ class Ctx:
         prefix = "/docs/" if len(self.projects) == 1 else f"/docs/{self.project['slug']}/"
         return [(f"{prefix}{r['slug']}/", r["name"]) for r in rows]
 
+    def members(self) -> list[dict[str, Any]]:
+        """Everyone with an active account, by name, for fields that suggest people."""
+        return self.conn.execute(
+            "select display_name, email from users where disabled_at is null order by lower(display_name), email"
+        ).fetchall()
+
     def use_project(self, slug: str) -> dict[str, Any]:
         """Show the project a page's path names, in the nav too. Raises NotFound if there isn't one."""
         project = next((p for p in self.projects if p["slug"] == slug), None)

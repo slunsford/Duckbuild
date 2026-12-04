@@ -61,7 +61,7 @@
       item.append(name);
       if (detail || short) {
         const note = document.createElement("span");
-        note.className = "select-filter-detail";
+        note.className = "option-detail";
         if (short) {
           const abbreviation = document.createElement("abbr");
           abbreviation.textContent = short;

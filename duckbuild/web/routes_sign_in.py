@@ -52,7 +52,9 @@ def callback(
     try:
         if error or not code:
             raise OIDCError(f"The provider said: {error_description or error or 'no code came back'}")
-        identity = oidc.finish(ctx.conn, ctx.instance, login, code, _redirect_uri(ctx))
+        identity = oidc.finish(
+            ctx.conn, ctx.instance, login, code, _redirect_uri(ctx), ctx.settings.sign_in_key
+        )
         if login["purpose"] == "setup":
             user_id = oidc.finish_setup(ctx.conn, login, identity)
             response = RedirectResponse("/", status_code=303)
@@ -192,6 +194,7 @@ def setup_sso_provider(
     if not auth.check_setup_code(ctx.conn, code):
         return _setup_page(ctx, form=form, error=BAD_CODE, status=403)
     try:
+        oidc.check_sign_in_key(ctx.settings.sign_in_key)
         issuer, client_id = _checked_provider(posted, oidc_client_id)
     except OIDCError as e:
         return _setup_page(ctx, form=form, code=code, error=str(e), status=422)
@@ -200,8 +203,8 @@ def setup_sso_provider(
         (posted.provider, issuer, client_id, oidc_display_name.strip()[:60] or None),
     )
     # Keep a certificate that's already been made: it may be uploaded to the provider by now.
-    if oidc.newest_key(ctx.conn) is None:
-        oidc.make_key(ctx.conn, ctx.settings.rp_id)
+    if not oidc.usable(oidc.newest_key(ctx.conn), ctx.settings.sign_in_key):
+        oidc.make_key(ctx.conn, ctx.settings.rp_id, ctx.settings.sign_in_key)
     return _setup_page(ctx, code=code)
 
 
@@ -273,7 +276,11 @@ def _page(
         configured=oidc.configured(ctx.instance),
         keys=keys,
         verified=any(k["verified_at"] for k in keys),
-        waiting=bool(keys) and keys[0]["verified_at"] is None,
+        # One that can't be decrypted can't be tested, so a new one can be made in its place.
+        waiting=bool(keys)
+        and keys[0]["verified_at"] is None
+        and oidc.usable(oidc.newest_key(ctx.conn), ctx.settings.sign_in_key),
+        unencrypted=any(k["unencrypted"] for k in keys),
         linked=linked,
         without_passkeys=[r["display_name"] for r in without_passkeys],
         redirect_uri=_redirect_uri(ctx),
@@ -318,6 +325,8 @@ def save_provider(
         if oidc_new_accounts not in NEW_ACCOUNTS:
             raise OIDCError("Choose who can sign in.")
         if not locked:
+            if oidc.newest_key(ctx.conn) is None:
+                oidc.check_sign_in_key(ctx.settings.sign_in_key)
             issuer, client_id = _checked_provider(posted, oidc_client_id or "")
             provider = posted.provider
     except OIDCError as e:
@@ -332,7 +341,7 @@ def save_provider(
         # Another provider or app: every key needs a test sign-in against it again.
         ctx.conn.execute("update oidc_keys set verified_at = null")
     if oidc.newest_key(ctx.conn) is None:
-        oidc.make_key(ctx.conn, ctx.settings.rp_id)
+        oidc.make_key(ctx.conn, ctx.settings.rp_id, ctx.settings.sign_in_key)
     assert ctx.user is not None
     audit.record(
         ctx.conn,
@@ -349,8 +358,15 @@ def save_provider(
 def new_key(ctx: Admin) -> Response:
     """A new certificate, used once a test sign-in with it works: to rotate before the current one expires."""
     newest = oidc.newest_key(ctx.conn)
-    if newest is None or newest["verified_at"] is not None:
-        oidc.make_key(ctx.conn, ctx.settings.rp_id)
+    if (
+        newest is None
+        or newest["verified_at"] is not None
+        or not oidc.usable(newest, ctx.settings.sign_in_key)
+    ):
+        try:
+            oidc.make_key(ctx.conn, ctx.settings.rp_id, ctx.settings.sign_in_key)
+        except OIDCError as e:
+            return _page(ctx, error=str(e), status=422)
         assert ctx.user is not None
         audit.record(ctx.conn, ctx.user["id"], "sign_in.key", "instance", None)
     return RedirectResponse("/admin/sign-in#certificate", status_code=303)

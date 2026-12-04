@@ -140,6 +140,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.pool = db.open_pool(settings.database_url)
         with app.state.pool.connection() as conn:
             code = auth.ensure_setup_code(conn)
+            oidc.encrypt_keys(conn, settings.sign_in_key)
         if code:
             announce_setup_code(code, settings)
         try:

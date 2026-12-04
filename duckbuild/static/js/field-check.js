@@ -21,6 +21,8 @@
       field.classList.toggle("has-error", !!field.querySelector(":scope > .field-error"));
       return;
     }
+    // A name typed to find someone's email address (suggest-field.js) isn't wrong until the field is left.
+    if (!note && event.type === "input" && input.matches("[data-suggest]")) return;
     if (!note) {
       note = document.createElement("p");
       note.className = "field-error";

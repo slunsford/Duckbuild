@@ -4,6 +4,7 @@ import base64
 import hashlib
 import secrets
 import time
+from dataclasses import replace
 from urllib.parse import parse_qs, urlsplit
 
 import jwt
@@ -12,7 +13,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from duckbuild import auth, oidc
+from duckbuild import auth, oidc, sealing
 from duckbuild.oidc import OIDCError
 from tests.authenticator import Authenticator
 from tests.conftest import ORIGIN
@@ -290,14 +291,54 @@ def test_rotating_the_certificate(app, admin, sql, provider):
     assert first != rows[1]["id"]
 
 
-def test_private_key_never_leaves(app, admin, sql, provider):
+def test_private_key_never_leaves(app, admin, sql, provider, settings):
     browser, _ = admin
     set_up(browser, sql, provider)
     page = browser.get("/admin/sign-in").text + app.browser().get("/oidc/jwks.json").text
     assert "PRIVATE KEY" not in page
-    private = sql.execute("select private_key_pem from oidc_keys").fetchone()["private_key_pem"]
-    key = serialization.load_pem_private_key(private.encode(), None)
+    row = sql.execute("select * from oidc_keys").fetchone()
+    assert row["private_key_pem"] is None and b"PRIVATE KEY" not in row["private_key_sealed"]
+    key = serialization.load_pem_private_key(oidc.private_key(row, settings.sign_in_key).encode(), None)
     assert isinstance(key, rsa.RSAPrivateKey)
+
+
+def test_a_key_from_before_encryption_is_encrypted(app, admin, sql, provider, settings):
+    browser, _ = admin
+    set_up(browser, sql, provider)
+    pem = oidc.private_key(oidc.newest_key(sql), settings.sign_in_key)
+    sql.execute("update oidc_keys set private_key_pem = %s, private_key_sealed = null", (pem,))
+    assert "keygen sign-in" in browser.get("/admin/sign-in").text
+    assert run_test(browser, provider).status_code == 303  # It works as it is meanwhile.
+
+    oidc.encrypt_keys(sql, None)
+    oidc.encrypt_keys(sql, "not a key")
+    assert oidc.newest_key(sql)["private_key_pem"] == pem
+    oidc.encrypt_keys(sql, settings.sign_in_key)
+    assert oidc.newest_key(sql)["private_key_pem"] is None
+    assert "keygen sign-in" not in browser.get("/admin/sign-in").text
+    assert run_test(browser, provider).status_code == 303
+
+
+def test_a_lost_sign_in_key_means_a_new_certificate(app, admin, sql, provider):
+    browser, _ = admin
+    set_up(browser, sql, provider)
+    lost = sealing.encrypt(sealing.generate_key(), "pem")
+    sql.execute("update oidc_keys set private_key_sealed = %s", (lost,))
+    failed = run_test(browser, provider)
+    assert failed.status_code == 400 and "make a new certificate" in failed.text
+    assert "Make a New Certificate" in failed.text
+    browser.post("/admin/sign-in/keys")
+    provider.trust(sql)
+    assert run_test(browser, provider).status_code == 303
+
+
+def test_no_certificate_is_made_without_a_sign_in_key(app, admin, sql, provider, settings):
+    browser, _ = admin
+    app.client.app.state.settings = replace(settings, sign_in_key=None)
+    form = {"oidc_provider": "other", "oidc_issuer": ISSUER, "oidc_client_id": CLIENT_ID}
+    refused = browser.post("/admin/sign-in/provider", data=form)
+    assert refused.status_code == 422 and "DUCKBUILD_SIGN_IN_KEY" in refused.text
+    assert sql.execute("select count(*) as n from oidc_keys").fetchone()["n"] == 0
 
 
 def test_a_new_instance_set_up_with_single_sign_on_only(app, sql, provider):

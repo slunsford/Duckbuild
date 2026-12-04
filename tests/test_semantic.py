@@ -383,6 +383,10 @@ def test_keygen_prints_the_semantic_key_pair(capsys, monkeypatch):
     main()
     out = capsys.readouterr().out
     assert "SECRETS" not in out and "DUCKBUILD_SEMANTIC_PRIVATE_KEY=" in out
+    monkeypatch.setattr(sys, "argv", ["duckbuild", "keygen", "sign-in"])
+    main()
+    out = capsys.readouterr().out
+    assert "SECRETS" not in out and "SEMANTIC" not in out and "DUCKBUILD_SIGN_IN_KEY=" in out
 
 
 def test_a_refused_token_names_the_plans_it_needs(monkeypatch):

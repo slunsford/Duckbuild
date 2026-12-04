@@ -23,6 +23,8 @@ class Settings:
     secrets_private_key: str | None
     # The key the worker seals read-only query tokens to. The semantic service alone holds its private half.
     semantic_public_key: str | None = None
+    # Encrypts the key the web app proves itself to a single sign-on provider with. Only the web app gets it.
+    sign_in_key: str | None = None
     # The semantic service, on the internal network.
     semantic_url: str = "http://semantic:8001"
     # Where run artifacts are kept. Object storage can replace this later.
@@ -61,6 +63,7 @@ def get_settings() -> Settings:
         secrets_public_key=os.environ.get("DUCKBUILD_SECRETS_PUBLIC_KEY") or None,
         secrets_private_key=os.environ.get("DUCKBUILD_SECRETS_PRIVATE_KEY") or None,
         semantic_public_key=os.environ.get("DUCKBUILD_SEMANTIC_PUBLIC_KEY") or None,
+        sign_in_key=os.environ.get("DUCKBUILD_SIGN_IN_KEY") or None,
         semantic_url=os.environ.get("DUCKBUILD_SEMANTIC_URL", "http://semantic:8001").rstrip("/"),
         artifacts_dir=Path(os.environ.get("DUCKBUILD_ARTIFACTS_DIR", "/var/lib/duckbuild/artifacts")),
         work_dir=Path(os.environ.get("DUCKBUILD_WORK_DIR", "/var/lib/duckbuild/work")),

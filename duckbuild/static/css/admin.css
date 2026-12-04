@@ -157,6 +157,7 @@
   .copy-row { margin-bottom: 1.25rem; }
   /* A thumbprint is one long word; let it break so the table fits the panel. */
   .key-table code { overflow-wrap: anywhere; font-size: 0.8em; }
+  .key-warning > p i { margin-right: 0.5em; color: var(--warn); }
   .key-actions {
     display: flex;
     flex-wrap: wrap;

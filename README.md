@@ -21,17 +21,19 @@ Python, Postgres, server-rendered Jinja and htmx with plain CSS, and the dbt v2 
 
 ## Running it
 
-On a host with Docker, at least 4 GB of RAM, a DNS name pointing at it, and ports 80 and 443 open. The services take about 1 GB on their own, and dbt needs the rest: on a smaller host the kernel kills a large build partway through, and its log says so. Copy `.env.example` to `.env` and fill it in, then:
+On a host with Docker, at least 4 GB of RAM, a DNS name pointing at it, and ports 80 and 443 open. The services take about 1 GB on their own, and dbt needs the rest: on a smaller host the kernel kills a large build partway through, and its log says so. Copy `.env.example` to `.env` and fill it in, then add the keys, once, and start it:
 
 ```sh
-docker run --rm ghcr.io/slunsford/duckbuild:stable duckbuild keygen   # paste all four keys into .env
+docker run --rm ghcr.io/slunsford/duckbuild:stable duckbuild keygen >> .env
 docker compose up -d
 docker compose exec web duckbuild setup-code    # prints a one-time setup code
 ```
 
 Caddy serves the app over HTTPS at `DOMAIN` and gets its certificate on its own. Open `DUCKBUILD_BASE_URL/setup`, enter the code and register the first admin's passkey. `DUCKBUILD_BASE_URL` can't change afterward without losing every passkey, so choose the final host name first. The worker installs dbt itself, from the release channel chosen under Settings › Updates, and keeps it current; an environment can pin a version instead. To have people sign in through an OIDC provider such as Entra ID instead, set it up and test it under Settings › Sign-in; if it ever stops working, `docker compose exec web duckbuild use-passkeys` switches back. If no admin has a passkey, it prints a one-time link for each admin to add one, good for an hour.
 
-Back up two things: the Postgres volume (`docker compose exec postgres pg_dump -U duckbuild duckbuild`), which holds all config and every sealed token, and the secrets key pair, which is the only way to open them.
+Back up two things: the Postgres volume (`docker compose exec postgres pg_dump -U duckbuild duckbuild`), which holds all config and every sealed token, and the secrets key pair, which is the only way to open them. Keep `DUCKBUILD_SIGN_IN_KEY` with it if people use single sign-on.
+
+An install that set up single sign-on before that key existed adds it on the host with `docker compose run --rm web duckbuild keygen sign-in >> .env`, then `docker compose up -d`. Earlier backups still hold the unencrypted key, so then make a new certificate under Settings › Sign-in, test it, and delete the old one at the provider.
 
 ### Setting up a host
 
@@ -46,7 +48,7 @@ On a fresh Ubuntu 26.04 Droplet (4 GB of RAM or more, created with your SSH key)
    ```
 
 4. `cp .env.example .env` and set `DUCKBUILD_BASE_URL`, `DOMAIN` and `POSTGRES_PASSWORD`. To start on other images, such as your fork's, set `DUCKBUILD_IMAGE` too (all lowercase), and take the files from that image instead. If it's private, run `docker login ghcr.io` first, with a token that can read packages.
-5. Run `docker run --rm ghcr.io/slunsford/duckbuild:stable duckbuild keygen`, paste all four keys into `.env` and keep a copy off the host. It's `docker run`, not `docker compose run`, because Compose won't start anything until the keys are set. Run `docker compose up -d`.
+5. Run `docker run --rm ghcr.io/slunsford/duckbuild:stable duckbuild keygen >> .env` once, which adds the keys, and keep a copy of them off the host. It's `docker run`, not `docker compose run`, because Compose won't start anything until the keys are set. Run `docker compose up -d`.
 
 ### Updates
 

@@ -86,6 +86,7 @@ if ! grep -q '^DUCKBUILD_SEMANTIC_PUBLIC_KEY=' .env; then
   say "Adding the semantic layer's key pair to .env"
   uv run --quiet duckbuild keygen semantic | grep '=' >> .env
 fi
+grep -q '^DUCKBUILD_SIGN_IN_KEY=' .env || uv run --quiet duckbuild keygen sign-in | grep '=' >> .env
 grep -q '^DUCKBUILD_SEMANTIC_URL=' .env || echo "DUCKBUILD_SEMANTIC_URL=http://localhost:8001" >> .env
 mkdir -p .dev/artifacts .dev/work .dev/dbt
 

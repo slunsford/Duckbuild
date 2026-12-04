@@ -14,6 +14,7 @@ import base64
 import hashlib
 import ipaddress
 import json
+import logging
 import re
 import secrets
 import socket
@@ -31,9 +32,12 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 from jwt.algorithms import RSAAlgorithm
+from nacl.exceptions import CryptoError
 
-from duckbuild import audit, branding
+from duckbuild import audit, branding, sealing
 from duckbuild.db import Conn
+
+log = logging.getLogger(__name__)
 
 LOGIN_LIFETIME = timedelta(minutes=10)
 # Under single sign-on, how long after someone last signs in at the provider their passkey still works: long
@@ -196,8 +200,63 @@ def _b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
 
-def make_key(conn: Conn, host: str) -> int:
+def check_sign_in_key(sign_in_key: str | None) -> str:
+    """The key that encrypts the web app's private keys. Raises OIDCError when it's missing or malformed."""
+    if not sign_in_key:
+        raise OIDCError(
+            "Set DUCKBUILD_SIGN_IN_KEY in .env first. duckbuild keygen sign-in prints one, and"
+            " docker compose up -d applies it."
+        )
+    try:
+        sealing.encrypt(sign_in_key, "")
+    except ValueError, TypeError, CryptoError:
+        raise OIDCError(
+            "DUCKBUILD_SIGN_IN_KEY isn't a valid key. duckbuild keygen sign-in prints one."
+        ) from None
+    return sign_in_key
+
+
+def private_key(key: dict[str, Any], sign_in_key: str | None) -> str:
+    """A key's private half, decrypted. Raises OIDCError."""
+    if key["private_key_pem"] is not None:
+        return key["private_key_pem"]
+    try:
+        return sealing.decrypt(check_sign_in_key(sign_in_key), bytes(key["private_key_sealed"]))
+    except CryptoError:
+        raise OIDCError(
+            "DUCKBUILD_SIGN_IN_KEY isn't the one the certificate's key was encrypted with. Put the old one back, or"
+            " have an admin make a new certificate."
+        ) from None
+
+
+def usable(key: dict[str, Any] | None, sign_in_key: str | None) -> bool:
+    try:
+        return key is not None and bool(private_key(key, sign_in_key))
+    except OIDCError:
+        return False
+
+
+def encrypt_keys(conn: Conn, sign_in_key: str | None) -> None:
+    """Encrypt keys stored before there was a DUCKBUILD_SIGN_IN_KEY."""
+    if not sign_in_key:
+        return
+    try:
+        check_sign_in_key(sign_in_key)
+    except OIDCError as e:
+        log.error("%s", e)
+        return
+    for row in conn.execute(
+        "select id, private_key_pem from oidc_keys where private_key_pem is not null for update"
+    ).fetchall():
+        conn.execute(
+            "update oidc_keys set private_key_sealed = %s, private_key_pem = null where id = %s",
+            (sealing.encrypt(sign_in_key, row["private_key_pem"]), row["id"]),
+        )
+
+
+def make_key(conn: Conn, host: str, sign_in_key: str | None) -> int:
     """A new key pair with a self-signed certificate, waiting for a test sign-in before it's used."""
+    sign_in_key = check_sign_in_key(sign_in_key)
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     now = datetime.now(UTC)
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, f"{host} sign-in")])
@@ -212,11 +271,16 @@ def make_key(conn: Conn, host: str) -> int:
         .sign(key, hashes.SHA256())
     )
     row = conn.execute(
-        "insert into oidc_keys (private_key_pem, certificate_pem, expires_at) values (%s, %s, %s) returning id",
+        "insert into oidc_keys (private_key_sealed, certificate_pem, expires_at) values (%s, %s, %s) returning id",
         (
-            key.private_bytes(
-                serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
-            ).decode(),
+            sealing.encrypt(
+                sign_in_key,
+                key.private_bytes(
+                    serialization.Encoding.PEM,
+                    serialization.PrivateFormat.PKCS8,
+                    serialization.NoEncryption(),
+                ).decode(),
+            ),
             certificate.public_bytes(serialization.Encoding.PEM).decode(),
             now + CERTIFICATE_LIFETIME,
         ),
@@ -242,7 +306,8 @@ def key_id(certificate_pem: str) -> str:
 def keys(conn: Conn) -> list[dict[str, Any]]:
     """Every key, newest first, without the private halves."""
     rows = conn.execute(
-        "select id, certificate_pem, expires_at, created_at, verified_at from oidc_keys order by id desc"
+        "select id, certificate_pem, expires_at, created_at, verified_at,"
+        " private_key_pem is not null as unencrypted from oidc_keys order by id desc"
     ).fetchall()
     return [{**r, "thumbprint": thumbprint(r["certificate_pem"])} for r in rows]
 
@@ -277,7 +342,9 @@ def jwks(conn: Conn) -> dict[str, Any]:
     return {"keys": out}
 
 
-def client_assertion(key: dict[str, Any], client_id: str, token_endpoint: str) -> str:
+def client_assertion(
+    key: dict[str, Any], client_id: str, token_endpoint: str, sign_in_key: str | None
+) -> str:
     now = int(time.time())
     kid = key_id(key["certificate_pem"])
     return jwt.encode(
@@ -290,7 +357,7 @@ def client_assertion(key: dict[str, Any], client_id: str, token_endpoint: str) -
             "nbf": now,
             "exp": now + 300,
         },
-        key["private_key_pem"],
+        private_key(key, sign_in_key),
         algorithm="RS256",
         headers={"kid": kid, "x5t": kid},
     )
@@ -364,7 +431,12 @@ class Identity:
 
 
 def finish(
-    conn: Conn, instance: dict[str, Any], login: dict[str, Any], code: str, redirect_uri: str
+    conn: Conn,
+    instance: dict[str, Any],
+    login: dict[str, Any],
+    code: str,
+    redirect_uri: str,
+    sign_in_key: str | None,
 ) -> Identity:
     """Redeem the code the provider sent back, check the ID token, and say who signed in."""
     issuer, client_id = instance["oidc_issuer"], instance["oidc_client_id"]
@@ -391,7 +463,7 @@ def finish(
             "client_id": client_id,
             "code_verifier": login["verifier"],
             "client_assertion_type": ASSERTION_TYPE,
-            "client_assertion": client_assertion(key, client_id, doc["token_endpoint"]),
+            "client_assertion": client_assertion(key, client_id, doc["token_endpoint"], sign_in_key),
         },
     )
     id_token = tokens.get("id_token")

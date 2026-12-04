@@ -47,6 +47,7 @@ def settings(database_url, keys) -> Settings:
         base_url=ORIGIN,
         secrets_public_key=keys.public,
         secrets_private_key=None,
+        sign_in_key=sealing.generate_key(),
     )
 
 

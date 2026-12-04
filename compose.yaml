@@ -22,7 +22,9 @@ services:
       <<: *database
       DUCKBUILD_BASE_URL: ${DUCKBUILD_BASE_URL:?set in .env}
       # The web app seals secrets but can't open them: it gets the public key only.
-      DUCKBUILD_SECRETS_PUBLIC_KEY: ${DUCKBUILD_SECRETS_PUBLIC_KEY:?make the keys with `docker run --rm ghcr.io/slunsford/duckbuild:stable duckbuild keygen` and set them in .env}
+      DUCKBUILD_SECRETS_PUBLIC_KEY: ${DUCKBUILD_SECRETS_PUBLIC_KEY:?make the keys with `docker run --rm ghcr.io/slunsford/duckbuild:stable duckbuild keygen >> .env`}
+      # Encrypts the web app's own key for single sign-on. No other service gets it.
+      DUCKBUILD_SIGN_IN_KEY: ${DUCKBUILD_SIGN_IN_KEY:-}
     volumes:
       # The worker renders the docs here; the web app only serves them.
       - artifacts:/var/lib/duckbuild/artifacts:ro

@@ -338,6 +338,19 @@ def test_resend_http_client(monkeypatch):
 # Settings and recipients in the UI
 
 
+def test_recipient_fields_suggest_members_not_listed_yet(app, admin, sql):
+    browser, _ = admin
+    sql.execute(
+        "insert into users (email, display_name, role, webauthn_id, disabled_at) values"
+        " ('grace@example.com', 'Grace', 'viewer', 'g', null), ('gone@example.com', 'Gone', 'viewer', 'x', now())"
+    )
+    browser.post("/admin/projects/main/recipients", data={"email": "ada@example.com"})
+    page = browser.get("/admin/projects/main").text
+    assert '<option value="grace@example.com" label="Grace">' in page
+    assert '<option value="ada@example.com"' not in page
+    assert "gone@example.com" not in page
+
+
 def test_email_settings_and_recipients(app, admin, sql, keys):
     from tests.test_environments import ENV
     from tests.test_runs_web import make_viewer

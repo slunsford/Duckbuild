@@ -53,9 +53,6 @@ select {
 
 /* A dropdown you can type in to filter (select-filter.js): a text box with the dropdown's chevron, and its options in a list below. */
 .select-filter {
-  position: relative;
-  min-width: 0;
-
   input {
     width: 100%;
     padding-right: 2rem;
@@ -67,6 +64,12 @@ select {
     background-size: 0.3rem 0.3rem;
     background-repeat: no-repeat;
   }
+}
+
+/* The list under it, and under a text field that suggests values (suggest-field.js). */
+.select-filter, .suggest-field {
+  position: relative;
+  min-width: 0;
 
   [role="listbox"] {
     position: absolute;
@@ -106,8 +109,15 @@ select {
     &:hover { background: color-mix(in oklab, var(--text), transparent 94%); }
     &[aria-selected="true"] { background: var(--accent-soft); }
   }
-  .select-filter-detail { flex: none; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+  .option-detail { flex: none; color: var(--text-muted); font-variant-numeric: tabular-nums; }
   .select-filter-empty { color: var(--text-muted); }
+}
+/* Suggestions are as wide as their field, and a long email address is cut short before the name is. */
+.suggest-field {
+  [role="listbox"] { width: 100%; max-width: none; }
+  .option-note { color: var(--text-muted); white-space: normal; }
+  .option-detail { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  [role="option"] > :first-child { flex: none; max-width: 60%; }
 }
 
 /* Checkboxes draw their own box, so they're as visible in dark mode as in light. */
@@ -184,6 +194,10 @@ input[type="radio"] { width: 1rem; height: 1rem; margin: 0; accent-color: var(--
   /* A field that only means something for one choice, such as a version typed in, is out of the way otherwise. */
   &.is-disabled.hide-when-disabled { display: none; }
 }
+
+/* What a provider's app has to be granted (auth/_provider_fields.html). */
+.permission-list { margin: 0; padding-left: 1.2rem; font-size: 0.9rem; }
+.field > .choice-label { margin: 0; font-weight: 550; font-size: 0.925rem; }
 
 .inline-form {
   display: flex;

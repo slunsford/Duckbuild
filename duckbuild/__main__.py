@@ -36,8 +36,8 @@ def main() -> None:
     keygen.add_argument(
         "pair",
         nargs="?",
-        choices=["semantic"],
-        help="Print only the semantic layer's pair, to add to an existing .env without replacing its secrets keys",
+        choices=["semantic", "sign-in"],
+        help="Print only the semantic layer's pair or the sign-in key, to add to an existing .env without replacing its secrets keys",
     )
     commands.add_parser(
         "use-passkeys", help="Switch sign-in back to passkeys, if single sign-on stops working"
@@ -114,16 +114,23 @@ def main() -> None:
                 sys.exit("Setup is already done, so there's no setup code.")
             print(code)
         case "keygen":
+            print()  # Appended to an .env that doesn't end in a newline, the first line would join its last.
             if args.pair is None:
                 keys = sealing.generate_keypair()
                 print("# Give the public key to every service and the private key only to the worker.")
                 print(f"DUCKBUILD_SECRETS_PUBLIC_KEY={keys.public}")
                 print(f"DUCKBUILD_SECRETS_PRIVATE_KEY={keys.private}")
-            semantic = sealing.generate_keypair()
-            print("# Read-only query tokens: the worker seals them to the public key, and only the semantic")
-            print("# service gets the private key.")
-            print(f"DUCKBUILD_SEMANTIC_PUBLIC_KEY={semantic.public}")
-            print(f"DUCKBUILD_SEMANTIC_PRIVATE_KEY={semantic.private}")
+            if args.pair in (None, "semantic"):
+                semantic = sealing.generate_keypair()
+                print(
+                    "# Read-only query tokens: the worker seals them to the public key, and only the semantic"
+                )
+                print("# service gets the private key.")
+                print(f"DUCKBUILD_SEMANTIC_PUBLIC_KEY={semantic.public}")
+                print(f"DUCKBUILD_SEMANTIC_PRIVATE_KEY={semantic.private}")
+            if args.pair in (None, "sign-in"):
+                print("# Encrypts the web app's key for single sign-on. Only the web app gets it.")
+                print(f"DUCKBUILD_SIGN_IN_KEY={sealing.generate_key()}")
 
 
 if __name__ == "__main__":
