@@ -286,7 +286,7 @@ def is_external(url: str) -> bool:
 
 
 def relative(from_dir: str, to_path: str) -> str:
-    """A link from a page's directory (e.g. "model/orders/") to a path in the site (e.g. "source/raw.x/").
+    """A link from a page's directory (e.g. "models/orders/") to a path in the site (e.g. "sources/raw.x/").
 
     Both are relative to the site's root, so the rendered site works wherever it's served from.
     """

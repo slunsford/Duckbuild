@@ -151,37 +151,37 @@ def test_the_site_has_a_page_per_resource_and_project_macros_only(tmp_path):
     _, data = build(tmp_path)
     assert set(data["views"]) == {
         "lineage/",
-        "model/orders/",
-        "model/customers/",
-        "source/raw.orders/",
-        "metric/revenue/",
-        "macro/cents/",
+        "models/orders/",
+        "models/customers/",
+        "sources/raw.orders/",
+        "metrics/revenue/",
+        "macros/cents/",
         "pages/",
         "pages/guides/",
         "pages/guides/metrics/",
         "pages/raw/",
     }
-    orders = data["views"]["model/orders/"]
+    orders = data["views"]["models/orders/"]
     assert orders["relation"] == "analytics_prod.main.orders"
     assert 'href="../customers/"' in orders["description_html"]
     assert orders["columns"][0]["tests"] == [{"name": "not_null", "column": "id", "status": "pass"}]
     assert orders["semantic_models"][0]["dimensions"][0]["label"] == "Ordered at"
-    assert orders["metrics"][0]["path"] == "metric/revenue/"
+    assert orders["metrics"][0]["path"] == "metrics/revenue/"
     resources = {r["path"]: r for r in data["resources"]}
-    assert resources["model/orders/"]["result"]["rows"] == 1200
-    assert resources["metric/revenue/"]["domain"] == "Finance"
+    assert resources["models/orders/"]["result"]["rows"] == 1200
+    assert resources["metrics/revenue/"]["domain"] == "Finance"
 
 
 def test_every_link_is_relative_so_the_site_works_wherever_it_is_served(tmp_path):
     _, data = build(tmp_path)
     page = data["views"]["pages/guides/metrics/"]["body_html"]
     assert 'href="../../"' in page  # ../index.md is the Pages tab's own page
-    assert 'href="../../../metric/revenue/"' in page
+    assert 'href="../../../metrics/revenue/"' in page
     assert 'src="../chart.png"' in page
     assert "<h1>" not in page  # Its title is the page's header
     home = data["views"]["pages/"]
     assert home["title"] == "Handbook"
-    assert 'href="../model/orders/"' in home["body_html"] and 'href="guides/"' in home["body_html"]
+    assert 'href="../models/orders/"' in home["body_html"] and 'href="guides/"' in home["body_html"]
     assert data["views"]["pages/guides/metrics/"]["crumbs"] == [
         {"title": "Handbook", "path": "pages/"},
         {"title": "Guides", "path": "pages/guides/"},
@@ -203,10 +203,10 @@ def test_wikilinks_go_to_generated_pages(tmp_path):
     )
     _, data = build(tmp_path)
     html = data["views"]["pages/"]["body_html"]
-    assert '<a href="../model/orders/">orders</a>' in html
-    assert html.count('<a href="../metric/revenue/">revenue</a>') == 2
-    assert '<a href="../source/raw.orders/">raw orders</a>' in html
-    assert '<a href="../model/customers/">who</a>' in html
+    assert '<a href="../models/orders/">orders</a>' in html
+    assert html.count('<a href="../metrics/revenue/">revenue</a>') == 2
+    assert '<a href="../sources/raw.orders/">raw orders</a>' in html
+    assert '<a href="../models/customers/">who</a>' in html
     # Code, ordinary links in brackets and anything that isn't a name are left alone.
     assert "<code>[[orders]]</code>" in html and '<a href="#note">[1]</a>' in html and "x[[0]]" in html
     assert "wiki:" not in html
@@ -252,17 +252,17 @@ def test_symbolic_links_out_of_the_pages_directory_are_skipped(tmp_path):
 
 def test_lineage_is_drawn_for_each_resource_and_the_whole_project(tmp_path):
     _, data = build(tmp_path)
-    orders = data["views"]["model/orders/"]["graph_html"]
+    orders = data["views"]["models/orders/"]["graph_html"]
     assert '<svg class="docs-graph-svg"' in orders
     assert '<g class="graph-node layer-mart is-focus" data-node="n0" aria-current="page">' in orders
     assert '<a class="graph-node layer-mart" data-node="n1" href="../customers/">' in orders
-    assert data["views"]["model/orders/"]["graph_groups"] == ["mart"]
+    assert data["views"]["models/orders/"]["graph_groups"] == ["mart"]
     assert "status-danger" in orders  # customers failed its last build
     assert ">mart</text>" in orders  # Models go by their layer
 
     whole = data["views"]["lineage/"]["graph_html"]
     assert whole.count('class="graph-node ') == 3  # Two models and a source, no metric or macro
-    assert 'href="../model/orders/"' in whole and 'href="../source/raw.orders/"' in whole
+    assert 'href="../models/orders/"' in whole and 'href="../sources/raw.orders/"' in whole
 
 
 def model(name: str, folder: str = "models", **node) -> Resource:
@@ -334,10 +334,10 @@ def test_a_crowded_column_folds_into_one_box():
 
 
 def test_relative_paths():
-    assert content.relative("model/orders/", "source/raw.x/") == "../../source/raw.x/"
-    assert content.relative("", "model/orders/") == "model/orders/"
-    assert content.relative("model/", "") == "../"
-    assert content.relative("model/orders/", "model/orders/") == "./"
+    assert content.relative("models/orders/", "sources/raw.x/") == "../../sources/raw.x/"
+    assert content.relative("", "models/orders/") == "models/orders/"
+    assert content.relative("models/", "") == "../"
+    assert content.relative("models/orders/", "models/orders/") == "./"
 
 
 # The worker
@@ -478,7 +478,7 @@ def served(app, admin, worker, sql, keys, repo):
 
 
 def test_pages_are_rendered_in_the_app_with_a_strict_policy(served):
-    page = served.get("/docs/prod/model/orders/")
+    page = served.get("/docs/prod/models/orders/")
     assert page.status_code == 200 and "analytics_prod.main.orders" in page.text
     assert 'class="sidebar"' in page.text  # The app's own layout, with its navigation
     assert '<span aria-current="page">orders</span>' in page.text  # Its trail back to the site
@@ -492,8 +492,8 @@ def test_pages_are_rendered_in_the_app_with_a_strict_policy(served):
     assert page.headers["x-content-type-options"] == "nosniff"
 
     # Prose links are relative to the page's own directory, so it needs its slash.
-    redirect = served.get("/docs/prod/model/orders", follow_redirects=False)
-    assert redirect.status_code == 308 and redirect.headers["location"] == "/docs/prod/model/orders/"
+    redirect = served.get("/docs/prod/models/orders", follow_redirects=False)
+    assert redirect.status_code == 308 and redirect.headers["location"] == "/docs/prod/models/orders/"
     assert served.get("/docs/prod", follow_redirects=False).headers["location"] == "/docs/prod/"
 
     svg = served.get("/docs/prod/pages/page.svg")
@@ -511,12 +511,12 @@ def section_nav(page: str) -> str:
 def test_the_overview_leads_with_marts_and_metrics(served):
     page = served.get("/docs/prod/").text
     assert page.index('id="docs-marts"') < page.index('id="docs-metrics"')
-    assert 'href="/docs/prod/model/orders/"' in page and 'href="/docs/prod/metric/revenue/"' in page
+    assert 'href="/docs/prod/models/orders/"' in page and 'href="/docs/prod/metrics/revenue/"' in page
     assert "Also documented" not in page and 'class="tabs' not in page
 
 
 def test_the_sidebar_lists_the_site_with_marts_down_to_each_one_and_metrics_by_domain(served):
-    nav = section_nav(served.get("/docs/prod/model/orders/").text)
+    nav = section_nav(served.get("/docs/prod/models/orders/").text)
     order = [
         'href="/docs/prod/"',
         "/docs/prod/lineage/",
@@ -528,18 +528,18 @@ def test_the_sidebar_lists_the_site_with_marts_down_to_each_one_and_metrics_by_d
     ]
     assert [nav.index(o) for o in order] == sorted(nav.index(o) for o in order)
     # Marts go down to each one; the current page is marked, and its group with it.
-    assert 'href="/docs/prod/model/orders/" aria-current="page"' in nav
+    assert 'href="/docs/prod/models/orders/" aria-current="page"' in nav
     assert 'href="/docs/prod/marts/" aria-current="true"' in nav
     # Metrics can run to hundreds, so they're listed by domain, never one by one; with just the one domain, not even
     # that.
-    assert "/docs/prod/metric/revenue/" not in nav and "folder-finance" not in nav
+    assert "/docs/prod/metrics/revenue/" not in nav and "folder-finance" not in nav
     assert "Writing Pages" in nav  # For operators and admins
     assert nav.index('class="docs-picker"') < nav.index('href="/docs/prod/"')  # The picker heads it
 
 
 def test_each_layer_and_the_metrics_have_a_page_of_cards_and_there_is_no_page_of_all_models(served):
     marts = served.get("/docs/prod/marts/").text
-    assert 'class="docs-cards docs-lanes"' in marts and 'href="/docs/prod/model/orders/"' in marts
+    assert 'class="docs-cards docs-lanes"' in marts and 'href="/docs/prod/models/orders/"' in marts
     assert "One row per order." in marts  # The description, which the card clamps
     metrics = served.get("/docs/prod/metrics/").text
     assert 'id="folder-finance"' in metrics and "<h3>orders</h3>" in metrics  # By domain, then by model
@@ -566,7 +566,7 @@ def test_intermediate_and_staging_list_only_their_folders():
     from duckbuild.docs.site import Site
 
     def model(name, layer, folder):
-        return {"kind": "model", "layer": layer, "folder": folder, "title": name, "path": f"model/{name}/"}
+        return {"kind": "model", "layer": layer, "folder": folder, "title": name, "path": f"models/{name}/"}
 
     resources = [
         model("int_loose", "intermediate", ""),
@@ -595,17 +595,17 @@ def test_folders_are_headed_and_anchored_by_name():
 
 
 def test_the_jump_menu_lists_the_sites_marts_and_metrics_first(served):
-    menu = served.get("/jump", params={"docs": "/docs/prod/model/orders/"}).text
+    menu = served.get("/jump", params={"docs": "/docs/prod/models/orders/"}).text
     docs = menu[menu.index("Main Docs") : menu.index("</section>")]
     assert (
-        docs.index("/docs/prod/model/")
-        < docs.index("/docs/prod/metric/revenue/")
-        < docs.index("/docs/prod/source/")
+        docs.index("/docs/prod/models/")
+        < docs.index("/docs/prod/metrics/revenue/")
+        < docs.index("/docs/prod/sources/")
     )
     assert "/docs/prod/pages/guides/" in docs
     everywhere = served.get("/jump").text
     assert 'aria-label="Main Docs"' not in everywhere  # Only the site's overview, under Pages.
-    assert 'href="/docs/prod/"' in everywhere and "/docs/prod/model/" not in everywhere
+    assert 'href="/docs/prod/"' in everywhere and "/docs/prod/models/" not in everywhere
     assert 'data-src="/jump?docs=/docs/prod/"' in served.get("/docs/prod/").text
 
 
@@ -613,36 +613,36 @@ def test_paths_outside_a_site_are_not_found(served):
     # (A client resolves a literal /../ itself; an encoded one reaches the server.)
     for path in (
         "/docs/prod/%2e%2e/%2e%2e/",
-        "/docs/prod/model/%2e%2e/%2e%2e/%2e%2e/%2e%2e/etc/passwd",
+        "/docs/prod/models/%2e%2e/%2e%2e/%2e%2e/%2e%2e/etc/passwd",
         "/docs/prod/.hidden",
-        "/docs/prod/model/nope/",
+        "/docs/prod/models/nope/",
         "/docs/nowhere/",
     ):
         assert served.get(path).status_code == 404, path
 
 
 def test_signed_out_visitors_are_sent_to_sign_in(app, served):
-    response = app.browser().get("/docs/prod/model/orders/", follow_redirects=False)
+    response = app.browser().get("/docs/prod/models/orders/", follow_redirects=False)
     assert (
-        response.status_code == 303 and response.headers["location"] == "/login?next=/docs/prod/model/orders/"
+        response.status_code == 303 and response.headers["location"] == "/login?next=/docs/prod/models/orders/"
     )
 
 
 def test_viewers_read_only_the_docs_of_environments_marked_for_them(app, served):
     viewer = make_viewer(app, served)
     assert viewer.get("/docs/prod/").status_code == 200
-    assert 'href="/runs/' not in viewer.get("/docs/prod/model/orders/").text
+    assert 'href="/runs/' not in viewer.get("/docs/prod/models/orders/").text
     assert viewer.get("/docs/staging/").status_code == 404
     assert viewer.get("/docs/staging/pr-3/").status_code == 404
     assert viewer.get("/docs", follow_redirects=False).headers["location"] == "/docs/prod/"
     operator = make_viewer(app, served, role="operator")
-    assert operator.get("/docs/staging/pr-3/model/orders/").status_code == 200
+    assert operator.get("/docs/staging/pr-3/models/orders/").status_code == 200
 
 
 def test_docs_opens_production_and_the_picker_has_the_rest(served, sql):
     assert served.get("/docs", follow_redirects=False).headers["location"] == "/docs/prod/"
     # Production is named by the project alone, the others by their environment too, previews by number.
-    assert "<title>orders · Main Docs · Duckbuild</title>" in served.get("/docs/prod/model/orders/").text
+    assert "<title>orders · Main Docs · Duckbuild</title>" in served.get("/docs/prod/models/orders/").text
     assert "<title>Main Docs · Staging · Duckbuild</title>" in served.get("/docs/staging/").text
     # Marked elsewhere, production moves, and Docs follows it.
     sql.execute("update environments set production = false")
@@ -650,15 +650,15 @@ def test_docs_opens_production_and_the_picker_has_the_rest(served, sql):
     assert served.get("/docs", follow_redirects=False).headers["location"] == "/docs/staging/"
     sql.execute("update environments set production = false")
     sql.execute("update environments set production = true where slug = 'prod'")
-    page = served.get("/docs/prod/model/orders/").text
+    page = served.get("/docs/prod/models/orders/").text
     picker = page[
         page.index('class="docs-picker"') : page.index("</details>", page.index('class="docs-picker"'))
     ]
-    assert '<a href="/docs/prod/model/orders/" aria-current="page">Prod</a>' in picker
-    assert '<a href="/docs/staging/model/orders/">Staging</a>' in picker
+    assert '<a href="/docs/prod/models/orders/" aria-current="page">Prod</a>' in picker
+    assert '<a href="/docs/staging/models/orders/">Staging</a>' in picker
     # An open pull request's preview follows the environments, at the same page.
     assert '<li class="docs-picker-group" role="presentation">Pull Requests</li>' in picker
-    assert 'href="/docs/staging/pr-3/model/orders/" title="Change">#3</a>' in picker
+    assert 'href="/docs/staging/pr-3/models/orders/" title="Change">#3</a>' in picker
     preview = served.get("/docs/staging/pr-3/").text
     assert "Main Docs · #3" in preview
     assert 'aria-current="page" title="Change">#3<' in preview
@@ -696,7 +696,7 @@ def test_a_build_this_version_cannot_read_asks_for_a_rebuild(app, served, sql, w
     ).unlink()
     page = served.get("/docs/prod/")
     assert page.status_code == 200 and "These Docs Need Rebuilding" in page.text
-    assert served.get("/docs/prod/model/orders/", follow_redirects=False).headers["location"] == "/docs/prod/"
+    assert served.get("/docs/prod/models/orders/", follow_redirects=False).headers["location"] == "/docs/prod/"
 
     runs_before = sql.execute("select count(*) as n from runs").fetchone()["n"]
     rebuilt = served.post("/docs/prod/rebuild", follow_redirects=False)
@@ -718,13 +718,13 @@ def test_a_build_this_version_cannot_read_asks_for_a_rebuild(app, served, sql, w
 
 
 def test_model_pages_have_a_filter_over_their_tables(served):
-    page = served.get("/docs/prod/model/orders/").text
+    page = served.get("/docs/prod/models/orders/").text
     assert 'data-docs-filter role="search" hidden' in page
     assert page.count("data-filter-row") >= 3 and "data-filter-group" in page
 
 
 def test_graphs_are_colored_by_status_or_by_layer_as_the_reader_last_chose(app, served):
-    page = served.get("/docs/prod/model/orders/").text
+    page = served.get("/docs/prod/models/orders/").text
     assert '<input type="radio" name="graph-color" value="status" checked>' in page and "Color By" in page
     assert '<span class="docs-swatch layer-mart"></span>Mart' in page
     served.cookies.set("duckbuild_graph_color", "layer")
@@ -736,11 +736,11 @@ def test_graphs_are_colored_by_status_or_by_layer_as_the_reader_last_chose(app, 
 def test_only_the_whole_projects_graph_opens_over_the_full_window(served):
     page = served.get("/docs/prod/lineage/").text
     assert 'aria-label="Full Window"' in page and '<dialog class="docs-graph-full"' in page
-    assert "Full Window" not in served.get("/docs/prod/model/orders/").text
+    assert "Full Window" not in served.get("/docs/prod/models/orders/").text
 
 
 def test_the_filters_hint_gives_way_to_a_clear_button(served):
-    page = served.get("/docs/prod/model/orders/").text
+    page = served.get("/docs/prod/models/orders/").text
     box = page[page.index("data-docs-filter") : page.index("filter-box-empty")]
     assert '<kbd class="filter-box-hint" aria-hidden="true">/</kbd>' in box
     assert 'class="filter-box-clear" type="button" aria-label="Clear the Filter" hidden' in box
@@ -855,7 +855,7 @@ def test_pages_lead_the_overview_and_the_sidebar(served):
 
 def test_the_sidebar_column_slides_out_only_arriving_from_a_page_without_it(served):
     def opening(came_from):
-        page = served.get("/docs/prod/model/orders/", headers={"referer": came_from}).text
+        page = served.get("/docs/prod/models/orders/", headers={"referer": came_from}).text
         return (
             "section-opening" in page[: page.index("<head")]
             or "section-from-expanded" in page[: page.index("<head")]

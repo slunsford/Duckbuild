@@ -84,7 +84,7 @@ class Resource:
     kind: str
     unique_id: str
     name: str
-    path: str  # The page's directory in the site, e.g. "model/orders/".
+    path: str  # The page's directory in the site, e.g. "models/orders/".
     node: dict[str, Any]
     label: str | None = None
     group: str = ""
@@ -154,7 +154,7 @@ def resources_of(manifest: dict[str, Any]) -> list[Resource]:
         seen[(r.kind, r.name)] += 1
     for r in found:
         key = r.name if seen[(r.kind, r.name)] == 1 else f"{r.package}.{r.name}"
-        r.path = f"{r.kind}/{_safe_segment(key)}/"
+        r.path = f"{r.kind}s/{_safe_segment(key)}/"  # Under its kind's list, e.g. "seeds/".
         r.group = _group(r.node, r.kind)
     return sorted(found, key=lambda r: (KINDS.index(r.kind), r.group, r.title.lower()))
 
