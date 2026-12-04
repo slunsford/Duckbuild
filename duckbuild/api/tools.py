@@ -131,6 +131,15 @@ def _url(call: Call, path: str) -> str:
     return f"{call.settings.base_url}{path}"
 
 
+def _visible_source(call: Call, source: str | None) -> str | None:
+    """A local target's source database, without naming a flights environment in a project the token can't see."""
+    project, _, _ = (source or "").partition("/")
+    if not source or "/" not in source or source.startswith("md:") or source.endswith(".duckdb"):
+        return source
+    row = call.conn.execute("select id from projects where slug = %s", (project,)).fetchone()
+    return source if row and call.identity.sees(row["id"]) else "another project"
+
+
 def _follows(env: dict[str, Any]) -> str | None:
     if env["kind"] == "local":
         return None
@@ -291,9 +300,17 @@ def get_environment(call: Call) -> dict[str, Any]:
         out["github_deployments"] = env["github_deployments"]
     if env["kind"] == "local":
         out |= {
-            "targets": {"md": env["md_target"], "file": env["file_target"], "default": env["default_target"]},
+            "targets": [
+                {
+                    **t,
+                    "source_databases": [
+                        {**s, "source": _visible_source(call, s["source"])} for s in t["source_databases"]
+                    ],
+                }
+                for t in local.describe_targets(call.conn, env)
+            ],
             "threads": env["threads"],
-            "dbt_version": env["dbt_version"],
+            "profile_name": env["profile_name"],
             "developers": [
                 {"type": d["grantee_type"], "name": d["grantee"]}
                 for d in ingest.developers(call.conn, env["id"])
@@ -368,12 +385,19 @@ def get_local_profile(call: Call) -> dict[str, Any]:
         "path": built["path"],
         "token_variable": built["token_variable"],
         "default_target": built["default_target"],
-        "targets": built["targets"],
+        "targets": [
+            {
+                **{k: t[k] for k in ("name", "path", "where", "default")},
+                "sources": [{"alias": s["alias"], "path": s["source"]} for s in t["sources"]],
+            }
+            for t in built["targets"]
+        ],
+        "source_files": built["source_files"],
         "create_database": built["create_database"],
         "dbt_version": built["dbt_version"],
         "deployed_dbt_versions": built["deployed"],
         "notes": built["notes"],
-        "gitignore": "*.duckdb" if built["file_target"] else None,
+        "gitignore": ["*.duckdb", "*.duckdb.wal"] if built["file_target"] else [],
         "settings_changed_at": built["changed_at"],
         "entry": built["entry"],
         "file": built["file"],
@@ -1655,8 +1679,49 @@ ENVIRONMENT_CHANGES = {
         "examples": ["prod"],
     },
     "dbt_target": {"type": "string"},
-    "dbt_version": {"type": ["string", "null"], "description": "A pinned version, e.g. 2.0.11, or null."},
+    "dbt_version": {
+        "type": ["string", "null"],
+        "description": "dbt environments: a pinned version, e.g. 2.0.11, or null.",
+    },
     "threads": {"type": "integer", "description": "A local environment's threads."},
+    "targets": {
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string"},
+                "builds_into": {"type": "string", "enum": ["motherduck", "file"]},
+                "database": {"type": "string"},
+                "schema": {"type": ["string", "null"]},
+                "default": {"type": "boolean"},
+                "source_databases": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "source": {
+                                "type": ["string", "null"],
+                                "description": "A flights environment, as project/environment or just environment in"
+                                " this project; md:<database> or a share URL; a local .duckdb file; or null for the"
+                                " project's only flights environment.",
+                            },
+                            "alias": {
+                                "type": ["string", "null"],
+                                "description": "The name dbt sources use. A flights environment has its own.",
+                            },
+                        },
+                    },
+                    "description": "What it reads: the project's only flights environment if left out.",
+                },
+            },
+            "required": ["name", "builds_into", "database"],
+        },
+        "description": "A local environment's targets: the whole list, replacing what's there.",
+    },
+    "profile_name": {
+        "type": ["string", "null"],
+        "description": "A local environment's dbt profile name. Each dbt run replaces it with the one in dbt_project.yml.",
+    },
     "reads_from": {
         "type": ["string", "null"],
         "description": "The flights environment it reads raw data from, as project/environment or just environment"
@@ -1716,6 +1781,10 @@ def _reads_from(call: Call, env: dict[str, Any]) -> str:
         return ""
     if value == "none":
         return "none"
+    return str(_flights_id(call, env, value))
+
+
+def _flights_id(call: Call, env: dict[str, Any], value: str) -> int:
     project, _, slug = value.rpartition("/")
     row = call.conn.execute(
         "select e.id, e.project_id from environments e join projects p on p.id = e.project_id"
@@ -1723,8 +1792,29 @@ def _reads_from(call: Call, env: dict[str, Any]) -> str:
         (project or env["project_slug"], slug),
     ).fetchone()
     if row is None or not call.identity.sees(row["project_id"]):
-        raise ToolError("invalid", f"reads_from: there's no flights environment {value}.")
-    return str(row["id"])
+        raise ToolError("invalid", f"There's no flights environment {value}.")
+    return row["id"]
+
+
+def _targets(call: Call, env: dict[str, Any]) -> list[dict[str, Any]] | None:
+    """The targets to give a local environment, or None to leave them."""
+    given = [k for k in ("database", "schema", "reads_from", "add_attachments") if k in call.args]
+    if env["kind"] == "local" and given:
+        raise ToolError("invalid", f"{given[0]}: a local environment's targets each have their own.")
+    if "targets" not in call.args:
+        return None
+    if env["kind"] != "local":
+        raise ToolError("invalid", "targets: only a local environment has them.")
+    rows = []
+    for t in call.args["targets"]:
+        row = local.parse_target(t)
+        for source in row["sources"]:
+            if flights := source.pop("flights"):
+                source["reads_from_id"] = _flights_id(call, env, flights)
+        rows.append(row)
+    if problems := environments.check_targets(rows, environments.flights_namer(call.conn, env["project_id"])):
+        raise ToolError("invalid", "targets: " + " ".join(problems))
+    return rows
 
 
 @tool(
@@ -1742,6 +1832,7 @@ def _reads_from(call: Call, env: dict[str, Any]) -> str:
 def update_environment(call: Call) -> dict[str, Any]:
     env = _environment(call)
     a = call.args
+    targets = _targets(call, env)
     form = {
         "slug": env["slug"],
         "name": env["name"],
@@ -1755,9 +1846,7 @@ def update_environment(call: Call) -> dict[str, Any]:
         "flights_dir": env["flights_dir"],
         "guides_dir": env["guides_dir"],
         "threads": str(a.get("threads", env["threads"])),
-        "md_target": env["md_target"] or "",
-        "file_target": env["file_target"] or "",
-        "default_target": env["default_target"] or "",
+        "profile_name": a.get("profile_name", env["profile_name"]) or "",
         "reads_from": _reads_from(call, env)
         if "reads_from" in a
         else ("none" if env["reads_nothing"] else str(env["reads_from_id"] or "")),
@@ -1779,7 +1868,21 @@ def update_environment(call: Call) -> dict[str, Any]:
         raise _form_errors(errs)
     changed = {k: {"from": env[k], "to": values[k]} for k in environments.SAVED if env[k] != values[k]}
     changes = [f"{k.replace('_', ' ')}: {v['from']} → {v['to']}" for k, v in changed.items()]
-    before = ingest.reads_from(call.conn, env)
+    before = ingest.all_read(call.conn, env)
+    if targets is not None and local.save_targets(call.conn, env["id"], targets):
+        names = [t["name"] for t in targets]
+        changes.append(f"targets: {', '.join(names)}")
+        for flights in [*before, *ingest.all_read(call.conn, env)]:
+            reconcile.supersede(call.conn, flights["project_id"])
+        operations.record(
+            call.conn,
+            call.actor_id,
+            "environment.targets",
+            "environment",
+            env["slug"],
+            {"targets": names},
+            call.via,
+        )
     if changed:
         environments.take_production(call.conn, env["project_id"], env["id"], values["production"])
         call.conn.execute(
@@ -1788,8 +1891,8 @@ def update_environment(call: Call) -> dict[str, Any]:
             [*(values[k] for k in environments.SAVED), env["id"]],
         )
         environments.saved(call.conn, {**env, **values}, env["project_id"])
-        if before:
-            reconcile.supersede(call.conn, before["project_id"])
+        for flights in before:
+            reconcile.supersede(call.conn, flights["project_id"])
         operations.record(
             call.conn, call.actor_id, "environment.update", "environment", env["slug"], changed, call.via
         )

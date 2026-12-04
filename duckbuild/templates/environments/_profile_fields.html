@@ -1,0 +1,5 @@
+{% from "_macros.html" import field %}
+<div id="profile-fields" data-for="local"{% if oob %} hx-swap-oob="true"{% endif %}>
+  {{ field("profile_name", "Profile Name", values, errors, hint="Updated from dbt_project.yml on each dbt run.", attrs='autocomplete="off" spellcheck="false"') }}
+  {{ field("threads", "Threads", values, errors, type="number", attrs='min="1" max="64"') }}
+</div>

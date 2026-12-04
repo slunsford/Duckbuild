@@ -1,8 +1,9 @@
 """Local development: the profiles.yml developers download, generated from a local environment.
 
 Developers build on their own machines with the dbt CLI, each connecting with their own MotherDuck token. A local
-environment describes that setup: a database name, the targets built from it, a schema, threads, the flights
-environment it reads raw data from, and attachments added by hand. The profile is generated on each download from
+environment describes that setup: its targets and threads. Each target builds into its own database and schema, and
+reads its own source databases: a flights environment's, other MotherDuck databases and shares, and local files. Each
+is attached under the name dbt sources use, so models run unchanged on any target. The profile is generated on each download from
 the current settings, so a renamed alias or a new flights environment reaches developers the next time they
 download it.
 
@@ -15,6 +16,7 @@ Shares are attached by URL (md:_share/<name>/<id>), which reconcile reads from t
 developer's account hasn't attached them.
 """
 
+import re
 from datetime import datetime
 from typing import Any
 
@@ -27,17 +29,46 @@ from duckbuild.worker.profiles import output
 
 TOKEN_VARIABLE = "MOTHERDUCK_TOKEN"
 PROFILE_PATH = "~/.dbt/profiles.yml"
-DEFAULT_TARGETS = {"md_target": "md", "file_target": "local", "default_target": "md"}
+# What a new local environment's targets start as.
+_NEW = {
+    "database": "dbt_dev",
+    "schema": None,
+    "sources": [{"reads": "flights", "reads_from_id": None, "source": None, "alias": None}],
+}
+DEFAULT_TARGETS = [
+    {"name": "md", "builds_into": "motherduck", "is_default": True, **_NEW},
+    {"name": "local", "builds_into": "file", "is_default": False, **_NEW},
+]
 
 
 def _one_line(text: str) -> str:
     return " ".join(str(text).split())
 
 
+def project_profile(conn: Conn, project_id: int) -> str | None:
+    """The profile name the project's dbt_project.yml gives, once a run has read it."""
+    row = conn.execute("select dbt_profile from projects where id = %s", (project_id,)).fetchone()
+    return row["dbt_profile"] if row else None
+
+
+def record_profile(conn: Conn, project_id: int, name: str) -> None:
+    """Keep the profile name just read from dbt_project.yml, and give it to the project's local environments in
+    place of what was set there, since dbt looks for that name."""
+    conn.execute(
+        "update projects set dbt_profile = %s, dbt_profile_read_at = now() where id = %s", (name, project_id)
+    )
+    conn.execute(
+        "update environments set profile_name = %s, updated_at = now()"
+        " where project_id = %s and kind = 'local' and profile_name is distinct from %s",
+        (name, project_id, name),
+    )
+
+
 def deployed_versions(conn: Conn, project_id: int) -> list[dict[str, Any]]:
     """The dbt version each of the project's dbt environments uses: its pin, else what its latest run used."""
     return conn.execute(
-        "select e.name, coalesce(e.dbt_version, r.dbt_version) as version, e.dbt_version is not null as pinned"
+        "select e.name, coalesce(e.dbt_version, r.dbt_version) as version, e.dbt_version is not null as pinned,"
+        " e.production"
         " from environments e left join lateral (select dbt_version from runs where environment_id = e.id"
         "   and dbt_version is not null order by id desc limit 1) r on true"
         " where e.project_id = %s and e.kind = 'dbt' order by lower(e.name)",
@@ -58,49 +89,254 @@ def _share_url(conn: Conn, name: str) -> str | None:
     return urls.pop() if len(urls) == 1 else None
 
 
-def attachments(conn: Conn, env: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
-    """What a developer's profile attaches, by share URL where one is known, and notes on any that aren't."""
+def save_targets(conn: Conn, env_id: int, rows: list[dict[str, Any]]) -> bool:
+    """Make a local environment's targets exactly these. Returns whether anything changed."""
+    if ingest.targets(conn, env_id) == rows:
+        return False
+    conn.execute("delete from environment_targets where environment_id = %s", (env_id,))
+    for position, t in enumerate(rows):
+        target = conn.execute(
+            "insert into environment_targets (environment_id, position, name, builds_into, database, schema,"
+            " is_default) values (%s, %s, %s, %s, %s, %s, %s) returning id",
+            (env_id, position, t["name"], t["builds_into"], t["database"], t["schema"], t["is_default"]),
+        ).fetchone()
+        assert target is not None
+        for place, s in enumerate(t["sources"]):
+            conn.execute(
+                "insert into environment_target_sources (target_id, position, reads, reads_from_id, source, alias)"
+                " values (%s, %s, %s, %s, %s, %s)",
+                (target["id"], place, s["reads"], s["reads_from_id"], s["source"], s["alias"]),
+            )
+    return True
+
+
+def describe_targets(conn: Conn, env: dict[str, Any]) -> list[dict[str, Any]]:
+    """A local environment's targets as the API and exports give them. A source is one piece of text: md: and a
+    database or share, a .duckdb file, a flights environment's slug (after its project's, if that's another), or null
+    for the project's only flights environment."""
+    out = []
+    for t in ingest.targets(conn, env["id"]):
+        sources = []
+        for s in t["sources"]:
+            source = s["source"]
+            if s["reads_from_id"] and (flights := ingest.flights_environment(conn, s["reads_from_id"])):
+                elsewhere = flights["project_id"] != env["project_id"]
+                source = f"{flights['project_slug']}/{flights['slug']}" if elsewhere else flights["slug"]
+            sources.append({"source": source, "alias": s["alias"]})
+        out.append(
+            {
+                **{k: t[k] for k in ("name", "builds_into", "database", "schema")},
+                "default": t["is_default"],
+                "source_databases": sources,
+            }
+        )
+    return out
+
+
+def parse_target(t: dict[str, Any]) -> dict[str, Any]:
+    """A target from describe_targets's form. Each source that names a flights environment has it under `flights`,
+    still to be looked up. A target that doesn't list its sources reads the project's only flights environment."""
+
+    def text(row: dict[str, Any], key: str) -> str:
+        return str(row.get(key) or "").strip()
+
+    sources = []
+    for s in t.get("source_databases", [{}]):
+        source = text(s, "source")
+        reads = (
+            "database" if source.startswith("md:") else "file" if source.endswith(".duckdb") else "flights"
+        )
+        sources.append(
+            {
+                "reads": reads,
+                "reads_from_id": None,
+                "source": source if reads != "flights" else None,
+                "alias": (text(s, "alias") or default_alias(source)) if reads != "flights" else None,
+                "flights": source if reads == "flights" else "",
+            }
+        )
+    return {
+        "name": text(t, "name"),
+        "builds_into": text(t, "builds_into"),
+        "database": text(t, "database"),
+        "schema": text(t, "schema") or None,
+        "is_default": t.get("default") is True,
+        "sources": sources,
+    }
+
+
+def default_alias(source: str) -> str:
+    """What a database, share or file is attached as when no alias is given: md:lookups and raw/lookups.duckdb are
+    both lookups."""
+    if source.endswith(".duckdb"):
+        name = source.rpartition("/")[2].removesuffix(".duckdb")
+    else:
+        name = source.strip().removeprefix("md:").removeprefix("_share/").split("/")[0]
+    alias = re.sub(r"[^a-z0-9_]", "_", name.lower())
+    return f"_{alias}" if alias[:1].isdigit() else alias
+
+
+class ProfileError(ValueError):
+    """Why a profiles.yml can't be used, to show to whoever gave it."""
+
+
+def _text(value: Any) -> str:
+    return str(value).strip() if isinstance(value, str | int) else ""
+
+
+def _path(value: Any) -> str:
+    """A path from a profile, without anything after a ?, which is where a MotherDuck token can be."""
+    path = _text(value)
+    if path.startswith("motherduck:"):
+        path = "md:" + path.removeprefix("motherduck:")
+    return path.partition("?")[0] if path.startswith("md:") else path
+
+
+def read_profile(conn: Conn, project_id: int, text: str, name: str = "") -> dict[str, Any]:
+    """The profile name, threads and targets a profiles.yml gives, to fill in a local environment's form, with notes on
+    what was left out. `name` picks one of several profiles. The file can hold tokens and passwords, so it isn't kept,
+    and messages quote only the names in it."""
+    if len(text) > 100_000:
+        raise ProfileError("That's too long to be a profiles.yml.")
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError as e:
+        mark = getattr(e, "problem_mark", None)
+        raise ProfileError(f"That isn't valid YAML{f': see line {mark.line + 1}' if mark else ''}.") from None
+    except ValueError, RecursionError:
+        raise ProfileError("That isn't valid YAML.") from None
+    profiles = {
+        str(k): v
+        for k, v in (data.items() if isinstance(data, dict) else ())
+        if isinstance(v, dict) and isinstance(v.get("outputs"), dict)
+    }
+    if not profiles:
+        raise ProfileError("There's no profile with outputs in it.")
+    known = project_profile(conn, project_id)
+    picked = next((n for n in (name, known) if n in profiles), None)
+    if picked is None and len(profiles) > 1:
+        raise ProfileError(
+            f"It has several profiles: {', '.join(profiles)}. Set Profile Name to the one to use."
+        )
+    picked = picked or next(iter(profiles))
+    profile = profiles[picked]
+    flights = ingest.flights_environments(conn)
+    own = ingest.reads_from(conn, {"project_id": project_id})
     notes: list[str] = []
-    out: list[dict[str, Any]] = []
-    derived = ingest.attachment(conn, env)
-    for a in conn.execute(
-        "select alias, source from environment_attachments where environment_id = %s order by alias",
-        (env["id"],),
-    ).fetchall():
-        source = a["source"]
+    targets: list[dict[str, Any]] = []
+    threads: dict[str, int] = {}
+    for key, out in profile["outputs"].items():
+        target = str(key)
+        if not isinstance(out, dict) or out.get("type") != "duckdb":
+            notes.append(f"{target} was left out: it isn't a DuckDB target.")
+            continue
+        path = _path(out.get("path"))
+        in_file = not path.startswith("md:")
+        if in_file:
+            file = path.rpartition("/")[2]
+            database = re.sub(r"\.(duckdb|db)$", "", file) if file != ":memory:" else ""
+            if database and path.removeprefix("./") != f"{database}.duckdb":
+                notes.append(f"{target} builds into {database}.duckdb, in the folder dbt runs in.")
+        else:
+            database = path[3:] or _text(out.get("database"))
+        if isinstance(out.get("threads"), int) and 1 <= out["threads"] <= 64:
+            threads[target] = out["threads"]
+        attached = out.get("attach")
+        sources = []
+        for a in attached if isinstance(attached, list) else []:
+            a = a if isinstance(a, dict) else {"path": a}
+            source = _path(a.get("path"))
+            file = source.endswith(".duckdb") and "://" not in source
+            if _text(a.get("type")) not in ("", "duckdb", "motherduck") or not (
+                file or source.startswith("md:")
+            ):
+                notes.append(
+                    f"{target}'s {_text(a.get('alias')) or 'unnamed'} source database was left out: it isn't in"
+                    " MotherDuck or a .duckdb file."
+                )
+                continue
+            alias = _text(a.get("alias")) or default_alias(source)
+            # What a flights environment shares, under its own name, is that environment.
+            found = next(
+                (
+                    f
+                    for f in flights
+                    if alias == f["source_name"]
+                    and source in (f["share_url"], f["share_name"] and f"md:{f['share_name']}")
+                ),
+                None,
+            )
+            sources.append(
+                {
+                    "reads": "flights" if found else "file" if file else "database",
+                    "reads_from_id": found["id"]
+                    if found and not (own and own["id"] == found["id"])
+                    else None,
+                    "source": None if found else source,
+                    "alias": None if found else alias,
+                }
+            )
+        if others := [
+            str(k) for k in out if k not in ("type", "path", "database", "schema", "threads", "attach")
+        ]:
+            notes.append(f"Left out of {target}: {', '.join(others)}.")
+        targets.append(
+            {
+                "name": target,
+                "builds_into": "file" if in_file else "motherduck",
+                "database": database,
+                "schema": _text(out.get("schema")) or None,
+                "is_default": target == _text(profile.get("target")),
+                "sources": sources,
+            }
+        )
+    if not targets:
+        raise ProfileError(f"{picked} has no DuckDB targets.")
+    default = next((t["name"] for t in targets if t["is_default"]), targets[0]["name"])
+    used = threads.get(default) or next(iter(threads.values()), None)
+    if len(set(threads.values())) > 1:
+        notes.append(f"Every target uses {used} threads.")
+    if known and known != picked:
+        notes.append(f"Profile Name is still {known}, from dbt_project.yml.")
+    return {"profile_name": known or picked, "threads": used, "targets": targets, "notes": notes}
+
+
+def _source(conn: Conn, env: dict[str, Any], s: dict[str, Any], notes: list[str]) -> dict[str, Any] | None:
+    """What a target attaches for one of its source databases, or None if there's nothing to attach yet."""
+    if s["reads"] == "file":
+        return {"alias": s["alias"], "source": s["source"], "read_only": True, "flights": None}
+    if s["reads"] == "database":
+        source = s["source"]
         if not source.startswith("md:_share/"):
-            # md:<name> names a database or share in the account that reads it. A developer's account won't
-            # have a service account's share attached, so use its URL when reconcile has read one.
-            url = _share_url(conn, source[3:])
-            if url:
+            # md:<name> names a database or share in the account that reads it. A developer's account won't have a
+            # service account's share attached, so use its URL when reconcile has read one.
+            if url := _share_url(conn, source[3:]):
                 source = url
             else:
                 notes.append(
-                    f"{a['alias']} attaches {source}, which works only if your own account has a database or"
+                    f"{s['alias']} attaches {source}, which works only if your own account has a database or"
                     " share by that name."
                 )
-        out.append({"alias": a["alias"], "source": source})
-    if derived and not any(a["alias"] == derived["alias"] for a in out):
-        if derived["url"]:
-            source = derived["url"]
-        else:
-            source = derived["source"]
-            flights = derived["flights"]
-            notes.append(
-                f"The URL of {flights['name']}'s share {flights['share_name']} isn't known yet, so {derived['alias']}"
-                f" attaches {source}. Run a reconcile check on {flights['project_name']} to read it, then"
-                " download the profile again."
-            )
-        out.append({"alias": derived["alias"], "source": source, "read_only": True})
-    return sorted(out, key=lambda a: a["alias"]), notes
+        return {"alias": s["alias"], "source": source, "flights": None}
+    flights = ingest.source_flights(conn, env["project_id"], s)
+    if flights is None or not flights["share_name"]:
+        return None
+    source = flights["share_url"]
+    if not source:
+        source = f"md:{flights['share_name']}"
+        notes.append(
+            f"The URL of {flights['name']}'s share {flights['share_name']} isn't known yet, so {flights['source_name']}"
+            f" attaches {source}. Run a reconcile check on {flights['project_name']} to read it, then"
+            " download the profile again."
+        )
+    return {"alias": flights["source_name"], "source": source, "read_only": True, "flights": flights}
 
 
 def changed_at(conn: Conn, env: dict[str, Any]) -> datetime:
-    """When the settings the profile is built from last changed: the environment's own, or the flights
+    """When the settings the profile is built from last changed: the environment's own, or those of a flights
     environment it reads."""
-    flights = ingest.reads_from(conn, env)
     times = [env["updated_at"]]
-    if flights:
+    for flights in ingest.all_read(conn, env):
         row = conn.execute(
             "select e.updated_at, max(s.created_at) as share_at from environments e"
             " left join environment_shares s on s.environment_id = e.id and s.managed and s.removed_at is null"
@@ -112,45 +348,44 @@ def changed_at(conn: Conn, env: dict[str, Any]) -> datetime:
     return max(times)
 
 
-def build(conn: Conn, env: dict[str, Any]) -> dict[str, Any]:
+def build(conn: Conn, env: dict[str, Any], target: str | None = None) -> dict[str, Any]:
     """Everything the download and its setup steps need: the whole file, the profile's entry alone for merging
-    into an existing profiles.yml, and the steps around it."""
+    into an existing profiles.yml, and the steps around it. `target` names the default target to use in place of
+    the environment's own; one the environment doesn't have is ignored."""
     project = conn.execute(
         "select slug, name, dbt_profile from projects where id = %s", (env["project_id"],)
     ).fetchone()
     assert project is not None
-    name = project["dbt_profile"] or project["slug"]
-    links, notes = attachments(conn, env)
-    database = env["target_database"]
+    known = env["profile_name"] or project["dbt_profile"]
+    name = known or project["slug"]
+    rows = ingest.targets(conn, env["id"])
+    notes: list[str] = []
     targets: list[dict[str, Any]] = []
-    if env["md_target"]:
+    outputs: dict[str, Any] = {}
+    for t in rows:
+        found = [_source(conn, env, s, notes) for s in t["sources"]]
+        # One per alias, even if a flights environment has since taken a name used here.
+        sources = list({s["alias"]: s for s in found if s}.values())
+        in_file = t["builds_into"] == "file"
+        path = f"{t['database']}.duckdb" if in_file else f"md:{t['database']}"
+        outputs[t["name"]] = output(path, t["schema"], env["threads"], sources)
         targets.append(
             {
-                "name": env["md_target"],
-                "path": f"md:{database}",
-                "where": f"the {database} database in your MotherDuck account",
-                "default": env["default_target"] == "md",
+                "name": t["name"],
+                "path": path,
+                "where": f"a DuckDB file on your machine, {path}"
+                if in_file
+                else f"the {t['database']} database in your MotherDuck account",
+                "default": t["is_default"],
+                "sources": sources,
             }
         )
-    if env["file_target"]:
-        targets.append(
-            {
-                "name": env["file_target"],
-                "path": f"{database}.duckdb",
-                "where": f"a DuckDB file on your machine, {database}.duckdb, still reading shares from MotherDuck",
-                "default": env["default_target"] == "file",
-            }
-        )
+    if any(t["name"] == target for t in targets):
+        for t in targets:
+            t["default"] = t["name"] == target
     default = next(t["name"] for t in targets if t["default"])
-    entry = {
-        name: {
-            "target": default,
-            "outputs": {
-                t["name"]: output(t["path"], env.get("dbt_schema"), env["threads"], links) for t in targets
-            },
-        }
-    }
-    entry_yaml = yaml.safe_dump(entry, sort_keys=False)
+    deployed = deployed_versions(conn, env["project_id"])
+    entry_yaml = yaml.safe_dump({name: {"target": default, "outputs": outputs}}, sort_keys=False)
     changed = changed_at(conn, env)
     header = (
         f"# dbt profile for {_one_line(project['name'])}, from Duckbuild's {_one_line(env['name'])}"
@@ -158,23 +393,60 @@ def build(conn: Conn, env: dict[str, Any]) -> dict[str, Any]:
         f"# Built from settings last changed {changed:%Y-%m-%d %H:%M %Z}. Download it again when they change.\n"
         f"# It holds no token: DuckDB reads {TOKEN_VARIABLE} from your environment.\n"
     )
+    databases = list(dict.fromkeys(t["database"] for t in rows if t["builds_into"] == "motherduck"))
     return {
         "profile_name": name,
-        "profile_known": project["dbt_profile"] is not None,
+        "profile_known": known is not None,
         "file": header + entry_yaml,
         "entry": entry_yaml,
         "path": PROFILE_PATH,
         "token_variable": TOKEN_VARIABLE,
         "targets": targets,
         "default_target": default,
-        "create_database": f"create database if not exists {quote(database)};" if env["md_target"] else None,
-        "file_target": bool(env["file_target"]),
-        "dbt_version": env["dbt_version"],
-        "deployed": deployed_versions(conn, env["project_id"]),
-        "attachments": links,
-        "notes": notes,
+        "databases": databases,
+        "create_database": "\n".join(f"create database if not exists {_name(d)};" for d in databases) or None,
+        "source_files": _source_files(conn, env, targets),
+        "file_target": any(
+            p.endswith(".duckdb") for t in targets for p in (t["path"], *(s["source"] for s in t["sources"]))
+        ),
+        # What to install: the version production uses, once it's pinned or has run.
+        "dbt_version": next((d["version"] for d in deployed if d["production"]), None),
+        "deployed": deployed,
+        # Two targets can note the same thing.
+        "notes": list(dict.fromkeys(notes)),
         "changed_at": changed,
     }
+
+
+def _name(name: str) -> str:
+    """A database's name in SQL for people to read, quoted only if it starts with a digit, say."""
+    return name if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) else quote(name)
+
+
+def _attached_name(source: str) -> str:
+    """What MotherDuck calls a database or share attached without an alias, which a database can't have."""
+    return source.removeprefix("md:").removeprefix("_share/").split("/")[0]
+
+
+def _source_files(conn: Conn, env: dict[str, Any], targets: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The local files targets read, each with the SQL that fills it from the MotherDuck data of the same alias: what
+    another target attaches, or else the project's flights environment's. No SQL if there's neither."""
+    sources = [s for t in targets for s in t["sources"]]
+    data = {s["alias"]: s["source"] for s in sources if s["source"].startswith("md:")}
+    flights = ingest.reads_from(conn, {"project_id": env["project_id"]})
+    if flights and flights["share_url"]:
+        data.setdefault(flights["source_name"], flights["share_url"])
+    files = {s["source"]: data.get(s["alias"]) for s in sources if s["source"].endswith(".duckdb")}
+    return [
+        {
+            "path": path,
+            "sql": f"attach '{source}';\nattach '{path}' as local_copy;\n"
+            f"copy from database {_name(_attached_name(source))} to local_copy;"
+            if source
+            else None,
+        }
+        for path, source in files.items()
+    ]
 
 
 def environments(conn: Conn, project_id: int) -> list[dict[str, Any]]:

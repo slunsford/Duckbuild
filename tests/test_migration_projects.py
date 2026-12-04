@@ -143,3 +143,51 @@ def test_cleanups_and_docs_refreshes_become_tasks_and_keep_their_logs(postgresql
                 "select column_name from information_schema.columns where table_name = 'tasks'"
             )
         }
+
+
+def test_a_local_environments_fixed_targets_become_rows(postgresql):
+    info = postgresql.info
+    url = f"postgresql://{info.user}@{info.host}:{info.port}/{info.dbname}"
+    files = sorted(
+        (f for f in resources.files("duckbuild.migrations").iterdir() if f.name.endswith(".sql")),
+        key=lambda f: f.name,
+    )
+    with Conn.connect(url, autocommit=True, row_factory=dict_row) as conn:
+        for f in files:
+            if f.name < "0073":
+                conn.execute(f.read_bytes())
+        conn.execute(
+            "insert into projects (slug, name, repo_url, dbt_profile) values ('main', 'Main', 'r', 'analytics')"
+        )
+        conn.execute("insert into connections (name, service_account) values ('c', 'sa')")
+        conn.execute(
+            "insert into environments (project_id, connection_id, slug, name, kind, ref_kind, target_database, source_name)"
+            " select p.id, c.id, 'ingest', 'Ingest', 'flights', 'release', 'ingest', 'ingest' from projects p, connections c"
+        )
+        for slug, md, default, nothing in (("both", "md", "file", False), ("file", None, "file", True)):
+            conn.execute(
+                "insert into environments (project_id, slug, name, kind, ref_kind, target_database, dbt_schema, dbt_version,"
+                " md_target, file_target, default_target, reads_nothing, reads_from_id)"
+                " select p.id, %s, %s, 'local', 'release', 'dbt_dev', 'dev', '2.0.0', %s, 'local', %s, %s, e.id"
+                " from projects p, environments e where e.slug = 'ingest'",
+                (slug, slug, md, default, nothing),
+            )
+        conn.execute(
+            "insert into environment_attachments (environment_id, alias, source)"
+            " select id, 'lookups', 'md:lookups' from environments where slug = 'file'"
+        )
+        for f in files:
+            if "0073" <= f.name < "0077":
+                with conn.transaction():
+                    conn.execute(f.read_bytes())
+        rows = conn.execute(
+            "select e.slug, e.profile_name, t.name, t.builds_into, t.database, t.schema, t.is_default, s.reads,"
+            " s.reads_from_id is not null as chosen, s.alias from environments e"
+            " join environment_targets t on t.environment_id = e.id"
+            " left join environment_target_sources s on s.target_id = t.id order by e.slug, t.position, s.position"
+        ).fetchall()
+    assert [tuple(r.values()) for r in rows] == [
+        ("both", "analytics", "md", "motherduck", "dbt_dev", "dev", False, "flights", True, None),
+        ("both", "analytics", "local", "file", "dbt_dev", "dev", True, "flights", True, None),
+        ("file", "analytics", "local", "file", "dbt_dev", "dev", True, "database", False, "lookups"),
+    ]

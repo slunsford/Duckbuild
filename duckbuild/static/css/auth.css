@@ -138,6 +138,22 @@
   vertical-align: middle;
 }
 
+/* Which projects a token reaches: every one, or the ticked ones, which show only when that's chosen. */
+.token-reach {
+  grid-column: 1 / -1;
+  margin: 0 0 1rem;
+  padding: 0;
+  border: 0;
+  legend { margin-bottom: 0.4rem; padding: 0; font-weight: 500; }
+  .token-projects { display: none; flex-wrap: wrap; gap: 0 1.25rem; margin: 0 0 0.25rem 1.6rem; }
+  &:has(input[value="some"]:checked) .token-projects { display: flex; }
+}
+
+.motherduck-tokens {
+  .data-table { margin-bottom: 1.25rem; }
+  .add-item form { max-width: 24rem; }
+}
+
 /* API tokens on the account page: a new one shown once, the list, and the form to make one. */
 .api-tokens {
   .new-token {
@@ -190,17 +206,6 @@
       color: var(--text-muted);
       dt { font-weight: 500; color: var(--text); }
       dd { margin: 0; }
-    }
-
-    /* Which projects it reaches: every one, or the ticked ones, which show only when that's chosen. */
-    .token-reach {
-      grid-column: 1 / -1;
-      margin: 0 0 1rem;
-      padding: 0;
-      border: 0;
-      legend { margin-bottom: 0.4rem; padding: 0; font-weight: 500; }
-      .token-projects { display: none; flex-wrap: wrap; gap: 0 1.25rem; margin: 0 0 0.25rem 1.6rem; }
-      &:has(input[value="some"]:checked) .token-projects { display: flex; }
     }
     @media (width < 48rem) { grid-template-columns: 1fr; }
   }

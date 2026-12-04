@@ -29,6 +29,7 @@ from duckbuild import (
     invites,
     job_webhooks,
     landings,
+    local,
     push,
     reconcile,
     reruns,
@@ -442,10 +443,7 @@ class Worker:
             attachments = self._run_attachments(conn, run, env)
             profile = profiles.profile_name(project_dir)
             # Developers' downloaded profiles are named to match.
-            conn.execute(
-                "update projects set dbt_profile = %s, dbt_profile_read_at = now() where id = %s",
-                (profile, env["project_id"]),
-            )
+            local.record_profile(conn, env["project_id"], profile)
             (profiles_dir / "profiles.yml").write_text(
                 profiles.render(profile, env, attachments, env["threads"])
             )

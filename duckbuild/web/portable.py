@@ -15,7 +15,7 @@ from typing import Any
 
 from psycopg import sql
 
-from duckbuild import audit, connections, ingest, operations, reconcile, schedules, semantic, steps
+from duckbuild import audit, connections, ingest, local, operations, reconcile, schedules, semantic, steps
 from duckbuild.db import Conn
 from duckbuild.schedules import DAY_SETS, ScheduleError
 from duckbuild.web import routes_environments as environments
@@ -106,6 +106,7 @@ def _export_environment(conn: Conn, env: dict[str, Any], slugs: dict[int, str]) 
     out["github_deployments"] = env["github_deployments"]
     out["connection"] = env["connection_name"]
     if env["kind"] == "local":
+        out["targets"] = local.describe_targets(conn, env)
         out["developers"] = [
             {"type": d["grantee_type"], "grantee": d["grantee"]} for d in ingest.developers(conn, env["id"])
         ]
@@ -385,8 +386,18 @@ def _check_environment(
         check.problem(
             where, "a local environment owns no databases or shares: developers' are in their own accounts."
         )
+    if kind == "local" and e.get("attachments"):
+        check.problem(where, "a local environment's targets each have their own source databases.")
     if kind == "guides" and (e.get("databases") or e.get("shares") or e.get("attachments")):
         check.problem(where, "a guides environment owns and attaches no databases or shares.")
+
+    targets = []
+    for t in check.items(e, "targets", where) if kind == "local" else []:
+        t = check.obj(t, f"{where}, target")
+        sources = [check.obj(s, f"{where}, source") for s in check.items(t, "source_databases", where)]
+        targets.append(local.parse_target({**t, "source_databases": sources}))
+    for message in environments.check_targets(targets) if kind == "local" else []:
+        check.problem(where, message)
 
     attachments = []
     for a in check.items(e, "attachments", where):
@@ -473,6 +484,7 @@ def _check_environment(
         "recipients": _check_recipients(check, e, where),
         "jobs": jobs,
         "developers": developers,
+        "targets": targets,
     }
 
 
@@ -592,6 +604,22 @@ def _resolve_references(
             )
     env["reads_slug"] = env["reads_id"] = None
     env["warning"] = None
+    named = [(t, s) for t in env["targets"] for s in t["sources"] if s["flights"]]
+    for t, s in named:
+        project, _, slug = s["flights"].rpartition("/")
+        if project in ("", exported_slug):
+            if slug not in by_slug or by_slug[slug]["values"]["kind"] != "flights":
+                check.problem(
+                    where, f"target {t['name']} reads {slug}, which isn't a flights environment in the file."
+                )
+            s["reads_slug"] = slug
+        elif row := _flights_elsewhere(conn, project, slug):
+            s["reads_from_id"] = row["id"]
+        else:
+            env["warning"] = (
+                f"{env['values']['name']}'s target {t['name']} read from {s['flights']}, which isn't here."
+                " It follows this project's only flights environment instead, if it has one."
+            )
     reads = env.pop("reads_from")
     values = env["values"]
     values["reads_nothing"] = reads == "none"
@@ -608,18 +636,21 @@ def _resolve_references(
             )
         env["reads_slug"] = reads["environment"]
         return
-    row = conn.execute(
-        "select e.id from environments e join projects p on p.id = e.project_id"
-        " where p.slug = %s and e.slug = %s and e.kind = 'flights'",
-        (reads["project"], reads["environment"]),
-    ).fetchone()
-    if row:
+    if row := _flights_elsewhere(conn, reads["project"], reads["environment"]):
         env["reads_id"] = row["id"]
     else:
         env["warning"] = (
             f"{values['name']} read from {reads['project']}/{reads['environment']}, which isn't here."
             " It follows this project's only flights environment instead, if it has one."
         )
+
+
+def _flights_elsewhere(conn: Conn, project: str, slug: str) -> dict[str, Any] | None:
+    return conn.execute(
+        "select e.id from environments e join projects p on p.id = e.project_id"
+        " where p.slug = %s and e.slug = %s and e.kind = 'flights'",
+        (project, slug),
+    ).fetchone()
 
 
 def apply_import(conn: Conn, settings, user_id: int, plan: dict[str, Any]) -> dict[str, Any]:
@@ -707,7 +738,10 @@ def apply_import(conn: Conn, settings, user_id: int, plan: dict[str, Any]) -> di
         others = {
             p["project_id"]
             for p in conn.execute(
-                "select f.project_id from environments e join environments f on f.id = e.reads_from_id"
+                "select f.project_id from environments e"
+                " left join environment_targets t on t.environment_id = e.id"
+                " left join environment_target_sources s on s.target_id = t.id"
+                " join environments f on f.id in (e.reads_from_id, s.reads_from_id)"
                 " where e.project_id = %s and f.project_id <> %s",
                 (project["id"], project["id"]),
             )
@@ -738,6 +772,11 @@ def _fill_environment(conn: Conn, env: dict[str, Any], env_ids: dict[str, int]) 
     reads_id = env["reads_id"] or (env_ids[env["reads_slug"]] if env["reads_slug"] else None)
     if reads_id:
         conn.execute("update environments set reads_from_id = %s where id = %s", (reads_id, row["id"]))
+    for s in (s for t in env["targets"] for s in t["sources"]):
+        if s.get("reads_slug"):
+            s["reads_from_id"] = env_ids[s["reads_slug"]]
+    if env["targets"]:
+        local.save_targets(conn, row["id"], env["targets"])
     for a in env["attachments"]:
         conn.execute(
             "insert into environment_attachments (environment_id, alias, source) values (%s, %s, %s)",

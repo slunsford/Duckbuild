@@ -16,7 +16,7 @@
       previous = picker.value;
       // The type cards are links, so they follow the choice to keep it when a type is picked.
       const option = picker.selectedOptions[0].dataset;
-      for (const card of document.querySelectorAll(".job-type")) {
+      for (const card of document.querySelectorAll(".type-card")) {
         card.setAttribute("href", `${option.path}/jobs/new?type=${card.dataset.kind}`);
       }
       // Only one of Merge and Release is offered for an environment: a merge or release job moved to an environment

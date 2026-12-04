@@ -2,15 +2,6 @@
 {% from "_macros.html" import breadcrumbs, field, datetime, secret_status %}
 {% block title %}{% if env %}Settings · {{ env.name }}{% else %}New Environment{% endif %}{% endblock %}
 {% block content %}
-{#- A field whose hint depends on what the environment is for: each hint shows only for its kinds (data-for). #}
-{% macro hinted_field(name, label, hints, required=False) -%}
-<div class="field {% if errors.get(name) %}has-error{% endif %}">
-  <label for="{{ name }}">{{ label }}</label>
-  <input id="{{ name }}" name="{{ name }}" value="{{ values.get(name) or '' }}" {% if required %}required{% endif %} aria-describedby="{{ name }}-help">
-  {% if errors.get(name) %}<p class="field-error" id="{{ name }}-help">{{ errors[name] }}</p>
-  {% else %}<div id="{{ name }}-help">{% for kinds, hint in hints.items() %}<p class="field-hint" data-for="{{ kinds }}">{{ hint }}</p>{% endfor %}</div>{% endif %}
-</div>
-{%- endmacro %}
 {% if env %}
 {% include "environments/_header.html" %}
 {% else %}
@@ -21,21 +12,33 @@
 
 {% endif %}
 
-<form class="form environment-form" method="post" action="{% if env %}{{ env_url(env.project_slug, env.slug) }}{% else %}{{ ctx.environments_path() }}{% endif %}"{% if env %} data-save-bar="{{ env_url(env.project_slug, env.slug) }}/settings" autocomplete="off"{% endif %}>
+<form class="form environment-form"{% if env %} data-kind="{{ env.kind }}"{% endif %} method="post" action="{% if env %}{{ env_url(env.project_slug, env.slug) }}{% else %}{{ ctx.environments_path() }}{% endif %}"{% if env %} data-save-bar="{{ env_url(env.project_slug, env.slug) }}/settings" autocomplete="off"{% endif %}>
+  {% set kind = values.get("kind", "dbt") %}
+  {% if not env %}
+  <div class="type-cards" role="radiogroup" aria-labelledby="kind-title">
+    <h2 class="type-cards-title" id="kind-title">Type</h2>
+    <ul role="presentation">
+      {% for value, text in (
+        ("dbt", "Builds models with dbt jobs."),
+        ("flights", "Deploys and runs the project's flights."),
+        ("guides", "Publishes the project's guides to MotherDuck."),
+        ("local", "Developers' own machines, and the profiles.yml they download."),
+      ) %}
+      <li role="presentation">
+        <label class="type-card">
+          <input class="visually-hidden" type="radio" name="kind" value="{{ value }}" {% if kind == value %}checked{% endif %}>
+          <strong>{{ kinds[value] }}</strong>
+          <span>{{ text }}</span>
+        </label>
+      </li>
+      {% endfor %}
+    </ul>
+    {% if errors.get("kind") %}<p class="field-error">{{ errors.kind }}</p>{% endif %}
+  </div>
+  {% endif %}
+
   <fieldset>
     <legend>Identity</legend>
-    <div class="field {% if errors.get('kind') %}has-error{% endif %}">
-      <label for="kind">Type</label>
-      <select id="kind" name="kind" {% if env %}disabled{% endif %}>
-        <option value="dbt" {% if values.get('kind', 'dbt') == 'dbt' %}selected{% endif %}>dbt: builds models with dbt jobs</option>
-        <option value="flights" {% if values.get('kind') == 'flights' %}selected{% endif %}>Flights: deploys and runs the project's flights</option>
-        <option value="local" {% if values.get('kind') == 'local' %}selected{% endif %}>Local: developers' own machines, and the profiles.yml they download</option>
-        <option value="guides" {% if values.get('kind') == 'guides' %}selected{% endif %}>Guides: publishes the project's guides to MotherDuck</option>
-      </select>
-      {% if env %}<p class="field-hint">Fixed once the environment is created.</p>{% else %}
-      {% endif %}
-      {% if errors.get('kind') %}<p class="field-error">{{ errors.kind }}</p>{% endif %}
-    </div>
     {{ field("name", "Name", values, errors, required=True) }}
     {% if env %}
     <div class="field">
@@ -73,7 +76,7 @@
     </div>
   </fieldset>
 
-  <fieldset>
+  <fieldset data-for="dbt flights guides">
     <legend>MotherDuck</legend>
     <div class="field {% if errors.get('connection_id') %}has-error{% endif %}" data-for="dbt flights guides">
       <label for="connection_id">Connection</label>
@@ -93,33 +96,14 @@
       {{ field("new_token", "Token", {}, errors, type="password", hint="Runs can't start until it's set.", attrs='autocomplete="off"') }}
     </div>
     {#- Not marked required: it's hidden for a guides environment, which has none, and the server checks it. #}
-    <div data-for="dbt flights local">
-    {{ hinted_field("target_database", "Database", hints={
-      "dbt flights": "Created if it doesn't exist.",
-      "local": "Each developer has their own.",
-    }) }}
+    <div data-for="dbt flights">
+    {{ field("target_database", "Database", values, errors, hint="Created if it doesn't exist.") }}
     </div>
   </fieldset>
 
   <fieldset data-for="local">
     <legend>Targets</legend>
-    <input type="hidden" name="targets_form" value="1">
-    <div class="target-option">
-      <label class="check"><input type="checkbox" name="md_target_on" {% if values.get('md_target_on') %}checked{% endif %}> In MotherDuck</label>
-      {{ field("md_target", "Target Name", values, errors) }}
-    </div>
-    <div class="target-option">
-      <label class="check"><input type="checkbox" name="file_target_on" {% if values.get('file_target_on') %}checked{% endif %}> In a DuckDB file</label>
-      {{ field("file_target", "Target Name", values, errors) }}
-    </div>
-    <div class="field">
-      <label for="default_target">Default Target</label>
-      <select id="default_target" name="default_target">
-        <option value="md" {% if values.get('default_target') != 'file' %}selected{% endif %}>In MotherDuck</option>
-        <option value="file" {% if values.get('default_target') == 'file' %}selected{% endif %}>In a DuckDB File</option>
-      </select>
-    </div>
-    {{ field("threads", "Threads", values, errors, type="number", attrs='min="1" max="64"') }}
+    {% include "environments/_targets.html" %}
   </fieldset>
 
   <fieldset data-for="flights">
@@ -171,7 +155,9 @@
   <fieldset data-for="dbt local">
     <legend>dbt</legend>
     <div data-for="dbt">{{ field("dbt_target", "Target Name", values, errors) }}</div>
-    {{ field("dbt_schema", "Schema", values, errors, hint="Defaults to main.") }}
+    {% include "environments/_profile_fields.html" %}
+    <div data-for="dbt">{{ field("dbt_schema", "Schema", values, errors, hint="Defaults to main.") }}</div>
+    <div data-for="dbt">
     {% set pin = values.get("dbt_version") or "" %}
     {% set other = pin and pin not in dbt.versions %}
     <div class="field {% if errors.get('dbt_version') %}has-error{% endif %}">
@@ -183,16 +169,17 @@
       </select>
       {% if errors.get('dbt_version') %}<p class="field-error" id="dbt_version-help">{{ errors.dbt_version }}</p>
       {% else %}<div id="dbt_version-help">
-        <p class="field-hint" data-for="dbt">Default follows <a href="/admin/updates#dbt">Updates</a>.</p>
+        <p class="field-hint">Default follows <a href="/admin/updates#dbt">Updates</a>.</p>
       </div>{% endif %}
     </div>
     <div class="field hide-when-disabled {% if not other %}is-disabled{% endif %}">
       <label for="dbt_version_other">Pinned Version</label>
       <input id="dbt_version_other" name="dbt_version_other" value="{{ pin if other else '' }}" placeholder="2.0.11" autocomplete="off" data-enabled-when="dbt_version:other" {% if not other %}disabled{% endif %}>
     </div>
+    </div>
   </fieldset>
 
-  <fieldset data-for="dbt local">
+  <fieldset data-for="dbt">
     <legend>Reads Data From</legend>
     {% set project_id = env.project_id if env else values.get('project_id') %}
     {% set own = flights|selectattr("project_id", "equalto", project_id)|list %}
@@ -240,6 +227,8 @@
   </div>
   {% endif %}
 </form>
+{#- What a pasted profiles.yml is sent with: its fields are inside the form above, but aren't saved with it. #}
+<form id="profile-import" hidden method="post" hx-post="{{ ctx.environments_path(env.project_slug if env else None) }}/profile" hx-target="#targets" hx-swap="outerHTML" hx-include="#profile_name, #threads"></form>
 
 {% if env %}
 <section class="panel danger-zone">

@@ -106,8 +106,8 @@ ENVIRONMENT = obj(
     ),
     database=field(
         "string?",
-        "Where it builds, or where its flights write. A local environment's is in each developer's own account."
-        " Null for a guides environment, which owns none.",
+        "Where it builds, or where its flights write. Null for a local environment, whose targets each have their"
+        " own, and for a guides environment, which owns none.",
     ),
     schema=field("string?", "The schema dbt builds into. Null for dbt's default, main."),
     production=field(
@@ -130,7 +130,7 @@ ENVIRONMENT = obj(
     dbt_target=field("string", "dbt environments only."),
     dbt_version=field(
         "string?",
-        "A dbt environment's pinned version, or what it uses unpinned; a local environment's advice.",
+        "dbt environments only: the pinned version, or what it uses unpinned.",
     ),
     dbt_sources_call_it=field(
         "string", "Flights environments only: the name dbt sources use for its database."
@@ -149,13 +149,32 @@ ENVIRONMENT = obj(
     pr_flight_minutes=field(
         "integer", "Flights environments only: the longest a pull request's run of a changed flight may take."
     ),
-    targets=obj(
+    targets=items(
+        obj(
+            name=field("string"),
+            builds_into=field("string", "motherduck or file."),
+            database=field("string", "The database's name, or the file's without .duckdb."),
+            schema=field("string?", "Null for dbt's default, main."),
+            default=field("boolean"),
+            source_databases=items(
+                obj(
+                    source=field(
+                        "string?",
+                        "A flights environment, a MotherDuck database or share (md:), or a local .duckdb file. Null"
+                        " follows the project's only flights environment.",
+                    ),
+                    alias=field(
+                        "string?",
+                        "The name dbt sources use. Null for a flights environment, which has its own.",
+                    ),
+                ),
+                "What it reads.",
+            ),
+        ),
         "Local environments only: the profile's targets.",
-        md=field("string?", "The target that builds in MotherDuck, or null if it's off."),
-        file=field("string?", "The target that builds into a DuckDB file, or null if it's off."),
-        default=field("string", "md or file."),
     ),
     threads=field("integer", "Local environments only."),
+    profile_name=field("string?", "Local environments only: the dbt profile's name, if one is set or read."),
     developers=items(
         obj(type=field("string", "user or role."), name=field("string")),
         "Local environments only: the MotherDuck users and roles granted the raw data it reads.",
@@ -342,7 +361,7 @@ OUTPUTS: dict[str, dict[str, Any]] = {
                 slug=field("string"),
                 kind=field("string", "dbt, flights, local or guides."),
                 follows=field("string?"),
-                database=field("string?", "Null for a guides environment."),
+                database=field("string?", "Null for a local or guides environment."),
                 schema=field("string?"),
                 connection=field("string?", "Null for a local environment."),
                 service_account=field("string?"),
@@ -357,7 +376,7 @@ OUTPUTS: dict[str, dict[str, Any]] = {
     "get_local_profile": obj(
         environment=field("string"),
         profile_name=field(
-            "string", "The name dbt_project.yml gives, or the project's slug until a run reads it."
+            "string", "The name dbt_project.yml gives or the environment sets, else the project's slug."
         ),
         path=field("string", "Where the file goes."),
         token_variable=field("string", "The environment variable DuckDB reads the developer's token from."),
@@ -368,18 +387,37 @@ OUTPUTS: dict[str, dict[str, Any]] = {
                 path=field("string", "md:<database>, or a .duckdb file."),
                 where=field("string", "Where it builds, in words."),
                 default=field("boolean"),
+                sources=items(
+                    obj(alias=field("string"), path=field("string", "An md: path or a local file.")),
+                    "The source databases it attaches.",
+                ),
             )
         ),
+        source_files=items(
+            obj(
+                path=field("string"),
+                sql=field("string?", "Fills it from MotherDuck, if there's data to copy."),
+            ),
+            "Local files that targets read raw data from, which each developer makes.",
+        ),
         create_database=field("string?", "The SQL that makes the developer's MotherDuck database, once."),
-        dbt_version=field("string?", "The version to install, if the environment names one."),
+        dbt_version=field("string?", "The version to install: production's, or null if it isn't known yet."),
         deployed_dbt_versions=items(
-            obj(name=field("string"), version=field("string?"), pinned=field("boolean")),
+            obj(
+                name=field("string"),
+                version=field("string?"),
+                pinned=field("boolean"),
+                production=field("boolean"),
+            ),
             "What the project's dbt environments use.",
         ),
         notes=items(
             field("string"), "Anything the profile couldn't settle, such as a share URL not read yet."
         ),
-        gitignore=field("string?", "A pattern for the project's .gitignore, when a target writes a file."),
+        gitignore=items(
+            field("string"),
+            "Patterns for the project's .gitignore. Empty unless a target uses a DuckDB file.",
+        ),
         settings_changed_at=field("date-time"),
         entry=field("string", "The profile alone, as YAML, to merge into an existing profiles.yml."),
         file=field("string", "The whole profiles.yml."),

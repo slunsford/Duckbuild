@@ -303,8 +303,29 @@ def test_a_developers_profile_for_agents(app, admin, sql):
     assert profile["environment"] == LOCAL["slug"] and profile["token_variable"] == "MOTHERDUCK_TOKEN"
     assert (
         profile["entry"].startswith("main:")
-        and profile["create_database"] == 'create database if not exists "dbt_dev";'
+        and profile["create_database"] == "create database if not exists dbt_dev;"
     )
+    # An admin's token can replace the targets.
+    offline = {
+        "name": "offline",
+        "builds_into": "file",
+        "database": "dbt_dev",
+        "source_databases": [{"source": "raw/ingest.duckdb"}],
+    }
+    own = {
+        "name": "md",
+        "builds_into": "motherduck",
+        "database": "dbt_dev",
+        "source_databases": [{"source": "ingest"}],
+    }
+    admins = agent(app, make_token(browser, "Admin", "admin"))
+    env = call(admins, "update_environment", environment="local", targets=[own, offline]).json()
+    assert [(t["name"], t["default"], t["source_databases"][0]["source"]) for t in env["targets"]] == [
+        ("md", True, "ingest"),
+        ("offline", False, "raw/ingest.duckdb"),
+    ]
+    assert call(admins, "update_environment", environment="local", database="x").status_code == 400
+    assert call(admins, "update_environment", environment="local", targets=[]).status_code == 400
 
 
 def test_calls_are_rate_limited_per_token(app, admin, monkeypatch):

@@ -6,7 +6,8 @@ the share granted to its service account (by reconcile) and attached under the s
 so nobody types those grants or attachments. A dbt environment reads from its project's flights environment when
 there is exactly one, unless it names another, which may be in another project, or turns reading off.
 
-A local environment, which describes developers' own setup, reads raw data the same way. It has no service account,
+A local environment, which describes developers' own setup, reads raw data the same way, but each of its targets
+chooses its own: flights environments, other databases and shares, and local files. It has no service account,
 so the share is granted instead to the MotherDuck users and roles it names for its developers, and their profile
 attaches it by its URL.
 """
@@ -15,9 +16,9 @@ from typing import Any
 
 from duckbuild.db import Conn
 
-KINDS = {"dbt": "dbt", "flights": "Flights", "local": "Local", "guides": "Guides"}
-# The kinds that read raw data from a flights environment.
-READING = ("dbt", "local")
+KINDS = {"dbt": "dbt", "flights": "Flights", "guides": "Guides", "local": "Local"}
+# The kinds that choose one flights environment to read raw data from. A local environment's targets each choose.
+READING = ("dbt",)
 
 FLIGHTS = (
     "select e.id, e.slug, e.name, e.project_id, e.connection_id, e.target_database, e.source_name,"
@@ -42,13 +43,46 @@ def flights_environment(conn: Conn, env_id: int) -> dict[str, Any] | None:
 
 
 def reads_from(conn: Conn, env: dict[str, Any]) -> dict[str, Any] | None:
-    """The flights environment a dbt or local environment reads from, or None."""
+    """The flights environment a dbt environment reads from, or None."""
     if env.get("kind", "dbt") not in READING or env.get("reads_nothing"):
         return None
     if env.get("reads_from_id"):
         return flights_environment(conn, env["reads_from_id"])
     found = conn.execute(FLIGHTS + " and e.project_id = %s", (env["project_id"],)).fetchall()
     return found[0] if len(found) == 1 else None
+
+
+def targets(conn: Conn, env_id: int) -> list[dict[str, Any]]:
+    """A local environment's targets, in order, each with the source databases it reads."""
+    found = conn.execute(
+        "select id, name, builds_into, database, schema, is_default from environment_targets"
+        " where environment_id = %s order by position",
+        (env_id,),
+    ).fetchall()
+    for t in found:
+        t["sources"] = conn.execute(
+            "select reads, reads_from_id, source, alias from environment_target_sources"
+            " where target_id = %s order by position",
+            (t.pop("id"),),
+        ).fetchall()
+    return found
+
+
+def source_flights(conn: Conn, project_id: int, source: dict[str, Any]) -> dict[str, Any] | None:
+    """The flights environment a target's source database is, or None."""
+    if source["reads"] != "flights":
+        return None
+    return reads_from(conn, {"project_id": project_id, "reads_from_id": source["reads_from_id"]})
+
+
+def all_read(conn: Conn, env: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every flights environment an environment reads from: at most one, or any its targets do if it's local."""
+    if env["kind"] == "local":
+        sources = [s for t in targets(conn, env["id"]) for s in t["sources"]]
+        found = [source_flights(conn, env["project_id"], s) for s in sources]
+    else:
+        found = [reads_from(conn, env)]
+    return list({f["id"]: f for f in found if f}.values())
 
 
 def readers(conn: Conn, flights: dict[str, Any]) -> list[dict[str, Any]]:
@@ -61,9 +95,12 @@ def readers(conn: Conn, flights: dict[str, Any]) -> list[dict[str, Any]]:
         " p.name as project_name"
         " from environments e left join connections c on c.id = e.connection_id"
         " join projects p on p.id = e.project_id"
-        " where e.kind in ('dbt', 'local') and not e.reads_nothing and (e.reads_from_id = %(id)s or (e.reads_from_id is null"
-        "  and e.project_id = %(project)s"
-        "  and (select count(*) from environments x where x.project_id = %(project)s and x.kind = 'flights') = 1))"
+        " where exists (select from (select e.reads_from_id where e.kind = 'dbt' and not e.reads_nothing"
+        "   union all select s.reads_from_id from environment_targets t"
+        "   join environment_target_sources s on s.target_id = t.id"
+        "   where t.environment_id = e.id and s.reads = 'flights') r"
+        "  where r.reads_from_id = %(id)s or (r.reads_from_id is null and e.project_id = %(project)s"
+        "   and (select count(*) from environments x where x.project_id = %(project)s and x.kind = 'flights') = 1))"
         " order by lower(p.name), lower(e.name)",
         {"id": flights["id"], "project": flights["project_id"]},
     ).fetchall()
@@ -122,7 +159,7 @@ def derived_grants(conn: Conn, flights: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def attachment(conn: Conn, env: dict[str, Any]) -> dict[str, Any] | None:
-    """The attachment a dbt or local environment gets from the flights environment it reads: its share, under
+    """The attachment a dbt environment gets from the flights environment it reads: its share, under
     the name dbt sources use, with the share's URL once reconcile has read it. None if it reads from none."""
     flights = reads_from(conn, env)
     if flights is None or not flights["share_name"]:

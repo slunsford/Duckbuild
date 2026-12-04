@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import avatar, copy_button, copy_field, datetime %}
+{% from "_macros.html" import check_status, avatar, copy_button, copy_field, datetime %}
 {% block title %}Your Account{% endblock %}
 {% block content %}
 <header class="page-header">
@@ -131,6 +131,21 @@
   {% endif %}
 </section>
 
+{#- Which projects a token is for: every one, or those ticked. Nothing to choose with only one project. #}
+{% macro project_choice(legend, form, errors) -%}
+{% if ctx.projects|length > 1 %}
+<fieldset class="token-reach {% if errors.get('projects') %}has-error{% endif %}">
+  <legend>{{ legend }}</legend>
+  <label class="check"><input type="radio" name="reach" value="all" {% if form.get('reach') != 'some' %}checked{% endif %}> Every project</label>
+  <label class="check"><input type="radio" name="reach" value="some" {% if form.get('reach') == 'some' %}checked{% endif %}> Selected projects</label>
+  <div class="token-projects">
+    {% for p in ctx.projects %}<label class="check"><input type="checkbox" name="projects" value="{{ p.id }}" {% if p.id in form.get('projects', []) %}checked{% endif %}> {{ p.name }}</label>{% endfor %}
+  </div>
+  {% if errors.get('projects') %}<p class="field-error">{{ errors.projects }}</p>{% endif %}
+</fieldset>
+{% endif %}
+{%- endmacro %}
+
 {#- Tokens for agents and apps, such as Claude Code, to use the API and MCP server as you. #}
 {% set scope_hints = {
   "read": "Sees settings, jobs, runs, logs and results",
@@ -219,25 +234,68 @@
         <option value="" {% if token_form.get('expires') == '' %}selected{% endif %}>Never</option>
       </select>
     </div>
-    {% if ctx.projects|length > 1 %}
-    <fieldset class="token-reach {% if token_errors.get('projects') %}has-error{% endif %}">
-      <legend>Reaches</legend>
-      <label class="check"><input type="radio" name="reach" value="all" {% if token_form.get('reach') != 'some' %}checked{% endif %}> Every project</label>
-      <label class="check"><input type="radio" name="reach" value="some" {% if token_form.get('reach') == 'some' %}checked{% endif %}> Selected projects</label>
-      <div class="token-projects">
-        {% for p in ctx.projects %}<label class="check"><input type="checkbox" name="projects" value="{{ p.id }}" {% if p.id in token_form.get('projects', []) %}checked{% endif %}> {{ p.name }}</label>{% endfor %}
-      </div>
-      {% if token_errors.get('projects') %}<p class="field-error">{{ token_errors.projects }}</p>{% endif %}
-    </fieldset>
-    {% endif %}
+    {{ project_choice("Reaches", token_form, token_errors) }}
     <div class="form-actions"><button class="button button-primary">Make Token</button><button type="button" class="button" data-close-details>Cancel</button></div>
   </form>
   </details>
 </section>
 
+{#- Their own MotherDuck tokens. Someone who's since become a viewer can still remove theirs. #}
+{% if ctx.can("operator") or motherduck_tokens %}
+<section class="panel motherduck-tokens" id="motherduck">
+  <h2>MotherDuck Tokens</h2>
+  <p class="panel-intro">Used only to create your own development databases, when you ask.</p>
+  {% if motherduck_tokens %}
+  <table class="data-table" id="motherduck-tokens"{% if motherduck_tokens|selectattr("state", "equalto", "checking")|list %} hx-get="/account" hx-trigger="every 2s" hx-select="#motherduck-tokens" hx-swap="outerHTML"{% endif %}>
+    <thead><tr><th>Token</th><th>Account</th>{% if ctx.projects|length > 1 %}<th>Projects</th>{% endif %}<th>Added</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+    <tbody>
+      {% for t in motherduck_tokens %}
+      <tr>
+        <td class="card-head">{{ t.name }} <code class="muted">••••{{ t.hint }}</code></td>
+        <td data-label="Account">{% if t.state == "valid" %}<code>{{ t.signed_in_as }}</code>{% else %}{{ check_status(t.state) }}{% if t.error %} <span class="field-error">{{ t.error }}</span>{% endif %}{% endif %}</td>
+        {% if ctx.projects|length > 1 %}<td data-label="Projects">{% if not t.limited %}Every project{% elif t.project_names %}{{ t.project_names|join(", ") }}{% else %}<span class="muted">None</span>{% endif %}</td>{% endif %}
+        <td data-label="Added">{{ datetime(t.created_at) }}</td>
+        <td class="row-actions">
+          {% if ctx.can("operator") %}<a class="button button-small" href="/account?motherduck={{ t.id }}#motherduck"><i class="fa-regular fa-pen-to-square" aria-hidden="true"></i>Edit</a>{% endif %}
+          <form method="post" action="/account/motherduck/{{ t.id }}/delete" data-confirm>
+            <button class="button button-small button-danger"><i class="fa-regular fa-trash-can" aria-hidden="true"></i><span class="swap"><span>Remove</span><span>Confirm</span></span></button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  {% if ctx.can("operator") %}
+  <details class="add-item"{% if motherduck_errors or motherduck_form.id %} open{% endif %}>
+    <summary class="button"><i class="fa-solid fa-plus" aria-hidden="true"></i>Add a Token</summary>
+    <form method="post" action="/account/motherduck{% if motherduck_form.id %}/{{ motherduck_form.id }}{% endif %}#motherduck" autocomplete="off">
+      <div class="field {% if motherduck_errors.name %}has-error{% endif %}">
+        <label for="motherduck-name">Name</label>
+        <input id="motherduck-name" name="name" maxlength="60" required value="{{ motherduck_form.name or '' }}" placeholder="Work">
+        {% if motherduck_errors.name %}<p class="field-error">{{ motherduck_errors.name }}</p>{% endif %}
+      </div>
+      {% if not motherduck_form.id %}
+      <div class="field {% if motherduck_errors.token %}has-error{% endif %}">
+        <label for="motherduck-token">Access Token</label>
+        <input id="motherduck-token" name="token" type="password" required autocomplete="off">
+        {% if motherduck_errors.token %}<p class="field-error">{{ motherduck_errors.token }}</p>{% endif %}
+      </div>
+      {% endif %}
+      {{ project_choice("Projects", motherduck_form, motherduck_errors) }}
+      <div class="form-actions">
+        {% if motherduck_form.id %}<button class="button button-primary">Save</button><a class="button" href="/account#motherduck">Cancel</a>
+        {% else %}<button class="button button-primary">Add Token</button><button type="button" class="button" data-close-details>Cancel</button>{% endif %}
+      </div>
+    </form>
+  </details>
+  {% endif %}
+</section>
+{% endif %}
+
 {#- Developing the current project on your own machine: the profiles.yml its local environments generate. #}
 {% for item in local_profiles %}
-{% with env = item.env, profile = item.profile, heading = "Develop " ~ item.env.project_name ~ " Locally" ~ (": " ~ item.env.name if local_profiles|length > 1 else "") %}
+{% with env = item.env, profile = item.profile, create = item.create, heading = "Develop " ~ item.env.project_name ~ " Locally" ~ (": " ~ item.env.name if local_profiles|length > 1 else "") %}
 {% include "environments/_profile.html" %}
 {% endwith %}
 {% endfor %}

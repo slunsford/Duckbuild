@@ -29,12 +29,12 @@
 <div class="form job-environment">{{ environment_field }}</div>
 
 {% set picked = (environments|selectattr('id', 'equalto', job_environment)|first).slug %}
-<nav class="job-types" aria-label="Type">
-  <h2 class="job-types-title">Type</h2>
+<nav class="type-cards" aria-label="Type">
+  <h2 class="type-cards-title">Type</h2>
   <ul>
     {% for choice in job_choices %}
     <li>
-      <a class="job-type" data-kind="{{ choice.kind }}" href="{{ env_url(env.project_slug, picked) }}/jobs/new?type={{ choice.kind }}" {% if choice.kind == job_kind %}aria-current="true"{% endif %}>
+      <a class="type-card" data-kind="{{ choice.kind }}" href="{{ env_url(env.project_slug, picked) }}/jobs/new?type={{ choice.kind }}" {% if choice.kind == job_kind %}aria-current="true"{% endif %}>
         <strong>{{ choice.title }}</strong>
         <span>{{ choice.text }}</span>
       </a>

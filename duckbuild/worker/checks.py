@@ -1,5 +1,7 @@
 """Answering Validate buttons, on a thread of the worker's own.
 
+It also creates databases in people's own accounts, with their own tokens (see personal_tokens.py).
+
 A connection's check signs in to MotherDuck with its token; the GitHub App's signs in as the app. Both take a few
 seconds, so they don't wait behind a run on the main loop. A check asked for again while it runs is run again, and
 the older answer is dropped rather than written over the newer request.
@@ -13,6 +15,7 @@ from psycopg.types.json import Jsonb
 
 from duckbuild import checks, github
 from duckbuild.db import Conn
+from duckbuild.reconcile import quote
 from duckbuild.worker.errors import RunError
 
 log = logging.getLogger(__name__)
@@ -59,6 +62,44 @@ def check_connections(worker: Any, conn: Conn) -> int:
                 "shares": found["shares"] if found else None,
                 "error": error,
             },
+        )
+    return done
+
+
+def answer_token_requests(worker: Any, conn: Conn) -> int:
+    """Sign in with each personal token waiting, and create the databases asked for. Returns how many."""
+    conn.execute(
+        "update motherduck_token_requests set finished_at = now(), error = %s"
+        f" where finished_at is null and started_at < now() - interval '{checks.STALE_AFTER}'",
+        ("The worker doing this stopped responding. Try again.",),
+    )
+    done = 0
+    while row := conn.execute(
+        "update motherduck_token_requests r set started_at = now() from motherduck_tokens t, secrets s"
+        " where t.id = r.token_id and s.id = t.secret_id and r.id = ("
+        "  select id from motherduck_token_requests where started_at is null and finished_at is null"
+        "  order by id limit 1 for update skip locked"
+        ") returning r.id, r.databases, s.sealed"
+    ).fetchone():
+        done += 1
+        user = error = None
+        try:
+            token = worker._open_token(row)
+            user = worker.check_account(token, worker.settings.work_dir)["user"]
+            if row["databases"]:
+                worker.run_statements(
+                    token,
+                    [f"create database if not exists {quote(d)}" for d in row["databases"]],
+                    worker.settings.work_dir,
+                )
+        except RunError as e:
+            error = str(e).replace(" as the service account", "")
+        except Exception as e:
+            log.exception("Personal token request %s failed unexpectedly", row["id"])
+            error = f"Internal error: {type(e).__name__}"
+        conn.execute(
+            "update motherduck_token_requests set finished_at = now(), signed_in_as = %s, error = %s where id = %s",
+            (user, error, row["id"]),
         )
     return done
 
@@ -143,7 +184,11 @@ def check_github(worker: Any, conn: Conn) -> bool:
 
 def answer_pending(worker: Any) -> int:
     with worker.connect() as conn:
-        return check_connections(worker, conn) + int(check_github(worker, conn))
+        return (
+            check_connections(worker, conn)
+            + answer_token_requests(worker, conn)
+            + int(check_github(worker, conn))
+        )
 
 
 def serve(worker: Any, stop: threading.Event | None = None) -> None:

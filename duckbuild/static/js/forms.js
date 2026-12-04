@@ -139,7 +139,10 @@ document.addEventListener("keydown", (event) => {
 // In a row, an [data-alias] field follows its [data-alias-source] field (md:lookups → lookups) until it's typed in.
 (() => {
   const aliasFor = (source) => {
-    const name = source.trim().replace(/^md:/, "").replace(/^_share\//, "").split("/")[0];
+    const path = source.trim();
+    const name = path.endsWith(".duckdb")
+      ? path.split("/").pop().slice(0, -".duckdb".length)
+      : path.replace(/^md:/, "").replace(/^_share\//, "").split("/")[0];
     return name.toLowerCase().replace(/[^a-z0-9_]/g, "_").replace(/^(?=[0-9])/, "_");
   };
 
@@ -156,15 +159,22 @@ document.addEventListener("keydown", (event) => {
   document.addEventListener("click", (event) => {
     const rows = event.target.closest("[data-rows]");
     if (!rows) return;
-    const list = rows.querySelector("[data-row-list]");
-    const template = rows.querySelector("template[data-row-template]");
+    // Its own, not those of rows inside its rows.
+    const list = rows.querySelector(":scope > [data-row-list]");
+    const template = rows.querySelector(":scope > template[data-row-template]");
     if (event.target.closest("[data-add-row]")) {
       const row = template
         ? template.content.firstElementChild.cloneNode(true)
         : list.lastElementChild.cloneNode(true);
-      for (const input of row.querySelectorAll("input")) input.value = "";
+      if (!template) for (const input of row.querySelectorAll("input")) input.value = "";
+      // A row's own key, for a radio button that chooses one of the rows, and for the rows inside it to say whose
+      // they are.
+      const key = `new-${Date.now()}`;
+      for (const input of row.querySelectorAll("[data-row-key]")) input.value = key;
+      const parent = list.closest("li")?.querySelector("[data-row-key]")?.value ?? key;
+      for (const input of row.querySelectorAll("[data-parent-key]")) input.value = parent;
       list.append(row);
-      row.querySelector("input")?.focus();
+      row.querySelector("input, select")?.focus();
     } else if (event.target.closest("[data-remove-row]")) {
       const row = event.target.closest("li");
       if (template) {

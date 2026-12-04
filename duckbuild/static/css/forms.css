@@ -34,10 +34,12 @@ input[type="time"] { width: 8.5rem; }
   :is(input:not([type="checkbox"], [type="radio"], [type="color"], [type="hidden"]), select, textarea) { font-size: 16px; }
 }
 
+/* Room for the chevron. :not() makes it outweigh the padding all fields get above. */
+select:not([multiple]) { padding-right: 2rem; }
+
 /* Dropdowns drop the native chrome, which ignores padding, and draw their own chevron. */
 select {
   appearance: none;
-  padding-right: 2rem;
   /* A long choice ends in an ellipsis before the chevron instead of running under it. */
   overflow: hidden;
   white-space: nowrap;
@@ -574,6 +576,46 @@ details.rotate {
   .choice-label { margin: 0 0 0.5rem; font-weight: 550; font-size: 0.925rem; }
   .check { margin-bottom: 0.4rem; }
   .field-error { margin-top: 0.25rem; }
+}
+
+/* A type to start from on the New Job and New Environment forms: one card each, the chosen one outlined. A job's are
+   links that fill in the form, and an environment's are radios, which keep what's been typed. */
+.type-cards {
+  max-width: 60rem; /* as wide as the job form below it */
+  margin-bottom: 1.5rem;
+
+  .type-cards-title { margin: 0 0 0.5rem; font-size: 0.9rem; color: var(--text-muted); font-weight: 600; }
+
+  ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+    gap: 0.75rem;
+  }
+
+  .type-card {
+    position: relative;
+    display: grid;
+    align-content: start;
+    gap: 0.2rem;
+    height: 100%;
+    margin: 0;
+    padding: 0.75rem 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    color: inherit;
+    font-weight: inherit;
+    font-size: inherit;
+    text-decoration: none;
+    cursor: pointer;
+
+    span { color: var(--text-muted); font-size: 0.875rem; }
+    &:hover { border-color: var(--accent); }
+    &:is([aria-current], :has(:checked)) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+    &:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px; }
+  }
 }
 
 /* An "Add …" button that opens the form for adding one more of what's listed above it. Closed until pressed,

@@ -1,7 +1,7 @@
 // A drop zone for a text file, such as a private key: <div data-dropzone> holding a <textarea>, a hidden
 // <input type="file"> and a <button data-dropzone-browse>. The file is read in the browser and its text goes
 // into the textarea, so the form posts what it always did and pasting still works. Nothing is uploaded
-// separately. Delegated, so a zone that htmx loads later works too.
+// separately. It has to be a private key, unless the zone is data-dropzone="text". Delegated, so a zone that htmx loads later works too.
 //
 // Wrapped in a function so its names stay its own: these are classic scripts that share one global scope, and a
 // second `say` here once replaced the one copy.js uses, so copying stopped saying "Copied".
@@ -9,6 +9,7 @@
 (() => {
   // A PEM key is about 2 KB; anything much larger isn't one.
   const MAX_BYTES = 16 * 1024;
+  const MAX_TEXT_BYTES = 100 * 1024;
   const PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]+-----END [A-Z ]*PRIVATE KEY-----/;
 
   function say(zone, message, failed = false) {
@@ -20,19 +21,20 @@
 
   async function take(zone, file) {
     if (!file) return;
-    if (file.size > MAX_BYTES) {
-      say(zone, `${file.name} is too large to be a private key.`, true);
+    const anyText = zone.dataset.dropzone === "text";
+    if (file.size > (anyText ? MAX_TEXT_BYTES : MAX_BYTES)) {
+      say(zone, `${file.name} is too large${anyText ? "" : " to be a private key"}.`, true);
       return;
     }
     const text = (await file.text()).trim();
-    if (!PRIVATE_KEY.test(text)) {
+    if (!anyText && !PRIVATE_KEY.test(text)) {
       say(zone, `${file.name} isn't a PEM private key.`, true);
       return;
     }
     const textarea = zone.querySelector("textarea");
     textarea.value = text + "\n";
     textarea.dispatchEvent(new Event("input", { bubbles: true }));
-    say(zone, `Loaded ${file.name}. Save to keep it.`);
+    say(zone, `Loaded ${file.name}.${anyText ? "" : " Save to keep it."}`);
   }
 
   function zoneOf(event) {

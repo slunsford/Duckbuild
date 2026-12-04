@@ -1,42 +1,9 @@
 /* Jobs: the read-only job page and the schedule builder. */
 
-/* The New job form's starting points: one card per job type, the chosen one outlined. */
-.job-types {
-  max-width: 60rem; /* as wide as the form below it */
-  margin-bottom: 1.5rem;
-
-  .job-types-title { margin: 0 0 0.5rem; font-size: 0.9rem; color: var(--text-muted); font-weight: 600; }
-
-  ul {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
-    gap: 0.75rem;
-  }
-
-  .job-type {
-    display: grid;
-    align-content: start;
-    gap: 0.2rem;
-    height: 100%;
-    padding: 0.75rem 1rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    color: inherit;
-    text-decoration: none;
-
-    span { color: var(--text-muted); font-size: 0.875rem; }
-    &:hover { border-color: var(--accent); }
-    &[aria-current] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-  }
-}
-
 /* Merge and release jobs start the same way, on a move of the environment's ref, so only the one the chosen
    environment gets is offered. */
-body:has(option[data-git-kind="release"]:checked) .job-types li:has(> [data-kind="merge"]),
-body:has(option[data-git-kind="merge"]:checked) .job-types li:has(> [data-kind="release"]) { display: none; }
+body:has(option[data-git-kind="release"]:checked) .type-cards li:has(> [data-kind="merge"]),
+body:has(option[data-git-kind="merge"]:checked) .type-cards li:has(> [data-kind="release"]) { display: none; }
 
 /* On the New job form a schedule's fields show once its box is ticked. */
 fieldset.schedule-form:has(input[name="add_schedule"]):not(:has(input[name="add_schedule"]:checked)) .schedule-fields { display: none; }

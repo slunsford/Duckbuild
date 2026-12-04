@@ -8,9 +8,9 @@ from typing import Annotated
 from fastapi import APIRouter, Form, Request, UploadFile
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
-from duckbuild import audit, auth, branding, local, oidc, passkeys, push, tokens
+from duckbuild import audit, auth, branding, local, oidc, passkeys, personal_tokens, push, tokens
 from duckbuild.passkeys import CEREMONY_COOKIE, PasskeyError
-from duckbuild.web.context import Ctx, NotFound, Public, Viewer
+from duckbuild.web.context import Ctx, NotFound, Operator, Public, Viewer
 
 router = APIRouter()
 
@@ -312,6 +312,8 @@ def _account_page(
     token_form: dict | None = None,
     token_errors: dict | None = None,
     new_token: dict | None = None,
+    motherduck_form: dict | None = None,
+    motherduck_errors: dict | None = None,
 ) -> Response:
     assert ctx.user is not None
     keys = ctx.conn.execute(
@@ -331,14 +333,12 @@ def _account_page(
             passkeys_until = me["oidc_signed_in_at"] + oidc.PASSKEY_WINDOW
     # The current project's local environments, so a developer can set up their machine from here. Viewers don't
     # build the project, so they aren't offered one.
-    profiles = (
-        [
-            {"env": env, "profile": local.build(ctx.conn, env)}
-            for env in local.environments(ctx.conn, ctx.project_id)
-        ]
-        if ctx.project_id and ctx.can("operator")
-        else []
-    )
+    profiles = []
+    if ctx.project_id and ctx.can("operator"):
+        for env in local.environments(ctx.conn, ctx.project_id):
+            profile = local.build(ctx.conn, env)
+            create = personal_tokens.creation(ctx.conn, ctx.user["id"], profile["databases"], env)
+            profiles.append({"env": env, "profile": profile, "create": create})
     return ctx.render(
         "account.html",
         passkeys=keys,
@@ -347,6 +347,9 @@ def _account_page(
         renaming=rename,
         photo_errors=list(photo_errors),
         local_profiles=profiles,
+        motherduck_tokens=personal_tokens.for_user(ctx.conn, ctx.user["id"]),
+        motherduck_form=motherduck_form or {"reach": "all", "projects": []},
+        motherduck_errors=motherduck_errors or {},
         api_tokens=tokens.for_user(ctx.conn, ctx.user["id"]),
         push_devices=push.devices(ctx.conn, ctx.user["id"]),
         push_key=push.public_key(ctx.conn, ctx.settings),
@@ -404,9 +407,64 @@ def revoke_token(token_id: int, ctx: Viewer) -> Response:
     return RedirectResponse("/account#api-tokens", status_code=303)
 
 
+# Their own MotherDuck tokens, for creating the databases they develop in.
+
+
+async def _motherduck_form(ctx: Ctx, token_id: int | None = None) -> dict:
+    """The submitted form, without the token itself, so it's never sent back. `limit` is None for every project."""
+    data = await ctx.request.form()
+    known = {str(p["id"]): p["id"] for p in ctx.projects}
+    chosen = [known[str(v)] for v in data.getlist("projects") if str(v) in known]
+    some = data.get("reach") == "some"
+    return {
+        "id": token_id,
+        "name": str(data.get("name") or ""),
+        "reach": "some" if some else "all",
+        "projects": chosen,
+        "limit": chosen if some else None,
+    }
+
+
+@router.post("/account/motherduck")
+async def add_motherduck_token(ctx: Operator) -> Response:
+    assert ctx.user is not None
+    form = await _motherduck_form(ctx)
+    token = str((await ctx.request.form()).get("token") or "")
+    errs = personal_tokens.add(ctx.conn, ctx.settings, ctx.user["id"], form["name"], token, form["limit"])
+    if errs:
+        return _account_page(ctx, motherduck_form=form, motherduck_errors=errs, status=422)
+    return RedirectResponse("/account#motherduck", status_code=303)
+
+
+@router.post("/account/motherduck/{token_id}")
+async def update_motherduck_token(token_id: int, ctx: Operator) -> Response:
+    assert ctx.user is not None
+    form = await _motherduck_form(ctx, token_id)
+    errs = personal_tokens.update(ctx.conn, ctx.user["id"], token_id, form["name"], form["limit"])
+    if errs is None:
+        raise NotFound()
+    if errs:
+        return _account_page(ctx, motherduck_form=form, motherduck_errors=errs, status=422)
+    return RedirectResponse("/account#motherduck", status_code=303)
+
+
+@router.post("/account/motherduck/{token_id}/delete")
+def remove_motherduck_token(token_id: int, ctx: Viewer) -> Response:
+    assert ctx.user is not None
+    if not personal_tokens.remove(ctx.conn, ctx.user["id"], token_id):
+        raise NotFound()
+    return RedirectResponse("/account#motherduck", status_code=303)
+
+
 @router.get("/account")
-def account_page(ctx: Viewer, rename: int | None = None) -> Response:
-    return _account_page(ctx, rename=rename)
+def account_page(ctx: Viewer, rename: int | None = None, motherduck: int | None = None) -> Response:
+    assert ctx.user is not None
+    # One of their MotherDuck tokens, to edit.
+    editing = next(
+        (t for t in personal_tokens.for_user(ctx.conn, ctx.user["id"]) if t["id"] == motherduck), None
+    )
+    form = {**editing, "reach": "some" if editing["limited"] else "all"} if editing else None
+    return _account_page(ctx, rename=rename, motherduck_form=form)
 
 
 # A profile photo, shown wherever the person is: the sidebar, the tab bar, People.

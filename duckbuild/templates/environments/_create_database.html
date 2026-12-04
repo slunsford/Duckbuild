@@ -1,0 +1,23 @@
+{#- Creates a local environment's databases in the person's own MotherDuck account, with a token from their Account
+    page. Needs `env` and `create` (personal_tokens.creation). #}
+{% from "_macros.html" import datetime %}
+{% set latest = create.latest %}
+{% set url = env_url(env.project_slug, env.slug) %}
+{% set pending = latest and latest.state == "checking" %}
+<div class="create-database" id="create-database-{{ env.slug }}" aria-live="polite"
+     {% if pending %}hx-get="{{ url }}/create-database" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+  {% if create.tokens %}
+  <form method="post" action="{{ url }}/create-database" hx-post="{{ url }}/create-database" hx-target="#create-database-{{ env.slug }}" hx-swap="outerHTML">
+    {% if create.tokens|length > 1 %}
+    <select name="token" aria-label="MotherDuck Token">
+      {% for t in create.tokens %}<option value="{{ t.id }}" {% if latest and latest.token_id == t.id %}selected{% endif %}>{{ t.name }}</option>{% endfor %}
+    </select>
+    {% else %}<input type="hidden" name="token" value="{{ create.tokens[0].id }}">{% endif %}
+    <button class="button button-small" {% if pending %}disabled{% endif %}>{% if pending %}<i class="spinner" aria-hidden="true"></i>Creating{% else %}<i class="fa-solid fa-database" aria-hidden="true"></i>Create {{ "Databases" if several else "Database" }}{% endif %}</button>
+    {% if latest and latest.state == "valid" %}<span class="muted">Created as <code>{{ latest.signed_in_as }}</code> {{ datetime(latest.finished_at) }}</span>{% endif %}
+  </form>
+  {% if latest and latest.state == "failed" %}<p class="field-error">{{ latest.error }}</p>{% endif %}
+  {% else %}
+  <p class="field-hint">Or <a href="/account#motherduck">add a MotherDuck token</a> for this project to create {{ "them" if several else "it" }} from here.</p>
+  {% endif %}
+</div>

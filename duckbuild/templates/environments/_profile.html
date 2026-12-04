@@ -5,9 +5,20 @@
 <section class="panel local-profile" id="profile-{{ env.slug }}">
   <header class="panel-header">
     <h2>{{ heading or "Local Setup" }}</h2>
-    <a class="button button-primary" href="{{ download }}" download="profiles.yml"><i class="fa-solid fa-download" aria-hidden="true"></i>Download profiles.yml</a>
+    {#- Choosing a target redraws what depends on it below, from the environment's page. #}
+    <form class="profile-download" action="{{ download }}">
+      {% if profile.targets|length > 1 %}
+      <label for="target-{{ env.slug }}">Default Target</label>
+      <select id="target-{{ env.slug }}" name="target" autocomplete="off"
+              hx-get="{{ env_url(env.project_slug, env.slug) }}" hx-trigger="change" hx-sync="this:replace"
+              hx-target="#profile-output-{{ env.slug }}" hx-select="#profile-output-{{ env.slug }}" hx-swap="outerHTML">
+        {% for t in profile.targets %}<option {% if t.default %}selected{% endif %}>{{ t.name }}</option>{% endfor %}
+      </select>
+      {% endif %}
+      <button class="button button-primary"><i class="fa-solid fa-download" aria-hidden="true"></i>Download profiles.yml</button>
+    </form>
   </header>
-  <p class="panel-intro">The profile is the same for everyone: it names no person, and you connect with your own MotherDuck token. It's built from the current settings each time it's downloaded, and they last changed {{ datetime(profile.changed_at) }}.</p>
+  <p class="panel-intro">You connect with your own MotherDuck token, so the profile names no person. It's built from the current settings each time it's downloaded, and they last changed {{ datetime(profile.changed_at) }}.</p>
 
   {% for note in profile.notes %}
   <p class="notice-line" role="status"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>{{ note }}</p>
@@ -16,11 +27,12 @@
   <ol class="setup-steps">
     <li>
       <p>Install dbt
-        {%- if profile.dbt_version %} <code>{{ profile.dbt_version }}</code>.
-        {%- else %} v2, the open-source build.{% endif %}
+        {%- if profile.dbt_version %} <code>{{ profile.dbt_version }}</code>, the version production uses.
+        {%- else %} v2, the open-source build.
         {%- set used = profile.deployed|selectattr("version")|list %}
         {%- if used %} The deployed environments use
           {% for d in used %}<code>{{ d.version }}</code> in {{ d.name }}{% if d.pinned %} (pinned){% endif %}{{ ", " if not loop.last }}{% endfor %}.
+        {%- endif %}
         {%- endif %}</p>
     </li>
     <li>
@@ -28,19 +40,33 @@
     </li>
     {% if profile.create_database %}
     <li>
-      <p>Create your database, once, as yourself in MotherDuck. A profile can't create one.</p>
+      <p>Create {{ "your databases" if "\n" in profile.create_database else "your database" }}, once, as yourself in MotherDuck. A profile can't create one.</p>
       <div class="code-block" data-copy-scope>
         <div class="code-actions">{{ copy_button("Copy SQL", "pre") }}</div>
         <pre><code>{{ profile.create_database }}</code></pre>
       </div>
+      {% with several = profile.databases|length > 1 %}{% include "environments/_create_database.html" %}{% endwith %}
     </li>
     {% endif %}
     <li>
       <p>Save the download as <code>{{ profile.path }}</code>. If you already have one for other projects, add the <code>{{ profile.profile_name }}</code> entry below to it instead.</p>
     </li>
+    {% for f in profile.source_files %}
+    <li>
+      {% if f.sql %}
+      <p>Copy the raw data into <code>{{ f.path }}</code>, with the DuckDB CLI in the folder dbt runs in.</p>
+      <div class="code-block" data-copy-scope>
+        <div class="code-actions">{{ copy_button("Copy SQL", "pre") }}</div>
+        <pre><code>{{ f.sql }}</code></pre>
+      </div>
+      {% else %}
+      <p>Put the raw data in <code>{{ f.path }}</code>, from the folder dbt runs in.</p>
+      {% endif %}
+    </li>
+    {% endfor %}
     {% if profile.file_target %}
     <li>
-      <p>Make sure <code>*.duckdb</code> is in the project's <code>.gitignore</code>: the DuckDB file target writes its file where dbt runs.</p>
+      <p>Make sure <code>*.duckdb</code> and <code>*.duckdb.wal</code> are in the project's <code>.gitignore</code>, so DuckDB files aren't committed.</p>
     </li>
     {% endif %}
     <li>
@@ -48,13 +74,15 @@
     </li>
   </ol>
 
+  <div id="profile-output-{{ env.slug }}">
   <table class="data-table profile-targets">
-    <thead><tr><th>Target</th><th>Builds Into</th></tr></thead>
+    <thead><tr><th>Target</th><th>Builds Into</th><th>Source Databases</th></tr></thead>
     <tbody>
       {% for t in profile.targets %}
       <tr>
         <td class="card-head"><code>{{ t.name }}</code>{% if t.default %} <span class="status status-type">Default</span>{% endif %}</td>
         <td data-label="Builds Into">{{ t.where }}</td>
+        <td data-label="Source Databases">{% for s in t.sources %}{% if s.flights %}<a href="{{ env_url(s.flights.project_slug, s.flights.slug) }}">{{ s.flights.name }}</a>{% else %}<code>{{ s.source }}</code>{% endif %}{% if not loop.last %}<br>{% endif %}{% else %}<span class="muted">None</span>{% endfor %}</td>
       </tr>
       {% endfor %}
     </tbody>
@@ -65,9 +93,10 @@
     <div class="code-block">
       <div class="code-actions">
         {{ copy_button("Copy Entry", "pre") }}
-        <a class="icon-button" href="{{ download }}" download="profiles.yml" aria-label="Download profiles.yml" title="Download profiles.yml"><i class="fa-solid fa-download" aria-hidden="true"></i></a>
+        <a class="icon-button" href="{{ download }}?target={{ profile.default_target|urlencode }}" download="profiles.yml" aria-label="Download profiles.yml" title="Download profiles.yml"><i class="fa-solid fa-download" aria-hidden="true"></i></a>
       </div>
       <pre><code>{{ profile.entry }}</code></pre>
     </div>
+  </div>
   </div>
 </section>
