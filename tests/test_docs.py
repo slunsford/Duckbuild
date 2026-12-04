@@ -537,17 +537,25 @@ def test_the_sidebar_lists_the_site_with_marts_down_to_each_one_and_metrics_by_d
     assert nav.index('class="docs-picker"') < nav.index('href="/docs/prod/"')  # The picker heads it
 
 
-def test_each_layer_and_the_metrics_have_a_page_of_cards_and_there_is_no_page_of_all_models(served):
+def test_each_layer_and_the_metrics_have_a_page_of_cards(served):
     marts = served.get("/docs/prod/marts/").text
     assert 'class="docs-cards docs-lanes"' in marts and 'href="/docs/prod/models/orders/"' in marts
     assert "One row per order." in marts  # The description, which the card clamps
     metrics = served.get("/docs/prod/metrics/").text
     assert 'id="folder-finance"' in metrics and "<h3>orders</h3>" in metrics  # By domain, then by model
-    assert served.get("/docs/prod/models/").status_code == 404
     assert "<th>Status</th>" not in served.get("/docs/prod/sources/").text  # No source has a result
     assert served.get("/docs/prod/staging/").status_code == 404  # Nothing to list
     for path in ("sources/", "macros/", "lineage/", "pages/", "pages/guides/metrics/"):
         assert served.get(f"/docs/prod/{path}").status_code == 200, path
+
+
+def test_all_models_have_a_page_that_the_sidebar_leaves_out(served):
+    page = served.get("/docs/prod/models/")
+    assert page.status_code == 200 and "<h1>Models" in page.text
+    for name in ("orders", "customers"):
+        assert f'<a class="docs-card" href="/docs/prod/models/{name}/">' in page.text
+    assert '<h2>Marts <span class="docs-folder-count">2</span></h2>' in page.text  # By layer
+    assert 'href="/docs/prod/models/"' not in section_nav(served.get("/docs/prod/").text)
 
 
 def test_a_metric_without_a_domain_takes_its_models_folder():
@@ -624,7 +632,8 @@ def test_paths_outside_a_site_are_not_found(served):
 def test_signed_out_visitors_are_sent_to_sign_in(app, served):
     response = app.browser().get("/docs/prod/models/orders/", follow_redirects=False)
     assert (
-        response.status_code == 303 and response.headers["location"] == "/login?next=/docs/prod/models/orders/"
+        response.status_code == 303
+        and response.headers["location"] == "/login?next=/docs/prod/models/orders/"
     )
 
 
@@ -696,7 +705,9 @@ def test_a_build_this_version_cannot_read_asks_for_a_rebuild(app, served, sql, w
     ).unlink()
     page = served.get("/docs/prod/")
     assert page.status_code == 200 and "These Docs Need Rebuilding" in page.text
-    assert served.get("/docs/prod/models/orders/", follow_redirects=False).headers["location"] == "/docs/prod/"
+    assert (
+        served.get("/docs/prod/models/orders/", follow_redirects=False).headers["location"] == "/docs/prod/"
+    )
 
     runs_before = sql.execute("select count(*) as n from runs").fetchone()["n"]
     rebuilt = served.post("/docs/prod/rebuild", follow_redirects=False)

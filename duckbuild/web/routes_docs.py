@@ -20,6 +20,7 @@ from fastapi.responses import FileResponse, RedirectResponse, Response
 from duckbuild import tasks
 from duckbuild.db import Conn
 from duckbuild.docs import site as docs_site
+from duckbuild.docs.build import LAYERS
 from duckbuild.docs.site import (
     GLYPHS,
     LAYER_FROM,
@@ -224,7 +225,7 @@ def _pickers(ctx: Ctx, row: dict[str, Any], env: dict[str, Any], rest: str) -> l
 def _list(site: Site, path: str) -> dict[str, Any]:
     """A list page: its title, and its sections, each a heading and what's under it. A layer's sections are its
     folders and metrics' their domains, each split by the model the metrics are built on; both are shown as cards.
-    The other kinds are tables, by their group."""
+    So are all models, by layer and then folder. The other kinds are tables, by their group."""
     layer = next((layer for layer, p in LAYER_PATHS.items() if p == path), None)
     if layer:
         return {"title": TITLES[layer], "cards": True} | folders(site.of_layer(layer), "folder")
@@ -241,6 +242,13 @@ def _list(site: Site, path: str) -> dict[str, Any]:
                 for t in sorted(by_model, key=lambda t: (t == "", t.lower()))
             ]
         return {"title": TITLES["metric"], "cards": True, "metrics": True} | grouped
+    if path == "models/":
+        layers = [
+            {"title": TITLES[name], "count": len(rows)} | folders(rows, "folder")
+            for name in LAYERS
+            if (rows := site.of_layer(name))
+        ]
+        return {"title": TITLES["model"], "cards": True, "layers": layers}
     kind = path.removesuffix("s/")
     if kind not in ("source", "seed", "snapshot", "macro"):
         raise NotFound()

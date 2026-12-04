@@ -142,7 +142,8 @@
   }
 }
 
-/* A layer's folders and metrics' domains, each a heading over its cards; metrics are split again by their model. */
+/* A layer's folders and metrics' domains, each a heading over its cards; metrics are split again by their model, and
+   the page of all models has its layers split by folder. */
 .docs-folder {
   margin-bottom: 2.25rem;
   scroll-margin-top: 1.5rem;

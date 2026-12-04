@@ -75,10 +75,13 @@ class Site:
         return path in self.views or path in self.lists()
 
     def lists(self) -> list[str]:
-        """The site's list pages that have anything to list: the overview, a page per layer, metrics, and the rest."""
+        """The site's list pages that have anything to list: the overview, a page per layer, and a page per kind.
+        The page of all models isn't in the sidebar, which has their layers."""
         paths = [""] + [LAYER_PATHS[layer] for layer in LAYERS if self.of_layer(layer)]
         return paths + [
-            f"{kind}s/" for kind in ("metric", "source", "seed", "snapshot", "macro") if self.of_kind(kind)
+            f"{kind}s/"
+            for kind in ("model", "metric", "source", "seed", "snapshot", "macro")
+            if self.of_kind(kind)
         ]
 
     @cached_property

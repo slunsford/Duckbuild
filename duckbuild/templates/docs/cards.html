@@ -31,6 +31,22 @@
 {%- endmacro %}
 {% block content %}
 {{ item_header(page.title) }}
+{% for layer in page.layers %}
+<section class="docs-folder">
+  <h2>{{ layer.title }} <span class="docs-folder-count">{{ layer.count }}</span></h2>
+  {% if layer.loose %}
+  <section class="docs-model-group">
+    {{ cards(layer.loose) }}
+  </section>
+  {% endif %}
+  {% for f in layer.folders %}
+  <section class="docs-model-group">
+    <h3>{{ f.title }}</h3>
+    {{ cards(f.rows) }}
+  </section>
+  {% endfor %}
+</section>
+{% endfor %}
 {% if page.loose %}
 <section class="docs-folder">
   {{ cards(page.loose) }}
