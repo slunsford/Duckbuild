@@ -8,7 +8,7 @@
 {% if invite_link %}
 <section class="panel invite-link" role="status">
   <h2>Invite Created</h2>
-  <p>Send this link to the person you invited. It works once, for 7 days, and won't be shown again.</p>
+  <p>{% if can_email %}The invite is being emailed to {{ invited }}. You can also share this link.{% else %}Send this link to {{ invited }}.{% endif %} It works once, for 7 days, and won't be shown again.</p>
   {{ copy_field(invite_link, "Invite Link", "Copy Invite Link") }}
 </section>
 {% endif %}
@@ -53,11 +53,16 @@
 <section class="panel">
   <h2>Pending Invites</h2>
   <table class="data-table">
-    <thead><tr><th>Email</th><th>Role</th><th>Expires</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+    <thead><tr><th>Email</th><th>Role</th><th>Delivery</th><th>Expires</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
     <tbody>
       {% for i in invites %}
       <tr>
-        <td>{{ i.email }}</td><td data-label="Role">{{ i.role|capitalize }}</td><td data-label="Expires">{{ datetime(i.expires_at) }}</td>
+        <td>{{ i.email }}</td><td data-label="Role">{{ i.role|capitalize }}</td><td data-label="Delivery">
+          {% if i.email_status %}<span class="status delivery-{{ i.email_status }}">{{ i.email_status|capitalize }}</span>
+          {% if i.email_error %}<br><span class="muted">{{ i.email_error }}</span>{% endif %}
+          {% else %}<span class="muted">Not Emailed</span>{% endif %}
+        </td>
+        <td data-label="Expires">{{ datetime(i.expires_at) }}</td>
         <td class="row-actions">
           <form method="post" action="/admin/invites/{{ i.id }}/revoke"><button class="link-button danger">Revoke</button></form>
         </td>
@@ -87,7 +92,7 @@
       <li><strong>Admin</strong> also manages environments, tokens, databases, shares, grants and people.</li>
     </ul>
     <div class="form-actions">
-      <button class="button button-primary">Create Invite</button>
+      <button class="button button-primary">{{ 'Send' if can_email else 'Create' }} Invite</button>
       <button class="button" type="button" popovertarget="invite" popovertargetaction="hide">Cancel</button>
     </div>
   </form>

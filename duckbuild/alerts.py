@@ -542,7 +542,7 @@ def deliver_pending(conn: Conn, settings: Settings, send: Sender = resend_send, 
     if not claimed:
         return 0
 
-    config_error, api_key, sender = _resend_config(conn, settings)
+    config_error, api_key, sender = resend_config(conn, settings)
     for d in claimed:
         if now - d["created_at"] > EXPIRE_AFTER:
             _settle(conn, d["id"], "failed", "Not sent within 24 hours; dropped as stale.")
@@ -578,7 +578,7 @@ def deliver_pending(conn: Conn, settings: Settings, send: Sender = resend_send, 
     return len(claimed)
 
 
-def _resend_config(conn: Conn, settings: Settings) -> tuple[str | None, str | None, str | None]:
+def resend_config(conn: Conn, settings: Settings) -> tuple[str | None, str | None, str | None]:
     """(error, api key, sender). The error explains what's missing, if anything."""
     row = conn.execute(
         "select i.name, i.sender_address, s.sealed from instance i left join secrets s on s.id = i.resend_secret_id"

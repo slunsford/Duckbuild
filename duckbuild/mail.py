@@ -1,4 +1,4 @@
-"""Alert email: one message, rendered as plain text and as HTML.
+"""Email (alerts and invites): one message, rendered as plain text and as HTML.
 
 Both come from the same Message, so they never say different things. The HTML
 uses tables and inline styles, which is what email clients reliably support,
@@ -39,6 +39,13 @@ TONES = {
         "dark_fg": "#adc6ff",
         "dark_bg": "#1b2b4a",
     },
+    "invite": {
+        "label": "Invite",
+        "fg": "#1f4f9f",
+        "bg": "#e8effc",
+        "dark_fg": "#adc6ff",
+        "dark_bg": "#1b2b4a",
+    },
     "test": {"label": "Test", "fg": "#1f4f9f", "bg": "#e8effc", "dark_fg": "#adc6ff", "dark_bg": "#1b2b4a"},
 }
 
@@ -60,7 +67,7 @@ class Node:
 
 @dataclass(frozen=True)
 class Message:
-    kind: str  # failure, recovery, test, update
+    kind: str  # failure, recovery, test, update, invite
     instance_name: str
     accent: str
     subject: str

@@ -7,7 +7,7 @@ from fastapi import APIRouter, Form, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from psycopg import sql
 
-from duckbuild import audit, auth, branding
+from duckbuild import audit, auth, branding, invites
 from duckbuild.web.context import Admin, Ctx, NotFound, Public
 
 router = APIRouter(prefix="/admin")
@@ -162,23 +162,33 @@ def _image_response(content_type: str, data: bytes, *, immutable: bool) -> Respo
 # People
 
 
-def _users_page(ctx: Ctx, *, invite_link: str | None = None, error: str | None = None, status: int = 200):
+def _users_page(
+    ctx: Ctx,
+    *,
+    invite_link: str | None = None,
+    invited: str | None = None,
+    error: str | None = None,
+    status: int = 200,
+):
     users = ctx.conn.execute(
         "select u.id, u.email, u.display_name, u.role::text as role, u.photo_version, u.created_at, u.disabled_at,"
         " greatest(u.last_sign_in_at, (select max(last_used_at) from passkeys p where p.user_id = u.id))"
         " as last_sign_in"
         " from users u order by u.disabled_at nulls first, u.display_name"
     ).fetchall()
-    invites = ctx.conn.execute(
-        "select encode(token_hash, 'hex') as id, email, role::text as role, expires_at from invites"
+    pending = ctx.conn.execute(
+        "select encode(token_hash, 'hex') as id, email, role::text as role, expires_at,"
+        " email_status::text as email_status, email_error from invites"
         " where accepted_at is null and expires_at > now() order by created_at desc"
     ).fetchall()
     return ctx.render(
         "admin/users.html",
         users=users,
-        invites=invites,
+        invites=pending,
+        can_email=invites.can_email(ctx.instance, ctx.settings),
         roles=auth.ROLES,
         invite_link=invite_link,
+        invited=invited,
         error=error,
         status_code=status,
     )
@@ -199,8 +209,10 @@ def invite_user(email: Annotated[str, Form()], role: Annotated[str, Form()], ctx
     assert ctx.user is not None
     token = auth.create_invite(ctx.conn, email, role, ctx.user["id"])
     audit.record(ctx.conn, ctx.user["id"], "invite.create", "invite", email, {"role": role})
-    # Shown once: only the token's hash is stored.
-    return _users_page(ctx, invite_link=f"{ctx.settings.base_url}/invite/{token}")
+    if invites.can_email(ctx.instance, ctx.settings):
+        invites.queue_email(ctx.conn, ctx.settings, auth.token_hash(token), token)
+    # Shown once: only the token's hash is kept.
+    return _users_page(ctx, invite_link=f"{ctx.settings.base_url}/invite/{token}", invited=email)
 
 
 @router.post("/invites/{invite_id}/revoke")

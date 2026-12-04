@@ -26,6 +26,7 @@ from duckbuild import (
     diffs,
     github,
     ingest,
+    invites,
     job_webhooks,
     landings,
     push,
@@ -261,6 +262,10 @@ class Worker:
                     self.deliver_alerts()
                 except Exception:
                     log.exception("Delivering alert email failed; retrying shortly")
+                try:
+                    self.deliver_invites()
+                except Exception:
+                    log.exception("Delivering invite email failed; retrying shortly")
                 try:
                     self.deliver_pushes()
                 except Exception:
@@ -1236,6 +1241,10 @@ class Worker:
     def deliver_alerts(self) -> int:
         with self.connect() as conn:
             return alerts.deliver_pending(conn, self.settings)
+
+    def deliver_invites(self) -> int:
+        with self.connect() as conn:
+            return invites.deliver_pending(conn, self.settings)
 
     def deliver_pushes(self) -> int:
         with self.connect() as conn:
