@@ -80,7 +80,7 @@ def test_a_project_turns_its_semantic_layer_on_and_off(admin, sql):
     )
     page = browser.get("/admin/projects/main").text
     assert "Through the share <code>analytics_prod_semantic</code>" in page
-    assert "Only the Semantic Models&#39; Tables" in page
+    assert "Only the semantic models&#39; tables" in page
     assert "Kept for the Semantic Layer" in browser.get("/prod/settings/databases").text
 
     # Off again: the share waits for a person to confirm its drop.

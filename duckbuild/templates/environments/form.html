@@ -51,7 +51,7 @@
       {% if production and (not env or production.id != env.id) %}<p class="field-hint">Replaces {{ production.name }}.</p>{% endif %}
     </div>
     <div class="field" data-for="dbt">
-      <label class="check"><input type="checkbox" name="for_viewers" {% if values.get('for_viewers') %}checked{% endif %}> Visible to Viewers</label>
+      <label class="check"><input type="checkbox" name="for_viewers" {% if values.get('for_viewers') %}checked{% endif %}> Visible to viewers</label>
       <p class="field-hint">Job health and data freshness only.</p>
     </div>
   </fieldset>
@@ -69,7 +69,7 @@
     </div>
     {{ field("ref_name", "Branch or Tag", values, errors, attrs='data-enabled-when="ref_kind:branch tag"') }}
     <div class="field">
-      <label class="check"><input type="checkbox" name="github_deployments" {% if values.get('github_deployments', true) %}checked{% endif %}> Report Deployments to GitHub</label>
+      <label class="check"><input type="checkbox" name="github_deployments" {% if values.get('github_deployments', true) %}checked{% endif %}> Report deployments to GitHub</label>
     </div>
   </fieldset>
 
@@ -109,7 +109,7 @@
       {{ field("md_target", "Target Name", values, errors) }}
     </div>
     <div class="target-option">
-      <label class="check"><input type="checkbox" name="file_target_on" {% if values.get('file_target_on') %}checked{% endif %}> In a DuckDB File</label>
+      <label class="check"><input type="checkbox" name="file_target_on" {% if values.get('file_target_on') %}checked{% endif %}> In a DuckDB file</label>
       {{ field("file_target", "Target Name", values, errors) }}
     </div>
     <div class="field">
@@ -132,7 +132,7 @@
     <legend>Deploys</legend>
     {{ field("snapshot_keep_days", "Snapshot Retention (Days)", values, errors, type="number", attrs='min="1" max="3650"') }}
     <div class="field">
-      <label class="check"><input type="checkbox" name="deploy_without_snapshot" {% if values.get('deploy_without_snapshot') %}checked{% endif %}> Allow Deploys Without a Snapshot</label>
+      <label class="check"><input type="checkbox" name="deploy_without_snapshot" {% if values.get('deploy_without_snapshot') %}checked{% endif %}> Allow deploys without a snapshot</label>
       <p class="field-hint">For MotherDuck plans without named snapshots.</p>
     </div>
     {{ field("pr_flight_minutes", "Pull Request Run Limit (Minutes)", values, errors, type="number", attrs='min="1" max="240"') }}

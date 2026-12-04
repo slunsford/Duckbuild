@@ -104,7 +104,7 @@
     <div class="choice-group {% if errors.get('landed_flights') %}has-error{% endif %}" role="group" aria-labelledby="landed-flights-label">
       <p class="choice-label" id="landed-flights-label">Flights</p>
       {#- All keeps the job watching every flight there, including ones deployed later; the others step aside. #}
-      <label class="check landed-all"><input type="checkbox" name="landed_all_flights" {% if values.get('landed_all_flights') %}checked{% endif %}> All Current and Future Flights</label>
+      <label class="check landed-all"><input type="checkbox" name="landed_all_flights" {% if values.get('landed_all_flights') %}checked{% endif %}> All current and future flights</label>
       {% for f in landable %}
       <label class="check"><input type="checkbox" name="landed_flights" value="{{ f.id }}" {% if f.id in values.get('landed_flights', []) %}checked{% endif %}> {{ f.name }}{% if f.missing_since %} <span class="muted">(not in the repository)</span>{% endif %}</label>
       {% endfor %}
@@ -112,8 +112,8 @@
     </div>
     <div class="choice-group" role="radiogroup" aria-labelledby="landed-mode-label">
       <p class="choice-label" id="landed-mode-label">Start</p>
-      <label class="check"><input type="radio" name="landed_mode" value="all" {% if values.get('on_flights_landed') != 'each' %}checked{% endif %}> After All Flights Land</label>
-      <label class="check"><input type="radio" name="landed_mode" value="each" {% if values.get('on_flights_landed') == 'each' %}checked{% endif %}> After Each Flight Lands</label>
+      <label class="check"><input type="radio" name="landed_mode" value="all" {% if values.get('on_flights_landed') != 'each' %}checked{% endif %}> After all flights land</label>
+      <label class="check"><input type="radio" name="landed_mode" value="each" {% if values.get('on_flights_landed') == 'each' %}checked{% endif %}> After each flight lands</label>
     </div>
     <div class="landed-deadline">{{ field("landed_deadline_hours", "Landing Deadline", values, errors, type="number", hint="Hours after the first landing to start anyway. Leave empty to keep waiting.", attrs='min="1" max="168"') }}</div>
     {{ field("landed_wait_minutes", "Landing Delay", values, errors, type="number", hint="Minutes without another landing before it starts.", attrs='min="0" max="1440"') }}
@@ -133,7 +133,7 @@
     {% if job %}
     <p class="field-hint">{% if paced %}Runs once per time on <a href="/jobs/{{ job.id }}/settings/schedule">its schedule</a>.{% else %}Runs after every landing, unless it has <a href="/jobs/{{ job.id }}/settings/schedule">a schedule</a>.{% endif %}</p>
     {% else %}
-    <label class="check"><input type="checkbox" name="add_schedule" {% if paced %}checked{% endif %}> Run on a Schedule</label>
+    <label class="check"><input type="checkbox" name="add_schedule" {% if paced %}checked{% endif %}> Run on a schedule</label>
     <p class="field-hint">When the data has to be fresh.</p>
     <div class="schedule-fields">
       {% include "jobs/_schedule_fields.html" %}
@@ -159,7 +159,7 @@
     </div>
     {{ field("diff_samples", "Diff Sample Rows", values, errors, type="number", hint="Kept in Duckbuild's database. Use 0 for data that shouldn't leave MotherDuck.", attrs='min="0" max="100"') }}
     <div class="field">
-      <label class="check"><input type="checkbox" name="diff_skip_time_columns" aria-describedby="time-columns-help" {% if values.get('diff_skip_time_columns') %}checked{% endif %}> Skip Time-Based Columns in the Diff</label>
+      <label class="check"><input type="checkbox" name="diff_skip_time_columns" aria-describedby="time-columns-help" {% if values.get('diff_skip_time_columns') %}checked{% endif %}> Skip time-based columns in the diff</label>
       <p class="field-hint" id="time-columns-help">e.g. <code>days_since_order</code> or <code>synced_at</code></p>
     </div>
   </fieldset>
@@ -168,7 +168,7 @@
   {% if job_kind == 'scheduled' and not job %}
   <fieldset class="schedule-form">
     <legend>Schedule</legend>
-    <label class="check"><input type="checkbox" name="add_schedule" {% if form.get('add_schedule') %}checked{% endif %}> Run on a Schedule</label>
+    <label class="check"><input type="checkbox" name="add_schedule" {% if form.get('add_schedule') %}checked{% endif %}> Run on a schedule</label>
     <div class="schedule-fields">
       {% include "jobs/_schedule_fields.html" %}
       {% if errors.get('schedule') %}<p class="form-error" role="alert">{{ errors.schedule }}</p>{% endif %}
