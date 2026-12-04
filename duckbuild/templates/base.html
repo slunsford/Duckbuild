@@ -165,7 +165,7 @@
     {% if user.role != "viewer" %}<a href="/runs" title="Deploy" {% if in_deploy %}aria-current="page"{% endif %}><i class="fa-solid fa-rocket" aria-hidden="true"></i><span>Deploy</span></a>{% endif %}
     <a href="/docs" title="Docs" {% if path.startswith('/docs') %}aria-current="page"{% endif %}{{ opens_drawer('docs') }}><i class="fa-solid fa-book" aria-hidden="true"></i><span>Docs</span>{{ drawer_caret('docs', 'up') }}</a>
     {% if user.role == "admin" %}
-    <a href="/admin/projects" title="Settings" {% if path.startswith('/admin') %}aria-current="page"{% endif %}{{ opens_drawer('settings') }}><i class="fa-solid fa-gear" aria-hidden="true"></i><span>Settings</span>{{ drawer_caret('settings', 'up') }}</a>
+    <a href="/admin/projects" title="Settings" {% if path.startswith('/admin') %}aria-current="page"{% endif %}{{ opens_drawer('settings') }}{% if section_nav != 'settings' %} data-drawer-arrive{% endif %}><i class="fa-solid fa-gear" aria-hidden="true"></i><span>Settings</span>{{ drawer_caret('settings', 'up') }}</a>
     {% endif %}
     <a href="/account" title="Account" {% if path.startswith('/account') %}aria-current="page"{% endif %}>{% if user.photo_version %}{{ avatar(user, "tab-avatar") }}{% else %}<i class="fa-regular fa-circle-user" aria-hidden="true"></i>{% endif %}<span>Account</span></a>
   </nav>

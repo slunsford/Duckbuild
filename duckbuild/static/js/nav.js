@@ -61,6 +61,10 @@
       event.preventDefault();
       (wide.matches ? setColumn : setDrawer)(!linksOpen());
     } else if (event.target.closest("[data-drawer-close]")) setDrawer(false);
+    else if (event.target.closest("[data-drawer-arrive]")) {
+      if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+      sessionStorage.setItem("duckbuild_drawer_arrive", "1");
+    }
   });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && drawerOpen()) {
@@ -71,8 +75,17 @@
   // The page last shown, so a reload of it isn't taken for arriving from the page before (web/section_motion.py).
   document.cookie = `duckbuild_page=${encodeURIComponent(decodeURIComponent(location.pathname))}; path=/; samesite=lax`;
 
+  // Coming to Settings from a phone's tab bar, its links are open, to choose where to go. Only that once: a reload or
+  // a link to one of its pages leaves them closed.
+  const arriving = sessionStorage.getItem("duckbuild_drawer_arrive") && document.querySelector(".section-nav");
+  sessionStorage.removeItem("duckbuild_drawer_arrive");
+  if (arriving) root.classList.add("drawer-arriving");
+  setDrawer(Boolean(arriving));
+
   // Coming back to a page from the history, the drawer is shut.
-  window.addEventListener("pageshow", () => setDrawer(false));
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) setDrawer(false);
+  });
   // Grown wide enough to pin the links, there's no drawer left to hold the page still for.
   wide.addEventListener("change", () => setDrawer(false));
 

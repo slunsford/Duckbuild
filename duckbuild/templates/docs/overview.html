@@ -77,7 +77,18 @@
 </section>
 {% endif %}
 
-{% if not pages and not marts and not metrics %}
+{% if counts %}
+<section class="docs-featured" aria-labelledby="docs-more">
+  <div class="docs-featured-head"><h2 id="docs-more">Also Documented</h2></div>
+  <ul class="docs-counts">
+    {%- for path, label, count in counts %}
+    <li><a href="{{ link(path) }}"><span class="docs-count-number">{{ count }}</span>{{ label }}</a></li>
+    {%- endfor %}
+  </ul>
+</section>
+{% endif %}
+
+{% if not pages and not marts and not metrics and not counts %}
 <section class="empty-state">
   <h2>Nothing Documented Yet</h2>
   <p>This environment's manifest has no models, sources or metrics.</p>

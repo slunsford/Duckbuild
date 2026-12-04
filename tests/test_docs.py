@@ -512,7 +512,11 @@ def test_the_overview_leads_with_marts_and_metrics(served):
     page = served.get("/docs/prod/").text
     assert page.index('id="docs-marts"') < page.index('id="docs-metrics"')
     assert 'href="/docs/prod/models/orders/"' in page and 'href="/docs/prod/metrics/revenue/"' in page
-    assert "Also documented" not in page and 'class="tabs' not in page
+    assert 'class="tabs' not in page
+    # The other layers and kinds are at its foot, for a phone, where the sidebar's links are closed.
+    more = page[page.index('id="docs-more"') :]
+    assert 'href="/docs/prod/sources/"' in more and 'href="/docs/prod/macros/"' in more
+    assert 'href="/docs/prod/marts/"' not in more and 'href="/docs/prod/staging/"' not in more
 
 
 def test_the_sidebar_lists_the_site_with_marts_down_to_each_one_and_metrics_by_domain(served):

@@ -318,6 +318,15 @@
   .has-section .sidebar-middle > :not(.section-nav) { display: none; }
 }
 
+/* Arriving with the sheet open (nav.js), it slides up too: transitions are held off while the page loads. */
+@media (width < 40rem), (width < 64rem) and (height < 40rem) {
+  @media (prefers-reduced-motion: no-preference) {
+    :root.drawer-arriving .section-nav { animation: section-sheet-up 240ms cubic-bezier(0.3, 0.7, 0.3, 1); }
+    :root.drawer-arriving .drawer-scrim { animation: section-links-in 200ms; }
+  }
+}
+@keyframes section-sheet-up { from { translate: 0 100%; } }
+
 /* Arriving from a page without it (base.html), the column opens and the page moves over with it. */
 @media (width >= 64rem) and (prefers-reduced-motion: no-preference) {
   :root.rail.section-opening .has-section {

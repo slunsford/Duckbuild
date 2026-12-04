@@ -384,6 +384,13 @@ def docs_page(path: str, ctx: Public) -> Response:
                 metrics, key=lambda m: (m["domain"] == "Other", m["domain"].lower(), m["title"].lower())
             )[:FEATURED],
             metric_count=len(metrics),
+            # What isn't featured above: the other layers, then the other kinds.
+            counts=[
+                (g["path"], g["title"], g["count"])
+                for g in site.nav["groups"]
+                if g["path"] not in ("marts/", "metrics/")
+            ]
+            + [(path, title, count) for path, title, count, _ in site.nav["more"]],
         )
     elif rest in site.lists() and rest not in site.views:
         page = _list(site, rest)
