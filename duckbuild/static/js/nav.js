@@ -19,37 +19,53 @@
     document.cookie = `duckbuild_rail=${rail ? 1 : 0}; path=/; max-age=31536000; samesite=lax`;
   });
 
-  // Settings and a docs site put their links in a drawer where the sidebar is a rail or there's none: the menu
-  // button opens it; its ×, the scrim, Escape or following a link closes it.
+  // Settings and a docs site have their own links, which the section's own icon (in the rail or the tab bar) opens and
+  // closes, rather than reloading the page. On a wide screen they're pinned open until they're folded away; elsewhere
+  // they start closed, and tapping outside them (the scrim) or Escape closes them too.
   const root = document.documentElement;
+  const wide = matchMedia("(width >= 64rem)");
+  const drawerOpen = () => root.classList.contains("drawer-open");
+  const linksOpen = () => (wide.matches ? !root.classList.contains("section-folded") : drawerOpen());
+  const toggles = () => [...document.querySelectorAll("[data-drawer-toggle]")];
 
-  function setDrawer(open) {
-    root.classList.toggle("drawer-open", open);
-    for (const button of document.querySelectorAll("[data-drawer-toggle]")) {
-      button.setAttribute("aria-expanded", String(open));
-    }
-    if (open) {
-      showCurrent();
-      document.querySelector(".section-nav-close")?.focus({ preventScroll: true });
-    }
+  function linksChanged() {
+    for (const toggle of toggles()) toggle.setAttribute("aria-expanded", String(linksOpen()));
+    if (linksOpen()) showCurrent();
   }
 
-  // Where there's a drawer (its menu button shows), tapping the current section's own icon (Docs or Settings, in the
-  // rail or the tab bar) opens it too, rather than reloading the page.
-  const drawerShown = () => [...document.querySelectorAll("[data-drawer-toggle]")].some((b) => b.offsetParent);
+  // The column's width and the page move only while this is set, not as the page loads or the window resizes.
+  function animateSection() {
+    root.classList.remove("section-opening", "section-from-expanded");
+    root.classList.add("section-animating");
+    clearTimeout(root.sectionTimer);
+    root.sectionTimer = setTimeout(() => root.classList.remove("section-animating"), 350);
+  }
+
+  function setDrawer(open) {
+    if (open !== drawerOpen()) animateSection();
+    root.classList.toggle("drawer-open", open);
+    linksChanged();
+  }
+
+  // A cookie keeps the choice, so the server renders the page that way next time.
+  function setColumn(open) {
+    animateSection();
+    root.classList.toggle("section-folded", !open);
+    document.cookie = `duckbuild_section=${open ? 1 : 0}; path=/; max-age=31536000; samesite=lax`;
+    linksChanged();
+  }
 
   document.addEventListener("click", (event) => {
-    const section = event.target.closest('.has-section :is(.site-nav, .tab-bar) > a[aria-current="page"]');
-    if (section && drawerShown() && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+    if (event.target.closest("[data-drawer-toggle]")) {
+      if (event.metaKey || event.ctrlKey || event.shiftKey) return;
       event.preventDefault();
-      setDrawer(true);
-    } else if (event.target.closest("[data-drawer-toggle]")) setDrawer(!root.classList.contains("drawer-open"));
-    else if (event.target.closest("[data-drawer-close]")) setDrawer(false);
+      (wide.matches ? setColumn : setDrawer)(!linksOpen());
+    } else if (event.target.closest("[data-drawer-close]")) setDrawer(false);
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && root.classList.contains("drawer-open")) {
+    if (event.key === "Escape" && drawerOpen()) {
       setDrawer(false);
-      document.querySelector("[data-drawer-toggle]:not([hidden])")?.focus({ preventScroll: true });
+      toggles().find((toggle) => toggle.offsetParent)?.focus({ preventScroll: true });
     }
   });
   // The page last shown, so a reload of it isn't taken for arriving from the page before (web/section_motion.py).
@@ -58,9 +74,7 @@
   // Coming back to a page from the history, the drawer is shut.
   window.addEventListener("pageshow", () => setDrawer(false));
   // Grown wide enough to pin the links, there's no drawer left to hold the page still for.
-  window.addEventListener("resize", () => {
-    if (root.classList.contains("drawer-open") && !drawerShown()) setDrawer(false);
-  });
+  wide.addEventListener("change", () => setDrawer(false));
 
   // The section's links scroll in the sidebar's middle, or in the drawer. Going from page to page in the same
   // section keeps where they were scrolled to; otherwise, and if the current page would be out of sight, it's
@@ -76,8 +90,10 @@
     const current = document.querySelector('.section-nav [aria-current="page"]');
     if (!box || !current || !current.offsetParent) return;
     const top = current.getBoundingClientRect().top - box.getBoundingClientRect().top;
-    if (top < 0 || top + current.offsetHeight > box.clientHeight) {
-      box.scrollTop += top - (box.clientHeight - current.offsetHeight) / 2;
+    // Its bottom padding is left out: on a phone that part is under the tab bar.
+    const height = box.clientHeight - parseFloat(getComputedStyle(box).paddingBottom);
+    if (top < 0 || top + current.offsetHeight > height) {
+      box.scrollTop += top - (height - current.offsetHeight) / 2;
     }
   }
 
@@ -241,7 +257,7 @@
   document.addEventListener("htmx:afterSettle", (event) => setUp(event.target));
 
   // The sidebar's scrolling lists fade at an end while there's more past it. One that runs to the bottom of the
-  // window (the pinned column, a phone's drawer) goes off it instead, with no fade there.
+  // window (the pinned column, a phone's sheet) goes off it instead, with no fade there.
   function updateEnds(list) {
     const max = list.scrollHeight - list.clientHeight;
     const toEdge = list.getBoundingClientRect().bottom >= window.innerHeight - 1;

@@ -77,9 +77,13 @@ def test_settings_area_is_for_admins(app, admin):
     page = browser.get("/admin/connections/new").text
     assert 'href="/admin/connections" aria-current="page"' in page and "<h1>New Connection</h1>" in page
     assert (
-        'href="/admin/projects" title="Settings" aria-current="page"><i class="fa-solid fa-gear" aria-hidden="true"></i><span>Settings</span>'
+        'href="/admin/projects" title="Settings" aria-current="page" data-drawer-toggle aria-controls="section-nav"><i class="fa-solid fa-gear" aria-hidden="true"></i><span>Settings</span><i class="fa-solid fa-caret-up drawer-caret"'
         in " ".join(browser.get("/admin/users").text.split())
     )
+    # The sections' column is open until it's folded away, which a cookie keeps.
+    assert "section-folded" not in browser.get("/admin/users").text
+    browser.cookies.set("duckbuild_section", "0")
+    assert "section-folded" in browser.get("/admin/users").text
     viewer = make_viewer(app, browser)
     assert ">Settings<" not in viewer.get("/").text
     assert viewer.get("/admin/users").status_code == 403

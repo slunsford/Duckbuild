@@ -15,9 +15,9 @@
 {#- Settings and a docs site take over the sidebar with their own navigation (see section-nav.css). #}
 {%- set section_nav = 'settings' if user and user.role == 'admin' and path.startswith('/admin')
     else 'docs' if site is defined and site and site_nav is defined else none -%}
-{%- macro drawer_button(place) %}
-<button class="drawer-button {{ place }}" type="button" data-drawer-toggle aria-controls="section-nav" aria-expanded="false" aria-label="Menu" data-tip="Menu"><i class="fa-solid fa-bars" aria-hidden="true"></i></button>
-{%- endmacro -%}
+{#- The section's own icon opens and closes its links, with a caret pointing where they come from or go. #}
+{%- macro opens_drawer(section) %}{% if section_nav == section %} data-drawer-toggle aria-controls="section-nav"{% endif %}{% endmacro -%}
+{%- macro drawer_caret(section, way) %}{% if section_nav == section %}<i class="fa-solid fa-caret-{{ way }} drawer-caret" aria-hidden="true"></i>{% endif %}{% endmacro -%}
 {%- macro project_picker(place) %}
 {%- if ctx and ctx.projects|length > 1 %}
 <details class="project-picker {{ place }}">
@@ -38,7 +38,7 @@
 {%- set motion = section_motion(request, section_nav, user) -%}
 {#- The theme chosen in the sidebar or the jump menu, kept in a cookie so the page arrives in it. #}
 {%- set theme = THEMES|selectattr("name", "equalto", request.cookies.get("duckbuild_theme"))|first|default(THEMES[0]) %}
-<html lang="en" data-theme="{{ theme.name }}" class="is-loading{% if section_nav or request.cookies.get("duckbuild_rail") == "1" %} rail{% endif %}{% if motion %} {{ motion }}{% endif %}">
+<html lang="en" data-theme="{{ theme.name }}" class="is-loading{% if section_nav or request.cookies.get("duckbuild_rail") == "1" %} rail{% endif %}{% if request.cookies.get("duckbuild_section") == "0" %} section-folded{% endif %}{% if motion %} {{ motion }}{% endif %}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -107,14 +107,12 @@
   {#- Phones and narrow windows get a top bar (brand, project, search) and a tab bar along the bottom in place of the
       sidebar. Wide screens show the sidebar. #}
   <header class="topbar">
-    {% if section_nav %}{{ drawer_button('topbar-drawer-button') }}{% endif %}
     {{ brand_link() }}
     {{ project_picker('topbar-picker') }}
     <button class="jump-button" type="button" data-jump-open aria-label="Go To…"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i></button>
   </header>
   <aside class="sidebar" id="sidebar" aria-label="Main Menu">
     <div class="sidebar-head">
-      {% if section_nav %}{{ drawer_button('rail-drawer-button') }}{% endif %}
       {{ brand_link() }}
     </div>
     <button class="jump-field" type="button" data-jump-open data-tip="Go To…"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><span>Go To…</span><kbd class="jump-shortcut"></kbd></button>
@@ -133,7 +131,7 @@
         {% endfor %}
       </div>
       {% endif %}
-      <a href="/docs" data-tip="Docs" {% if path.startswith('/docs') %}aria-current="page"{% endif %}><i class="fa-solid fa-book" aria-hidden="true"></i><span>Docs</span></a>
+      <a href="/docs" data-tip="Docs" {% if path.startswith('/docs') %}aria-current="page"{% endif %}{{ opens_drawer('docs') }}><i class="fa-solid fa-book" aria-hidden="true"></i><span>Docs</span>{{ drawer_caret('docs', 'right') }}</a>
       {#- Each environment's docs site, once there's more than one to choose from; previews stay on the Docs page. #}
       {%- set docs_sites = ctx.docs_nav() if ctx else [] %}
       {% if docs_sites|length > 1 %}
@@ -144,7 +142,7 @@
       </div>
       {% endif %}
       {% if user.role == "admin" %}
-      <a href="/admin/projects" data-tip="Settings" {% if path.startswith('/admin') %}aria-current="page"{% endif %}><i class="fa-solid fa-gear" aria-hidden="true"></i><span>Settings</span></a>
+      <a href="/admin/projects" data-tip="Settings" {% if path.startswith('/admin') %}aria-current="page"{% endif %}{{ opens_drawer('settings') }}><i class="fa-solid fa-gear" aria-hidden="true"></i><span>Settings</span>{{ drawer_caret('settings', 'right') }}</a>
       {% endif %}
     </nav>
     {% if section_nav == 'settings' %}{% include "admin/_settings_nav.html" %}
@@ -165,9 +163,9 @@
   <nav class="tab-bar" aria-label="Main">
     <a href="/" title="Dashboard" {% if path == '/' %}aria-current="page"{% endif %}><i class="fa-solid fa-gauge-high" aria-hidden="true"></i><span>Dashboard</span></a>
     {% if user.role != "viewer" %}<a href="/runs" title="Deploy" {% if in_deploy %}aria-current="page"{% endif %}><i class="fa-solid fa-rocket" aria-hidden="true"></i><span>Deploy</span></a>{% endif %}
-    <a href="/docs" title="Docs" {% if path.startswith('/docs') %}aria-current="page"{% endif %}><i class="fa-solid fa-book" aria-hidden="true"></i><span>Docs</span></a>
+    <a href="/docs" title="Docs" {% if path.startswith('/docs') %}aria-current="page"{% endif %}{{ opens_drawer('docs') }}><i class="fa-solid fa-book" aria-hidden="true"></i><span>Docs</span>{{ drawer_caret('docs', 'up') }}</a>
     {% if user.role == "admin" %}
-    <a href="/admin/projects" title="Settings" {% if path.startswith('/admin') %}aria-current="page"{% endif %}><i class="fa-solid fa-gear" aria-hidden="true"></i><span>Settings</span></a>
+    <a href="/admin/projects" title="Settings" {% if path.startswith('/admin') %}aria-current="page"{% endif %}{{ opens_drawer('settings') }}><i class="fa-solid fa-gear" aria-hidden="true"></i><span>Settings</span>{{ drawer_caret('settings', 'up') }}</a>
     {% endif %}
     <a href="/account" title="Account" {% if path.startswith('/account') %}aria-current="page"{% endif %}>{% if user.photo_version %}{{ avatar(user, "tab-avatar") }}{% else %}<i class="fa-regular fa-circle-user" aria-hidden="true"></i>{% endif %}<span>Account</span></a>
   </nav>

@@ -4,6 +4,8 @@ The column is out on those pages and not on the others, so arriving at one from 
 such a page, animates. Which page someone came from is the Referer, which a browser sends within the same site. A
 reload sends the Referer of the first visit again, so nav.js also keeps the page last shown in a cookie: a page that
 was already the last one shown is a reload (or a back and forth), and nothing moves.
+
+A column that's folded away has no width (the html element's section-folded class), so only the rest moves.
 """
 
 from urllib.parse import unquote, urlsplit
