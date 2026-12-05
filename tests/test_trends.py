@@ -51,6 +51,22 @@ def test_trends(sql, keys):
     assert scoped["totals"]["runs"] == 1 and scoped["failures"] == []
 
 
+def test_run_time_tile_counts_dbt_unless_another_kind_is_picked(sql, keys):
+    prod = make_env(sql, keys)
+    guides = make_env(sql, keys, slug="guides", kind="guides", target_database=None)
+    finished(sql, make_job(sql, prod), "success", 0, 600)
+    publish = runs.enqueue(sql, environment_id=guides, steps=[], trigger="git", kind="publish")
+    end = datetime.combine(TODAY, datetime.min.time(), UTC) + timedelta(hours=12)
+    sql.execute(
+        "update runs set status = 'success', started_at = %s, finished_at = %s where id = %s",
+        (end - timedelta(seconds=5), end, publish),
+    )
+
+    t = trends.build(sql, 7, None, project(sql), today=TODAY)
+    assert t["totals"]["runs"] == 2 and t["totals"]["median"] == 600 and t["totals"]["p90"] == 600
+    assert trends.build(sql, 7, "guides", project(sql), today=TODAY)["totals"]["median"] == 5
+
+
 def test_duration_format():
     assert [trends.duration(s) for s in (None, 38, 252, 3570, 3600, 3900, 5532)] == [
         "—",
