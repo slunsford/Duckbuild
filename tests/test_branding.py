@@ -90,7 +90,7 @@ def test_an_uploaded_icon_replaces_the_default_everywhere(admin):
     assert linked_icons(browser) == list(default)
 
 
-def test_a_built_in_icon_can_be_picked(admin):
+def test_a_built_in_icon_can_be_picked(admin, sql):
     browser, _ = admin
 
     def picked() -> list[str]:
@@ -102,6 +102,9 @@ def test_a_built_in_icon_can_be_picked(admin):
     default = browser.get("/brand/icon.png").content
     browser.post("/admin/branding/icon/pick", data={"icon": "mallard"})
     assert picked() == ["mallard"] and browser.get("/brand/icon.png").content != default
+    # It's kept by name, not copied, so a redrawn duck shows up without picking it again.
+    assert sql.execute("select built_in_icon from instance").fetchone() == {"built_in_icon": "mallard"}
+    assert not sql.execute("select 1 from brand_images where kind = 'icon'").fetchall()
     browser.post("/admin/branding/icon/pick", data={"icon": "yellow"})
     assert picked() == ["yellow"] and browser.get("/brand/icon.png").content == default
     assert browser.post("/admin/branding/icon/pick", data={"icon": "goose"}).status_code == 404

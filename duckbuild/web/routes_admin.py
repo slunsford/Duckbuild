@@ -28,7 +28,7 @@ def _branding_page(ctx: Ctx, *, values=None, errors=None, upload_errors=None, st
         errors=errors or {},
         upload_errors=upload_errors or {},
         built_in_icons=branding.BUILT_IN_ICONS,
-        icon_version=ctx.instance["icon_version"] or branding.DEFAULT_ICON.version,
+        built_in_icon=branding.built_in_icon(ctx.instance),
         warnings={i["kind"]: branding.image_warnings(**i) for i in images},
         status_code=status,
     )
@@ -111,10 +111,20 @@ def pick_icon(ctx: Admin, icon: Annotated[str, Form()]) -> Response:
     picked = next((i for i in branding.BUILT_IN_ICONS if i.name == icon), None)
     if picked is None:
         raise NotFound()
-    if picked is branding.DEFAULT_ICON:
-        return remove_image("icon", ctx)
-    side = branding.ICON_MAX
-    _save_image(ctx, "icon", branding.Rendition("icon", "image/png", picked.data, side, side))
+    if ctx.instance["icon_version"]:
+        remove_image("icon", ctx)
+    before = ctx.instance["built_in_icon"]
+    name = None if picked is branding.DEFAULT_ICON else picked.name
+    ctx.conn.execute("update instance set built_in_icon = %s", (name,))
+    assert ctx.user is not None
+    audit.record(
+        ctx.conn,
+        ctx.user["id"],
+        "instance.icon",
+        "instance",
+        None,
+        {"built_in_icon": {"from": before, "to": name}},
+    )
     return RedirectResponse("/admin/branding", status_code=303)
 
 
@@ -360,7 +370,8 @@ def brand_image(name: str, ctx: Public, v: str = "") -> Response:
             "select kind, content_type, data from brand_images where kind in ('icon', %s)", (kind,)
         ).fetchall()
     }
-    icon = bytes(images["icon"]["data"]) if "icon" in images else branding.DEFAULT_ICON.data
+    built_in = branding.built_in_icon(ctx.instance)
+    icon = built_in.data if built_in else bytes(images["icon"]["data"])
     if kind == "icon":
         content_type, data = branding.icon_file(icon, name)
     elif kind in images:

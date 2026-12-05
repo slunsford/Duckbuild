@@ -172,11 +172,20 @@ BUILT_IN_ICONS = [
 DEFAULT_ICON = BUILT_IN_ICONS[0]
 
 
+def built_in_icon(instance: dict[str, Any]) -> BuiltInIcon | None:
+    """The built-in icon in use, or None when one was uploaded. A picked one is kept by name, so it follows the app's
+    own picture of it."""
+    if instance["icon_version"]:
+        return None
+    return next((i for i in BUILT_IN_ICONS if i.name == instance["built_in_icon"]), DEFAULT_ICON)
+
+
 def icon_url(instance: dict[str, Any] | None, name: str) -> str:
     """Where a page finds one of ICON_FILES. An error page doesn't know the instance, so its icons aren't cached."""
     if instance is None:
         return f"/brand/{name}"
-    return f"/brand/{name}?v={instance['icon_version'] or DEFAULT_ICON.version}"
+    built_in = built_in_icon(instance)
+    return f"/brand/{name}?v={built_in.version if built_in else instance['icon_version']}"
 
 
 def _on_white(image: Image.Image) -> Image.Image:
