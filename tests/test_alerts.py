@@ -273,7 +273,7 @@ def test_transient_failures_retry_with_backoff(sql, configured):
 def test_missing_setup_waits_and_stale_alerts_expire(sql, settings, keys):
     alerts.create_alert(sql, sample(sql), to=["a@example.com"])
     alerts.deliver_pending(sql, replace(settings, secrets_private_key=keys.private), send=FakeSender())
-    assert "add an API key under Admin → Email" in deliveries(sql)[0]["last_error"]
+    assert "add an API key under Settings → Email" in deliveries(sql)[0]["last_error"]
 
     sql.execute("update alerts set created_at = now() - interval '25 hours'")
     sql.execute("update alert_deliveries set next_attempt_at = now()")

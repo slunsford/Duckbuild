@@ -585,7 +585,7 @@ def resend_config(conn: Conn, settings: Settings) -> tuple[str | None, str | Non
     ).fetchone()
     assert row is not None
     if row["sealed"] is None:
-        return "Resend isn't set up: add an API key under Admin → Email.", None, None
+        return "Resend isn't set up: add an API key under Settings → Email.", None, None
     if not row["sender_address"]:
         return "No sender address: set one under Settings → Email.", None, None
     if not settings.secrets_private_key:
