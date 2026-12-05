@@ -61,11 +61,37 @@
       event.preventDefault();
       (wide.matches ? setColumn : setDrawer)(!linksOpen());
     } else if (event.target.closest("[data-drawer-close]")) setDrawer(false);
-    else if (event.target.closest("[data-drawer-arrive]")) {
+    else if (leavesSheet(event)) {
+      // Leaving for a page without the section, a phone's open sheet slides closed over that page: it takes a copy of
+      // the sheet as it stands.
+      const sheet = document.querySelector(".section-nav");
+      const copy = sheet.cloneNode(true);
+      copy.removeAttribute("id");
+      const scroll = sheet.querySelector(".section-nav-body")?.scrollTop || 0;
+      try {
+        sessionStorage.setItem("duckbuild_drawer_leave", JSON.stringify({ html: copy.outerHTML, scroll }));
+      } catch {
+        // Too big to keep: the sheet is just gone on the next page.
+      }
+    } else if (event.target.closest("[data-drawer-arrive]")) {
       if (event.metaKey || event.ctrlKey || event.shiftKey) return;
-      sessionStorage.setItem("duckbuild_drawer_arrive", "1");
+      // With the links open, how tall they are, so the phone's sheet can grow or shrink from there; and so switching
+      // back here later can grow or shrink to it (drawer-early.js).
+      const height = drawerOpen() && document.querySelector(".section-nav").offsetHeight;
+      sessionStorage.setItem("duckbuild_drawer_arrive", height ? `open:${height}` : "1");
+      if (height && root.dataset.sectionNav) {
+        sessionStorage.setItem(`duckbuild_sheet_height:${root.dataset.sectionNav}`, String(height));
+      }
     }
   });
+  const phone = matchMedia("(width < 40rem), (width < 64rem) and (height < 40rem)");
+  const still = matchMedia("(prefers-reduced-motion: reduce)");
+  function leavesSheet(event) {
+    const link = event.target.closest(".tab-bar a");
+    if (!link || link.matches("[data-drawer-arrive], [data-drawer-toggle]")) return false;
+    return phone.matches && drawerOpen() && !still.matches && !(event.metaKey || event.ctrlKey || event.shiftKey);
+  }
+
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && drawerOpen()) {
       setDrawer(false);
@@ -75,13 +101,32 @@
   // The page last shown, so a reload of it isn't taken for arriving from the page before (web/section_motion.py).
   document.cookie = `duckbuild_page=${encodeURIComponent(decodeURIComponent(location.pathname))}; path=/; samesite=lax`;
 
-  // Coming to Settings or the docs from its icon on a phone or a tablet in portrait, where their links start closed,
-  // they're open, to choose where to go. Only that once: a reload or a link to one of its pages leaves them closed.
-  const arriving =
-    sessionStorage.getItem("duckbuild_drawer_arrive") && !wide.matches && document.querySelector(".section-nav");
-  sessionStorage.removeItem("duckbuild_drawer_arrive");
-  if (arriving) root.classList.add("drawer-arriving");
-  setDrawer(Boolean(arriving));
+  // Arriving from the section's icon, drawer-early.js has opened the links already.
+  linksChanged();
+
+  // Arriving from a section with its sheet open (leavesSheet), the copy of it slides closed, with its scrim, and goes.
+  const left = sessionStorage.getItem("duckbuild_drawer_leave");
+  sessionStorage.removeItem("duckbuild_drawer_leave");
+  if (left && phone.matches && !document.querySelector(".section-nav")) {
+    const { html, scroll } = JSON.parse(left);
+    const scrim = document.createElement("div");
+    scrim.className = "drawer-scrim drawer-leaving";
+    document.body.insertAdjacentHTML("beforeend", html);
+    const sheet = document.body.lastElementChild;
+    sheet.classList.add("drawer-leaving");
+    sheet.setAttribute("aria-hidden", "true");
+    sheet.inert = true;
+    sheet.before(scrim);
+    const body = sheet.querySelector(".section-nav-body");
+    if (body) body.scrollTop = scroll;
+    // Gone once it has slid away, or soon after if the animation never ends (a tab opened in the background).
+    const done = () => {
+      sheet.remove();
+      scrim.remove();
+    };
+    sheet.addEventListener("animationend", done, { once: true });
+    setTimeout(done, 1000);
+  }
 
   // Coming back to a page from the history, the drawer is shut.
   window.addEventListener("pageshow", (event) => {

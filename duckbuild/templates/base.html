@@ -40,7 +40,7 @@
 {%- set motion = section_motion(request, section_nav, user) -%}
 {#- The theme chosen in the sidebar or the jump menu, kept in a cookie so the page arrives in it. #}
 {%- set theme = THEMES|selectattr("name", "equalto", request.cookies.get("duckbuild_theme"))|first|default(THEMES[0]) %}
-<html lang="en" data-theme="{{ theme.name }}" class="is-loading{% if section_nav or request.cookies.get("duckbuild_rail") == "1" %} rail{% endif %}{% if request.cookies.get("duckbuild_section") == "0" %} section-folded{% endif %}{% if motion %} {{ motion }}{% endif %}">
+<html lang="en" data-theme="{{ theme.name }}" class="is-loading{% if section_nav or request.cookies.get("duckbuild_rail") == "1" %} rail{% endif %}{% if request.cookies.get("duckbuild_section") == "0" %} section-folded{% endif %}{% if motion %} {{ motion }}{% endif %}"{% if section_nav %} data-section-nav="{{ section_nav }}"{% endif %}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -53,6 +53,8 @@
   <link rel="stylesheet" href="{{ asset('vendor/fontawesome/css/' ~ sheet ~ '.min.css') }}">
   {%- endfor %}
   <link rel="stylesheet" href="{{ asset('css/main.css') }}">
+  {#- Not deferred: it opens a section's links before the page is first drawn. #}
+  <script src="{{ asset('js/drawer-early.js') }}"></script>
   <link rel="manifest" href="/manifest.webmanifest">
   {% if instance %}<style>:root { --accent: {{ instance.accent_color }}; }</style>{% endif %}
   <link rel="icon" href="{{ icon_url(instance, 'favicon.ico') }}" sizes="16x16 32x32 48x48">

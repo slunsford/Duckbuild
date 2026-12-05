@@ -323,9 +323,25 @@
   @media (prefers-reduced-motion: no-preference) {
     :root.drawer-arriving .section-nav { animation: section-sheet-up 240ms cubic-bezier(0.3, 0.7, 0.3, 1); }
     :root.drawer-arriving .drawer-scrim { animation: section-links-in 200ms; }
+    /* From the other section's sheet, from the height it had to the height this one had last time (drawer-early.js).
+       Not knowing that, min-height shrinks it and max-height grows it, so it stops at its own height either way. */
+    :root.drawer-switching .section-nav { animation: section-sheet-from 280ms cubic-bezier(0.3, 0.7, 0.3, 1); }
   }
 }
 @keyframes section-sheet-up { from { translate: 0 100%; } }
+@keyframes section-sheet-from {
+  from { min-height: var(--sheet-from); max-height: var(--sheet-from); }
+  to { min-height: var(--sheet-to, 0px); max-height: var(--sheet-to, 85dvh); }
+}
+/* Leaving for a page without it, a copy of the sheet slides closed over that page (nav.js), under the tab bar. */
+@media (width < 40rem), (width < 64rem) and (height < 40rem) {
+  .drawer-leaving { pointer-events: none; }
+  .section-nav.drawer-leaving { visibility: visible; animation: section-sheet-down 240ms cubic-bezier(0.3, 0.7, 0.3, 1) both; }
+  .drawer-scrim.drawer-leaving { animation: section-scrim-out 240ms both; }
+  body:has(> .drawer-leaving) .tab-bar { z-index: 61; }
+}
+@keyframes section-sheet-down { from { translate: 0 0; } to { translate: 0 100%; } }
+@keyframes section-scrim-out { from { opacity: 1; } to { opacity: 0; } }
 /* On a tablet in portrait, the column opens and the page moves over with it. */
 @media (40rem <= width < 64rem) and (height >= 40rem) and (prefers-reduced-motion: no-preference) {
   :root.drawer-arriving .has-section {
