@@ -17,6 +17,8 @@
     else 'docs' if site is defined and site and site_nav is defined else none -%}
 {#- The section's own icon opens and closes its links, with a caret pointing where they come from or go. #}
 {%- macro opens_drawer(section) %}{% if section_nav == section %} data-drawer-toggle aria-controls="section-nav"{% endif %}{% endmacro -%}
+{#- Coming to the section from its icon elsewhere opens its links where they'd start closed (nav.js). #}
+{%- macro arrives(section) %}{% if section_nav != section %} data-drawer-arrive{% endif %}{% endmacro -%}
 {%- macro drawer_caret(section, way) %}{% if section_nav == section %}<i class="fa-solid fa-caret-{{ way }} drawer-caret" aria-hidden="true"></i>{% endif %}{% endmacro -%}
 {%- macro project_picker(place) %}
 {%- if ctx and ctx.projects|length > 1 %}
@@ -131,7 +133,7 @@
         {% endfor %}
       </div>
       {% endif %}
-      <a href="/docs" data-tip="Docs" {% if path.startswith('/docs') %}aria-current="page"{% endif %}{{ opens_drawer('docs') }}><i class="fa-solid fa-book" aria-hidden="true"></i><span>Docs</span>{{ drawer_caret('docs', 'right') }}</a>
+      <a href="/docs" data-tip="Docs" {% if path.startswith('/docs') %}aria-current="page"{% endif %}{{ opens_drawer('docs') }}{{ arrives('docs') }}><i class="fa-solid fa-book" aria-hidden="true"></i><span>Docs</span>{{ drawer_caret('docs', 'right') }}</a>
       {#- Each environment's docs site, once there's more than one to choose from; previews stay on the Docs page. #}
       {%- set docs_sites = ctx.docs_nav() if ctx else [] %}
       {% if docs_sites|length > 1 %}
@@ -142,7 +144,7 @@
       </div>
       {% endif %}
       {% if user.role == "admin" %}
-      <a href="/admin/projects" data-tip="Settings" {% if path.startswith('/admin') %}aria-current="page"{% endif %}{{ opens_drawer('settings') }}><i class="fa-solid fa-gear" aria-hidden="true"></i><span>Settings</span>{{ drawer_caret('settings', 'right') }}</a>
+      <a href="/admin/projects" data-tip="Settings" {% if path.startswith('/admin') %}aria-current="page"{% endif %}{{ opens_drawer('settings') }}{{ arrives('settings') }}><i class="fa-solid fa-gear" aria-hidden="true"></i><span>Settings</span>{{ drawer_caret('settings', 'right') }}</a>
       {% endif %}
     </nav>
     {% if section_nav == 'settings' %}{% include "admin/_settings_nav.html" %}
@@ -163,9 +165,9 @@
   <nav class="tab-bar" aria-label="Main">
     <a href="/" title="Dashboard" {% if path == '/' %}aria-current="page"{% endif %}><i class="fa-solid fa-gauge-high" aria-hidden="true"></i><span>Dashboard</span></a>
     {% if user.role != "viewer" %}<a href="/runs" title="Deploy" {% if in_deploy %}aria-current="page"{% endif %}><i class="fa-solid fa-rocket" aria-hidden="true"></i><span>Deploy</span></a>{% endif %}
-    <a href="/docs" title="Docs" {% if path.startswith('/docs') %}aria-current="page"{% endif %}{{ opens_drawer('docs') }}><i class="fa-solid fa-book" aria-hidden="true"></i><span>Docs</span>{{ drawer_caret('docs', 'up') }}</a>
+    <a href="/docs" title="Docs" {% if path.startswith('/docs') %}aria-current="page"{% endif %}{{ opens_drawer('docs') }}{{ arrives('docs') }}><i class="fa-solid fa-book" aria-hidden="true"></i><span>Docs</span>{{ drawer_caret('docs', 'up') }}</a>
     {% if user.role == "admin" %}
-    <a href="/admin/projects" title="Settings" {% if path.startswith('/admin') %}aria-current="page"{% endif %}{{ opens_drawer('settings') }}{% if section_nav != 'settings' %} data-drawer-arrive{% endif %}><i class="fa-solid fa-gear" aria-hidden="true"></i><span>Settings</span>{{ drawer_caret('settings', 'up') }}</a>
+    <a href="/admin/projects" title="Settings" {% if path.startswith('/admin') %}aria-current="page"{% endif %}{{ opens_drawer('settings') }}{{ arrives('settings') }}><i class="fa-solid fa-gear" aria-hidden="true"></i><span>Settings</span>{{ drawer_caret('settings', 'up') }}</a>
     {% endif %}
     <a href="/account" title="Account" {% if path.startswith('/account') %}aria-current="page"{% endif %}>{% if user.photo_version %}{{ avatar(user, "tab-avatar") }}{% else %}<i class="fa-regular fa-circle-user" aria-hidden="true"></i>{% endif %}<span>Account</span></a>
   </nav>

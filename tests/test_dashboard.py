@@ -80,9 +80,10 @@ def test_settings_area_is_for_admins(app, admin):
         'href="/admin/projects" title="Settings" aria-current="page" data-drawer-toggle aria-controls="section-nav"><i class="fa-solid fa-gear" aria-hidden="true"></i><span>Settings</span><i class="fa-solid fa-caret-up drawer-caret"'
         in " ".join(browser.get("/admin/users").text.split())
     )
-    # On a phone, coming to Settings from another page's tab bar opens its links.
-    assert "data-drawer-arrive" in browser.get("/").text
-    assert "data-drawer-arrive" not in browser.get("/admin/users").text
+    # On a phone or a tablet, coming to Settings or the docs from another page's icon opens their links.
+    assert " ".join(browser.get("/").text.split()).count("data-drawer-arrive") == 4
+    page = " ".join(browser.get("/admin/users").text.split())
+    assert page.count("data-drawer-arrive") == 2 and 'aria-controls="section-nav" data-drawer-arrive' not in page
     # The sections' column is open until it's folded away, which a cookie keeps.
     assert "section-folded" not in browser.get("/admin/users").text
     browser.cookies.set("duckbuild_section", "0")

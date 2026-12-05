@@ -75,9 +75,10 @@
   // The page last shown, so a reload of it isn't taken for arriving from the page before (web/section_motion.py).
   document.cookie = `duckbuild_page=${encodeURIComponent(decodeURIComponent(location.pathname))}; path=/; samesite=lax`;
 
-  // Coming to Settings from a phone's tab bar, its links are open, to choose where to go. Only that once: a reload or
-  // a link to one of its pages leaves them closed.
-  const arriving = sessionStorage.getItem("duckbuild_drawer_arrive") && document.querySelector(".section-nav");
+  // Coming to Settings or the docs from its icon on a phone or a tablet in portrait, where their links start closed,
+  // they're open, to choose where to go. Only that once: a reload or a link to one of its pages leaves them closed.
+  const arriving =
+    sessionStorage.getItem("duckbuild_drawer_arrive") && !wide.matches && document.querySelector(".section-nav");
   sessionStorage.removeItem("duckbuild_drawer_arrive");
   if (arriving) root.classList.add("drawer-arriving");
   setDrawer(Boolean(arriving));
@@ -110,7 +111,10 @@
     }
   }
 
-  const scrollKey = () => `duckbuild_section_scroll:${document.querySelector(".section-nav-title")?.textContent}`;
+  const scrollKey = () => {
+    const nav = document.querySelector(".section-nav");
+    return `duckbuild_section_scroll:${nav?.dataset.scrollKey ?? nav?.querySelector(".section-nav-title")?.textContent}`;
+  };
   document.addEventListener("DOMContentLoaded", () => {
     if (!document.querySelector(".section-nav")) return;
     const box = scroller();

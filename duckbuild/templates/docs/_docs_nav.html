@@ -1,20 +1,20 @@
 {#- A docs site's navigation, in the sidebar (or its drawer): see base.html. Rendered `with context` from a docs
     page, so it has `link`, `here`, `r`, `site` and `site_nav`. -#}
-{%- from "docs/_docs.html" import site_title, page_tree, picker with context %}
+{%- from "docs/_docs.html" import page_tree, picker with context %}
 {%- set current = r if r is defined and r else none %}
 {%- macro item(path, label, count=None, glyph=None, within=False) -%}
 <a href="{{ link(path) }}"{% if here == path %} aria-current="page"{% elif within %} aria-current="true"{% endif %}>
   {%- if glyph %}<i class="{{ glyph }}" aria-hidden="true"></i>{% endif %}<span>{{ label }}</span>{% if count %}<span class="section-count">{{ count }}</span>{% endif %}</a>
 {%- endmacro %}
-<nav class="section-nav docs-nav" id="section-nav" aria-labelledby="section-nav-title">
+{#- Headed Docs, as Settings is, with the picker of the project's other sites (if any) beneath. Each site keeps where
+    its links were scrolled to (nav.js). #}
+<nav class="section-nav docs-nav" id="section-nav" aria-labelledby="section-nav-title" data-scroll-key="{{ docs_base }}">
   <div class="section-nav-head">
-    {%- if pickers|length > 1 or docs_row.pr_number %}
-    <span class="visually-hidden" id="section-nav-title">{{ site_title() }}</span>
-    {{ picker() }}
-    {%- else %}
-    <span class="section-nav-title" id="section-nav-title">{{ site_title() }}</span>
-    {%- endif %}
+    <span class="section-nav-title" id="section-nav-title">Docs</span>
   </div>
+  {%- if pickers|length > 1 or docs_row.pr_number %}
+  <div class="docs-nav-picker">{{ picker() }}</div>
+  {%- endif %}
   <div class="section-nav-body">
     <ul class="section-links">
       <li>{{ item("", "Overview", glyph=glyphs.overview) }}</li>

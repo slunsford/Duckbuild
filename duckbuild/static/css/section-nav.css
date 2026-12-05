@@ -66,10 +66,10 @@
   text-transform: uppercase;
   color: var(--text-faint);
 }
-/* A docs site's picker of the project's other environments (and pull request previews) heads its links, as one
-   more row: the icon in the icons' column, the site's name where their names start. */
-.section-nav-head:has(.docs-picker) { padding-left: 0; }
-.section-nav-head .docs-picker {
+/* A docs site's picker of the project's other environments (and pull request previews), under the heading, heads its
+   links as one more row: the icon in the icons' column, the site's name where their names start. */
+.docs-nav-picker { flex: none; display: flex; }
+.docs-nav-picker .docs-picker {
   flex: 1;
   min-width: 0;
 
@@ -326,6 +326,13 @@
   }
 }
 @keyframes section-sheet-up { from { translate: 0 100%; } }
+/* On a tablet in portrait, the column opens and the page moves over with it. */
+@media (40rem <= width < 64rem) and (height >= 40rem) and (prefers-reduced-motion: no-preference) {
+  :root.drawer-arriving .has-section {
+    .section-nav { animation: section-open 280ms cubic-bezier(0.3, 0.7, 0.3, 1) both; }
+    .page { animation: section-page-over 280ms cubic-bezier(0.3, 0.7, 0.3, 1) both; }
+  }
+}
 
 /* Arriving from a page without it (base.html), the column opens and the page moves over with it. */
 @media (width >= 64rem) and (prefers-reduced-motion: no-preference) {
