@@ -166,7 +166,8 @@ def image_version(data: bytes) -> str:
 BUILT_IN_ICONS = [
     _built_in("yellow", "Yellow Duck"),
     _built_in("mallard", "Mallard"),
-    _built_in("blue", "Blue Duck"),
+    _built_in("white", "White Duck"),
+    _built_in("black", "Black Duck"),
 ]
 DEFAULT_ICON = BUILT_IN_ICONS[0]
 
