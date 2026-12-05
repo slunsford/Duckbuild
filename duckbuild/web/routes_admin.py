@@ -22,13 +22,15 @@ EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 def _branding_page(ctx: Ctx, *, values=None, errors=None, upload_errors=None, status: int = 200) -> Response:
     images = ctx.conn.execute("select kind, width, height from brand_images").fetchall()
+    built_in = branding.built_in_icon(ctx.instance)
     return ctx.render(
         "admin/branding.html",
         values=values or ctx.instance,
         errors=errors or {},
         upload_errors=upload_errors or {},
         built_in_icons=branding.BUILT_IN_ICONS,
-        built_in_icon=branding.built_in_icon(ctx.instance),
+        built_in_icon=built_in,
+        default_accent=(built_in and built_in.accent) or branding.DEFAULT_ACCENT,
         warnings={i["kind"]: branding.image_warnings(**i) for i in images},
         status_code=status,
     )
@@ -125,6 +127,20 @@ def pick_icon(ctx: Admin, icon: Annotated[str, Form()]) -> Response:
         None,
         {"built_in_icon": {"from": before, "to": name}},
     )
+    accent = branding.accent_after_picking(picked, ctx.instance["accent_color"])
+    if accent != ctx.instance["accent_color"]:
+        # The whole page is drawn again in the duck's accent.
+        ctx.conn.execute("update instance set accent_color = %s", (accent,))
+        audit.record(
+            ctx.conn,
+            ctx.user["id"],
+            "instance.branding",
+            "instance",
+            None,
+            {"accent_color": {"from": ctx.instance["accent_color"], "to": accent}},
+        )
+        if ctx.request.headers.get("HX-Request"):
+            return HTMLResponse("", headers={"HX-Refresh": "true"})
     return RedirectResponse("/admin/branding", status_code=303)
 
 

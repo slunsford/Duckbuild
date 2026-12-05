@@ -38,7 +38,7 @@
     border-radius: 5px;
   }
   &:hover { background: var(--sidebar-raised); border-color: var(--border-strong); }
-  &:focus-visible { outline: none; border-color: var(--accent); box-shadow: var(--focus-ring); }
+  &:focus-visible { outline: none; border-color: var(--accent-mark); box-shadow: var(--focus-ring); }
 }
 /* Collapsed, the field keeps the rail's full width, so its edges line up with the project picker and the nav. */
 

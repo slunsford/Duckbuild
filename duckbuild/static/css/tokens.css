@@ -9,6 +9,9 @@
   /* Links and accent text. In the dark it's the accent at a fixed lightness, keeping its hue and chroma, so any brand
      color reads clearly on the dark surface (about 8:1 for the default blue). Mixing with white washes it out. */
   --accent-strong: light-dark(color-mix(in oklab, var(--accent), black 18%), oklch(from var(--accent) 0.75 c h));
+  /* Icons, outlines and strokes drawn in the accent on a surface. In the dark a dark accent is lifted to a lightness
+     that stands out at 3:1 or more on the dark surfaces; filled things with white on them keep --accent. */
+  --accent-mark: light-dark(var(--accent), oklch(from var(--accent) max(l, 0.62) c h));
   --accent-soft: light-dark(color-mix(in oklab, var(--accent), transparent 88%), color-mix(in oklab, var(--accent), transparent 80%));
   --accent-ring: light-dark(color-mix(in oklab, var(--accent), transparent 70%), color-mix(in oklab, var(--accent), transparent 55%));
   --on-accent: white;

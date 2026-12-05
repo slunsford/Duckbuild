@@ -69,7 +69,7 @@ fieldset.schedule-form .schedule-fields { margin-top: 1rem; }
       border-radius: var(--radius);
       cursor: pointer;
 
-      &:has(:checked) { border-color: var(--accent); background: var(--accent-soft); }
+      &:has(:checked) { border-color: var(--accent-mark); background: var(--accent-soft); }
     }
   }
 

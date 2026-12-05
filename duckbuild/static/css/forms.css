@@ -12,7 +12,7 @@
   transition: border-color 120ms, box-shadow 120ms;
 
   &:hover { border-color: color-mix(in oklab, var(--border-strong), var(--text) 15%); }
-  &:focus-visible, &:focus { outline: none; border-color: var(--accent); box-shadow: var(--focus-ring); }
+  &:focus-visible, &:focus { outline: none; border-color: var(--accent-mark); box-shadow: var(--focus-ring); }
   &::placeholder { color: var(--text-faint); opacity: 1; }
   &[readonly] { background-color: var(--surface-sunken); box-shadow: none; }
 }
@@ -139,10 +139,10 @@ input[type="checkbox"] {
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.2 5 8.6 9.6 3.6' fill='none' stroke='white' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
     border-color: var(--accent);
   }
-  &:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  &:focus-visible { outline: 2px solid var(--accent-mark); outline-offset: 2px; }
 }
 
-input[type="radio"] { width: 1rem; height: 1rem; margin: 0; accent-color: var(--accent); }
+input[type="radio"] { width: 1rem; height: 1rem; margin: 0; accent-color: var(--accent-mark); }
 
 .field-hint { margin: 0; color: var(--text-muted); font-size: 0.875em; }
 .field-error { margin: 0; color: var(--danger); font-size: 0.875em; }
@@ -303,7 +303,7 @@ input[type="radio"] { width: 1rem; height: 1rem; margin: 0; accent-color: var(--
   i { font-size: 0.9em; }
   &:hover { --shine: 1; text-decoration: none; background-color: var(--surface-sunken); border-color: color-mix(in oklab, var(--border-strong), var(--text) 18%); }
   &:active { transform: translateY(0.5px); }
-  &:focus-visible { outline: none; box-shadow: var(--edges), var(--focus-ring); border-color: var(--accent); }
+  &:focus-visible { outline: none; box-shadow: var(--edges), var(--focus-ring); border-color: var(--accent-mark); }
   &:disabled { opacity: 0.6; cursor: progress; transform: none; --shine: 0; }
 
   &:is(.button-primary, .button-danger) {
@@ -358,7 +358,7 @@ input[type="radio"] { width: 1rem; height: 1rem; margin: 0; accent-color: var(--
     &::-webkit-color-swatch-wrapper { padding: 0; }
     &::-webkit-color-swatch { border: 0; border-radius: 5px; }
     &::-moz-color-swatch { border: 0; border-radius: 5px; }
-    &:focus-visible { outline: none; border-color: var(--accent); box-shadow: var(--focus-ring); }
+    &:focus-visible { outline: none; border-color: var(--accent-mark); box-shadow: var(--focus-ring); }
   }
   input.color-hex[type="text"] { flex: none; width: 7rem; font-family: var(--font-mono); font-size: 0.9em; }
 }
@@ -404,7 +404,7 @@ input[type="radio"] { width: 1rem; height: 1rem; margin: 0; accent-color: var(--
 
     &:hover { opacity: 1; }
     &:active { cursor: grabbing; }
-    &:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; opacity: 1; }
+    &:focus-visible { outline: 2px solid var(--accent-mark); outline-offset: 2px; opacity: 1; }
   }
 
   .step-row {
@@ -494,7 +494,7 @@ details.rotate {
   border-radius: 6px;
 
   &:hover { color: var(--icon-button-hover-fg); background: var(--icon-button-hover-bg); }
-  &:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  &:focus-visible { outline: 2px solid var(--accent-mark); outline-offset: 1px; }
 }
 
 /* A text area that also takes a dropped file. */
@@ -511,7 +511,7 @@ details.rotate {
 }
 
 [data-dropzone].is-over .dropzone {
-  border-color: var(--accent);
+  border-color: var(--accent-mark);
   background: var(--accent-soft);
 }
 
@@ -612,9 +612,9 @@ details.rotate {
     cursor: pointer;
 
     span { color: var(--text-muted); font-size: 0.875rem; }
-    &:hover { border-color: var(--accent); }
-    &:is([aria-current], :has(:checked)) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-    &:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px; }
+    &:hover { border-color: var(--accent-mark); }
+    &:is([aria-current], :has(:checked)) { border-color: var(--accent-mark); box-shadow: 0 0 0 1px var(--accent-mark); }
+    &:has(:focus-visible) { outline: 2px solid var(--accent-mark); outline-offset: 3px; }
   }
 }
 
@@ -682,7 +682,7 @@ details.rotate {
     &::-webkit-search-cancel-button { display: none; }
   }
   &:hover { border-color: var(--border-strong); }
-  &:focus-within { border-color: var(--accent); box-shadow: var(--focus-ring); }
+  &:focus-within { border-color: var(--accent-mark); box-shadow: var(--focus-ring); }
 }
 /* The `/` hint and the × sit in the same place at the field's right end: the hint while it's empty, the × once
    there's something to clear. */

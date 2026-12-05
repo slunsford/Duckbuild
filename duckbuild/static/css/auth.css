@@ -2,7 +2,7 @@
   padding: 2rem;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-top: 3px solid var(--accent);
+  border-top: 3px solid var(--accent-mark);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lg);
 
@@ -82,7 +82,7 @@
     border: 1.5px dashed var(--border-strong);
   }
   &:not(.has-photo) .photo-hover { display: none; }
-  &:not(.has-photo):is(:hover, .is-dropping) .photo-placeholder { color: var(--accent-strong); border-color: var(--accent); background: var(--accent-soft); }
+  &:not(.has-photo):is(:hover, .is-dropping) .photo-placeholder { color: var(--accent-strong); border-color: var(--accent-mark); background: var(--accent-soft); }
   .photo-hover {
     position: absolute;
     inset: 0;
@@ -96,8 +96,8 @@
     transition: opacity 150ms;
   }
   &:hover .photo-hover, &:has(input:focus-visible) .photo-hover, &.is-dropping .photo-hover { opacity: 1; }
-  &:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px; }
-  &.is-dropping { outline: 2px solid var(--accent); outline-offset: 3px; }
+  &:has(input:focus-visible) { outline: 2px solid var(--accent-mark); outline-offset: 3px; }
+  &.is-dropping { outline: 2px solid var(--accent-mark); outline-offset: 3px; }
 }
 
 /* Removing the photo: a small button on the avatar's edge, shown on hover, or always where there's no hover. */
@@ -119,7 +119,7 @@
     box-shadow: var(--shadow-sm);
     cursor: pointer;
     &:hover { color: var(--danger); }
-    &:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    &:focus-visible { outline: 2px solid var(--accent-mark); outline-offset: 2px; }
   }
 }
 @media (hover: hover) {
@@ -240,7 +240,7 @@
 
   svg { flex: none; }
   &:hover { background-color: light-dark(#f3f3f3, #3b3b3b); border-color: light-dark(#8c8c8c, #3b3b3b); }
-  &:focus-visible { border-color: var(--accent); }
+  &:focus-visible { border-color: var(--accent-mark); }
 }
 
 /* Notifications on the Account page: the devices, then turning it on for this one. */

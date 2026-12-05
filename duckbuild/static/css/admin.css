@@ -14,7 +14,7 @@
   .role-form select { margin-block: 0; font-size: 16px; }
 }
 
-.invite-link { border-color: var(--accent); }
+.invite-link { border-color: var(--accent-mark); }
 
 .audit-detail {
   max-width: 32rem;
@@ -52,8 +52,8 @@
     border-radius: var(--radius);
     cursor: pointer;
     &:hover { border-color: var(--border-strong); background: var(--hover); }
-    &[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-    &:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    &[aria-pressed="true"] { border-color: var(--accent-mark); box-shadow: 0 0 0 1px var(--accent-mark); }
+    &:focus-visible { outline: 2px solid var(--accent-mark); outline-offset: 2px; }
   }
   img { display: block; width: 100%; height: 100%; }
 }

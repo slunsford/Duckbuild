@@ -23,7 +23,7 @@
     <input id="accent_color" name="accent_color" type="color" value="{{ values.accent_color }}" data-css-var="--accent"
            hx-post="/admin/branding/accent" hx-trigger="change" hx-target="next .color-status" hx-swap="innerHTML">
     <input class="color-hex" type="text" value="{{ values.accent_color }}" data-color-hex="accent_color" aria-label="Accent Color Hex Code" maxlength="9" autocomplete="off" spellcheck="false">
-    <button class="button button-small" type="button" data-color-reset="accent_color" data-default="#0b6a94"{% if values.accent_color|lower == "#0b6a94" %} hidden{% endif %}><i class="fa-solid fa-rotate-left" aria-hidden="true"></i>Reset to Default</button>
+    <button class="button button-small" type="button" data-color-reset="accent_color" data-default="{{ default_accent }}"{% if values.accent_color|lower == default_accent %} hidden{% endif %}><i class="fa-solid fa-rotate-left" aria-hidden="true"></i>Reset to Default</button>
     <span class="color-status" role="status" aria-live="polite"></span>
   </div>
   {% if errors.get('accent_color') %}<p class="field-error">{{ errors.accent_color }}</p>{% endif %}

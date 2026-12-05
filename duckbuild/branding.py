@@ -150,12 +150,13 @@ class BuiltInIcon:
     label: str
     data: bytes
     version: str
+    accent: str | None  # The accent color picking it sets, if it has one of its own.
 
 
-def _built_in(name: str, label: str) -> BuiltInIcon:
+def _built_in(name: str, label: str, accent: str | None = None) -> BuiltInIcon:
     # Each PNG is exported from the SVG beside it, which the picker shows.
     data = resources.files("duckbuild").joinpath("static", "img", f"duck-{name}.png").read_bytes()
-    return BuiltInIcon(name, label, data, image_version(data))
+    return BuiltInIcon(name, label, data, image_version(data), accent)
 
 
 def image_version(data: bytes) -> str:
@@ -165,11 +166,21 @@ def image_version(data: bytes) -> str:
 # The icons to pick from instead of uploading one. The first is the default.
 BUILT_IN_ICONS = [
     _built_in("yellow", "Yellow Duck"),
-    _built_in("mallard", "Mallard"),
+    _built_in("mallard", "Mallard", accent="#0c5234"),  # Darker than its head, which stands out on it.
     _built_in("white", "White Duck"),
     _built_in("black", "Black Duck"),
 ]
 DEFAULT_ICON = BUILT_IN_ICONS[0]
+DEFAULT_ACCENT = "#0b6a94"
+
+
+def accent_after_picking(picked: BuiltInIcon, current: str) -> str:
+    """The accent color once a duck is picked. A duck's own color is its default accent, in place of the app's: an
+    accent that is still a default follows the duck, and one set by hand is kept."""
+    defaults = {DEFAULT_ACCENT} | {i.accent for i in BUILT_IN_ICONS if i.accent}
+    if current not in defaults:
+        return current
+    return picked.accent or DEFAULT_ACCENT
 
 
 def built_in_icon(instance: dict[str, Any]) -> BuiltInIcon | None:

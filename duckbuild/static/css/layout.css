@@ -109,7 +109,7 @@
 
     &::-webkit-details-marker { display: none; }
     &:hover { border-color: var(--border-strong); }
-    &:focus-visible { outline: none; box-shadow: var(--focus-ring); border-color: var(--accent); }
+    &:focus-visible { outline: none; box-shadow: var(--focus-ring); border-color: var(--accent-mark); }
     > .fa-chevron-down { flex: none; margin-left: 0.3rem; font-size: 0.65em; color: var(--text-muted); transition: transform 150ms; }
   }
   &[open] summary > .fa-chevron-down { transform: rotate(180deg); }
@@ -220,12 +220,12 @@
 
     i { flex: none; width: 1.25rem; text-align: center; font-size: 1.05rem; }
     &:hover { color: var(--text); background: var(--hover); }
-    &:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+    &:focus-visible { outline: 2px solid var(--accent-mark); outline-offset: -2px; }
     &[aria-current="page"] {
       color: var(--text);
       background: var(--sidebar-current);
       box-shadow: none;
-      i { color: var(--accent); }
+      i { color: var(--accent-mark); }
     }
   }
 }
@@ -360,11 +360,11 @@
     > span:not(.avatar) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     &:hover { text-decoration: none; color: var(--text); }
     &[aria-current="page"] { color: var(--accent-strong); background: var(--accent-soft); }
-    &:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+    &:focus-visible { outline: 2px solid var(--accent-mark); outline-offset: -2px; }
   }
   /* With a photo, Account shows it in place of the icon, ringed in the accent while current. */
   .tab-avatar { width: 1.6rem; height: 1.6rem; }
-  [aria-current="page"] .tab-avatar { box-shadow: 0 0 0 2px var(--accent); }
+  [aria-current="page"] .tab-avatar { box-shadow: 0 0 0 2px var(--accent-mark); }
 }
 @media (width < 40rem), (width < 64rem) and (height < 40rem) {
   .has-sidebar .page { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
@@ -526,8 +526,8 @@
       transition: background-color 120ms;
     }
     &:hover { color: var(--text); text-decoration: none; &::after { background: var(--border-strong); } }
-    &:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; border-radius: var(--radius); }
-    &[aria-current="page"] { color: var(--text); i { color: var(--accent); } &::after { background: var(--accent); } }
+    &:focus-visible { outline: 2px solid var(--accent-mark); outline-offset: -4px; border-radius: var(--radius); }
+    &[aria-current="page"] { color: var(--text); i { color: var(--accent-mark); } &::after { background: var(--accent-mark); } }
   }
 }
 
@@ -621,7 +621,7 @@
 
   i { flex: none; width: 1.25rem; text-align: center; }
   &:hover { color: var(--text); background: var(--hover); }
-  &:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  &:focus-visible { outline: 2px solid var(--accent-mark); outline-offset: -2px; }
 }
 
 @media (width >= 64rem), (width >= 40rem) and (height >= 40rem) {

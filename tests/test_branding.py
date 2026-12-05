@@ -105,8 +105,23 @@ def test_a_built_in_icon_can_be_picked(admin, sql):
     # It's kept by name, not copied, so a redrawn duck shows up without picking it again.
     assert sql.execute("select built_in_icon from instance").fetchone() == {"built_in_icon": "mallard"}
     assert not sql.execute("select 1 from brand_images where kind = 'icon'").fetchall()
+    # The mallard brings a deep green as the accent color, and the page is drawn again in it.
+    assert sql.execute("select accent_color from instance").fetchone() == {"accent_color": "#0c5234"}
+    sql.execute("update instance set accent_color = '#0b6a94'")
+    picking = browser.post(
+        "/admin/branding/icon/pick", data={"icon": "mallard"}, headers={"HX-Request": "true"}
+    )
+    assert picking.headers["HX-Refresh"] == "true"
+    assert 'data-default="#0c5234" hidden' in browser.get("/admin/branding").text  # Reset goes to the green.
     browser.post("/admin/branding/icon/pick", data={"icon": "yellow"})
     assert picked() == ["yellow"] and browser.get("/brand/icon.png").content == default
+    # Another duck takes the mallard's green back to the default.
+    assert sql.execute("select accent_color from instance").fetchone() == {"accent_color": "#0b6a94"}
+    # An accent set by hand is kept, whichever duck is picked.
+    sql.execute("update instance set accent_color = '#ff6600'")
+    for icon in ("mallard", "white"):
+        browser.post("/admin/branding/icon/pick", data={"icon": icon})
+        assert sql.execute("select accent_color from instance").fetchone() == {"accent_color": "#ff6600"}
     assert browser.post("/admin/branding/icon/pick", data={"icon": "goose"}).status_code == 404
 
 

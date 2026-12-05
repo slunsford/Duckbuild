@@ -21,7 +21,7 @@
 
     &::-webkit-details-marker { display: none; }
     &:hover { border-color: var(--border-strong); }
-    &:focus-visible { outline: none; box-shadow: var(--focus-ring); border-color: var(--accent); }
+    &:focus-visible { outline: none; box-shadow: var(--focus-ring); border-color: var(--accent-mark); }
     > .fa-layer-group { font-size: 0.85em; color: var(--text-muted); }
     > .fa-chevron-down { font-size: 0.65em; color: var(--text-muted); transition: transform 150ms; }
   }
@@ -113,8 +113,8 @@
   box-shadow: var(--shadow-sm);
   transition: border-color 120ms;
 
-  &:hover { text-decoration: none; border-color: var(--accent); }
-  &:focus-visible { outline: none; border-color: var(--accent); box-shadow: var(--focus-ring); }
+  &:hover { text-decoration: none; border-color: var(--accent-mark); }
+  &:focus-visible { outline: none; border-color: var(--accent-mark); box-shadow: var(--focus-ring); }
 }
 .docs-card-title {
   display: flex;
@@ -497,7 +497,7 @@ tr[data-filter-row]:not(:has(~ tr:not([hidden]))) > td { border-bottom: 0; }
     &.warning { --tone: var(--warn); }
     &.danger { --tone: var(--danger); }
     &.info { --tone: var(--series-1); }
-    &.accent { --tone: var(--accent); }
+    &.accent { --tone: var(--accent-mark); }
   }
 }
 /* A hand-written page is one width throughout, so text, callouts, tables and cards share both edges: the page's
@@ -700,16 +700,16 @@ html:has(.docs-graph-full[open]) { overflow: hidden; }
 .docs-graph-block:has(input[value="layer"]:checked) .graph-node[class*="layer-"] {
   .graph-status { fill: var(--layer); }
   .graph-box { fill: color-mix(in oklab, var(--layer), var(--surface) 88%); stroke: color-mix(in oklab, var(--layer), var(--border-strong) 55%); }
-  &.is-focus .graph-box { stroke: var(--accent); stroke-width: 2; }
-  &:is(a):hover .graph-box, &.is-lit .graph-box { stroke: var(--accent); }
+  &.is-focus .graph-box { stroke: var(--accent-mark); stroke-width: 2; }
+  &:is(a):hover .graph-box, &.is-lit .graph-box { stroke: var(--accent-mark); }
 }
 
 .graph-edge {
   fill: none;
   stroke: var(--border-strong);
   stroke-width: 1.25;
-  &.is-near { stroke: color-mix(in oklab, var(--accent), var(--border-strong) 45%); }
-  &.is-lit { stroke: var(--accent); stroke-width: 2; }
+  &.is-near { stroke: color-mix(in oklab, var(--accent-mark), var(--border-strong) 45%); }
+  &.is-lit { stroke: var(--accent-mark); stroke-width: 2; }
 }
 
 .graph-node {
@@ -723,7 +723,7 @@ html:has(.docs-graph-full[open]) { overflow: hidden; }
   .graph-title { fill: var(--text); font-size: 13px; font-weight: 500; }
   .graph-kind { fill: var(--text-muted); font-size: 11px; }
   &.is-focus {
-    .graph-box { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; }
+    .graph-box { fill: var(--accent-soft); stroke: var(--accent-mark); stroke-width: 1.5; }
     .graph-title { font-weight: 650; }
   }
   &.is-more {
@@ -734,9 +734,9 @@ html:has(.docs-graph-full[open]) { overflow: hidden; }
 a.graph-node {
   cursor: pointer;
   &:hover { text-decoration: none; }
-  &:hover .graph-box, &.is-lit .graph-box { stroke: var(--accent); fill: var(--accent-soft); }
+  &:hover .graph-box, &.is-lit .graph-box { stroke: var(--accent-mark); fill: var(--accent-soft); }
   &:focus { outline: none; }
-  &:focus-visible .graph-box { stroke: var(--accent); stroke-width: 3; }
+  &:focus-visible .graph-box { stroke: var(--accent-mark); stroke-width: 3; }
 }
 
 .docs-lineage-columns {

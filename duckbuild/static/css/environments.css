@@ -356,5 +356,5 @@
   border-radius: var(--radius);
 
   p { display: flex; align-items: center; gap: 0.6rem; margin: 0; font-weight: 500; }
-  i { color: var(--accent); }
+  i { color: var(--accent-mark); }
 }
