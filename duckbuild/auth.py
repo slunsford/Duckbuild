@@ -124,14 +124,16 @@ def open_invite(conn: Conn, token: str, *, lock: bool = False) -> dict[str, Any]
 RECOVERY_LIFETIME = timedelta(hours=1)
 
 
-def use_passkeys(conn: Conn, base_url: str) -> list[tuple[str, str]]:
+def use_passkeys(conn: Conn, base_url: str, host: str) -> list[tuple[str, str]]:
     """Switch sign-in back to passkeys. If no admin could then sign in, return a one-time link for each admin
-    without a passkey, as (email, url), to add one to their account. Older unused links for them stop working."""
+    without a passkey for this host, as (email, url), to add one to their account. Older unused links for them stop
+    working."""
     conn.execute("update instance set sign_in_method = 'passkeys'")
     audit.record(conn, None, "sign_in.method", "instance", None, {"method": "passkeys", "via": "cli"})
     admins = conn.execute(
-        "select id, email, exists (select 1 from passkeys p where p.user_id = u.id) as has_passkey"
-        " from users u where role = 'admin' and disabled_at is null order by id"
+        "select id, email, exists (select 1 from passkeys p where p.user_id = u.id and p.rp_id = %s) as has_passkey"
+        " from users u where role = 'admin' and disabled_at is null order by id",
+        (host,),
     ).fetchall()
     if any(a["has_passkey"] for a in admins):
         return []

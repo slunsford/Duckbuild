@@ -174,6 +174,12 @@ class GitHubApp:
         """The app's webhook settings: URL and content type (never its secret)."""
         return self._request("GET", "/app/hook/config", app_jwt(self.app_id, self.key_pem, self.clock()))
 
+    def set_hook_url(self, url: str) -> None:
+        """Send the app's webhooks to a new URL, as when the instance moves to a new host."""
+        self._request(
+            "PATCH", "/app/hook/config", app_jwt(self.app_id, self.key_pem, self.clock()), {"url": url}
+        )
+
     def installation(self, repo: str) -> dict[str, Any]:
         """The app's installation on a repository, with the permissions it has accepted."""
         return self._request(

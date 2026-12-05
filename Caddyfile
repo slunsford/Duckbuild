@@ -1,6 +1,23 @@
 # Terminates HTTPS for the web app. Caddy gets and renews the certificate on its own, so
 # DOMAIN must resolve to this host and ports 80 and 443 must be open.
+{
+	on_demand_tls {
+		ask http://web:8000/internal/old-host
+	}
+}
+
 {$DOMAIN} {
 	encode zstd gzip
+	# Only Caddy asks this, from inside.
+	respond /internal/* 404
 	reverse_proxy web:8000
+}
+
+# A host name the instance has moved from, while its DNS still points here: it gets a certificate when first visited,
+# once the web app confirms it's one of them, and sends each page on to the same page at DOMAIN.
+https:// {
+	tls {
+		on_demand
+	}
+	redir https://{$DOMAIN}{uri}
 }

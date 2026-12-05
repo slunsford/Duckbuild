@@ -5,7 +5,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Form
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
-from duckbuild import audit, auth, oidc
+from duckbuild import audit, auth, hosts, oidc
 from duckbuild.oidc import OIDCError
 from duckbuild.web.context import Admin, Ctx, NotFound, Public
 from duckbuild.web.routes_auth import _safe_next, _set_session
@@ -80,6 +80,7 @@ def callback(
             return _page(ctx, error=f"The test sign-in didn't work. {e}", status=400)
         return ctx.render("auth/login.html", next=login["next"], error=str(e), status_code=400)
     oidc.signed_in(ctx.conn, user_id, identity)
+    hosts.oidc_signed_in(ctx.conn, ctx.settings.rp_id)
     response = RedirectResponse(_safe_next(login["next"]), status_code=303)
     _set_session(response, ctx, auth.create_session(ctx.conn, user_id))
     return response

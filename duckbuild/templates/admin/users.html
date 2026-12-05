@@ -13,6 +13,14 @@
 </section>
 {% endif %}
 
+{% if passkey_link %}
+<section class="panel invite-link" role="status">
+  <h2>Passkey Link Created</h2>
+  <p>{% if can_email %}It's being emailed to {{ passkey_for }}. You can also share it.{% else %}Send this link to {{ passkey_for }}.{% endif %} It works once, for 7 days, and won't be shown again.</p>
+  {{ copy_field(passkey_link, "Passkey Link", "Copy Passkey Link") }}
+</section>
+{% endif %}
+
 <section class="panel">
   <header class="panel-header">
     <h2>Accounts</h2>
@@ -23,7 +31,7 @@
     <tbody>
       {% for u in users %}
       <tr {% if u.disabled_at %}class="is-disabled"{% endif %}>
-        <td class="card-head"><span class="person">{{ avatar(u, "avatar-small") }}{{ u.display_name }}</span>{% if u.disabled_at %} <span class="status status-muted"><i class="fa-solid fa-pause" aria-hidden="true"></i>Disabled</span>{% endif %}</td>
+        <td class="card-head"><span class="person">{{ avatar(u, "avatar-small") }}{{ u.display_name }}</span>{% if u.disabled_at %} <span class="status status-muted"><i class="fa-solid fa-pause" aria-hidden="true"></i>Disabled</span>{% elif u.id in needing %} <span class="status status-warn" title="None for {{ host }}"><i class="fa-solid fa-key" aria-hidden="true"></i>No Passkey</span>{% endif %}</td>
         <td data-label="Email">{{ u.email }}</td>
         <td data-label="Role">
           {% if u.id == user.id %}{{ u.role|capitalize }}{% else %}
@@ -37,6 +45,9 @@
         </td>
         <td data-label="Last Sign-in">{{ datetime(u.last_sign_in) }}</td>
         <td class="row-actions">
+          {% if u.id in needing %}
+          <form method="post" action="/admin/users/{{ u.id }}/passkey-link"><button class="link-button">Passkey Link</button></form>
+          {% endif %}
           {% if u.id != user.id %}
           <form method="post" action="/admin/users/{{ u.id }}/{{ 'enable' if u.disabled_at else 'disable' }}">
             <button class="link-button {% if not u.disabled_at %}danger{% endif %}">{{ "Enable" if u.disabled_at else "Disable" }}</button>

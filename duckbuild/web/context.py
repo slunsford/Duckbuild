@@ -9,7 +9,7 @@ from fastapi import Depends, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
-from duckbuild import auth
+from duckbuild import auth, hosts
 from duckbuild.db import Conn
 from duckbuild.settings import Settings
 
@@ -72,6 +72,12 @@ class Ctx:
         ).fetchall()
         prefix = "/docs/" if len(self.projects) == 1 else f"/docs/{self.project['slug']}/"
         return [(f"{prefix}{r['slug']}/", r["name"]) for r in rows]
+
+    def host_change(self) -> dict[str, Any] | None:
+        """The move to this host name, with what's left of it, for admins on the Settings pages."""
+        if not self.can("admin"):
+            return None
+        return hosts.latest(self.conn, self.settings)
 
     def members(self) -> list[dict[str, Any]]:
         """Everyone with an active account, by name, for fields that suggest people."""

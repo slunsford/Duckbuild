@@ -29,7 +29,7 @@ docker compose up -d
 docker compose exec web duckbuild setup-code    # prints a one-time setup code
 ```
 
-Caddy serves the app over HTTPS at `DOMAIN` and gets its certificate on its own. Open `DUCKBUILD_BASE_URL/setup`, enter the code and register the first admin's passkey. `DUCKBUILD_BASE_URL` can't change afterward without losing every passkey, so choose the final host name first. The worker installs dbt itself, from the release channel chosen under Settings › Updates, and keeps it current; an environment can pin a version instead. To have people sign in through an OIDC provider such as Entra ID instead, set it up and test it under Settings › Sign-in; if it ever stops working, `docker compose exec web duckbuild use-passkeys` switches back. If no admin has a passkey, it prints a one-time link for each admin to add one, good for an hour.
+Caddy serves the app over HTTPS at `DOMAIN` and gets its certificate on its own. Open `https://DOMAIN/setup`, enter the code and register the first admin's passkey. To move to another host name later, point its DNS here, keep the old name's, change `DOMAIN` and restart: everyone gets a link to add a passkey for the new name, and Settings lists anything left to do. The worker installs dbt itself, from the release channel chosen under Settings › Updates, and keeps it current; an environment can pin a version instead. To have people sign in through an OIDC provider such as Entra ID instead, set it up and test it under Settings › Sign-in; if it ever stops working, `docker compose exec web duckbuild use-passkeys` switches back. If no admin has a passkey for the current host name, it prints a one-time link for each admin to add one, good for an hour.
 
 Back up two things: the Postgres volume (`docker compose exec postgres pg_dump -U duckbuild duckbuild`), which holds all config and every sealed token, and the secrets key pair, which is the only way to open them. Keep `DUCKBUILD_SIGN_IN_KEY` with it if people use single sign-on.
 
@@ -47,7 +47,7 @@ On a fresh Ubuntu 26.04 Droplet (4 GB of RAM or more, created with your SSH key)
    cd ~/duckbuild && docker run --rm ghcr.io/slunsford/duckbuild:stable tar -C /app/deploy -c . | tar -x
    ```
 
-4. `cp .env.example .env` and set `DUCKBUILD_BASE_URL`, `DOMAIN` and `POSTGRES_PASSWORD`. To start on other images, such as your fork's, set `DUCKBUILD_IMAGE` too (all lowercase), and take the files from that image instead. If it's private, run `docker login ghcr.io` first, with a token that can read packages.
+4. `cp .env.example .env` and set `DOMAIN` and `POSTGRES_PASSWORD`. To start on other images, such as your fork's, set `DUCKBUILD_IMAGE` too (all lowercase), and take the files from that image instead. If it's private, run `docker login ghcr.io` first, with a token that can read packages.
 5. Run `docker run --rm ghcr.io/slunsford/duckbuild:stable duckbuild keygen >> .env` once, which adds the keys, and keep a copy of them off the host. It's `docker run`, not `docker compose run`, because Compose won't start anything until the keys are set. Run `docker compose up -d`.
 
 ### Updates

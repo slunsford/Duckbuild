@@ -431,14 +431,14 @@ def set_up_with_sso_only(app, sql, provider) -> None:
 
 def test_use_passkeys_gives_admins_without_one_a_way_back_in(app, sql, provider):
     set_up_with_sso_only(app, sql, provider)
-    links = auth.use_passkeys(sql, ORIGIN)
+    links = auth.use_passkeys(sql, ORIGIN, "testserver")
     assert sql.execute("select sign_in_method from instance").fetchone()["sign_in_method"] == "passkeys"
     assert [email for email, _ in links] == ["ada@example.com"]
     path = links[0][1].removeprefix(ORIGIN)
 
     # Running it again replaces the link; the first one stops working.
     stale = path
-    path = auth.use_passkeys(sql, ORIGIN)[0][1].removeprefix(ORIGIN)
+    path = auth.use_passkeys(sql, ORIGIN, "testserver")[0][1].removeprefix(ORIGIN)
     browser, authenticator = app.browser(), Authenticator(ORIGIN)
     assert browser.get(stale).status_code == 404
     page = browser.get(path)
@@ -457,12 +457,12 @@ def test_use_passkeys_gives_admins_without_one_a_way_back_in(app, sql, provider)
     assert fresh.get("/account").status_code == 200
 
     # With an admin who has a passkey, nobody gets a link.
-    assert auth.use_passkeys(sql, ORIGIN) == []
+    assert auth.use_passkeys(sql, ORIGIN, "testserver") == []
 
 
 def test_recovery_links_dont_work_under_single_sign_on(app, sql, provider):
     set_up_with_sso_only(app, sql, provider)
-    path = auth.use_passkeys(sql, ORIGIN)[0][1].removeprefix(ORIGIN)
+    path = auth.use_passkeys(sql, ORIGIN, "testserver")[0][1].removeprefix(ORIGIN)
     sql.execute("update instance set sign_in_method = 'oidc'")
     browser = app.browser()
     assert browser.get(path).status_code == 404

@@ -8,8 +8,9 @@ x-image: &image
   image: ${DUCKBUILD_IMAGE:-ghcr.io/slunsford/duckbuild:stable}
   build: .
 
-x-database: &database
+x-environment: &environment
   DATABASE_URL: postgresql://duckbuild:${POSTGRES_PASSWORD:?set in .env}@postgres/duckbuild
+  DUCKBUILD_BASE_URL: https://${DOMAIN:?set in .env}
 
 services:
   web:
@@ -19,8 +20,7 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      <<: *database
-      DUCKBUILD_BASE_URL: ${DUCKBUILD_BASE_URL:?set in .env}
+      <<: *environment
       # The web app seals secrets but can't open them: it gets the public key only.
       DUCKBUILD_SECRETS_PUBLIC_KEY: ${DUCKBUILD_SECRETS_PUBLIC_KEY:?make the keys with `docker run --rm ghcr.io/slunsford/duckbuild:stable duckbuild keygen >> .env`}
       # Encrypts the web app's own key for single sign-on. No other service gets it.
@@ -43,8 +43,7 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      <<: *database
-      DUCKBUILD_BASE_URL: ${DUCKBUILD_BASE_URL:?set in .env}
+      <<: *environment
       # Only the worker can open sealed tokens.
       DUCKBUILD_SECRETS_PUBLIC_KEY: ${DUCKBUILD_SECRETS_PUBLIC_KEY:?set in .env}
       DUCKBUILD_SECRETS_PRIVATE_KEY: ${DUCKBUILD_SECRETS_PRIVATE_KEY:?set in .env}
@@ -82,8 +81,7 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      <<: *database
-      DUCKBUILD_BASE_URL: ${DUCKBUILD_BASE_URL:?set in .env}
+      <<: *environment
 
   # Checks for a newer image on the track Settings › Updates follows, in the repository its image was published
   # to, and installs it as that page says. It's the only
@@ -97,8 +95,7 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      <<: *database
-      DUCKBUILD_BASE_URL: ${DUCKBUILD_BASE_URL:?set in .env}
+      <<: *environment
       # Only for a private image: a registry user and a token that can read packages.
       DUCKBUILD_REGISTRY_USER: ${DUCKBUILD_REGISTRY_USER:-}
       DUCKBUILD_REGISTRY_TOKEN: ${DUCKBUILD_REGISTRY_TOKEN:-}

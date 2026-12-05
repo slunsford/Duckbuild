@@ -25,6 +25,7 @@ from duckbuild import (
     deployments,
     diffs,
     github,
+    hosts,
     ingest,
     invites,
     job_webhooks,
@@ -267,6 +268,10 @@ class Worker:
                     self.deliver_invites()
                 except Exception:
                     log.exception("Delivering invite email failed; retrying shortly")
+                try:
+                    self.follow_host_change()
+                except Exception:
+                    log.exception("Following the move to a new host name failed; retrying shortly")
                 try:
                     self.deliver_pushes()
                 except Exception:
@@ -1243,6 +1248,14 @@ class Worker:
     def deliver_invites(self) -> int:
         with self.connect() as conn:
             return invites.deliver_pending(conn, self.settings)
+
+    def follow_host_change(self) -> None:
+        """After the instance moves to a new host name: email people their links to add a passkey for it, and point
+        the GitHub App's webhook at it."""
+        with self.connect() as conn:
+            hosts.deliver_pending(conn, self.settings)
+            if conn.execute("select 1 from host_changes where github_status = 'pending'").fetchone():
+                hosts.point_github_hook(conn, self.settings, self.github_config(conn).app)
 
     def deliver_pushes(self) -> int:
         with self.connect() as conn:

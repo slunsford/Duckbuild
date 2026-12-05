@@ -34,6 +34,7 @@ RESERVED_SLUGS = frozenset(
         "environments",
         "favicon",
         "healthz",
+        "internal",
         "invite",
         "jobs",
         "jump",

@@ -2,12 +2,13 @@
 
 import re
 from typing import Annotated, Any
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Form, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from psycopg import sql
 
-from duckbuild import audit, auth, branding, directory, invites
+from duckbuild import audit, auth, branding, directory, hosts, invites
 from duckbuild.oidc import OIDCError
 from duckbuild.web.context import Admin, Ctx, NotFound, Public
 
@@ -194,6 +195,8 @@ def _users_page(
     *,
     invite_link: str | None = None,
     invited: str | None = None,
+    passkey_link: str | None = None,
+    passkey_for: str | None = None,
     error: str | None = None,
     status: int = 200,
 ):
@@ -208,9 +211,19 @@ def _users_page(
         " email_status::text as email_status, email_error from invites"
         " where accepted_at is null and expires_at > now() order by created_at desc"
     ).fetchall()
+    # Under passkeys, the people who had one but have none for this host, as after the instance moved to it.
+    needing = (
+        {p["id"]: p for p in hosts.needing_passkeys(ctx.conn, ctx.settings.rp_id)}
+        if ctx.instance["sign_in_method"] == "passkeys"
+        else {}
+    )
     return ctx.render(
         "admin/users.html",
         users=users,
+        needing=needing,
+        host=ctx.settings.rp_id,
+        passkey_link=passkey_link,
+        passkey_for=passkey_for,
         invites=pending,
         can_email=invites.can_email(ctx.instance, ctx.settings),
         from_directory=directory.available(ctx.instance),
@@ -275,6 +288,27 @@ def invite_user(email: Annotated[str, Form()], role: Annotated[str, Form()], ctx
         invites.queue_email(ctx.conn, ctx.settings, auth.token_hash(token), token)
     # Shown once: only the token's hash is kept.
     return _users_page(ctx, invite_link=f"{ctx.settings.base_url}/invite/{token}", invited=email)
+
+
+@router.post("/users/{user_id}/passkey-link")
+def passkey_link(user_id: int, ctx: Admin) -> Response:
+    """A one-time link for someone with no passkey for this host to add one, emailed when Resend is set up."""
+    person = next(
+        (p for p in hosts.needing_passkeys(ctx.conn, ctx.settings.rp_id) if p["id"] == user_id), None
+    )
+    if person is None or ctx.instance["sign_in_method"] != "passkeys":
+        raise NotFound()
+    email = invites.can_email(ctx.instance, ctx.settings)
+    link = hosts.issue_link(ctx.conn, ctx.settings, user_id, email=email)
+    return _users_page(ctx, passkey_link=link, passkey_for=person["display_name"])
+
+
+@router.post("/host-changes/{change_id}/dismiss")
+def dismiss_host_change(change_id: int, ctx: Admin) -> Response:
+    assert ctx.user is not None
+    hosts.dismiss(ctx.conn, change_id, ctx.user["id"])
+    back = urlsplit(ctx.request.headers.get("referer", "")).path
+    return RedirectResponse(back if back.startswith("/admin/") else "/admin", status_code=303)
 
 
 @router.post("/invites/{invite_id}/revoke")

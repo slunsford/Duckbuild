@@ -40,7 +40,8 @@ def main() -> None:
         help="Print only the semantic layer's pair or the sign-in key, to add to an existing .env without replacing its secrets keys",
     )
     commands.add_parser(
-        "use-passkeys", help="Switch sign-in back to passkeys, if single sign-on stops working"
+        "use-passkeys",
+        help="Switch sign-in back to passkeys, if single sign-on stops working, with a link for each admin who has none",
     )
     commands.add_parser(
         "setup-code", help="Print a new one-time setup code, and only that (the one in the log stops working)"
@@ -90,15 +91,17 @@ def main() -> None:
 
             settings = get_settings()
             with db.Conn.connect(settings.database_url, row_factory=dict_row) as conn:
-                links = auth.use_passkeys(conn, settings.base_url)
+                links = auth.use_passkeys(conn, settings.base_url, settings.rp_id)
             if not links:
                 print(
                     "People sign in with passkeys again."
                     " Anyone without a passkey can't sign in until single sign-on is back."
                 )
             else:
-                print("People sign in with passkeys again, but no admin has one. Each admin can add one with")
-                print("their own link below, within the next hour. Each link works once.\n")
+                print(
+                    f"People sign in with passkeys, but no admin has one for {settings.rp_id}. Each admin can add one"
+                )
+                print("with their own link below, within the next hour. Each link works once.\n")
                 for email, url in links:
                     print(f"  {email}\n  {url}\n")
         case "setup-code":

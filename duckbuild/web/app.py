@@ -15,7 +15,7 @@ from jinja2 import pass_context
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.routing import Route
 
-from duckbuild import auth, branding, checks, db, diffs, github, job_types, oidc, schedules, tasks
+from duckbuild import auth, branding, checks, db, diffs, github, hosts, job_types, oidc, schedules, tasks
 from duckbuild.api import http as api_http
 from duckbuild.api import mcp_server
 from duckbuild.api import reference as api_reference
@@ -59,6 +59,8 @@ UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 # Paths that authenticate each request themselves, without the session cookie: GitHub's signed webhooks, and
 # the API and MCP server's bearer tokens.
 TOKEN_PATHS = ("/webhooks/", "/api/", mcp_server.PATH)
+# Where Caddy asks whether a host is one the instance moved from. Only Caddy reaches it, on the internal network.
+OLD_HOST_PATH = "/internal/old-host"
 
 
 class SameOriginMiddleware(BaseHTTPMiddleware):
@@ -141,6 +143,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         with app.state.pool.connection() as conn:
             code = auth.ensure_setup_code(conn)
             oidc.encrypt_keys(conn, settings.sign_in_key)
+            hosts.note_start(conn, settings)
         if code:
             announce_setup_code(code, settings)
         try:
@@ -193,6 +196,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return Response(css, media_type="text/css", headers={"Cache-Control": "no-cache"})
 
     app.mount("/static", RevalidatedStaticFiles(directory=PACKAGE / "static"), name="static")
+
+    @app.get(OLD_HOST_PATH)
+    def old_host(request: Request, domain: str = "") -> PlainTextResponse:
+        """Caddy asks before getting a certificate for a host other than DOMAIN: yes for one the instance moved from,
+        so links to it still lead here. The Caddyfile keeps this path off the public site. Ahead of every other route, so
+        none answers it instead: Caddy follows a redirect, and a sign-in page would say yes to any host."""
+        with request.app.state.pool.connection() as conn:
+            known = hosts.old_host(conn, domain, settings.rp_id)
+        return PlainTextResponse("ok" if known else "no", status_code=200 if known else 404)
 
     app.include_router(api_http.router)
     app.include_router(routes_reference.router)

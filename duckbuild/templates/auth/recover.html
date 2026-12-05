@@ -12,7 +12,7 @@
   </form>
   {% else %}
   <h1>This Link Can't Be Used</h1>
-  <p>It has expired or was already used. Run <code>duckbuild use-passkeys</code> in the web container for a new one.</p>
+  <p>It has expired or was already used. An admin can make a new one on the People page, and <code>duckbuild use-passkeys</code> in the web container makes one for each admin.</p>
   {% endif %}
 </section>
 {% endblock %}

@@ -4,3 +4,25 @@
 <header class="page-header"><h1>{{ label }}</h1></header>
 {%- endif %}
 {%- endfor %}
+{%- set move = ctx.host_change() %}
+{%- if move %}
+<section class="panel host-change" role="status">
+  <header class="panel-header">
+    <h2>Moved From {{ move.old_host }}</h2>
+    <form method="post" action="/admin/host-changes/{{ move.id }}/dismiss"><button class="button button-small">Dismiss</button></form>
+  </header>
+  <ul>
+    {%- if move.waiting %}
+    <li>{{ move.waiting|length }} {{ "person needs" if move.waiting|length == 1 else "people need" }} a passkey for {{ move.new_host }}. {% if move.emailed %}Links to add one were emailed; the <a href="/admin/users">People</a> page can make new ones.{% else %}Make a link for each on the <a href="/admin/users">People</a> page.{% endif %}</li>
+    {%- endif %}
+    {%- if move.github_status == "pending" %}
+    <li>Pointing the GitHub App's webhook here.</li>
+    {%- elif move.github_status == "failed" %}
+    <li>The GitHub App's webhook couldn't be pointed here: {{ move.github_error.rstrip('.') }}. Set it on the <a href="/admin/github">GitHub</a> page.</li>
+    {%- endif %}
+    {%- if move.oidc_pending %}
+    <li>Add <code>{{ move.redirect_uri }}</code> to the app's redirect URIs at {{ sso_name(instance) }}. It's on the <a href="/admin/sign-in">Sign-in</a> page.</li>
+    {%- endif %}
+  </ul>
+</section>
+{%- endif %}

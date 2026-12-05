@@ -119,13 +119,13 @@ def clean_label(label: str) -> str:
     return " ".join(label.split())[:LABEL_MAX]
 
 
-def save_passkey(conn: Conn, user_id: int, verified, transports: list[str]) -> None:
+def save_passkey(conn: Conn, settings: Settings, user_id: int, verified, transports: list[str]) -> None:
     # Named for its provider to begin with, so two passkeys can be told apart before anyone renames them.
     aaguid = uuid.UUID(verified.aaguid) if verified.aaguid else None
     known = provider(aaguid)
     conn.execute(
-        "insert into passkeys (user_id, credential_id, public_key, sign_count, transports, aaguid, label)"
-        " values (%s, %s, %s, %s, %s, %s, %s)",
+        "insert into passkeys (user_id, credential_id, public_key, sign_count, transports, aaguid, label, rp_id)"
+        " values (%s, %s, %s, %s, %s, %s, %s, %s)",
         (
             user_id,
             verified.credential_id,
@@ -134,6 +134,7 @@ def save_passkey(conn: Conn, user_id: int, verified, transports: list[str]) -> N
             transports,
             aaguid,
             clean_label(known["name"]) if known else DEFAULT_LABEL,
+            settings.rp_id,
         ),
     )
 
@@ -155,8 +156,8 @@ def finish_login(conn: Conn, settings: Settings, ceremony: dict[str, Any], crede
     key = conn.execute(
         "select p.id, p.user_id, p.public_key, p.sign_count from passkeys p"
         " join users u on u.id = p.user_id"
-        " where p.credential_id = %s and u.disabled_at is null",
-        (parsed.raw_id,),
+        " where p.credential_id = %s and p.rp_id = %s and u.disabled_at is null",
+        (parsed.raw_id, settings.rp_id),
     ).fetchone()
     if key is None:
         raise PasskeyError("That passkey isn't registered here.")

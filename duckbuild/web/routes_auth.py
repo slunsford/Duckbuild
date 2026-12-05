@@ -200,7 +200,7 @@ async def register_passkey(request: Request, ctx: Public) -> Response:
     if ceremony["purpose"] == "add":
         if ctx.user is None or ctx.user["id"] != context["user_id"]:
             return _error("Sign in again to add a passkey.", 403)
-        passkeys.save_passkey(ctx.conn, ctx.user["id"], verified, transports)
+        passkeys.save_passkey(ctx.conn, ctx.settings, ctx.user["id"], verified, transports)
         audit.record(ctx.conn, ctx.user["id"], "passkey.add", "user", ctx.user["id"])
         return JSONResponse({"redirect": "/account"})
 
@@ -211,7 +211,7 @@ async def register_passkey(request: Request, ctx: Public) -> Response:
         ctx.conn.execute(
             "update passkey_recoveries set used_at = now() where token_hash = %s", (recovery["token_hash"],)
         )
-        passkeys.save_passkey(ctx.conn, recovery["user_id"], verified, transports)
+        passkeys.save_passkey(ctx.conn, ctx.settings, recovery["user_id"], verified, transports)
         audit.record(ctx.conn, recovery["user_id"], "passkey.recover", "user", recovery["user_id"])
         response = JSONResponse({"redirect": "/account"})
         _set_session(response, ctx, auth.create_session(ctx.conn, recovery["user_id"]))
@@ -243,7 +243,7 @@ async def register_passkey(request: Request, ctx: Public) -> Response:
         (email, context["display_name"], role, webauthn_id),
     ).fetchone()
     assert user is not None
-    passkeys.save_passkey(ctx.conn, user["id"], verified, transports)
+    passkeys.save_passkey(ctx.conn, ctx.settings, user["id"], verified, transports)
     audit.record(ctx.conn, user["id"], f"user.{ceremony['purpose']}", "user", user["id"], {"role": role})
 
     response = JSONResponse({"redirect": "/"})
@@ -317,11 +317,17 @@ def _account_page(
 ) -> Response:
     assert ctx.user is not None
     keys = ctx.conn.execute(
-        "select id, label, aaguid, created_at, last_used_at from passkeys where user_id = %s order by created_at",
+        "select id, label, aaguid, rp_id, created_at, last_used_at from passkeys where user_id = %s"
+        " order by created_at",
         (ctx.user["id"],),
     ).fetchall()
+    # A passkey works only on the host it was made for, so one from before a move can go, but not the last that works.
+    usable = sum(key["rp_id"] == ctx.settings.rp_id for key in keys)
+    sso = ctx.instance["sign_in_method"] == "oidc"
     for key in keys:
         key["provider"] = passkeys.provider(key["aaguid"])
+        key["here"] = key["rp_id"] == ctx.settings.rp_id
+        key["removable"] = sso or not key["here"] or usable > 1
     # Under single sign-on, when this person's passkeys stop working unless they sign in at the provider again.
     passkeys_until = None
     if ctx.instance["sign_in_method"] == "oidc":
@@ -537,11 +543,14 @@ def rename_passkey(passkey_id: int, ctx: Viewer, label: Annotated[str, Form()] =
 @router.post("/account/passkeys/{passkey_id}/delete")
 def delete_passkey(passkey_id: int, ctx: Viewer) -> Response:
     assert ctx.user is not None
-    count = ctx.conn.execute(
-        "select count(*) as n from passkeys where user_id = %s", (ctx.user["id"],)
+    usable = ctx.conn.execute(
+        "select count(*) filter (where rp_id = %s) as n, bool_or(id = %s and rp_id = %s) as this_one from passkeys"
+        " where user_id = %s",
+        (ctx.settings.rp_id, passkey_id, ctx.settings.rp_id, ctx.user["id"]),
     ).fetchone()
-    # Under single sign-on a passkey is a spare, so the last one can go too.
-    if ctx.instance["sign_in_method"] == "passkeys" and (count is None or count["n"] <= 1):
+    # Under single sign-on a passkey is a spare, so the last one can go too. One made for a host the instance has
+    # moved from can always go: it doesn't work here.
+    if ctx.instance["sign_in_method"] == "passkeys" and usable and usable["this_one"] and usable["n"] <= 1:
         return RedirectResponse("/account?error=last-passkey", status_code=303)
     deleted = ctx.conn.execute(
         "delete from passkeys where id = %s and user_id = %s returning id", (passkey_id, ctx.user["id"])

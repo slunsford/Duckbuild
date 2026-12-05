@@ -46,6 +46,13 @@ TONES = {
         "dark_fg": "#adc6ff",
         "dark_bg": "#1b2b4a",
     },
+    "passkey": {
+        "label": "Passkey",
+        "fg": "#1f4f9f",
+        "bg": "#e8effc",
+        "dark_fg": "#adc6ff",
+        "dark_bg": "#1b2b4a",
+    },
     "test": {"label": "Test", "fg": "#1f4f9f", "bg": "#e8effc", "dark_fg": "#adc6ff", "dark_bg": "#1b2b4a"},
 }
 
@@ -67,7 +74,7 @@ class Node:
 
 @dataclass(frozen=True)
 class Message:
-    kind: str  # failure, recovery, test, update, invite
+    kind: str  # failure, recovery, test, update, invite, passkey
     instance_name: str
     accent: str
     subject: str
