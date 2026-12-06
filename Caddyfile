@@ -19,5 +19,5 @@ https:// {
 	tls {
 		on_demand
 	}
-	redir https://{$DOMAIN}{uri}
+	redir https://{$DOMAIN}{uri} 308
 }
