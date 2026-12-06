@@ -187,3 +187,11 @@
   & ul { margin: 0; padding-left: 1.25rem; }
   & li + li { margin-top: 0.375rem; }
 }
+
+/* Names the admin's address, which can be long: on a phone it wraps inside the panel instead of running past it. */
+.test-email {
+  max-width: 100%;
+  white-space: normal;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
