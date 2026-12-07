@@ -3,6 +3,8 @@ and share ready, and the query tools. The MetricFlow service itself is tested in
 
 import base64
 import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -341,6 +343,44 @@ def test_the_query_tools(app, admin, sql, monkeypatch):
     assert call(viewer_token, "list_metrics").status_code == 404
     sql.execute("update environments set for_viewers = true where slug = 'prod'")
     assert call(viewer_token, "list_metrics").status_code == 200
+
+
+def test_queries_hold_no_database_connection_while_the_service_works(app, admin, sql, monkeypatch):
+    """A query can take a minute, and the pool is shared with the web app. Several at once used to hold a connection
+    each while they waited, and take a second to log, until the pool ran out and every one stalled."""
+    browser, _ = admin
+    browser.post("/projects/main/environments", data=ENV)
+    run_id = sql.execute(
+        "insert into runs (environment_id, project_id, trigger, status)"
+        " select id, project_id, 'manual', 'success' from environments where slug = 'prod' returning id"
+    ).fetchone()["id"]
+    serve_semantic(sql, run_id)
+    token = make_token(browser, "BI app", scope="", query=True)
+    pool = app.client.app.state.pool
+    at_once = 8
+    in_use: list[int] = []
+
+    def held() -> None:
+        stats = pool.get_stats()
+        in_use.append(stats["pool_size"] - stats["pool_available"])
+
+    # The service answers only once every query is waiting on it, so they're all in flight together.
+    everyone = threading.Barrier(at_once, action=held, timeout=20)
+
+    def transport(url, body, timeout):
+        everyone.wait()
+        return 200, json.dumps({"result": {"columns": [], "rows": [], "row_count": 0}}).encode()
+
+    monkeypatch.setattr(semantic, "transport", transport)
+    with ThreadPoolExecutor(at_once) as threads:
+        answers = list(
+            threads.map(
+                lambda _: call(agent(app, token), "query_metrics", metrics=["revenue"]), range(at_once)
+            )
+        )
+    assert [a.status_code for a in answers] == [200] * at_once
+    assert in_use == [0]
+    assert sql.execute("select count(*) as n from semantic_queries").fetchone()["n"] == at_once
 
 
 def test_a_connection_the_semantic_layer_uses_cant_be_deleted(admin):

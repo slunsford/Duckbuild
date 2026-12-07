@@ -63,13 +63,15 @@ def _served(call: Call) -> tuple[dict[str, Any], dict[str, Any]]:
     slug = call.text("environment")
     if slug and slug != env["slug"]:
         raise ToolError("invalid", f"{project['name']}'s semantic layer serves {env['slug']}, not {slug}.")
+    # Nothing after this needs the call's connection until the service answers, so it goes back to the pool.
+    call.release()
     return project, env
 
 
 def _ask(
-    call: Call, op: str, *, token: bool = False
+    call: Call, op: str, *, token: bool = False, served: tuple[dict[str, Any], dict[str, Any]] | None = None
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
-    project, env = _served(call)
+    project, env = served or _served(call)
     args = {k: v for k, v in call.args.items() if k not in ("project", "environment")}
     try:
         return project, env, semantic.call(call.settings, op, env, args, token=token)
@@ -153,7 +155,7 @@ def query_metrics(call: Call) -> dict[str, Any]:
     error: str | None = None
     result: dict[str, Any] = {}
     try:
-        project, env, result = _ask(call, "query_metrics", token=True)
+        project, env, result = _ask(call, "query_metrics", token=True, served=(project, env))
     except ToolError as e:
         error = e.message
         raise
@@ -170,7 +172,8 @@ def _log(
     error: str | None,
     started: float,
 ) -> None:
-    """Keep the query in the log, on a connection of its own so a failed call, which rolls back, is kept too."""
+    """Keep the query in the log, on a connection of its own so a failed call, which rolls back, is kept too. The
+    call gave its own back before asking the service, so this is the only one it holds."""
     metrics = call.args.get("metrics")
     with call.pool.connection() as conn:
         semantic.log_query(

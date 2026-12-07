@@ -15,8 +15,21 @@ log = logging.getLogger(__name__)
 Conn = psycopg.Connection[DictRow]
 
 
+MIN_CONNECTIONS = 4
+MAX_CONNECTIONS = 20
+
+
 def open_pool(url: str) -> ConnectionPool[Conn]:
-    pool = ConnectionPool(url, connection_class=Conn, kwargs={"row_factory": dict_row}, open=True)
+    # psycopg_pool's default is 4 connections, which a few slow requests at once can hold. Sized for the web app's
+    # threads and the API's concurrent calls, well under Postgres's default of 100.
+    pool = ConnectionPool(
+        url,
+        connection_class=Conn,
+        kwargs={"row_factory": dict_row},
+        min_size=MIN_CONNECTIONS,
+        max_size=MAX_CONNECTIONS,
+        open=True,
+    )
     # Fail at startup, not on the first request, if the database can't be reached.
     pool.wait(timeout=30)
     return pool

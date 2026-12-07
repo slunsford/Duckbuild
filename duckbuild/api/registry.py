@@ -82,6 +82,12 @@ class Call:
         assert self._conn is not None
         return self._conn
 
+    def release(self) -> None:
+        """Commit what the call has done and give its connection back, before it waits on something else, such as
+        the semantic service. A query there can take a minute, and the pool is shared with the web app. `conn`
+        opens another if the call needs one afterwards."""
+        self.close(None)
+
     def close(self, error: BaseException | None) -> None:
         """Commit what the call did, or roll it back if it failed."""
         if self._cm is not None:
