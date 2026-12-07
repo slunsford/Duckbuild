@@ -14,13 +14,22 @@
       <form method="post" action="{{ env_url(env.project_slug, env.slug) }}/deploy"><button class="button"><i class="fa-solid fa-cloud-arrow-up" aria-hidden="true"></i>Deploy</button></form>
     </div>{% endif %}
   </header>
+  {% set unscheduled = env_flights|selectattr("remind")|list %}
+  {% if unscheduled %}
+  <div class="notice-line schedule-reminder" role="status"><i class="fa-solid fa-calendar-plus" aria-hidden="true"></i>
+    <span>New flight{{ "s" if unscheduled|length != 1 }} without a schedule:
+    {% for f in unscheduled %}<a href="{{ env_url(env.project_slug, env.slug) }}/flights/{{ f.name|urlencode }}#schedules">{{ f.name }}</a>{{ ", " if not loop.last }}{% endfor %}</span>
+    {% if ctx.can("operator") %}<form method="post" action="{{ env_url(env.project_slug, env.slug) }}/schedule-reminders/dismiss"><button class="link-button">Dismiss</button></form>{% endif %}
+  </div>
+  {% endif %}
   {% if env_flights %}
   <table class="data-table">
-    <thead><tr><th>Flight</th><th>Last Run</th><th>Started</th><th>Version</th>{% if ctx.can("admin") %}<th><span class="visually-hidden">Actions</span></th>{% endif %}</tr></thead>
+    <thead><tr><th>Flight</th><th>Schedule</th><th>Last Run</th><th>Started</th><th>Version</th>{% if ctx.can("admin") %}<th><span class="visually-hidden">Actions</span></th>{% endif %}</tr></thead>
     <tbody>
       {% for f in env_flights %}
       <tr {% if f.missing_since %}class="is-disabled"{% endif %}>
         <td class="card-head"><a href="{{ env_url(env.project_slug, env.slug) }}/flights/{{ f.name|urlencode }}">{{ f.name }}</a>{% if f.missing_since %} <span class="status status-muted">Not in the Repository</span>{% endif %}{% if f.delete_error %} <span class="status status-danger">Delete Failed</span>{% endif %}</td>
+        <td data-label="Schedule">{% for s in f.schedules %}<span class="flight-schedule{{ ' is-paused' if not s.enabled }}">{{ s.description }} <span class="muted">({{ s.timezone|zone }})</span>{% if not s.enabled %} <span class="status status-muted">Paused</span>{% endif %}</span>{% else %}<span class="status status-warn">No Schedule</span>{% endfor %}</td>
         <td data-label="Last Run">{% if f.last_status %}{{ flight_status(f.last_status) }}{% else %}<span class="muted">Never</span>{% endif %}</td>
         <td data-label="Started">{% if f.last_run_at %}{{ datetime(f.last_run_at) }}{% else %}—{% endif %}</td>
         <td data-label="Version">{{ f.version or "—" }}</td>

@@ -181,6 +181,18 @@
   border-radius: var(--radius);
 }
 
+/* New flights without a schedule, above the flights table; Dismiss sits at the end of the line. */
+.schedule-reminder {
+  margin-bottom: 0.75rem;
+  form { margin-left: auto; }
+}
+
+/* Each of a flight's schedules on its own line in the flights table. */
+.flight-schedule {
+  display: block;
+  &.is-paused { color: var(--text-muted); }
+}
+
 /* A reconcile plan: what it read, what it would change, and what MotherDuck has that nothing records. */
 .reconcile-plan {
   .plan-status {

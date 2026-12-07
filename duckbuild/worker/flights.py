@@ -257,6 +257,8 @@ def _deploy(
                 made = api.create(flight.name, plan.wanted)
                 plan.flight_id, plan.version = str(made["flight_id"]), made["current_version"]
                 log_writer.write(f"Created {flight.name} (version {plan.version})")
+                if plan.how == "create":
+                    log_writer.write(f"{flight.name} has no schedule yet: add one on its page.")
             elif plan.wanted:
                 plan.version = api.update(plan.flight_id, plan.wanted)["current_version"]
                 log_writer.write(
@@ -301,8 +303,8 @@ def _record(conn: Conn, env: dict[str, Any], run: dict[str, Any], setup: Setup, 
     changed = plan.new or bool(plan.wanted) or plan.how == "take_over"
     conn.execute(
         "insert into flights (environment_id, name, path, flight_id, version, deployed_sha, deployed_at,"
-        " deployed_run_id, override_keys)"
-        " values (%(env)s, %(name)s, %(path)s, %(id)s, %(version)s, %(sha)s, now(), %(run)s, %(keys)s)"
+        " deployed_run_id, override_keys, remind_to_schedule)"
+        " values (%(env)s, %(name)s, %(path)s, %(id)s, %(version)s, %(sha)s, now(), %(run)s, %(keys)s, %(remind)s)"
         " on conflict (environment_id, name) do update set path = excluded.path,"
         " override_keys = excluded.override_keys,"
         " flight_id = excluded.flight_id, version = excluded.version, missing_since = null,"
@@ -325,6 +327,7 @@ def _record(conn: Conn, env: dict[str, Any], run: dict[str, Any], setup: Setup, 
             "run": run["id"],
             "changed": changed,
             "keys": setup.keys,
+            "remind": plan.how == "create",
         },
     )
 
@@ -1109,6 +1112,7 @@ def _take_in(conn: Conn, flight: dict[str, Any], cron: str | None, fires: str | 
             (flight["id"], cron, fires is not None),
         ).fetchone()
         assert row is not None
+        conn.execute("update flights set remind_to_schedule = false where id = %s", (flight["id"],))
         audit.record(
             conn,
             None,

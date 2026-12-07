@@ -53,6 +53,13 @@ TONES = {
         "dark_fg": "#adc6ff",
         "dark_bg": "#1b2b4a",
     },
+    "reminder": {
+        "label": "Reminder",
+        "fg": "#7a4b00",
+        "bg": "#fdf3e1",
+        "dark_fg": "#f5c97a",
+        "dark_bg": "#3a2a10",
+    },
     "test": {"label": "Test", "fg": "#1f4f9f", "bg": "#e8effc", "dark_fg": "#adc6ff", "dark_bg": "#1b2b4a"},
 }
 
@@ -74,7 +81,7 @@ class Node:
 
 @dataclass(frozen=True)
 class Message:
-    kind: str  # failure, recovery, test, update, invite, passkey
+    kind: str  # failure, recovery, reminder, test, update, invite, passkey
     instance_name: str
     accent: str
     subject: str

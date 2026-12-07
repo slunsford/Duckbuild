@@ -571,6 +571,7 @@ def add_flight_schedule(
         ),
     ).fetchone()
     assert row is not None
+    conn.execute("update flights set remind_to_schedule = false where id = %s", (flight["id"],))
     _wake_worker(conn, in_motherduck)
     record(
         conn,

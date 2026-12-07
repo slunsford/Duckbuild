@@ -137,3 +137,30 @@ def test_setup_checklist_reopens_for_a_failed_check(app, admin, sql):
     page = browser.get("/").text
     assert '<a href="/admin/github">Fix the GitHub App</a>' in page
     assert "Fix Prod writer" not in page
+
+
+def test_dashboard_lists_flights_with_their_schedules(app, admin, sql):
+    import uuid
+
+    from tests.test_flights import FLIGHTS
+
+    browser, _ = admin
+    assert "<h2>Flights</h2>" not in browser.get("/").text
+    browser.post(
+        "/admin/connections", data={"name": "Flights", "username": "ingest_sa", "token": "md_flights_token_1"}
+    )
+    browser.post("/projects/main/environments", data=FLIGHTS)
+    env = sql.execute("select id from environments where slug = 'ingest'").fetchone()["id"]
+    for name, missing in [("orders", False), ("events", False), ("old", True)]:
+        sql.execute(
+            "insert into flights (environment_id, name, path, flight_id, missing_since)"
+            " values (%s, %s, %s, %s, case when %s then now() end)",
+            (env, name, f"flights/{name}", str(uuid.uuid4()), missing),
+        )
+    browser.post(
+        "/main/ingest/flights/orders/schedules", data={"every": "daily", "at": "06:30", "timezone": "UTC"}
+    )
+    page = browser.get("/").text
+    assert "<h2>Flights</h2>" in page and "Daily at 06:30" in page and "No Schedule" in page
+    assert "ingest/flights/events#schedules" in page
+    assert ">old<" not in page  # Only waiting to be deleted.

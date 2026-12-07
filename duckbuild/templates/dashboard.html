@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import datetime %}
-{% from "_status.html" import environment_icon, environment_type, run_status, run_trigger %}
+{% from "_status.html" import environment_icon, environment_type, flight_status, run_status, run_trigger %}
 {% block title %}Dashboard{% endblock %}
 {% block content %}
 <header class="page-header"><h1>Dashboard</h1></header>
@@ -82,6 +82,26 @@
   <p class="muted">No environments yet.</p>
   {% endif %}
 </section>
+
+{% if flights %}
+<section class="panel">
+  <header class="panel-header"><h2>Flights</h2></header>
+  <table class="data-table">
+    <thead><tr><th>Flight</th><th>Schedule</th><th>Last Run</th><th>Next Run</th></tr></thead>
+    <tbody>
+      {% for f in flights %}
+      {% set url = env_url(f.project_slug, f.slug) ~ "/flights/" ~ f.name|urlencode %}
+      <tr>
+        <td class="card-head"><a href="{{ url }}">{{ f.name }}</a> <span class="muted">in <a href="{{ env_url(f.project_slug, f.slug) }}#flights">{{ f.environment_name }}</a></span></td>
+        <td data-label="Schedule">{% for s in f.schedules %}<span class="flight-schedule{{ ' is-paused' if not s.enabled }}">{{ s.description }} <span class="muted">({{ s.timezone|zone }})</span>{% if not s.enabled %} <span class="status status-muted">Paused</span>{% endif %}</span>{% else %}<a class="status status-warn" href="{{ url }}#schedules">No Schedule</a>{% endfor %}</td>
+        <td data-label="Last Run">{% if f.last_run_id %}<a href="{{ url }}/runs/{{ f.last_run_id }}">{{ flight_status(f.last_status) }}</a> <span class="muted">{{ datetime(f.last_run_at) }}</span>{% else %}<span class="muted">Never</span>{% endif %}</td>
+        <td data-label="Next Run">{% if f.next_at %}{{ datetime(f.next_at) }}{% else %}—{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
 
 <section class="panel">
   <header class="panel-header"><h2>Recent Runs</h2><a href="/runs">All Runs</a></header>

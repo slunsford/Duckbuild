@@ -142,7 +142,8 @@ def on_run_finished(conn: Conn, run_id: int, base_url: str) -> int | None:
     """Apply the state-change rule to a finished run. Returns the alert created, if any."""
     kind = conn.execute("select kind from runs where id = %s", (run_id,)).fetchone()
     if kind and kind["kind"] in ("deploy", "publish"):
-        return on_deploy_finished(conn, run_id, base_url)
+        reminded = on_new_flights(conn, run_id, base_url) if kind["kind"] == "deploy" else None
+        return on_deploy_finished(conn, run_id, base_url) or reminded
     run = conn.execute(
         "select r.id, r.status::text as status, r.error, r.git_ref, r.git_sha, r.started_at, r.finished_at,"
         " r.dbt_version, r.job_id, r.environment_id, j.name as job_name, e.name as environment_name"
@@ -262,6 +263,50 @@ def on_deploy_finished(conn: Conn, run_id: int, base_url: str) -> int | None:
     if not to:
         return None
     return create_alert(conn, message, to=to, run_id=run["id"])
+
+
+def on_new_flights(conn: Conn, run_id: int, base_url: str) -> int | None:
+    """Remind the environment's recipients and its project's to schedule the flights a deploy created, whether or
+    not the deploy went on to succeed: they're in MotherDuck either way."""
+    flights = conn.execute(
+        "select f.name, e.id as environment_id, e.name as environment_name, e.slug, p.slug as project_slug"
+        " from flights f join environments e on e.id = f.environment_id join projects p on p.id = e.project_id"
+        " where f.deployed_run_id = %s and f.remind_to_schedule"
+        " and not exists (select 1 from flight_schedules s where s.flight_id = f.id) order by lower(f.name)",
+        (run_id,),
+    ).fetchall()
+    if not flights:
+        return None
+    first = flights[0]
+    to = recipients(conn, environment_id=first["environment_id"])
+    if not to:
+        return None
+    instance = _instance(conn)
+    where = environment_label(conn, first["environment_id"], first["environment_name"])
+    names = [f["name"] for f in flights]
+    one = len(names) == 1
+    link = base_url + (
+        flight_path(first["project_slug"], first["slug"], names[0])
+        if one
+        else f"/{first['project_slug']}/{first['slug']}#flights"
+    )
+    message = mail.Message(
+        kind="reminder",
+        instance_name=instance["name"],
+        accent=instance["accent_color"],
+        subject=f"[{instance['name']}] Schedule {'it' if one else 'them'}: new flight{'' if one else 's'} in {where}",
+        headline=f"New flight{'' if one else 's'} in {where} {'has' if one else 'have'} no schedule",
+        intro=f"Run #{run_id} created {_and(names)}. {'It runs' if one else 'They run'} only when started by hand"
+        " until given a schedule.",
+        facts=[mail.Fact("Run", f"#{run_id}", href=f"{base_url}/runs/{run_id}")],
+        link=link,
+        link_label="Add a Schedule" if one else "View Flights",
+    )
+    return create_alert(conn, message, to=to, run_id=run_id)
+
+
+def _and(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 
 def flight_path(project_slug: str, environment_slug: str, name: str) -> str:

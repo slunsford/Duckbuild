@@ -340,6 +340,8 @@ def test_deploy_creates_updates_and_leaves_alone(worker, sql, keys, repo):
     assert run_row(sql, first)["status"] == "success", log_text(sql, first)
     log = log_text(sql, first)
     assert "Found 1 flight in flights/: orders" in log and "Created orders (version 1)" in log
+    assert "orders has no schedule yet: add one on its page." in log
+    assert sql.execute("select remind_to_schedule from flights").fetchone()["remind_to_schedule"]
     assert "orders: Left its schedule alone" in log
     assert TOKEN not in log and account.tokens == [TOKEN]
     # A new flight changes nothing that exists yet, but the database is kept safe before anything changes.
@@ -492,7 +494,7 @@ def test_runs_are_followed_and_alert_on_changes(worker, sql, keys, repo):
     follow(worker)
     first = sql.execute("select * from flight_runs").fetchone()
     assert (first["status"], first["log"], first["is_scheduled"]) == ("failed", "Traceback\nboom", True)
-    assert sql.execute("select count(*) as n from alerts").fetchone()["n"] == 0
+    assert sql.execute("select count(*) as n from alerts where kind <> 'reminder'").fetchone()["n"] == 0
     assert sql.execute("select alert_state::text as s from flights").fetchone()["s"] == "failing"
 
     # Still failing: no new email. Then a run that ends with no exit code was interrupted, not failed.
@@ -502,7 +504,7 @@ def test_runs_are_followed_and_alert_on_changes(worker, sql, keys, repo):
         sql.execute("select status from flight_runs order by run_number desc").fetchone()["status"]
         == "interrupted"
     )
-    assert sql.execute("select count(*) as n from alerts").fetchone()["n"] == 0
+    assert sql.execute("select count(*) as n from alerts where kind <> 'reminder'").fetchone()["n"] == 0
 
     number = account.add_run("orders", "RUNNING")
     follow(worker)
@@ -514,7 +516,9 @@ def test_runs_are_followed_and_alert_on_changes(worker, sql, keys, repo):
     follow(worker)
     run = sql.execute("select status, log from flight_runs where run_number = %s", (number,)).fetchone()
     assert run == {"status": "succeeded", "log": "token **** printed"}
-    alert = sql.execute("select kind, subject, body, flight_id from alerts").fetchone()
+    alert = sql.execute(
+        "select kind, subject, body, flight_id from alerts where kind <> 'reminder'"
+    ).fetchone()
     assert alert["kind"] == "recovery" and alert["subject"].endswith("Recovered: orders in Main › Ingest")
     assert "Run #3 succeeded on its schedule. It's the first success since run #1 failed" in alert["body"]
 
@@ -593,6 +597,23 @@ def test_flight_pages(app, admin, sql, keys, worker, repo):
     page = browser.get("/main/ingest/flights/orders").text
     assert "No runs yet." in page and "Run Now" in page and "pipelines/orders" in page
 
+    # A new flight without a schedule is marked, and reminded about until it gets one or the reminder is dismissed.
+    sql.execute("update flights set remind_to_schedule = true")
+    page = browser.get("/main/ingest").text
+    assert "No Schedule" in page and "New flight without a schedule:" in page
+    assert 'ingest/flights/orders#schedules"' in page
+    browser.post("/main/ingest/schedule-reminders/dismiss")
+    page = browser.get("/main/ingest").text
+    assert "No Schedule" in page and "without a schedule" not in page
+    sql.execute("update flights set remind_to_schedule = true")
+    browser.post(
+        "/main/ingest/flights/orders/schedules", data={"every": "daily", "at": "06:30", "timezone": "UTC"}
+    )
+    page = browser.get("/main/ingest").text
+    assert "No Schedule" not in page and "without a schedule" not in page and "Daily at 06:30" in page
+    assert not sql.execute("select remind_to_schedule from flights").fetchone()["remind_to_schedule"]
+    sql.execute("delete from flight_schedules")
+
     response = browser.post("/main/ingest/flights/orders/run", follow_redirects=False)
     assert response.status_code == 303
     page = browser.get(response.headers["location"]).text
@@ -608,3 +629,26 @@ def test_flight_pages(app, admin, sql, keys, worker, repo):
     assert "/flights/orders/delete" in browser.get("/main/ingest").text
     page = browser.post("/main/ingest/flights/orders/delete").text
     assert "Deleting" in page and "/flights/orders/delete" not in page
+
+
+def test_a_deploy_reminds_its_recipients_to_schedule_new_flights(worker, sql, keys, repo):
+    from duckbuild import alerts
+
+    account = FakeAccount()
+    worker.flight_api = account.open
+    env_id = flights_env(sql, keys)
+    sql.execute(
+        "insert into alert_recipients (environment_id, email) values (%s, 'team@example.com')", (env_id,)
+    )
+    write_flight(repo, "orders")
+    write_flight(repo, "events")
+    first = deploy(worker, sql, env_id)
+    alert = sql.execute("select * from alerts where run_id = %s and kind = 'reminder'", (first,)).fetchone()
+    assert alert["push_title"].startswith("New flights in") and alert["push_title"].endswith(
+        "have no schedule"
+    )
+    assert f"Run #{first} created events and orders." in alert["push_body"]
+    assert alert["link"].endswith("#flights")
+    # Once one has a schedule, it's not named again; a deploy that creates nothing reminds no one.
+    second = deploy(worker, sql, env_id)
+    assert alerts.on_new_flights(sql, second, "http://x") is None

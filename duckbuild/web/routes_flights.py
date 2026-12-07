@@ -31,11 +31,56 @@ FLIGHT_FROM = (
 
 
 def environment_flights(conn: Conn, env_id: int) -> list[dict[str, Any]]:
-    return conn.execute(
-        f"select {FLIGHT_COLUMNS} {FLIGHT_FROM} where f.environment_id = %s order by f.missing_since nulls first,"
-        " lower(f.name)",
-        (env_id,),
-    ).fetchall()
+    """The environment's flights, each with its schedules (see _with_schedules)."""
+    return _with_schedules(
+        conn,
+        conn.execute(
+            f"select {FLIGHT_COLUMNS} {FLIGHT_FROM} where f.environment_id = %s order by f.missing_since nulls first,"
+            " lower(f.name)",
+            (env_id,),
+        ).fetchall(),
+    )
+
+
+def project_flights(conn: Conn, project_id: int | None) -> list[dict[str, Any]]:
+    """The project's deployed flights, for the dashboard: production's first, then by environment and name. A
+    flight the repository no longer has is left out, since it's only waiting to be deleted."""
+    return _with_schedules(
+        conn,
+        conn.execute(
+            f"select {FLIGHT_COLUMNS} {FLIGHT_FROM} where e.project_id = %s and f.missing_since is null"
+            " order by e.production desc, lower(e.name), lower(f.name)",
+            (project_id,),
+        ).fetchall(),
+    )
+
+
+def _with_schedules(conn: Conn, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Give each flight its schedules' descriptions, its next scheduled run, and whether to remind people to
+    schedule it."""
+    found: dict[int, list[dict[str, Any]]] = {}
+    for s in conn.execute(
+        "select flight_id, cron, timezone, enabled, in_motherduck, next_run_at from flight_schedules"
+        " where flight_id = any(%s) order by id",
+        ([f["id"] for f in rows],),
+    ):
+        found.setdefault(s["flight_id"], []).append(s)
+    now = datetime.now(UTC)
+    for f in rows:
+        mine = found.get(f["id"], [])
+        f["schedules"] = [
+            {"description": schedules.describe(s["cron"]), "timezone": s["timezone"], "enabled": s["enabled"]}
+            for s in mine
+        ]
+        # Duckbuild's scheduler keeps its next time; MotherDuck's is worked out the same way, in UTC.
+        times = [
+            schedules.next_run(s["cron"], "UTC", now) if s["in_motherduck"] else s["next_run_at"]
+            for s in mine
+            if s["enabled"]
+        ]
+        f["next_at"] = min((t for t in times if t is not None), default=None)
+        f["remind"] = f["remind_to_schedule"] and not mine and f["missing_since"] is None
+    return rows
 
 
 def _flights_environment(conn: Conn, project: str, slug: str) -> dict[str, Any]:
@@ -80,6 +125,14 @@ def deploy(project: str, slug: str, ctx: Operator) -> Response:
     assert ctx.user is not None
     run_id, _ = operations.deploy_flights(ctx.conn, env["id"], "manual", ctx.user["id"])
     return RedirectResponse(f"/runs/{run_id}", status_code=303)
+
+
+@scoped.post("/{slug}/schedule-reminders/dismiss")
+def dismiss_schedule_reminders(project: str, slug: str, ctx: Operator) -> Response:
+    """Stop reminding people to schedule the environment's new flights."""
+    env = _flights_environment(ctx.conn, project, slug)
+    ctx.conn.execute("update flights set remind_to_schedule = false where environment_id = %s", (env["id"],))
+    return RedirectResponse(f"{ctx.env_path(project, slug)}#flights", status_code=303)
 
 
 @scoped.post("/{slug}/preview")

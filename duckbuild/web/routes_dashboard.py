@@ -7,7 +7,7 @@ from fastapi.responses import Response
 
 from duckbuild import checks
 from duckbuild.db import Conn
-from duckbuild.web import health, trends
+from duckbuild.web import health, routes_flights, trends
 from duckbuild.web.context import Viewer
 from duckbuild.web.routes_environments import REF_KINDS
 
@@ -137,6 +137,7 @@ def dashboard(ctx: Viewer, range: int = 30, environment: str | None = None) -> R
         failing=failing,
         upcoming=upcoming,
         environments=environments,
+        flights=routes_flights.project_flights(conn, ctx.project_id),
         recent_runs=recent,
         ref_kinds=REF_KINDS,
         trends=trends.build(conn, days, environment or None, ctx.project_id),
