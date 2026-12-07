@@ -334,6 +334,28 @@ def test_the_query_tools(app, admin, sql, monkeypatch):
     )
     assert "BI app" in browser.get("/admin/projects/main").text
 
+    # A dimension's values read data too, so they're sent the token and kept in the log, with the dimension.
+    fake_semantic(monkeypatch, sent)
+    values = call(query, "get_dimension_values", dimension="customer__region", metrics=["revenue"])
+    assert values.status_code == 200 and values.json()["values"] == ["CA", "US"]
+    assert values.json()["untrusted"]["fields"] == ["values"]
+    assert sent[-1]["op"] == "get_dimension_values" and sent[-1]["token"]
+    assert sent[-1]["args"] == {"dimension": "customer__region", "metrics": ["revenue"]}
+    logged = sql.execute(
+        "select tool, metrics, dimension, row_count from semantic_queries order by id desc limit 1"
+    ).fetchone()
+    assert logged == {
+        "tool": "get_dimension_values",
+        "metrics": ["revenue"],
+        "dimension": "customer__region",
+        "row_count": 2,
+    }
+    assert "Values of <code>customer__region</code>" in browser.get("/admin/projects/main").text
+    # Over the JSON API, a list in the query string comes comma-separated or repeated.
+    for given in ("metrics=revenue,orders", "metrics=revenue&metrics=orders"):
+        query.get(f"/api/v1/projects/main/dimensions/customer__region/values?{given}")
+        assert sent[-1]["args"] == {"dimension": "customer__region", "metrics": ["revenue", "orders"]}
+
     # A viewer queries only an environment marked for viewers.
     fake_semantic(monkeypatch)
     viewer = make_viewer(app, browser)

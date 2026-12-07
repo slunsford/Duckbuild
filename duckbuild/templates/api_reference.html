@@ -33,7 +33,7 @@
   <h3>The JSON API</h3>
   <ul class="reference-list">
     <li>Resources live at paths, e.g. <code>GET /api/v1/projects/analytics/runs</code>.</li>
-    <li>Reads are <code>GET</code>, with filters in the query string. Changes are <code>POST</code> or <code>PATCH</code>, with a JSON body.</li>
+    <li>Reads are <code>GET</code>, with filters in the query string, where a list is comma-separated (<code>fields=name,label</code>) or repeated. Changes are <code>POST</code> or <code>PATCH</code>, with a JSON body.</li>
     <li>What a path names, such as a project, job or run, comes from the path, never the body.</li>
     <li><code>GET /api/v1</code> lists the routes your token may call, with their input and output schemas.</li>
   </ul>

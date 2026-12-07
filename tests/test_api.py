@@ -503,6 +503,13 @@ SEMANTIC_ANSWERS = {
         "sql": "SELECT 1",
     },
     "get_metrics_compiled_sql": {"sql": "SELECT 1"},
+    "get_dimension_values": {
+        "dimension": "customer__region",
+        "metrics": [],
+        "values": ["CA", "US"],
+        "truncated": False,
+        "duration_ms": 3,
+    },
 }
 
 
@@ -640,6 +647,7 @@ def test_every_result_matches_its_output_schema(app, admin, sql, monkeypatch):
         ("get_entities", {"metrics": ["revenue"]}),
         ("query_metrics", {"metrics": ["revenue"]}),
         ("get_metrics_compiled_sql", {"metrics": ["revenue"]}),
+        ("get_dimension_values", {"dimension": "customer__region"}),
         ("list_projects", {}),
         ("get_pages_guide", {}),
         ("get_flights_guide", {}),

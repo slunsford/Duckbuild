@@ -23,7 +23,7 @@ RUN = 7
 
 DATA = """
 create schema marts;
-create table marts.customers as select * from (values (1, 'US'), (2, 'CA'), (3, 'US')) t(customer_id, region);
+create table marts.customers as select * from (values (1, 'US'), (2, 'CA'), (3, 'US'), (4, 'MX')) t(customer_id, region);
 create table marts.orders as select * from (values
     (10, 1, date '2026-01-05', 20.0), (11, 2, date '2026-01-20', 35.0),
     (12, 1, date '2026-02-03', 15.0), (13, 3, date '2026-03-14', 50.0)
@@ -158,6 +158,30 @@ def test_a_query_runs_read_only_and_caps_its_rows(service, key):
         sealed(key),
     )
     assert windowed["rows"] == [[65.0]]
+
+
+def test_a_dimensions_values_with_or_without_metrics(service, key):
+    found = service.call("get_dimension_values", RUN, {"dimension": "customer__region"}, sealed(key))
+    assert found["values"] == ["CA", "MX", "US"] and found["truncated"] is False and found["metrics"] == []
+    # With metrics, only the values they have data for: no orders came from MX.
+    ordered = {"dimension": "customer__region", "metrics": ["revenue"]}
+    assert service.call("get_dimension_values", RUN, ordered, sealed(key))["values"] == ["CA", "US"]
+    # The search is matched as text, never run as SQL.
+    for search, values in (("u", ["US"]), ("'; drop table x; --", [])):
+        args = {"dimension": "customer__region", "search": search}
+        assert service.call("get_dimension_values", RUN, args, sealed(key))["values"] == values
+    capped = service.call(
+        "get_dimension_values", RUN, {"dimension": "customer__region", "limit": 2}, sealed(key)
+    )
+    assert capped["values"] == ["CA", "MX"] and capped["truncated"] is True
+    months = service.call(
+        "get_dimension_values", RUN, {"dimension": "metric_time__month", "metrics": ["revenue"]}, sealed(key)
+    )
+    assert [v[:7] for v in months["values"]] == ["2026-01", "2026-02", "2026-03"]
+    for bad in ({}, {"dimension": "customer__planet"}, {"dimension": "customer__region", "limit": 0}):
+        with pytest.raises(ServiceError) as refused:
+            service.call("get_dimension_values", RUN, bad, sealed(key))
+        assert refused.value.kind == "invalid"
 
 
 def test_a_filter_cant_reach_beyond_the_semantic_models(service, key):

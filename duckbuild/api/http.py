@@ -93,6 +93,7 @@ ROUTES = (
     Route("POST", "/projects/{project}/metrics/entities", "get_entities"),
     Route("POST", "/projects/{project}/metrics/query", "query_metrics"),
     Route("POST", "/projects/{project}/metrics/sql", "get_metrics_compiled_sql"),
+    Route("GET", "/projects/{project}/dimensions/{dimension}/values", "get_dimension_values"),
 )
 BY_TOOL = {r.tool: r for r in ROUTES}
 assert set(BY_TOOL) == set(registry.REGISTRY), "every tool has a route, and every route a tool"
@@ -129,6 +130,9 @@ def typed(tool: registry.Tool, name: str, raw: str) -> Any:
         if raw not in ("true", "false"):
             raise registry.ToolError("invalid", f"{name} should be true or false.")
         return raw == "true"
+    if "array" in kinds and (tool.properties[name].get("items") or {}).get("type") == "string":
+        # A list of names, such as fields=name,label.
+        return [v.strip() for v in raw.split(",") if v.strip()]
     if "array" in kinds or "object" in kinds:
         raise registry.ToolError("invalid", f"{name} goes in a JSON body, not the query string.")
     return raw
@@ -192,10 +196,13 @@ async def dispatch(path: str, request: Request) -> JSONResponse:
     try:
         args: dict[str, Any] = {name: typed(t, name, value) for name, value in values.items()}
         if route.in_query:
-            for name, value in request.query_params.items():
+            for name in request.query_params:
                 if name in args:
                     raise registry.ToolError("invalid", f"{name} is already in the path.")
-                args[name] = typed(t, name, value)
+                given = request.query_params.getlist(name)
+                found = [typed(t, name, value) for value in given]
+                # A list can be given as name=a,b or as name=a&name=b.
+                args[name] = [v for part in found for v in part] if isinstance(found[0], list) else found[-1]
         else:
             body = await request.body()
             try:

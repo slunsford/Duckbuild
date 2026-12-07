@@ -47,6 +47,9 @@ DEFAULT_ROWS = 100
 MAX_LISTED = 500
 DEFAULT_LISTED = 100
 METRIC_FIELDS = ("name", "label", "description", "type", "domains")
+# The distinct values of a dimension, for writing a filter against one.
+MAX_VALUES = 1000
+DEFAULT_VALUES = 100
 QUERY_TIMEOUT = 60.0
 # How many environments' engines and accounts' connections to keep open.
 ENGINES_KEPT = 8
@@ -416,6 +419,53 @@ class Service:
             "duration_ms": int((time.monotonic() - started) * 1000),
         }
 
+    def get_dimension_values(
+        self, run_id: int, args: dict[str, Any], sealed_token: str | None
+    ) -> dict[str, Any]:
+        """The distinct values a dimension takes, or those it takes where the given metrics have data, in order.
+
+        MetricFlow compiles a query grouped by the dimension alone, and the values are read from it, so a value is
+        found the same way a query would group by it."""
+        loaded = self.load(run_id)
+        dimension = args.get("dimension")
+        if not isinstance(dimension, str) or not dimension.strip():
+            raise ServiceError("invalid", "Name a dimension. get_dimensions shows them.")
+        dimension = dimension.strip()
+        metrics = _strings(args.get("metrics"), "metrics")
+        if metrics:
+            self._check_metrics(loaded, metrics)
+        search = args.get("search")
+        if search is not None and not isinstance(search, str):
+            raise ServiceError("invalid", "search should be text.")
+        limit = args.get("limit", DEFAULT_VALUES)
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_VALUES:
+            raise ServiceError("invalid", f"limit should be a whole number from 1 to {MAX_VALUES}.")
+        request = MetricFlowQueryRequest.create(metric_names=metrics or None, group_by_names=[dimension])
+        sql = self._compile(loaded, request)
+        try:
+            guard.check(sql, loaded.allowed)
+        except guard.Refused as e:
+            raise ServiceError("forbidden", str(e)) from e
+        # The dimension is the query's first column. The search is a parameter, never part of the SQL.
+        values_sql = f"select distinct #1 as value from ({sql}) as dimension_query"
+        params: list[Any] = []
+        if search and search.strip():
+            values_sql += " where contains(lower(cast(#1 as varchar)), lower(?))"
+            params.append(search.strip())
+        # One more than the limit, to tell whether there were more.
+        values_sql += " order by 1 nulls last limit ?"
+        params.append(limit + 1)
+        token = self._open(sealed_token)
+        started = time.monotonic()
+        _, rows = self._run(token, values_sql, limit + 1, params)
+        return {
+            "dimension": dimension,
+            "metrics": metrics,
+            "values": [_jsonable(r[0]) for r in rows[:limit]],
+            "truncated": len(rows) > limit,
+            "duration_ms": int((time.monotonic() - started) * 1000),
+        }
+
     def _open(self, sealed_token: str | None) -> str:
         if self.box is None:
             raise ServiceError(
@@ -452,12 +502,14 @@ class Service:
                 old.close()
         return conn
 
-    def _run(self, token: str, sql: str, cap: int) -> tuple[list[dict[str, str]], list[tuple]]:
+    def _run(
+        self, token: str, sql: str, cap: int, params: list[Any] | None = None
+    ) -> tuple[list[dict[str, str]], list[tuple]]:
         cursor = self._connection(token).cursor()
         timer = threading.Timer(self.timeout, cursor.interrupt)
         timer.start()
         try:
-            cursor.execute(sql)
+            cursor.execute(sql, params)
             columns = [{"name": d[0], "type": str(d[1])} for d in cursor.description or []]
             rows = cursor.fetchmany(cap)
         except duckdb.InterruptException:
@@ -486,4 +538,6 @@ class Service:
                     raise ServiceError("forbidden", str(e)) from e
             case "query_metrics":
                 return self.query_metrics(run_id, args, token)
+            case "get_dimension_values":
+                return self.get_dimension_values(run_id, args, token)
         raise ServiceError("not_found", f"There's no operation {op}.")

@@ -160,17 +160,53 @@ def get_entities(call: Call) -> dict[str, Any]:
     untrusted=("columns", "rows", "sql"),
 )
 def query_metrics(call: Call) -> dict[str, Any]:
+    return _logged(call, "query_metrics")
+
+
+@tool(
+    "get_dimension_values",
+    "query",
+    "Get a Dimension's Values",
+    "The distinct values a dimension takes, in order, to write a where filter against one. With metrics, only the"
+    " values those metrics have data for. It reads MotherDuck as query_metrics does, with the same timeout, and is"
+    " kept in the query log.",
+    {
+        "project": PROJECT,
+        "environment": ENVIRONMENT,
+        "dimension": {
+            "type": "string",
+            "description": "A dimension's name, from get_dimensions, such as customer__region, or a time dimension"
+            " with its grain, such as metric_time__month.",
+            "examples": ["customer__region"],
+        },
+        "metrics": {**METRICS, "description": "Only values these metrics have data for. May be left out."},
+        "search": {"type": "string", "description": "Only values that contain this, ignoring case."},
+        "limit": {"type": "integer", "description": "At most this many values, 1 to 1000. Default 100."},
+    },
+    ("dimension",),
+    read_only=True,
+    open_world=True,
+    untrusted=("values",),
+)
+def get_dimension_values(call: Call) -> dict[str, Any]:
+    return _logged(call, "get_dimension_values", rows="values")
+
+
+def _logged(call: Call, op: str, rows: str | None = None) -> dict[str, Any]:
+    """Run an operation that reads data, and keep it in the query log whether it worked or not. `rows` is the
+    result's list to count, for one that returns no row_count."""
     project, env = _served(call)
     started = time.monotonic()
     error: str | None = None
     result: dict[str, Any] = {}
     try:
-        project, env, result = _ask(call, "query_metrics", token=True, served=(project, env))
+        project, env, result = _ask(call, op, token=True, served=(project, env))
     except ToolError as e:
         error = e.message
         raise
     finally:
-        _log(call, project, env, result, error, started)
+        count = len(result[rows]) if rows and isinstance(result.get(rows), list) else result.get("row_count")
+        _log(call, project, env, count, error, started)
     return _where(project, env) | result
 
 
@@ -178,7 +214,7 @@ def _log(
     call: Call,
     project: dict[str, Any],
     env: dict[str, Any],
-    result: dict[str, Any],
+    row_count: int | None,
     error: str | None,
     started: float,
 ) -> None:
@@ -193,9 +229,10 @@ def _log(
             environment_id=env["id"],
             tool=call.tool.name,
             metrics=[m for m in metrics if isinstance(m, str)] if isinstance(metrics, list) else [],
-            row_count=result.get("row_count"),
+            row_count=row_count,
             duration_ms=int((time.monotonic() - started) * 1000),
             error=error,
+            dimension=call.text("dimension"),
         )
 
 

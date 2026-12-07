@@ -785,6 +785,15 @@ OUTPUTS |= {
         sql=QUERY_SQL,
     ),
     "get_metrics_compiled_sql": obj(project=SERVED_PROJECT, environment=SERVED_ENVIRONMENT, sql=QUERY_SQL),
+    "get_dimension_values": obj(
+        project=SERVED_PROJECT,
+        environment=SERVED_ENVIRONMENT,
+        dimension=field("string"),
+        metrics=items(field("string"), "The metrics the values were limited to, if any."),
+        values=items({}, "The distinct values, in order: text, numbers, dates or null."),
+        truncated=field("boolean", "Whether there were more values than the limit."),
+        duration_ms=field("integer", "How long MotherDuck took."),
+    ),
 }
 
 UNTRUSTED = obj(
