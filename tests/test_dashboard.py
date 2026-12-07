@@ -161,6 +161,7 @@ def test_dashboard_lists_flights_with_their_schedules(app, admin, sql):
         "/main/ingest/flights/orders/schedules", data={"every": "daily", "at": "06:30", "timezone": "UTC"}
     )
     page = browser.get("/").text
-    assert "<h2>Flights</h2>" in page and "Daily at 06:30" in page and "No Schedule" in page
+    assert "<h2>Flights</h2>" in page and "No Schedule" in page
+    assert "Daily at 06:30" not in page  # The next run only; the environment's list shows the schedule.
     assert "ingest/flights/events#schedules" in page
     assert ">old<" not in page  # Only waiting to be deleted.
