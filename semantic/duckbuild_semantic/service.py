@@ -43,6 +43,10 @@ log = logging.getLogger(__name__)
 
 MAX_ROWS = 5000
 DEFAULT_ROWS = 100
+# A page of list_metrics, and the fields it can return: a broad listing often needs only names and labels.
+MAX_LISTED = 500
+DEFAULT_LISTED = 100
+METRIC_FIELDS = ("name", "label", "description", "type", "domains")
 QUERY_TIMEOUT = 60.0
 # How many environments' engines and accounts' connections to keep open.
 ENGINES_KEPT = 8
@@ -216,7 +220,19 @@ class Service:
     # Listing
 
     def list_metrics(self, run_id: int, args: dict[str, Any]) -> dict[str, Any]:
+        """A page of the metrics, by name. `next` is the name to pass as `after` for the page after it."""
         loaded = self.load(run_id)
+        limit = args.get("limit", DEFAULT_LISTED)
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_LISTED:
+            raise ServiceError("invalid", f"limit should be a whole number from 1 to {MAX_LISTED}.")
+        asked = _strings(args.get("fields"), "fields")
+        unknown = [f for f in asked if f not in METRIC_FIELDS]
+        if unknown:
+            raise ServiceError(
+                "invalid", f"There's no field {', '.join(unknown)}. Choose from {', '.join(METRIC_FIELDS)}."
+            )
+        # The name always comes back, since it's what every other tool takes.
+        fields = [f for f in METRIC_FIELDS if f == "name" or f in asked] if asked else list(METRIC_FIELDS)
         search, domain = args.get("search"), args.get("domain")
         out = []
         for m in loaded.engine.list_metrics(include_dimensions=False):
@@ -236,7 +252,18 @@ class Service:
                 }
             )
         out.sort(key=lambda m: m["name"])
-        return {"metrics": out}
+        total = len(out)
+        after = args.get("after")
+        if after is not None:
+            if not isinstance(after, str):
+                raise ServiceError("invalid", "after should be a metric's name, the next of the last page.")
+            out = [m for m in out if m["name"] > after]
+        page = out[:limit]
+        return {
+            "metrics": [{k: m[k] for k in fields} for m in page],
+            "total": total,
+            "next": page[-1]["name"] if len(out) > limit else None,
+        }
 
     def _check_metrics(self, loaded: Loaded, metrics: list[str]) -> None:
         if not metrics:

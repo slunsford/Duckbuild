@@ -474,7 +474,9 @@ SEMANTIC_ANSWERS = {
                 "type": "simple",
                 "domains": ["sales"],
             }
-        ]
+        ],
+        "total": 1,
+        "next": None,
     },
     "get_dimensions": {
         "metrics": ["revenue"],

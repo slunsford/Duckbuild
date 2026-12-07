@@ -742,8 +742,11 @@ OUTPUTS |= {
                 domains=items(
                     field("string"), "From its meta: domain: sales, or flags such as domain_sales: true."
                 ),
-            )
+            ),
+            "Only the fields asked for, and always the name.",
         ),
+        total=field("integer", "How many metrics match, on every page."),
+        next=field("string?", "Pass as after for the next page. Null on the last."),
     ),
     "get_dimensions": obj(
         project=SERVED_PROJECT,

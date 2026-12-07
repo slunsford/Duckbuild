@@ -86,6 +86,23 @@ def test_metrics_are_listed_with_labels_and_domains(service):
     ] == ["average_order_value"]
 
 
+def test_metrics_come_a_page_at_a_time_with_the_fields_asked_for(service):
+    first = service.call("list_metrics", RUN, {"limit": 2, "fields": ["label"]}, None)
+    assert first == {
+        "metrics": [
+            {"name": "average_order_value", "label": "Average order value"},
+            {"name": "order_count", "label": "Orders"},
+        ],
+        "total": 3,
+        "next": "order_count",
+    }
+    last = service.call("list_metrics", RUN, {"limit": 2, "after": first["next"]}, None)
+    assert [m["name"] for m in last["metrics"]] == ["revenue"] and last["next"] is None and last["total"] == 3
+    for bad in ({"limit": 0}, {"limit": 501}, {"fields": ["sql"]}, {"after": 3}):
+        with pytest.raises(ServiceError):
+            service.call("list_metrics", RUN, bad, None)
+
+
 def test_dimensions_and_entities_for_metrics(service):
     found = service.call("get_dimensions", RUN, {"metrics": ["revenue"]}, None)
     by_name = {d["name"]: d for d in found["dimensions"]}

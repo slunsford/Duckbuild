@@ -87,12 +87,22 @@ def _where(project: dict[str, Any], env: dict[str, Any]) -> dict[str, Any]:
     "list_metrics",
     "query",
     "List Metrics",
-    "The metrics the project's semantic layer serves, with their labels, descriptions and domains.",
+    "The metrics the project's semantic layer serves, by name, with their labels, descriptions and domains. A page"
+    " at a time: pass next as after for the one after it.",
     {
         "project": PROJECT,
         "environment": ENVIRONMENT,
         "search": SEARCH,
         "domain": {"type": "string", "description": "Only metrics in this domain."},
+        "fields": {
+            "type": "array",
+            "items": {"type": "string", "enum": ["name", "label", "description", "type", "domains"]},
+            "description": "Only these fields of each metric, to keep a broad listing small. The name always"
+            " comes back. Default all.",
+            "examples": [["name", "label"]],
+        },
+        "limit": {"type": "integer", "description": "Metrics per page, 1 to 500. Default 100."},
+        "after": {"type": "string", "description": "The next of the page before, to get the one after it."},
     },
     read_only=True,
     open_world=True,
