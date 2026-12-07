@@ -716,6 +716,16 @@ OUTPUTS: dict[str, dict[str, Any]] = {
     "publish_guides": obj(
         run_id=field("integer", "The publish's run; follow it with get_run."), result=RESULT, url=URL
     ),
+    "refresh_docs": obj(
+        task_id=field(
+            "integer?", "The docs refresh, a maintenance task; null when a run already waiting does it."
+        ),
+        run_id=field(
+            "integer?", "The run already waiting that rebuilds the docs instead; follow it with get_run."
+        ),
+        result=RESULT,
+        url=URL,
+    ),
     "run_flight": obj(flight_run_id=field("integer"), status=FLIGHT_RUN_STATUS, url=URL),
     "cancel_flight_run": obj(flight_run_id=field("integer"), result=RESULT),
     "create_job": JOB | {"properties": {"changed": CHANGED, **JOB["properties"]}},

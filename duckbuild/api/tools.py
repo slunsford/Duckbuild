@@ -28,6 +28,7 @@ from duckbuild import (
     run_artifacts,
     runs,
     schedules,
+    tasks,
 )
 from duckbuild import flights as flights_module
 from duckbuild.api.registry import Call, ToolError, tool
@@ -2254,6 +2255,36 @@ def publish_guides(call: Call) -> dict[str, Any]:
         if new
         else "A publish was already waiting; it will publish the newest commit.",
         "url": _url(call, f"/runs/{run_id}"),
+    }
+
+
+@tool(
+    "refresh_docs",
+    "operate",
+    "Refresh Docs",
+    "Queue a docs refresh of a dbt environment: a maintenance task that checks out what the environment follows,"
+    " parses the project and rebuilds its docs site, without running a job. A refresh or a run already waiting"
+    " there is returned instead of queueing another, since it rebuilds the docs from the newest commit too.",
+    {"project": PROJECT, "environment": ENVIRONMENT},
+    ("environment",),
+    read_only=False,
+)
+def refresh_docs(call: Call) -> dict[str, Any]:
+    env = _environment(call, ("dbt",))
+    waiting = tasks.docs_waiting(call.conn, env["id"])
+    what, number = waiting or (
+        "task",
+        tasks.enqueue(
+            call.conn, environment_id=env["id"], kind="docs", trigger="manual", triggered_by=call.actor_id
+        ),
+    )
+    return {
+        "task_id": number if what == "task" else None,
+        "run_id": number if what == "run" else None,
+        "result": "Queued a docs refresh."
+        if not waiting
+        else f"A {'docs refresh' if what == 'task' else 'run'} was already waiting; it will rebuild the docs.",
+        "url": _url(call, f"/{what}s/{number}"),
     }
 
 

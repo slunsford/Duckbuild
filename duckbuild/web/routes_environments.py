@@ -25,6 +25,7 @@ from duckbuild import (
     personal_tokens,
     reconcile,
     semantic,
+    tasks,
 )
 from duckbuild.db import Conn
 from duckbuild.web import routes_flights, routes_guides, routes_tasks
@@ -771,6 +772,17 @@ def show_environment(project: str, slug: str, ctx: Operator, target: str | None 
         else [],
         env_guides=routes_guides.environment_guides(ctx.conn, env["id"]) if env["kind"] == "guides" else [],
     )
+
+
+@scoped.post("/{slug}/refresh-docs")
+def refresh_docs(project: str, slug: str, ctx: Operator) -> Response:
+    """Queue a docs refresh of a dbt environment; a refresh or a run already waiting there will do instead."""
+    env = _load(ctx.conn, project, slug)
+    if env["kind"] != "dbt":
+        raise NotFound()
+    assert ctx.user is not None
+    what, number = tasks.refresh_docs(ctx.conn, env["id"], "manual", ctx.user["id"])
+    return RedirectResponse(f"/{what}s/{number}", status_code=303)
 
 
 @scoped.get("/{slug}/settings")

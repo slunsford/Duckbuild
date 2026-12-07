@@ -596,14 +596,47 @@ def test_intermediate_and_staging_list_only_their_folders():
 
 
 def test_folders_are_headed_and_anchored_by_name():
-    from duckbuild.docs.site import folder_id, folder_title, folders
+    from duckbuild.docs.build import folder_title
+    from duckbuild.docs.site import folder_id, folders
 
     assert folder_title("finance/job_cost") == "Finance / Job Cost" and folder_title("HubSpot") == "HubSpot"
+    assert folder_title("ga4_export/dbt_id") == "GA4 Export / dbt ID"
+    assert folder_title("acmesoft_orders", {"acmesoft": "AcmeSoft"}) == "AcmeSoft Orders"
     assert folder_id("finance/job_cost") == "folder-finance-job-cost"
-    rows = [{"title": "b", "folder": "x"}, {"title": "a", "folder": ""}, {"title": "c", "folder": "Other"}]
+    rows = [
+        {"title": "b", "folder": "x", "folder_title": "Zed"},
+        {"title": "a", "folder": ""},
+        {"title": "c", "folder": "Other"},
+        {"title": "d", "folder": "y", "folder_title": "Why"},
+    ]
     grouped = folders(rows, "folder", last="Other")
     assert [r["title"] for r in grouped["loose"]] == ["a"]
-    assert [f["name"] for f in grouped["folders"]] == ["x", "Other"]
+    assert [(f["name"], f["title"]) for f in grouped["folders"]] == [
+        ("y", "Why"),
+        ("x", "Zed"),
+        ("Other", "Other"),
+    ]
+
+
+def test_spellings_come_from_the_projects_prose():
+    from duckbuild.docs.build import spellings
+
+    manifest = {
+        "nodes": {
+            "model.p.a": {
+                "description": "Orders from AcmeSoft, joined to HubSpot. AcmeSoft calls it a ticket. See stg_acmesoft.",
+                "columns": {"c": {"description": "The AcmeSoft id, as Hubspot shows it to HubSpot users."}},
+            },
+            "model.p.b": {"description": "Total cost. COST is in dollars; the cost of each order."},
+        },
+        "sources": {
+            "source.p.s": {"source_description": "Exported by ShopCo nightly", "description": "Shopco data"}
+        },
+        "docs": {"doc.p.d": {"block_contents": "A ShopCo field."}},
+    }
+    found = spellings(manifest)
+    assert found["acmesoft"] == "AcmeSoft" and found["hubspot"] == "HubSpot" and found["shopco"] == "ShopCo"
+    assert "cost" not in found  # Written in lowercase more often than in capitals
 
 
 def test_the_jump_menu_lists_the_sites_marts_and_metrics_first(served):
@@ -730,6 +763,28 @@ def test_a_build_this_version_cannot_read_asks_for_a_rebuild(app, served, sql, w
     assert "<h2>Maintenance</h2>" in env_page and f'href="/tasks/{task["id"]}"' in env_page
     assert "Refresh Docs" not in served.get("/runs").text
     assert make_viewer(app, served).post("/docs/prod/rebuild").status_code in (403, 404)
+
+
+def test_operators_refresh_docs_without_a_job(app, served, sql):
+    overview = served.get("/docs/prod/").text
+    assert 'action="/docs/prod/rebuild"' in overview and "Refresh Docs" in overview
+    viewer = make_viewer(app, served)
+    assert "Refresh Docs" not in viewer.get("/docs/prod/").text
+    env_page = served.get("/main/prod").text
+    assert 'prod/refresh-docs"' in env_page
+
+    runs_before = sql.execute("select count(*) as n from runs").fetchone()["n"]
+    queued = served.post("/main/prod/refresh-docs", follow_redirects=False)
+    task = sql.execute("select * from tasks order by id desc limit 1").fetchone()
+    assert queued.headers["location"] == f"/tasks/{task['id']}"
+    assert (task["kind"], task["trigger"], task["status"]) == ("docs", "manual", "queued")
+    assert sql.execute("select count(*) as n from runs").fetchone()["n"] == runs_before
+    assert (
+        served.post("/main/prod/refresh-docs", follow_redirects=False).headers["location"]
+        == queued.headers["location"]
+    )
+    assert viewer.post("/main/prod/refresh-docs").status_code in (403, 404)
+    served.post(f"/tasks/{task['id']}/cancel")
 
 
 def test_model_pages_have_a_filter_over_their_tables(served):

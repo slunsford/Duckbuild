@@ -34,6 +34,9 @@
       {{ datetime(site.rendered_at) }}
     </p>
   </div>
+  {% if ctx.can("operator") and not docs_row.pr_number %}
+  <form class="header-actions" method="post" action="{{ link('rebuild') }}"><button class="button"><i class="fa-solid fa-rotate" aria-hidden="true"></i>Refresh Docs</button></form>
+  {% endif %}
 </header>
 {%- endmacro %}
 

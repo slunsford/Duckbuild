@@ -14,7 +14,7 @@ from typing import Any
 
 from markupsafe import Markup
 
-from duckbuild.docs.build import FORMAT, LAYERS, folder_title, status_class
+from duckbuild.docs.build import FORMAT, LAYERS, status_class
 
 CACHED_SITES = 8
 TITLES = {
@@ -142,13 +142,12 @@ def folders(rows: list[dict[str, Any]], key: str, last: str | None = None) -> di
     by: dict[str, list[dict[str, Any]]] = {}
     for r in sorted(rows, key=lambda r: r["title"].lower()):
         by.setdefault(r[key] or "", []).append(r)
-    names = sorted((n for n in by if n), key=lambda n: (n == last, folder_title(n).lower()))
+    # A folder's title was worked out when the site was built, in the project's own spelling; a domain is its title.
+    titles = {n: rows[0].get("folder_title") or n if key == "folder" else n for n, rows in by.items()}
+    names = sorted((n for n in by if n), key=lambda n: (n == last, titles[n].lower()))
     return {
         "loose": by.get("", []),
-        "folders": [
-            {"name": n, "title": folder_title(n) if key == "folder" else n, "id": folder_id(n), "rows": by[n]}
-            for n in names
-        ],
+        "folders": [{"name": n, "title": titles[n], "id": folder_id(n), "rows": by[n]} for n in names],
     }
 
 

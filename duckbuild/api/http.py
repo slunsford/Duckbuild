@@ -88,6 +88,7 @@ ROUTES = (
     Route("POST", "/flight-runs/{flight_run_id}/cancel", "cancel_flight_run"),
     Route("GET", "/projects/{project}/environments/{environment}/guides", "list_guides"),
     Route("POST", "/projects/{project}/environments/{environment}/publishes", "publish_guides"),
+    Route("POST", "/projects/{project}/environments/{environment}/docs-refreshes", "refresh_docs"),
     Route("GET", "/projects/{project}/metrics", "list_metrics"),
     Route("POST", "/projects/{project}/metrics/dimensions", "get_dimensions"),
     Route("POST", "/projects/{project}/metrics/entities", "get_entities"),

@@ -27,7 +27,6 @@ from duckbuild.docs.site import (
     LAYER_PATHS,
     TITLES,
     Site,
-    folder_title,
     folders,
     layer_rank,
 )
@@ -395,7 +394,7 @@ def docs_page(path: str, ctx: Public) -> Response:
     elif rest in site.lists() and rest not in site.views:
         page = _list(site, rest)
         template = "docs/cards.html" if page["cards"] else "docs/list.html"
-        response = ctx.render(template, **common, page=page, list_kind=rest, folder_title=folder_title)
+        response = ctx.render(template, **common, page=page, list_kind=rest)
     elif rest in site.views:
         view = site.views[rest]
         r = site.by_path.get(rest)

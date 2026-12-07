@@ -24,7 +24,7 @@ from urllib.parse import unquote, urlsplit
 
 from duckbuild.docs import content, graph
 
-FORMAT = 3
+FORMAT = 4
 KINDS = ("model", "source", "seed", "snapshot", "metric", "macro")
 # What the project's lineage page shows. Metrics hang off semantic models and have their own graphs.
 LINEAGE_KINDS = ("model", "source", "seed", "snapshot")
@@ -163,10 +163,50 @@ def _safe_segment(name: str) -> str:
     return re.sub(r"[^\w.-]", "_", name) or "_"
 
 
-def folder_title(folder: str) -> str:
-    """A folder's name as a heading: finance/job_cost is Finance / Job Cost. A name with capitals is kept as it is."""
+# Words whose spelling the project's prose rarely settles: dbt is lowercase even at the start of a sentence, and
+# an acronym may only ever be written in a folder's name.
+KNOWN = "dbt ID IDs API URL SQL CSV JSON GA4 CRM ERP KPI KPIs ROI SKU UTM SEO PPC GL AR AP HR QA UI UX YTD MTD QTD B2B B2C"
+KNOWN_SPELLINGS = {w.lower(): w for w in KNOWN.split()}
+WORD = re.compile(r"(?<![\w.])[A-Za-z][A-Za-z0-9]*(?![\w.])")
+
+
+def spellings(manifest: dict[str, Any]) -> dict[str, str]:
+    """How the project writes the words it spells its own way (MyCompany, GA4), from its descriptions and labels,
+    by their lowercase. A word written more often in lowercase than its own way is an ordinary word, and a dbt name
+    such as stg_orders isn't prose, so neither counts."""
+    counts: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+
+    def read(text: Any) -> None:
+        if isinstance(text, str):
+            for word in WORD.findall(text):
+                counts[word.lower()][word] += 1
+
+    for section in ("nodes", "sources", "metrics", "semantic_models", "exposures", "saved_queries", "docs"):
+        for node in (manifest.get(section) or {}).values():
+            for key in ("description", "label", "block_contents", "source_description"):
+                read(node.get(key))
+            for column in (node.get("columns") or {}).values():
+                read(column.get("description"))
+    found: dict[str, str] = {}
+    for lower, ways in counts.items():
+        own = max(
+            (w for w in ways if w != lower and w != w.capitalize()), key=lambda w: (ways[w], w), default=None
+        )
+        if own and ways[own] > ways.get(lower, 0) and ways[own] >= ways.get(lower.capitalize(), 0):
+            found[lower] = own
+    return found
+
+
+def folder_title(folder: str, spelled: dict[str, str] | None = None) -> str:
+    """A folder's name as a heading: finance/job_cost is Finance / Job Cost, and a word the project spells its
+    own way (`spelled`, from `spellings`) is spelled that way. A name with capitals is kept as it is."""
+
+    def word(w: str) -> str:
+        lower = w.lower()
+        return KNOWN_SPELLINGS.get(lower) or (spelled or {}).get(lower) or w.capitalize()
+
     return " / ".join(
-        part if part != part.lower() else " ".join(w.capitalize() for w in re.split(r"[_\-\s]+", part) if w)
+        part if part != part.lower() else " ".join(word(w) for w in re.split(r"[_\-\s]+", part) if w)
         for part in folder.split("/")
     )
 
@@ -177,13 +217,13 @@ def _folder(r: Resource) -> str:
     return "/".join(parts[1:] if r.layer and parts[0].lower() in LAYER_FOLDERS else parts)
 
 
-def _domain(metric: dict[str, Any], model: Resource | None) -> str:
+def _domain(metric: dict[str, Any], model: Resource | None, spelled: dict[str, str] | None = None) -> str:
     """A metric's domain: the one its meta sets, else the folder of the model it's built on, else Other."""
     for meta in ((metric.get("config") or {}).get("meta") or {}, metric.get("meta") or {}):
         if isinstance(meta.get("domain"), str) and meta["domain"].strip():
             return meta["domain"].strip()
     folder = _folder(model) if model else ""
-    return folder_title(folder) if folder else "Other"
+    return folder_title(folder, spelled) if folder else "Other"
 
 
 def _test_label(test: dict[str, Any], by_uid: dict[str, Resource]) -> str:
@@ -313,7 +353,7 @@ class Linker:
             self.broken.append({"page": page, "link": link})
 
 
-def read_page(source: str, file: Path, linker: Linker) -> Page:
+def read_page(source: str, file: Path, linker: Linker, spelled: dict[str, str] | None = None) -> Page:
     text = file.read_text(errors="replace")
     meta, body = content.front_matter(text)
     here = _page_target(source)
@@ -330,9 +370,7 @@ def read_page(source: str, file: Path, linker: Linker) -> Page:
     if not isinstance(title, str) or not title.strip():
         stem = PurePosixPath(source).with_suffix("")
         name = stem.parent.name if stem.name == "index" else stem.name
-        title = (
-            content.first_heading(html) or fallback_title or name.replace("-", " ").replace("_", " ").title()
-        )
+        title = content.first_heading(html) or fallback_title or folder_title(name.lower(), spelled)
     order = meta.get("order")
     description = meta.get("description")
     html, contents = content.anchor_headings(html)
@@ -347,7 +385,7 @@ def read_page(source: str, file: Path, linker: Linker) -> Page:
     )
 
 
-def page_tree(pages: list[Page]) -> list[dict[str, Any]]:
+def page_tree(pages: list[Page], spelled: dict[str, str] | None = None) -> list[dict[str, Any]]:
     """The pages as navigation: top-level pages, then folders with their pages, each ordered by `order` then title."""
     root: dict[str, Any] = {"title": "", "path": None, "children": {}, "pages": [], "order": float("inf")}
     for page in pages:
@@ -359,7 +397,7 @@ def page_tree(pages: list[Page]) -> list[dict[str, Any]]:
             node = node["children"].setdefault(
                 part,
                 {
-                    "title": part.replace("-", " ").replace("_", " ").title(),
+                    "title": folder_title(part.lower(), spelled),
                     "path": None,
                     "prefix": f"pages/{'/'.join(folders[:depth])}/",
                     "children": {},
@@ -456,6 +494,7 @@ def build_site(inputs: Inputs, out_dir: Path) -> Built:
     out_dir.mkdir(parents=True)
     manifest = inputs.manifest
     all_resources = resources_of(manifest)
+    spelled = spellings(manifest)
     by_uid = {r.unique_id: r for r in all_resources}
 
     parent_map: dict[str, list[str]] = manifest.get("parent_map") or {}
@@ -488,7 +527,7 @@ def build_site(inputs: Inputs, out_dir: Path) -> Built:
         {source: _page_target(source) for source, _ in page_files},
         {source for source, _ in asset_files},
     )
-    pages = [read_page(source, file, linker) for source, file in page_files]
+    pages = [read_page(source, file, linker, spelled) for source, file in page_files]
 
     tests: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for uid, node in (manifest.get("nodes") or {}).items():
@@ -521,7 +560,7 @@ def build_site(inputs: Inputs, out_dir: Path) -> Built:
         return next((measure_models[m] for m in _metric_measures(node) if m in measure_models), None)
 
     def domain_of(node: dict[str, Any]) -> str:
-        return _domain(node, by_uid.get(metric_model(node) or ""))
+        return _domain(node, by_uid.get(metric_model(node) or ""), spelled)
 
     catalog_nodes = {
         **((inputs.catalog or {}).get("nodes") or {}),
@@ -779,6 +818,7 @@ def build_site(inputs: Inputs, out_dir: Path) -> Built:
                 "path": r.path,
                 "group": r.group,
                 "folder": _folder(r),
+                "folder_title": folder_title(_folder(r), spelled),
                 "package": r.package,
                 "layer": r.layer,
                 "layer_from": r.layer_from,
@@ -790,7 +830,7 @@ def build_site(inputs: Inputs, out_dir: Path) -> Built:
             }
             for r in all_resources
         ],
-        "tree": page_tree(pages),
+        "tree": page_tree(pages, spelled),
         "views": views,
     }
     (out_dir / "site.json").write_text(json.dumps(data, separators=(",", ":"), default=str))

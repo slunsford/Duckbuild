@@ -697,6 +697,7 @@ def test_every_result_matches_its_output_schema(app, admin, sql, monkeypatch):
         ("cancel_flight_run", {"flight_run_id": flight_run}),
         ("list_guides", {"environment": "guides"}),
         ("publish_guides", {"environment": "guides"}),
+        ("refresh_docs", {"environment": "prod"}),
         ("update_environment", {"environment": "guides", "follows": "branch", "ref_name": "main"}),
     ]
     assert {name for name, _ in calls} == set(registry.REGISTRY), "every tool is checked"

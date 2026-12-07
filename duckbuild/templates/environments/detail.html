@@ -131,9 +131,15 @@
 </section>
 {% endif %}
 
-{% if recent_tasks %}
+{% if recent_tasks or env.kind == "dbt" %}
 <section class="panel">
-  <h2>Maintenance</h2>
+  <header class="panel-header">
+    <h2>Maintenance</h2>
+    {% if env.kind == "dbt" %}<div class="header-actions">
+      <form method="post" action="{{ env_url(env.project_slug, env.slug) }}/refresh-docs"><button class="button"><i class="fa-solid fa-rotate" aria-hidden="true"></i>Refresh Docs</button></form>
+    </div>{% endif %}
+  </header>
+  {% if recent_tasks %}
   <table class="data-table">
     <tbody>
       {% for t in recent_tasks %}
@@ -148,6 +154,7 @@
       {% endfor %}
     </tbody>
   </table>
+  {% endif %}
 </section>
 {% endif %}
 
