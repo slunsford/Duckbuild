@@ -269,11 +269,11 @@ def _ensure_share(conn: Conn, project_id: int) -> None:
     keep: int | None = None
     if owner and readers(conn, owner["connection_id"]):
         row = conn.execute(
-            "insert into environment_shares (environment_id, name, database_name, managed, for_history)"
-            " values (%s, %s, %s, true, true)"
+            "insert into environment_shares (environment_id, name, database_name, managed, for_history, visibility)"
+            " values (%s, %s, %s, true, true, 'discoverable')"
             " on conflict (environment_id, name) do update set managed = true, for_history = true,"
             " removed_at = null, database_name = excluded.database_name,"
-            " access = 'restricted', visibility = 'hidden', update_mode = 'automatic'"
+            " access = 'restricted', visibility = 'discoverable', update_mode = 'automatic'"
             " returning id",
             (owner["id"], DATABASE, DATABASE),
         ).fetchone()

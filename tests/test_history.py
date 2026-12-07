@@ -242,6 +242,7 @@ def test_a_dbt_environment_reads_run_history_through_a_kept_share(admin, sql):
     ]
 
     share = sql.execute("select * from environment_shares where for_history").fetchone()
+    assert share["visibility"] == "discoverable"
     assert (share["environment_id"], share["name"], share["database_name"], share["managed"]) == (
         owner["id"],
         "duckbuild",

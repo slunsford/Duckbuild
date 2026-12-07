@@ -27,7 +27,8 @@
     </div>
     <div class="field field-wide">
       <label for="developer-name">MotherDuck Name</label>
-      <input id="developer-name" name="grantee" required value="{{ (form or {}).get('grantee', '') }}" placeholder="developers">
+      <input id="developer-name" name="grantee" required value="{{ (form or {}).get('grantee', '') }}" placeholder="builder" data-role-list="developer-roles" autocomplete="off">
+      <datalist id="developer-roles">{% for r in ("admin", "builder", "explorer") %}<option value="{{ r }}">{% endfor %}</datalist>
     </div>
     <div class="form-actions"><button class="button button-primary">Add Developer</button><button type="button" class="button" data-close-details>Cancel</button></div>
   </form>

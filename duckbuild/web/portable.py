@@ -440,7 +440,10 @@ def _check_environment(
             "name": check.text(s.get("name")).strip(),
             "database_name": check.text(s.get("database_name")).strip(),
             "access": check.text(s.get("access") or "restricted"),
-            "visibility": check.text(s.get("visibility") or "hidden"),
+            # Discoverable unless set, or unless anyone with the link can attach it, which MotherDuck keeps hidden.
+            "visibility": check.text(
+                s.get("visibility") or ("hidden" if s.get("access") == "unrestricted" else "discoverable")
+            ),
             "update_mode": check.text(s.get("update_mode") or "automatic"),
             "managed": bool(s.get("managed")),
             "grants": [],

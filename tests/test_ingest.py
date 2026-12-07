@@ -45,8 +45,17 @@ def test_a_flights_environment_holds_raw_data_and_keeps_a_share(admin, sql):
     flights = env_row(sql, "ingest")
     # No dbt settings, and the sources' name defaults to the database's.
     assert (flights["kind"], flights["dbt_target"], flights["source_name"]) == ("flights", None, "ingest")
-    share = sql.execute("select name, database_name, managed, access from environment_shares").fetchone()
-    assert share == {"name": "ingest", "database_name": "ingest", "managed": True, "access": "restricted"}
+    share = sql.execute(
+        "select name, database_name, managed, access, visibility from environment_shares"
+    ).fetchone()
+    # Discoverable, so developers find it where they attach shares.
+    assert share == {
+        "name": "ingest",
+        "database_name": "ingest",
+        "managed": True,
+        "access": "restricted",
+        "visibility": "discoverable",
+    }
 
     page = browser.get("/ingest").text
     assert "Flights environment" in page and "New Job" not in page
@@ -116,10 +125,11 @@ def test_reconcile_shares_raw_data_with_its_readers(admin, sql, worker):
     browser.post("/projects/main/environments", data=ENV | reading(sql))
 
     accounts = {
-        # A hand-built ingest share: discoverable, granted to a person. The first read keeps both.
+        # A hand-built ingest share: hidden, granted to a person. The first read keeps the grant, and the plan
+        # makes it discoverable, as Duckbuild keeps it.
         "md_flights_sa_token_wxyz": {
             "databases": ["ingest"],
-            "shares": [{**seen_share("ingest", "ingest", [("user", "ada")]), "visibility": "discoverable"}],
+            "shares": [{**seen_share("ingest", "ingest", [("user", "ada")]), "visibility": "hidden"}],
         },
         "md_secret_token_abcd": {"databases": ["analytics_prod"], "shares": []},
     }
@@ -129,8 +139,11 @@ def test_reconcile_shares_raw_data_with_its_readers(admin, sql, worker):
     browser.post("/projects/main/environments/reconcile")
     worker.process_reconcile()
     plan = sql.execute("select * from reconcile_plans").fetchone()
-    assert [o["summary"] for o in plan["operations"]] == ["Grant read on ingest to user prod_sa"]
-    assert {i["kind"] for i in plan["imported"]} == {"share_settings", "grant"}
+    assert [o["summary"] for o in plan["operations"]] == [
+        "Replace share ingest: visibility hidden → discoverable",
+        "Grant read on ingest to user prod_sa",
+    ]
+    assert {i["kind"] for i in plan["imported"]} == {"grant"}
     share = sql.execute("select visibility from environment_shares where managed").fetchone()
     assert share["visibility"] == "discoverable"
 
@@ -209,7 +222,12 @@ def test_a_reader_in_a_role_the_share_is_granted_to_needs_no_grant_of_its_own(ad
     accounts = {
         "md_flights_sa_token_wxyz": {
             "databases": ["ingest"],
-            "shares": [seen_share("ingest", "ingest", [("role", "builder"), ("user", "prod_sa")])],
+            "shares": [
+                {
+                    **seen_share("ingest", "ingest", [("role", "builder"), ("user", "prod_sa")]),
+                    "visibility": "discoverable",
+                }
+            ],
             "roles": [],
         },
         "md_secret_token_abcd": {"databases": ["analytics_prod"], "shares": [], "roles": ["builder"]},

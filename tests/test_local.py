@@ -271,7 +271,13 @@ def test_developers_are_granted_the_raw_data(admin, sql, worker):
     accounts = {
         "md_flights_sa_token_wxyz": {
             "databases": ["ingest"],
-            "shares": [{**seen_share("ingest", "ingest"), "url": SHARE_URL.replace("6f1c", "7a2d")}],
+            "shares": [
+                {
+                    **seen_share("ingest", "ingest"),
+                    "visibility": "discoverable",
+                    "url": SHARE_URL.replace("6f1c", "7a2d"),
+                }
+            ],
         },
         "md_secret_token_abcd": {"databases": ["analytics_prod"], "shares": []},
     }

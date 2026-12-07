@@ -189,3 +189,15 @@ document.addEventListener("keydown", (event) => {
     }
   });
 })();
+
+// A grantee name suggests MotherDuck's default roles while the grant is to a role:
+// <input data-role-list="<datalist id>"> beside a grantee_type select.
+(() => {
+  document.addEventListener("focusin", (event) => {
+    const input = event.target.closest?.("[data-role-list]");
+    if (!input) return;
+    const type = input.form?.elements.namedItem("grantee_type");
+    if (!type || type.value === "role") input.setAttribute("list", input.dataset.roleList);
+    else input.removeAttribute("list");
+  });
+})();

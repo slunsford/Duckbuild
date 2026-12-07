@@ -15,8 +15,8 @@
 <div class="field">
   <label for="{{ prefix }}visibility">Listed</label>
   <select id="{{ prefix }}visibility" name="visibility">
-    <option value="hidden" {% if values.visibility != "discoverable" %}selected{% endif %}>Hidden</option>
-    <option value="discoverable" {% if values.visibility == "discoverable" %}selected{% endif %}>Discoverable</option>
+    <option value="discoverable" {% if values.visibility != "hidden" %}selected{% endif %}>Discoverable</option>
+    <option value="hidden" {% if values.visibility == "hidden" %}selected{% endif %}>Hidden</option>
   </select>
 </div>
 <div class="field">
@@ -173,7 +173,8 @@
         </div>
         <div class="field">
           <label for="grantee_{{ s.id }}">Name</label>
-          <input id="grantee_{{ s.id }}" name="grantee" required value="{{ form.grantee if mine else '' }}" placeholder="analysts">
+          <input id="grantee_{{ s.id }}" name="grantee" required value="{{ form.grantee if mine else '' }}" placeholder="explorer" data-role-list="share-roles-{{ s.id }}" autocomplete="off">
+          <datalist id="share-roles-{{ s.id }}">{% for r in ("admin", "builder", "explorer") %}<option value="{{ r }}">{% endfor %}</datalist>
         </div>
         <div class="form-actions"><button class="button button-primary">Grant</button><button type="button" class="button" data-close-details>Cancel</button></div>
       </form>

@@ -340,7 +340,8 @@ def imports(
                 "visibility": share["visibility"],
                 "update": share["update_mode"],
             }
-            if settings != mine and found["database"] in databases:
+            # A kept share's settings are Duckbuild's: one that differs is replaced, not read back.
+            if settings != mine and found["database"] in databases and not share["managed"]:
                 out.append(
                     {
                         "environment_id": env["id"],

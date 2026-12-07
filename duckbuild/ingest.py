@@ -256,9 +256,10 @@ def ensure_managed_share(conn: Conn, env: dict[str, Any]) -> None:
         (env["id"], env["target_database"]),
     )
     conn.execute(
-        "insert into environment_shares (environment_id, name, database_name, managed)"
-        " values (%s, %s, %s, true)"
+        "insert into environment_shares (environment_id, name, database_name, managed, visibility)"
+        " values (%s, %s, %s, true, 'discoverable')"
         " on conflict (environment_id, name) do update"
-        " set managed = true, removed_at = null, database_name = excluded.database_name",
+        " set managed = true, removed_at = null, database_name = excluded.database_name,"
+        " access = 'restricted', visibility = 'discoverable', update_mode = 'automatic'",
         (env["id"], env["target_database"], env["target_database"]),
     )
