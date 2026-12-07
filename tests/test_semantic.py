@@ -4,6 +4,7 @@ and share ready, and the query tools. The MetricFlow service itself is tested in
 import base64
 import json
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -361,8 +362,15 @@ def test_queries_hold_no_database_connection_while_the_service_works(app, admin,
     in_use: list[int] = []
 
     def held() -> None:
-        stats = pool.get_stats()
-        in_use.append(stats["pool_size"] - stats["pool_available"])
+        # A connection the last call's token check just gave back can take a moment to be back in the pool.
+        deadline = time.monotonic() + 1
+        while True:
+            stats = pool.get_stats()
+            out = stats["pool_size"] - stats["pool_available"]
+            if out == 0 or time.monotonic() > deadline:
+                in_use.append(out)
+                return
+            time.sleep(0.01)
 
     # The service answers only once every query is waiting on it, so they're all in flight together.
     everyone = threading.Barrier(at_once, action=held, timeout=20)
