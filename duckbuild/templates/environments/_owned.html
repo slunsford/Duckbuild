@@ -50,14 +50,14 @@
         {% for d in owned.databases %}
         <tr {% if d.removed %}class="removed"{% endif %}>
           <td class="card-head"><code>{{ d.name }}</code></td>
-          <td class="card-head">{% if d.removed %}<span class="status status-danger"><i class="fa-regular fa-trash-can" aria-hidden="true"></i>Removed; drop waits for confirmation</span>{% endif %}</td>
+          <td class="card-head">{% if d.removed %}<span class="status status-danger"><i class="fa-solid fa-trash" aria-hidden="true"></i>Removed; drop waits for confirmation</span>{% endif %}</td>
           <td class="row-actions">
             {% set action = base ~ "/databases/" ~ d.id ~ ("/restore" if d.removed else "/remove") %}
             <form method="post" action="{{ action }}" hx-post="{{ action }}" hx-target="#owned" hx-swap="outerHTML">
               {% if d.removed %}
-              <button class="link-button"><i class="fa-solid fa-rotate-left" aria-hidden="true"></i>Restore</button>
+              <button class="button button-small button-icon" aria-label="Restore" title="Restore"><i class="fa-solid fa-rotate-left" aria-hidden="true"></i></button>
               {% else %}
-              <button class="link-button danger"><i class="fa-regular fa-trash-can" aria-hidden="true"></i>Remove</button>
+              <button class="button button-small button-icon button-danger" aria-label="Remove" title="Remove"><i class="fa-solid fa-trash" aria-hidden="true"></i></button>
               {% endif %}
             </form>
           </td>
@@ -91,7 +91,7 @@
           <td class="row-actions">
             {% set action = base ~ "/kept/" ~ k.id ~ "/remove" %}
             <form method="post" action="{{ action }}" hx-post="{{ action }}" hx-target="#owned" hx-swap="outerHTML">
-              <button class="link-button"><i class="fa-solid fa-xmark" aria-hidden="true"></i>Stop Keeping</button>
+              <button class="button button-small button-icon" aria-label="Stop Keeping" title="Stop Keeping"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
             </form>
           </td>
         </tr>
@@ -109,7 +109,7 @@
         <h3><code>{{ s.name }}</code></h3>
         <span class="muted">from <code>{{ s.database_name }}</code></span>
         {% if s.removed %}
-        <span class="status status-danger"><i class="fa-regular fa-trash-can" aria-hidden="true"></i>Removed; drop waits for confirmation</span>
+        <span class="status status-danger"><i class="fa-solid fa-trash" aria-hidden="true"></i>Removed; drop waits for confirmation</span>
         {% else %}
         {% if s.for_semantic %}<span class="status status-ok"><i class="fa-solid fa-chart-line" aria-hidden="true"></i>Kept for the Semantic Layer</span>
         {% elif s.for_history %}<span class="status status-ok"><i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i>Kept for Run History Readers</span>
@@ -123,9 +123,9 @@
         {% if not s.managed or s.removed %}
         <form class="share-remove" method="post" action="{{ action }}" hx-post="{{ action }}" hx-target="#owned" hx-swap="outerHTML">
           {% if s.removed %}
-          <button class="link-button"><i class="fa-solid fa-rotate-left" aria-hidden="true"></i>Restore</button>
+          <button class="button button-small button-icon" aria-label="Restore" title="Restore"><i class="fa-solid fa-rotate-left" aria-hidden="true"></i></button>
           {% else %}
-          <button class="link-button danger"><i class="fa-regular fa-trash-can" aria-hidden="true"></i>Remove</button>
+          <button class="button button-small button-icon button-danger" aria-label="Remove" title="Remove"><i class="fa-solid fa-trash" aria-hidden="true"></i></button>
           {% endif %}
         </form>
         {% endif %}

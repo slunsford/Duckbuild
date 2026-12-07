@@ -5,10 +5,11 @@
   font-size: 0.9em;
 }
 
-/* A compact select that sits on the row's text line without making the row taller. */
+/* A compact select that sits on the row's text line without making the row taller, its text lined up with the
+   column's (the plain role on your own row, the heading): the box reaches out to the left past them. */
 .role-form {
   margin: 0;
-  select { height: 2rem; min-height: 0; padding-block: 0; font-size: 0.9rem; margin-block: -0.3rem; }
+  select { height: 2rem; min-height: 0; padding-block: 0; font-size: 0.9rem; margin-block: -0.3rem; margin-left: calc(-0.7rem - 1px); }
 }
 @media (width < 48rem) {
   .role-form select { margin-block: 0; font-size: 16px; }

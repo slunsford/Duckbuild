@@ -62,7 +62,7 @@
         <td class="card-head"><code>{{ k.thumbprint }}</code></td>
         <td data-label="Status">{% if k.verified_at %}<span class="status status-ok"><i class="fa-solid fa-check" aria-hidden="true"></i>In Use</span>{% else %}<span class="status status-warn"><i class="fa-regular fa-clock" aria-hidden="true"></i>Waiting for a Test Sign-in</span>{% endif %}</td>
         <td data-label="Expires">{{ datetime(k.expires_at) }}</td>
-        <td class="row-actions"><a class="button button-small" href="/admin/sign-in/keys/{{ k.id }}/certificate.pem" download><i class="fa-solid fa-download" aria-hidden="true"></i>Download</a></td>
+        <td class="row-actions"><a class="button button-small button-icon" href="/admin/sign-in/keys/{{ k.id }}/certificate.pem" download aria-label="Download" title="Download"><i class="fa-solid fa-download" aria-hidden="true"></i></a></td>
       </tr>
       {% endfor %}
     </tbody>

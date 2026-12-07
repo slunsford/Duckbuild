@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import copy_field, datetime, avatar %}
+{% from "_macros.html" import copy_field, datetime, avatar, confirm_button %}
 {% block title %}People{% endblock %}
 {% block content %}
 {% include "admin/_settings_header.html" %}
@@ -46,12 +46,12 @@
         <td data-label="Last Sign-in">{{ datetime(u.last_sign_in) }}</td>
         <td class="row-actions">
           {% if u.id in needing %}
-          <form method="post" action="/admin/users/{{ u.id }}/passkey-link"><button class="link-button">Passkey Link</button></form>
-          {% endif %}
-          {% if u.id != user.id %}
-          <form method="post" action="/admin/users/{{ u.id }}/{{ 'enable' if u.disabled_at else 'disable' }}">
-            <button class="link-button {% if not u.disabled_at %}danger{% endif %}">{{ "Enable" if u.disabled_at else "Disable" }}</button>
-          </form>
+          <form method="post" action="/admin/users/{{ u.id }}/passkey-link"><button class="button button-small button-icon" aria-label="Passkey Link" title="Passkey Link"><i class="fa-solid fa-link" aria-hidden="true"></i></button></form>
+          {%- endif %}
+          {%- if u.id != user.id %}
+          {#- -#}{% if u.disabled_at %}<form method="post" action="/admin/users/{{ u.id }}/enable">
+            <button class="button button-small button-icon" aria-label="Enable" title="Enable"><i class="fa-solid fa-user-check" aria-hidden="true"></i></button>
+          </form>{% else %}{{ confirm_button("/admin/users/" ~ u.id ~ "/disable", "Disable", icon="fa-solid fa-user-slash") }}{% endif %}
           {% endif %}
         </td>
       </tr>
@@ -75,7 +75,7 @@
         </td>
         <td data-label="Expires">{{ datetime(i.expires_at) }}</td>
         <td class="row-actions">
-          <form method="post" action="/admin/invites/{{ i.id }}/revoke"><button class="link-button danger">Revoke</button></form>
+          {{ confirm_button("/admin/invites/" ~ i.id ~ "/revoke", "Revoke") }}
         </td>
       </tr>
       {% endfor %}

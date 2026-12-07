@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import check_status, avatar, copy_button, copy_field, datetime %}
+{% from "_macros.html" import check_status, avatar, copy_button, copy_field, datetime, confirm_button %}
 {% from "_macros.html" import project_choice with context %}
 {% block title %}Your Account{% endblock %}
 {% block content %}
@@ -78,16 +78,14 @@
               slot as wide as the wider of the two, so nothing in the row moves when they swap. #}
           {% if key.id != renaming and key.removable %}
           <span class="swap">
-            <a class="button button-small" href="/account?rename={{ key.id }}#passkey-{{ key.id }}"><i class="fa-regular fa-pen-to-square" aria-hidden="true"></i>Rename</a>
-            <button type="button" class="button button-small" data-confirm-cancel><i class="fa-solid fa-xmark" aria-hidden="true"></i>Cancel</button>
+            <a class="button button-small button-icon" href="/account?rename={{ key.id }}#passkey-{{ key.id }}" aria-label="Rename" title="Rename"><i class="fa-regular fa-pen-to-square" aria-hidden="true"></i></a>
+            <button type="button" class="button button-small button-icon" data-confirm-cancel aria-label="Cancel" title="Cancel"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
           </span>
-          {% elif key.id != renaming %}
-          <a class="button button-small" href="/account?rename={{ key.id }}#passkey-{{ key.id }}"><i class="fa-regular fa-pen-to-square" aria-hidden="true"></i>Rename</a>
-          {% endif %}
-          {% if key.removable %}
-          <form method="post" action="/account/passkeys/{{ key.id }}/delete" data-confirm>
-            <button class="button button-small button-danger"><i class="fa-regular fa-trash-can" aria-hidden="true"></i><span class="swap"><span>Remove</span><span>Confirm</span></span></button>
-          </form>
+          {%- elif key.id != renaming %}
+          <a class="button button-small button-icon" href="/account?rename={{ key.id }}#passkey-{{ key.id }}" aria-label="Rename" title="Rename"><i class="fa-regular fa-pen-to-square" aria-hidden="true"></i></a>
+          {%- endif %}
+          {%- if key.removable -%}
+          {{ confirm_button("/account/passkeys/" ~ key.id ~ "/delete", "Remove") }}
           {% endif %}
         </td>
       </tr>
@@ -116,8 +114,8 @@
         <td data-label="Added">{{ datetime(d.created_at) }}</td>
         <td data-label="Last Sent">{% if d.last_sent_at %}{{ datetime(d.last_sent_at) }}{% else %}Never{% endif %}{% if d.last_error %} <span class="status status-warn" title="{{ d.last_error }}">Failing</span>{% endif %}</td>
         <td class="row-actions">
-          <form method="post" action="/account/push/{{ d.id }}/test"><button class="button button-small"><i class="fa-regular fa-bell" aria-hidden="true"></i>Send Test</button></form>
-          <form method="post" action="/account/push/{{ d.id }}/delete" data-confirm><button class="button button-small button-danger"><i class="fa-solid fa-trash" aria-hidden="true"></i>Remove</button></form>
+          <form method="post" action="/account/push/{{ d.id }}/test"><button class="button button-small button-icon" aria-label="Send Test" title="Send Test"><i class="fa-regular fa-bell" aria-hidden="true"></i></button></form>
+          {#- -#}{{ confirm_button("/account/push/" ~ d.id ~ "/delete", "Remove") }}
         </td>
       </tr>
       {% endfor %}
@@ -154,10 +152,8 @@
         {% if ctx.projects|length > 1 %}<td data-label="Projects">{% if not t.limited %}Every project{% elif t.project_names %}{{ t.project_names|join(", ") }}{% else %}<span class="muted">None</span>{% endif %}</td>{% endif %}
         <td data-label="Added">{{ datetime(t.created_at) }}</td>
         <td class="row-actions">
-          {% if ctx.can("operator") %}<a class="button button-small" href="/account?motherduck={{ t.id }}#motherduck"><i class="fa-regular fa-pen-to-square" aria-hidden="true"></i>Edit</a>{% endif %}
-          <form method="post" action="/account/motherduck/{{ t.id }}/delete" data-confirm>
-            <button class="button button-small button-danger"><i class="fa-regular fa-trash-can" aria-hidden="true"></i><span class="swap"><span>Remove</span><span>Confirm</span></span></button>
-          </form>
+          {% if ctx.can("operator") %}<a class="button button-small button-icon" href="/account?motherduck={{ t.id }}#motherduck" aria-label="Edit" title="Edit"><i class="fa-regular fa-pen-to-square" aria-hidden="true"></i></a>{% endif %}
+          {#- -#}{{ confirm_button("/account/motherduck/" ~ t.id ~ "/delete", "Remove") }}
         </td>
       </tr>
       {% endfor %}

@@ -1,6 +1,6 @@
 {#- An environment's webhooks. With `job`, each row also says whether that job calls it, and one added here is
     called by it. Expects webhooks, calls, when, add_url, webhooks_back, errors and form. #}
-{% from "_macros.html" import datetime %}
+{% from "_macros.html" import datetime, confirm_button %}
 <section class="panel" id="webhooks">
   <h2>{% if job %}Webhooks{% else %}Webhooks for Jobs in {{ env.name }}{% endif %}</h2>
   <p class="panel-intro">{% if job %}This job calls the ones ticked after its runs.{% else %}Each job ticks the ones it calls on its own Webhooks tab.{% endif %}</p>
@@ -23,10 +23,7 @@
         <td data-label="URL" class="webhook-url"><code>{{ h.host }}/••••{{ h.hint }}</code></td>
         <td data-label="Jobs">{{ h.job_names|join(", ") or "None" }}</td>
         <td class="row-actions">
-          <form method="post" action="/webhooks/{{ h.id }}/delete" data-confirm>
-            <input type="hidden" name="back" value="{{ webhooks_back }}">
-            <button class="button button-small button-danger" title="Removes it for every job in {{ job.environment_name if job else env.name }}"><i class="fa-regular fa-trash-can" aria-hidden="true"></i><span class="swap"><span>Remove</span><span>Confirm</span></span></button>
-          </form>
+          {{ confirm_button("/webhooks/" ~ h.id ~ "/delete", "Remove", title="Removes it for every job in " ~ (job.environment_name if job else env.name), hidden={"back": webhooks_back}) }}
         </td>
       </tr>
       {% endfor %}

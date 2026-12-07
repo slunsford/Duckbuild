@@ -22,6 +22,16 @@
 <button type="button" class="icon-button" data-copy-target="{{ target }}" data-icon-only aria-label="{{ label }}" title="{{ label }}"><i class="fa-regular fa-copy" aria-hidden="true"></i></button>
 {%- endmacro %}
 
+{# A form with one red icon button that asks first (confirm.js): the first click turns its icon into a check, and only
+   a second click posts to `action`. `label` names it to screen readers and in its tooltip, unless `title` says more;
+   `hidden` holds the form's hidden fields. #}
+{% macro confirm_button(action, label, title=None, icon="fa-solid fa-trash", hidden={}, form_class=None) -%}
+<form {% if form_class %}class="{{ form_class }}" {% endif %}method="post" action="{{ action }}" data-confirm>
+  {%- for name, value in hidden.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor -%}
+  <button class="button button-small button-icon button-danger" aria-label="{{ label }}" title="{{ title or label }}"><span class="swap"><i class="{{ icon }}" aria-hidden="true"></i><i class="fa-solid fa-check" aria-hidden="true"></i></span></button>
+</form>
+{%- endmacro %}
+
 {# A read-only text the user will paste elsewhere, with a button that copies it. #}
 {% macro copy_field(value, label, copy_label) -%}
 <div class="copy-row" data-copy-scope>

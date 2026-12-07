@@ -26,7 +26,7 @@
       <td data-label="Next Run">{% if j.enabled and j.next_run_at %}{{ datetime(j.next_run_at) }}{% else %}<span class="muted">{{ "Paused" if j.schedule_count else "On Landing" if j.on_flights_landed else "On Trigger" if j.on_pull_request or j.on_merges_and_releases else "Manually" }}</span>{% endif %}</td>
       <td data-label="Last Run">{% if j.last_id %}<a href="/runs/{{ j.last_id }}">{{ run_status(j.last_status) }}</a>{% else %}<span class="muted">Never</span>{% endif %}</td>
       {% if ctx.can("operator") %}
-      <td class="row-actions"><form method="post" action="/jobs/{{ j.id }}/run"><button class="button button-small"><i class="fa-solid fa-play" aria-hidden="true"></i>Run Now</button></form></td>
+      <td class="row-actions"><form method="post" action="/jobs/{{ j.id }}/run"><button class="button button-small button-icon" aria-label="Run Now" title="Run Now"><i class="fa-solid fa-play" aria-hidden="true"></i></button></form></td>
       {% endif %}
     </tr>
     {% endfor %}

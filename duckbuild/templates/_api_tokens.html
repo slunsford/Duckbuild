@@ -1,7 +1,7 @@
 {#- API tokens, for agents and apps to use the API and MCP server as their owner: a person, on the Account page, or a
 service account, on its page. Set token_action (where the form posts, and revokes under), token_intro, token_cap (why
 a token's scope is narrowed) and token_placeholder. #}
-{% from "_macros.html" import copy_button, copy_field, datetime %}
+{% from "_macros.html" import copy_button, copy_field, datetime, confirm_button %}
 {% from "_macros.html" import project_choice with context %}
 {% set scope_hints = {
   "read": "Sees settings, jobs, runs, logs and results",
@@ -45,9 +45,7 @@ a token's scope is narrowed) and token_placeholder. #}
         <td data-label="Last Used">{{ datetime(t.last_used_at) if t.last_used_at else "Never" }}</td>
         <td data-label="Expires">{% if t.expired %}<span class="status status-warn">Expired</span>{% elif t.expires_at %}{{ datetime(t.expires_at) }}{% else %}Never{% endif %}</td>
         <td class="row-actions">
-          <form method="post" action="{{ token_action }}/{{ t.id }}/revoke" data-confirm>
-            <button class="button button-small button-danger"><i class="fa-regular fa-trash-can" aria-hidden="true"></i><span class="swap"><span>Revoke</span><span>Confirm</span></span></button>
-          </form>
+          {{ confirm_button(token_action ~ "/" ~ t.id ~ "/revoke", "Revoke") }}
         </td>
       </tr>
       {% endfor %}

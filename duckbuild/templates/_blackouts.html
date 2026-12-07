@@ -1,13 +1,13 @@
 {# A job's or a flight's blackout windows. Set blackouts, blackouts_url (where new windows are
    posted) and blackout_delete_url (the prefix of each window's delete route). #}
-{% from "_macros.html" import timezone_select %}
+{% from "_macros.html" import timezone_select, confirm_button %}
 <section class="panel" id="blackouts">
   <h2>Blackout Windows</h2>
   {% if blackouts %}
   <ul class="plain-list">
     {% for b in blackouts %}
     <li>{{ b.label }}
-      {% if ctx.can("operator") %}<form class="inline" method="post" action="{{ blackout_delete_url }}/{{ b.id }}/delete"><button class="link-button danger"><i class="fa-regular fa-trash-can" aria-hidden="true"></i>Remove</button></form>{% endif %}
+      {% if ctx.can("operator") %}{{ confirm_button(blackout_delete_url ~ "/" ~ b.id ~ "/delete", "Remove", form_class="inline") }}{% endif %}
     </li>
     {% endfor %}
   </ul>

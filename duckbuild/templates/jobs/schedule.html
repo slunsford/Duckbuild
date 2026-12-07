@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import datetime, timezone_select %}
+{% from "_macros.html" import datetime, timezone_select, confirm_button %}
 {% block title %}Schedule · {{ job.name }}{% endblock %}
 {% block content %}
 {% include "jobs/_header.html" %}
@@ -40,9 +40,9 @@
         <td>{{ s.description }} <span class="muted">({{ s.timezone|zone }})</span><br><code class="muted">{{ s.cron }}</code></td>
         <td data-label="Next Run">{% if s.next_at %}{{ datetime(s.next_at) }}{% else %}Paused{% endif %}</td>
         <td class="row-actions">
-          <a class="link-button" href="/jobs/{{ job.id }}/settings/schedule?edit={{ s.id }}#schedule-form">Edit</a>
-          <form method="post" action="/schedules/{{ s.id }}/toggle"><button class="link-button">{{ "Pause" if s.enabled else "Resume" }}</button></form>
-          <form method="post" action="/schedules/{{ s.id }}/delete"><button class="link-button danger">Delete</button></form>
+          <a class="button button-small button-icon" href="/jobs/{{ job.id }}/settings/schedule?edit={{ s.id }}#schedule-form" aria-label="Edit" title="Edit"><i class="fa-regular fa-pen-to-square" aria-hidden="true"></i></a>
+          {#- -#}<form method="post" action="/schedules/{{ s.id }}/toggle">{% if s.enabled %}<button class="button button-small button-icon" aria-label="Pause" title="Pause"><i class="fa-solid fa-pause" aria-hidden="true"></i></button>{% else %}<button class="button button-small button-icon" aria-label="Resume" title="Resume"><i class="fa-solid fa-play" aria-hidden="true"></i></button>{% endif %}</form>
+          {#- -#}{{ confirm_button("/schedules/" ~ s.id ~ "/delete", "Delete") }}
         </td>
       </tr>
       {% endif %}

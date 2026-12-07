@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import breadcrumbs, datetime with context %}
+{% from "_macros.html" import breadcrumbs, confirm_button, datetime with context %}
 {% from "_status.html" import flight_status, flight_trigger %}
 {% block title %}{{ flight.name }} · {{ flight.environment_name }}{% endblock %}
 {% block content %}
@@ -18,7 +18,7 @@
     {% endif %}
     {% if flight.missing_since and not flight.delete_requested_by and ctx.can("admin") %}
     <form method="post" action="{{ url }}/delete" data-confirm>
-      <button class="button button-danger" title="Deletes it from MotherDuck, and its run history here"><i class="fa-regular fa-trash-can" aria-hidden="true"></i><span class="swap"><span>Delete</span><span>Confirm</span></span></button>
+      <button class="button button-danger" title="Deletes it from MotherDuck, and its run history here"><i class="fa-solid fa-trash" aria-hidden="true"></i><span class="swap"><span>Delete</span><span>Confirm</span></span></button>
     </form>
     {% endif %}
   </div>
@@ -62,9 +62,9 @@
         <td data-label="Next Run">{% if s.next_at %}{{ datetime(s.next_at) }}{% else %}Paused{% endif %}</td>
         <td class="row-actions">
           {% if ctx.can("operator") %}
-          <a class="link-button" href="{{ url }}?edit={{ s.id }}#schedule-form">Edit</a>
-          <form method="post" action="{{ url }}/schedules/{{ s.id }}/toggle"><button class="link-button">{{ "Pause" if s.enabled else "Resume" }}</button></form>
-          <form method="post" action="{{ url }}/schedules/{{ s.id }}/delete"><button class="link-button danger">Delete</button></form>
+          <a class="button button-small button-icon" href="{{ url }}?edit={{ s.id }}#schedule-form" aria-label="Edit" title="Edit"><i class="fa-regular fa-pen-to-square" aria-hidden="true"></i></a>
+          {#- -#}<form method="post" action="{{ url }}/schedules/{{ s.id }}/toggle">{% if s.enabled %}<button class="button button-small button-icon" aria-label="Pause" title="Pause"><i class="fa-solid fa-pause" aria-hidden="true"></i></button>{% else %}<button class="button button-small button-icon" aria-label="Resume" title="Resume"><i class="fa-solid fa-play" aria-hidden="true"></i></button>{% endif %}</form>
+          {#- -#}{{ confirm_button(url ~ "/schedules/" ~ s.id ~ "/delete", "Delete") }}
           {% endif %}
         </td>
       </tr>
