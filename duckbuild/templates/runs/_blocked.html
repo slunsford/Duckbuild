@@ -70,7 +70,7 @@
     {% if f.kind == "read_error" %}
     <li>Couldn't read <strong>{{ f.connection }}</strong>: <span class="form-error">{{ f.detail }}</span></li>
     {% else %}
-    <li>{{ f.detail }} Share it with the account, or change the environment's attachments.</li>
+    <li>{{ f.detail }} Share it with the account, or change the environment's source databases.</li>
     {% endif %}
     {% endfor %}
   </ul>

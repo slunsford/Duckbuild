@@ -22,23 +22,35 @@ from typing import Any
 
 import yaml
 
-from duckbuild import ingest
+from duckbuild import history, ingest
 from duckbuild.db import Conn
 from duckbuild.reconcile import quote
 from duckbuild.worker.profiles import output
 
 TOKEN_VARIABLE = "MOTHERDUCK_TOKEN"
 PROFILE_PATH = "~/.dbt/profiles.yml"
-# What a new local environment's targets start as.
-_NEW = {
-    "database": "dbt_dev",
-    "schema": None,
-    "sources": [{"reads": "flights", "reads_from_id": None, "source": None, "alias": None}],
-}
-DEFAULT_TARGETS = [
-    {"name": "md", "builds_into": "motherduck", "is_default": True, **_NEW},
-    {"name": "local", "builds_into": "file", "is_default": False, **_NEW},
-]
+
+
+def new_targets(conn: Conn, project_id: int) -> list[dict[str, Any]]:
+    """What a new local environment's targets start as: one in MotherDuck and one in a file, each reading the
+    project's flights environment when it has exactly one."""
+    new = {"database": "dbt_dev", "schema": None}
+    return [
+        {
+            "name": "md",
+            "builds_into": "motherduck",
+            "is_default": True,
+            **new,
+            "sources": ingest.new_sources(conn, project_id),
+        },
+        {
+            "name": "local",
+            "builds_into": "file",
+            "is_default": False,
+            **new,
+            "sources": ingest.new_sources(conn, project_id),
+        },
+    ]
 
 
 def _one_line(text: str) -> str:
@@ -110,58 +122,81 @@ def save_targets(conn: Conn, env_id: int, rows: list[dict[str, Any]]) -> bool:
     return True
 
 
-def describe_targets(conn: Conn, env: dict[str, Any]) -> list[dict[str, Any]]:
-    """A local environment's targets as the API and exports give them. A source is one piece of text: md: and a
-    database or share, a .duckdb file, a flights environment's slug (after its project's, if that's another), or null
-    for the project's only flights environment."""
+# How a source database is written in the API and exports: md: and a database or share, a .duckdb file, a flights
+# environment's slug (after its project's, if that's another), or RUN_HISTORY. A slug can't have a space, so
+# RUN_HISTORY is never one.
+RUN_HISTORY = "run history"
+
+
+def describe_sources(conn: Conn, project_id: int, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Source database rows as the API and exports give them, each a source and an alias."""
     out = []
-    for t in ingest.targets(conn, env["id"]):
-        sources = []
-        for s in t["sources"]:
-            source = s["source"]
-            if s["reads_from_id"] and (flights := ingest.flights_environment(conn, s["reads_from_id"])):
-                elsewhere = flights["project_id"] != env["project_id"]
-                source = f"{flights['project_slug']}/{flights['slug']}" if elsewhere else flights["slug"]
-            sources.append({"source": source, "alias": s["alias"]})
+    for s in rows:
+        source = RUN_HISTORY if s["reads"] == "history" else s["source"]
+        if s["reads_from_id"] and (flights := ingest.flights_environment(conn, s["reads_from_id"])):
+            elsewhere = flights["project_id"] != project_id
+            source = f"{flights['project_slug']}/{flights['slug']}" if elsewhere else flights["slug"]
+        out.append({"source": source, "alias": s["alias"]})
+    return out
+
+
+def parse_sources(given: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Source database rows from describe_sources's form. Each that names a flights environment has it under
+    `flights`, still to be looked up."""
+
+    def text(row: dict[str, Any], key: str) -> str:
+        return str(row.get(key) or "").strip()
+
+    out = []
+    for s in given:
+        source = text(s, "source")
+        reads = (
+            "database"
+            if source.startswith("md:")
+            else "file"
+            if source.endswith(".duckdb")
+            else "history"
+            if source == RUN_HISTORY
+            else "flights"
+        )
+        named = reads in ("database", "file")
         out.append(
             {
-                **{k: t[k] for k in ("name", "builds_into", "database", "schema")},
-                "default": t["is_default"],
-                "source_databases": sources,
+                "reads": reads,
+                "reads_from_id": None,
+                "source": source if named else None,
+                "alias": (text(s, "alias") or default_alias(source)) if named else None,
+                "flights": source if reads == "flights" else "",
             }
         )
     return out
 
 
+def describe_targets(conn: Conn, env: dict[str, Any]) -> list[dict[str, Any]]:
+    """A local environment's targets as the API and exports give them."""
+    return [
+        {
+            **{k: t[k] for k in ("name", "builds_into", "database", "schema")},
+            "default": t["is_default"],
+            "source_databases": describe_sources(conn, env["project_id"], t["sources"]),
+        }
+        for t in ingest.targets(conn, env["id"])
+    ]
+
+
 def parse_target(t: dict[str, Any]) -> dict[str, Any]:
-    """A target from describe_targets's form. Each source that names a flights environment has it under `flights`,
-    still to be looked up. A target that doesn't list its sources reads the project's only flights environment."""
+    """A target from describe_targets's form."""
 
     def text(row: dict[str, Any], key: str) -> str:
         return str(row.get(key) or "").strip()
 
-    sources = []
-    for s in t.get("source_databases", [{}]):
-        source = text(s, "source")
-        reads = (
-            "database" if source.startswith("md:") else "file" if source.endswith(".duckdb") else "flights"
-        )
-        sources.append(
-            {
-                "reads": reads,
-                "reads_from_id": None,
-                "source": source if reads != "flights" else None,
-                "alias": (text(s, "alias") or default_alias(source)) if reads != "flights" else None,
-                "flights": source if reads == "flights" else "",
-            }
-        )
     return {
         "name": text(t, "name"),
         "builds_into": text(t, "builds_into"),
         "database": text(t, "database"),
         "schema": text(t, "schema") or None,
         "is_default": t.get("default") is True,
-        "sources": sources,
+        "sources": parse_sources(t.get("source_databases") or []),
     }
 
 
@@ -221,7 +256,8 @@ def read_profile(conn: Conn, project_id: int, text: str, name: str = "") -> dict
     picked = picked or next(iter(profiles))
     profile = profiles[picked]
     flights = ingest.flights_environments(conn)
-    own = ingest.reads_from(conn, {"project_id": project_id})
+    history_url = history.share_url(conn, project_id) if history.source(conn, project_id) else None
+    history_urls = {history_url} if history_url else set()
     notes: list[str] = []
     targets: list[dict[str, Any]] = []
     threads: dict[str, int] = {}
@@ -266,12 +302,14 @@ def read_profile(conn: Conn, project_id: int, text: str, name: str = "") -> dict
                 ),
                 None,
             )
+            # What run history is shared as, attached as duckbuild, is run history.
+            if alias == history.DATABASE and source in history_urls:
+                sources.append({"reads": "history", "reads_from_id": None, "source": None, "alias": None})
+                continue
             sources.append(
                 {
                     "reads": "flights" if found else "file" if file else "database",
-                    "reads_from_id": found["id"]
-                    if found and not (own and own["id"] == found["id"])
-                    else None,
+                    "reads_from_id": found["id"] if found else None,
                     "source": None if found else source,
                     "alias": None if found else alias,
                 }
@@ -318,6 +356,23 @@ def _source(conn: Conn, env: dict[str, Any], s: dict[str, Any], notes: list[str]
                     " share by that name."
                 )
         return {"alias": s["alias"], "source": source, "flights": None}
+    if s["reads"] == "history":
+        found = history.source(conn, env["project_id"])
+        if found is None:
+            return None
+        url = history.share_url(conn, env["project_id"])
+        if not url:
+            notes.append(
+                f"The URL of the share of {found['project_name']}'s run history isn't known yet, so"
+                f" {history.DATABASE} attaches md:{history.DATABASE}. Run a reconcile check to read it, then download"
+                " the profile again."
+            )
+        return {
+            "alias": history.DATABASE,
+            "source": url or f"md:{history.DATABASE}",
+            "read_only": True,
+            "flights": None,
+        }
     flights = ingest.source_flights(conn, env["project_id"], s)
     if flights is None or not flights["share_name"]:
         return None
@@ -433,7 +488,7 @@ def _source_files(conn: Conn, env: dict[str, Any], targets: list[dict[str, Any]]
     another target attaches, or else the project's flights environment's. No SQL if there's neither."""
     sources = [s for t in targets for s in t["sources"]]
     data = {s["alias"]: s["source"] for s in sources if s["source"].startswith("md:")}
-    flights = ingest.reads_from(conn, {"project_id": env["project_id"]})
+    flights = ingest.project_flights(conn, env["project_id"])
     if flights and flights["share_url"]:
         data.setdefault(flights["source_name"], flights["share_url"])
     files = {s["source"]: data.get(s["alias"]) for s in sources if s["source"].endswith(".duckdb")}

@@ -2,7 +2,7 @@
 
 from duckbuild import ingest
 from duckbuild.worker import profiles
-from tests.test_environments import ENV
+from tests.test_environments import ENV, reads
 from tests.test_reconcile import seen_share
 
 FLIGHTS = {
@@ -29,6 +29,11 @@ def env_row(sql, slug, project="main"):
         "select e.* from environments e join projects p on p.id = e.project_id where p.slug = %s and e.slug = %s",
         (project, slug),
     ).fetchone()
+
+
+def reading(sql, *slugs, project="main"):
+    """The form's source database rows for these flights environments, named as the form names them."""
+    return reads(*(str(env_row(sql, slug, project)["id"]) for slug in slugs or ("ingest",)))
 
 
 def test_a_flights_environment_holds_raw_data_and_keeps_a_share(admin, sql):
@@ -72,10 +77,15 @@ def test_a_dbt_environment_reads_the_projects_flights_environment(admin, sql):
     browser, _ = admin
     add_connection(browser)
     browser.post("/projects/main/environments", data=FLIGHTS)
-    browser.post("/projects/main/environments", data=ENV)
+    # With one flights environment in the project, a new dbt environment starts reading it.
+    ingest_id = env_row(sql, "ingest")["id"]
+    assert (
+        f'<option value="{ingest_id}" selected>Ingest (ingest)</option>'
+        in browser.get("/projects/main/environments/new").text
+    )
+    browser.post("/projects/main/environments", data=ENV | reading(sql))
     prod = env_row(sql, "prod")
 
-    # With one flights environment in the project, every dbt environment reads it without being told to.
     assert ingest.run_attachments(sql, prod) == [
         {"alias": "ingest", "source": "md:ingest", "read_only": True}
     ]
@@ -88,12 +98,12 @@ def test_a_dbt_environment_reads_the_projects_flights_environment(admin, sql):
     ]
     assert "prod_sa" in browser.get("/ingest/settings/databases").text
 
-    # The alias belongs to the raw data, so it can't also be attached by hand.
-    clash = browser.post("/prod", data={**ENV, "attach_alias": "ingest", "attach_source": "md:other"})
-    assert clash.status_code == 422 and "reads Ingest" in clash.text
+    # The alias belongs to the raw data, so a database can't also be attached under it.
+    clash = browser.post("/prod", data={**ENV, **reads(str(ingest_id), ("database", "md:other", "ingest"))})
+    assert clash.status_code == 422 and "two source databases called ingest" in clash.text
 
-    # Turning reading off removes the attachment and the grant.
-    browser.post("/prod", data={**ENV, "reads_from": "none"})
+    # Taking the row away removes the attachment and the grant.
+    browser.post("/prod", data={**ENV, **reads()})
     prod = env_row(sql, "prod")
     assert ingest.run_attachments(sql, prod) == []
     assert ingest.derived_grants(sql, flights) == []
@@ -103,7 +113,7 @@ def test_reconcile_shares_raw_data_with_its_readers(admin, sql, worker):
     browser, _ = admin
     add_connection(browser)
     browser.post("/projects/main/environments", data=FLIGHTS)
-    browser.post("/projects/main/environments", data=ENV)
+    browser.post("/projects/main/environments", data=ENV | reading(sql))
 
     accounts = {
         # A hand-built ingest share: discoverable, granted to a person. The first read keeps both.
@@ -145,7 +155,7 @@ def test_projects_can_share_a_connection_and_a_database_for_flights(admin, sql):
     add_connection(browser, "Marketing prod", "marketing_sa")
 
     browser.post("/projects/main/environments", data=FLIGHTS)
-    browser.post("/projects/main/environments", data=ENV)
+    browser.post("/projects/main/environments", data=ENV | reading(sql))
     # Marketing runs its own flights as the same connection into the same database, and reads from them.
     shared = browser.post(
         "/projects/marketing/environments",
@@ -157,6 +167,7 @@ def test_projects_can_share_a_connection_and_a_database_for_flights(admin, sql):
         "/projects/marketing/environments",
         data={
             **ENV,
+            **reading(sql, project="marketing"),
             "slug": "mprod",
             "name": "Marketing prod",
             "connection_id": "3",
@@ -169,20 +180,26 @@ def test_projects_can_share_a_connection_and_a_database_for_flights(admin, sql):
 
     # A dbt environment can also read another project's flights environment.
     marketing_ingest = env_row(sql, "ingest", "marketing")["id"]
-    browser.post("/prod", data={**ENV, "reads_from": str(marketing_ingest)})
-    reads = ingest.reads_from(sql, env_row(sql, "prod"))
-    assert reads["id"] == marketing_ingest
+    browser.post("/prod", data={**ENV, **reads(str(marketing_ingest))})
+    assert [f["id"] for f in ingest.all_read(sql, env_row(sql, "prod"))] == [marketing_ingest]
+
+    # Or several at once, each attached under its own name.
+    sql.execute("update environments set source_name = 'marketing' where id = %s", (marketing_ingest,))
+    browser.post("/prod", data={**ENV, **reads(str(env_row(sql, "ingest")["id"]), str(marketing_ingest))})
+    prod = env_row(sql, "prod")
+    assert [a["alias"] for a in ingest.run_attachments(sql, prod)] == ["ingest", "marketing"]
+    assert "prod_sa" in [g["grantee"] for g in ingest.derived_grants(sql, flights)]
 
 
 def test_a_reader_in_a_role_the_share_is_granted_to_needs_no_grant_of_its_own(admin, sql, worker):
     browser, _ = admin
     add_connection(browser)
     browser.post("/projects/main/environments", data=FLIGHTS)
-    browser.post("/projects/main/environments", data=ENV)
+    browser.post("/projects/main/environments", data=ENV | reading(sql))
     add_connection(browser, "Dev", "dev_sa")
     created = browser.post(
         "/projects/main/environments",
-        data={**ENV, "slug": "dev", "name": "Dev", "dbt_target": "dev", "connection_id": "3"},
+        data={**ENV, **reading(sql), "slug": "dev", "name": "Dev", "dbt_target": "dev", "connection_id": "3"},
         follow_redirects=False,
     )
     assert created.status_code == 303, created.text

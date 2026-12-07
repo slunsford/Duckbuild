@@ -241,6 +241,7 @@ def _claimed_elsewhere(ctx: Ctx, env: dict[str, Any], kind: str, name: str) -> b
 
 
 KEPT = "Duckbuild keeps this share for the dbt environments that read from it. Change the database on the Environment tab instead."
+KEPT_FOR_HISTORY = "Duckbuild keeps this share for the dbt environments that read run history. Change what they read instead."
 
 
 def _share(ctx: Ctx, env: dict[str, Any], share_id: int) -> dict[str, Any]:
@@ -337,9 +338,8 @@ async def add_share(project: str, slug: str, ctx: Admin) -> Response:
     # A share of a whole database is named after it unless it's given a name of its own.
     name = form.get("share_name", "").strip() or database
     shown = {**values, "share_name": name, "database": database}
-    databases = {env["target_database"]} | {
-        d["name"] for d in reconcile.owned(ctx.conn, env)["databases"] if not d["removed"]
-    }
+    owned = reconcile.owned(ctx.conn, env)
+    databases = reconcile.owned_databases({**env, **owned})
     if not reconcile.IDENTIFIER.match(name):
         return _owned_partial(ctx, env, "A share name: letters, digits and _.", shown)
     if database not in databases:
@@ -367,7 +367,7 @@ async def update_share(project: str, slug: str, share_id: int, ctx: Admin) -> Re
     env = _owning(ctx, project, slug)
     share = _share(ctx, env, share_id)
     if share["managed"]:
-        return _owned_partial(ctx, env, KEPT)
+        return _owned_partial(ctx, env, KEPT_FOR_HISTORY if share["for_history"] else KEPT)
     values, problem = _share_settings({k: str(v) for k, v in (await ctx.request.form()).items()})
     if problem:
         return _owned_partial(ctx, env, f"{share['name']}: {problem}")
@@ -395,7 +395,7 @@ def remove_share(project: str, slug: str, share_id: int, ctx: Admin) -> Response
     env = _owning(ctx, project, slug)
     share = _share(ctx, env, share_id)
     if share["managed"]:
-        return _owned_partial(ctx, env, KEPT)
+        return _owned_partial(ctx, env, KEPT_FOR_HISTORY if share["for_history"] else KEPT)
     ctx.conn.execute("update environment_shares set removed_at = now() where id = %s", (share_id,))
     return _changed(ctx, env, "environment.remove_share", {"name": share["name"]})
 

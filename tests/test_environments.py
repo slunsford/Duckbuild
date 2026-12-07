@@ -1,5 +1,17 @@
 from duckbuild import sealing
 
+
+def reads(*rows: tuple[str, str, str] | str) -> dict[str, list[str]]:
+    """A dbt environment form's source database rows: what each reads (a flights environment's id, history or
+    database), with a database's source and alias."""
+    full = [(r, "", "") if isinstance(r, str) else r for r in rows]
+    return {
+        "read_reads": [r[0] for r in full],
+        "read_db": [r[1] for r in full],
+        "read_alias": [r[2] for r in full],
+    }
+
+
 ENV = {
     "name": "Production",
     "slug": "prod",
@@ -9,7 +21,20 @@ ENV = {
     "target_database": "analytics_prod",
     "dbt_target": "prod",
     "dbt_version": "2.0.0",
+    # Reads nothing: a test that reads a flights environment names it, as the form does.
+    **reads(),
 }
+
+
+def sources_of(sql, slug="prod"):
+    return [
+        (r["reads"], r["source"], r["alias"])
+        for r in sql.execute(
+            "select s.reads, s.source, s.alias from environment_sources s join environments e"
+            " on e.id = s.environment_id where e.slug = %s order by s.position",
+            (slug,),
+        )
+    ]
 
 
 def test_create_environment(admin, sql):
@@ -120,47 +145,52 @@ def test_edit_records_changes(admin, sql):
     assert entry["detail"] == {"target_database": {"from": "analytics_prod", "to": "analytics_main"}}
 
 
-def test_attachments_are_set_on_the_environment_form(admin, sql):
+def test_source_databases_are_set_on_the_environment_form(admin, sql):
     browser, _ = admin
     share = "md:_share/ingest/0b8a3c9e-6f0f-4d4e-9a52-3f1d0c2b7a11"
-    # On a new environment, rows with nothing in them are skipped.
+    # A flights row names its flights environment.
+    unnamed = browser.post("/projects/main/environments", data={**ENV, **reads("")})
+    assert unnamed.status_code == 422 and "needs a flights environment chosen" in unnamed.text
     created = browser.post(
         "/projects/main/environments",
-        data={**ENV, "attach_alias": ["ingest", ""], "attach_source": [share, ""]},
+        data={**ENV, **reads(("database", "md:lookups", "lookups"), ("database", share, "ingest"))},
         follow_redirects=False,
     )
     assert created.status_code == 303, created.text
-    rows = sql.execute("select alias, source from environment_attachments").fetchall()
-    assert rows == [{"alias": "ingest", "source": share}]
+    assert sources_of(sql) == [("database", "md:lookups", "lookups"), ("database", share, "ingest")]
     form = browser.get("/main/prod/settings").text
-    assert 'name="attach_alias" value="ingest"' in form and f'value="{share}"' in form
+    assert 'name="read_alias" value="ingest"' in form and f'value="{share}"' in form
 
     # Every problem is listed at once, and nothing is saved.
     bad = browser.post(
         "/main/prod",
         data={
             **ENV,
-            "attach_alias": ["ingest", "ingest", "Bad"],
-            "attach_source": [share, "md:other", "s3://x"],
+            **reads(
+                ("database", share, "ingest"),
+                ("database", "md:other", "ingest"),
+                ("database", "s3://x", "Bad"),
+            ),
         },
     )
-    assert bad.status_code == 422 and "ingest is used twice" in bad.text and "Bad needs an alias" in bad.text
-    assert "use md:&lt;database&gt; or a share URL" in bad.text
-    assert sql.execute("select count(*) as n from environment_attachments").fetchone()["n"] == 1
+    assert bad.status_code == 422 and "two source databases called ingest" in bad.text
+    assert "reads md:&lt;database&gt; or a share URL" in bad.text
+    assert len(sources_of(sql)) == 2
 
-    # Saving the form makes the environment attach exactly its rows: added, changed and removed.
-    browser.post("/main/prod", data={**ENV, "attach_alias": ["lookups"], "attach_source": ["md:lookups"]})
-    rows = sql.execute("select alias, source from environment_attachments").fetchall()
-    assert rows == [{"alias": "lookups", "source": "md:lookups"}]
-    browser.post("/main/prod", data=ENV)
-    assert sql.execute("select count(*) as n from environment_attachments").fetchone()["n"] == 0
+    # Saving the form makes the environment read exactly its rows, in order; none reads nothing.
+    browser.post(
+        "/main/prod",
+        data={**ENV, **reads(("database", share, "ingest"), ("database", "md:lookups", "lookups"))},
+    )
+    assert sources_of(sql) == [("database", share, "ingest"), ("database", "md:lookups", "lookups")]
+    browser.post("/main/prod", data={k: v for k, v in ENV.items() if not k.startswith("read_")})
+    assert sources_of(sql) == []
     actions = [
-        r["action"]
-        for r in sql.execute("select action from audit_log where action like 'environment.%tach' order by id")
+        r["action"] for r in sql.execute("select action from audit_log where action = 'environment.sources'")
     ]
-    assert actions == ["environment.attach", "environment.detach", "environment.attach", "environment.detach"]
-    # The Databases tab no longer edits them.
-    assert 'name="attach_alias"' not in browser.get("/main/prod/settings/databases").text
+    assert len(actions) == 3, "created, then changed twice"
+    # The Databases tab doesn't edit them.
+    assert 'name="read_alias"' not in browser.get("/main/prod/settings/databases").text
 
 
 def test_delete_requires_typed_slug(admin, sql):
@@ -199,7 +229,7 @@ def test_environment_page_only_shows_and_editing_has_tabs(app, admin, sql):
 
     browser, _ = admin
     browser.post("/projects/main/environments", data=ENV)
-    browser.post("/main/prod", data={**ENV, "attach_alias": "ingest", "attach_source": "md:raw"})
+    browser.post("/main/prod", data={**ENV, **reads(("database", "md:raw", "ingest"))})
     browser.post("/main/prod/recipients", data={"email": "team@example.com"})
 
     for tab, marker in [
@@ -254,16 +284,15 @@ def test_saving_database_settings_prompts_for_reconcile(admin, sql):
     assert "the reconcile plan is applied" in owned.text
 
 
-def test_an_attachment_without_an_alias_takes_its_sources_name(admin, sql):
+def test_a_source_database_without_an_alias_takes_its_name(admin, sql):
     browser, _ = admin
     browser.post("/projects/main/environments", data=ENV)
     share = "md:_share/lookups/0b8a3c9e-6f0f-4d4e-9a52-3f1d0c2b7a11"
-    browser.post("/prod", data={**ENV, "attach_source": ["md:Raw_Data", share], "attach_alias": ["", ""]})
-    rows = sql.execute("select alias, source from environment_attachments order by alias").fetchall()
-    assert [(r["alias"], r["source"]) for r in rows] == [("lookups", share), ("raw_data", "md:Raw_Data")]
-    # An empty list shows only the button until a row is added.
+    browser.post("/prod", data={**ENV, **reads(("database", "md:Raw_Data", ""), ("database", share, ""))})
+    assert sources_of(sql) == [("database", "md:Raw_Data", "raw_data"), ("database", share, "lookups")]
+    # A new row comes from the template.
     form = browser.get("/projects/main/environments/new").text
-    assert "<template data-row-template>" in form and 'value="" placeholder="md:lookups' in form
+    assert "<template data-row-template>" in form and 'name="read_reads"' in form
 
 
 def test_an_environments_slug_is_fixed_once_created(admin, sql):

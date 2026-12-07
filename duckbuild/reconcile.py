@@ -72,9 +72,10 @@ def settings_problem(access: str, visibility: str, update_mode: str) -> str | No
     return None
 
 
-# Databases no environment may own: Duckbuild never records, targets or drops them, and the plan doesn't offer
-# them to adopt. my_db is MotherDuck's own, the account's default database, where a plain `md:` session starts and
-# that MotherDuck's UI expects; duckbuild holds the run history Duckbuild copies there (history.py).
+# Databases no environment records by hand: Duckbuild never targets or drops them, and the plan doesn't offer them
+# to adopt. my_db is MotherDuck's own, the account's default database, where a plain `md:` session starts and that
+# MotherDuck's UI expects; duckbuild holds the run history Duckbuild copies there (history.py). The environment a
+# project copies its history as owns duckbuild without recording it, so it can share it.
 PROTECTED_DATABASES = {
     "my_db": "MotherDuck's default database",
     history.DATABASE: "where Duckbuild copies run history",
@@ -87,6 +88,8 @@ def is_protected(name: str) -> bool:
 
 def protected_problem(name: str) -> str | None:
     """Why a database can't be one an environment owns, or None if it can."""
+    if name.lower() == history.DATABASE:
+        return f"{name} is where Duckbuild copies run history. Choose this environment for it in the project's settings."
     what = PROTECTED_DATABASES.get(name.lower())
     return f"{name} is {what}, which Duckbuild leaves alone." if what else None
 
@@ -108,7 +111,8 @@ def load_environments(conn: Conn, project_id: int) -> list[dict[str, Any]]:
     """
     envs = conn.execute(
         "select e.id, e.slug, e.name, e.kind, e.project_id, e.target_database, e.imported_at, e.connection_id,"
-        " c.name as connection_name, c.service_account, c.token_secret_id is not null as has_token"
+        " c.name as connection_name, c.service_account, c.token_secret_id is not null as has_token,"
+        " exists (select 1 from projects p where p.history_environment_id = e.id) as history"
         " from environments e join connections c on c.id = e.connection_id"
         " where e.project_id = %s and e.kind <> 'guides' order by lower(e.name), e.id",
         (project_id,),
@@ -121,7 +125,7 @@ def load_environments(conn: Conn, project_id: int) -> list[dict[str, Any]]:
         ).fetchall()
         env["shares"] = conn.execute(
             "select id, name, database_name as database, access, visibility, update_mode, managed, for_semantic,"
-            " include_pattern, secure_views, removed_at is not null as removed"
+            " for_history, include_pattern, secure_views, removed_at is not null as removed"
             " from environment_shares where environment_id = %s order by name",
             (env["id"],),
         ).fetchall()
@@ -174,8 +178,9 @@ def claims(conn: Conn, connection_ids: list[int]) -> dict[int, dict[str, set[str
         for c in connection_ids
     }
     for row in conn.execute(
-        "select e.connection_id, e.id, e.target_database from environments e"
-        " where e.connection_id = any(%s) and e.kind <> 'guides'",
+        "select e.connection_id, e.id, e.target_database,"
+        " exists (select 1 from projects p where p.history_environment_id = e.id) as history"
+        " from environments e where e.connection_id = any(%s) and e.kind <> 'guides'",
         (connection_ids,),
     ).fetchall():
         c = out[row["connection_id"]]
@@ -183,6 +188,9 @@ def claims(conn: Conn, connection_ids: list[int]) -> dict[int, dict[str, set[str
         c["databases"].add(row["target_database"])
         c["kept_databases"].add(row["target_database"])
         c["environments"].add(row["id"])
+        if row["history"]:
+            c["databases"].add(history.DATABASE)
+            c["kept_databases"].add(history.DATABASE)
     for row in conn.execute(
         "select e.connection_id, d.name, d.removed_at is null as kept from environment_databases d"
         " join environments e on e.id = d.environment_id where e.connection_id = any(%s)"
@@ -208,6 +216,8 @@ def derived_grants(conn: Conn, env: dict[str, Any], share: dict[str, Any]) -> li
     """The grants a kept share needs: its readers' for a flights environment's, the semantic layer's for its own."""
     if share.get("for_semantic"):
         return semantic.derived_grants(conn, share)
+    if share.get("for_history"):
+        return history.derived_grants(conn, share)
     return ingest.derived_grants(conn, env)
 
 
@@ -225,8 +235,10 @@ def share_sql(share: dict[str, Any], replace: bool = False) -> str:
 
 
 def owned_databases(env: dict[str, Any]) -> set[str]:
-    """The databases an environment owns and keeps: its target database and every one not removed."""
-    return {env["target_database"], *(d["name"] for d in env["databases"] if not d["removed"])}
+    """The databases an environment owns and keeps: its target database, every one not removed, and duckbuild
+    when its project copies run history as it."""
+    owned = {env["target_database"], *(d["name"] for d in env["databases"] if not d["removed"])}
+    return owned | {history.DATABASE} if env.get("history") else owned
 
 
 # Leftover tables and views
@@ -306,7 +318,11 @@ def imports(
         databases = owned_databases(env)
         if claim["environments"] == {env["id"]}:
             for name in seen["databases"]:
-                if name not in claim["databases"] and not is_pr_database(name, claim["targets"]):
+                if (
+                    name not in claim["databases"]
+                    and not is_pr_database(name, claim["targets"])
+                    and not is_protected(name)
+                ):
                     out.append({"environment_id": env["id"], "kind": "database", "name": name})
                     databases.add(name)
         for share in seen["shares"]:
@@ -694,6 +710,7 @@ def owned(conn: Conn, env: dict[str, Any]) -> dict[str, Any]:
             for reader in share["derived"]:
                 reader["through"] = covered[(reader["grantee_type"], reader["grantee"])]
     return {
+        "history": history.is_history_environment(conn, env["id"]),
         "databases": conn.execute(
             "select *, removed_at is not null as removed from environment_databases"
             " where environment_id = %s order by name",

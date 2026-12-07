@@ -324,13 +324,12 @@ def job_flight_names(conn: Conn, job_id: int) -> list[str]:
 
 
 def all_flight_ids(conn: Conn, environment_id: int | None) -> list[int]:
-    """Every flight of the flights environment a job's environment reads from."""
+    """Every flight of the flights environments a job's environment reads from."""
     env = conn.execute("select * from environments where id = %s", (environment_id,)).fetchone()
-    source = ingest.reads_from(conn, env) if env else None
-    if source is None:
-        return []
+    read = [f["id"] for f in ingest.all_read(conn, env)] if env else []
     return [
-        r["id"] for r in conn.execute("select id from flights where environment_id = %s", (source["id"],))
+        r["id"]
+        for r in conn.execute("select id from flights where environment_id = any(%s) order by id", (read,))
     ]
 
 

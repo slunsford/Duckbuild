@@ -176,6 +176,36 @@ def test_my_db_and_the_history_database_are_never_adopted_or_dropped():
     assert reconcile.protected_problem("analytics_prod") is None
 
 
+def test_the_history_environment_owns_duckbuild_and_its_shares():
+    e = env(shares=[("run_history", "duckbuild", "restricted", [["role", "analysts"]])]) | {"history": True}
+    claimed = claimed_for([e])
+    claimed[1]["databases"].add("duckbuild")
+    claimed[1]["kept_databases"].add("duckbuild")
+    ops, findings, _ = reconcile.plan([e], {"1": {"databases": ["analytics_prod"], "shares": []}}, claimed)
+    assert [o["summary"] for o in ops] == [
+        "Create database duckbuild",
+        "Create share run_history from duckbuild (restricted, hidden, automatic updates)",
+        "Grant read on run_history to role analysts",
+    ]
+    assert findings == []
+
+    # A share of it made by hand can be adopted by that environment only, and the database is never dropped.
+    other = env(2)
+    observed = {"databases": ["analytics_prod", "duckbuild"], "shares": [seen_share("loose", "duckbuild")]}
+    ops, findings, _ = reconcile.plan([e, other], {"1": observed}, claimed | claimed_for([other]))
+    assert [(f["kind"], f["candidates"]) for f in findings] == [
+        ("unrecorded_share", [{"id": 1, "name": "Env 1"}])
+    ]
+    assert all(o["action"] != "drop_database" for o in ops)
+
+
+def test_first_read_never_adopts_my_db_or_duckbuild():
+    e = env(imported=False)
+    observed = {"1": {"databases": ["analytics_prod", "my_db", "duckbuild", "legacy"], "shares": []}}
+    adopted = reconcile.imports([e], observed, claimed_for([e]))
+    assert [a["name"] for a in adopted] == ["legacy"]
+
+
 def test_a_connection_that_cant_be_read_is_reported_once_and_planned_for_nothing():
     envs = [env(1), env(2, target="analytics_stage")]
     ops, findings, _ = plan_for(envs, {"1": {"error": "Couldn't connect"}})
@@ -802,7 +832,8 @@ def test_a_blocked_run_offers_its_fix_then_runs_again(admin, sql, worker):
     browser.post("/projects/main/environments", data=ENV)
     env_id = sql.execute("select id from environments where slug = 'prod'").fetchone()["id"]
     sql.execute(
-        "insert into environment_attachments (environment_id, alias, source) values (%s, 'ingest', 'md:ingest')",
+        "insert into environment_sources (environment_id, position, reads, alias, source)"
+        " values (%s, 9, 'database', 'ingest', 'md:ingest')",
         (env_id,),
     )
     browser.post("/prod/jobs", data={"name": "Nightly", "steps": ["build"], "enabled": "on"})
@@ -874,7 +905,8 @@ def test_operators_can_fix_a_blocked_run_but_only_what_adds(admin, app, sql, wor
     browser.post(f"/prod/owned/databases/{stale_id}/remove")
     env_id = sql.execute("select id from environments where slug = 'prod'").fetchone()["id"]
     sql.execute(
-        "insert into environment_attachments (environment_id, alias, source) values (%s, 'ingest', 'md:ingest')",
+        "insert into environment_sources (environment_id, position, reads, alias, source)"
+        " values (%s, 9, 'database', 'ingest', 'md:ingest')",
         (env_id,),
     )
 

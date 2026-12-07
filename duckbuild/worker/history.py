@@ -1,4 +1,5 @@
-"""Copying finished runs to the duckbuild database in MotherDuck, as the project's chosen connection.
+"""Copying finished runs to the duckbuild database in MotherDuck, as the connection of the project's chosen
+environment.
 
 Each batch replaces its runs' rows (delete, then insert, in one transaction), so copying a run again, after a retry
 or a change of connection and back, never doubles it. The rows go through local temporary tables and in with one
@@ -58,7 +59,26 @@ TABLES: dict[str, list[tuple[str, str]]] = {
         ("rows_affected", "BIGINT"),
         ("relation", "VARCHAR"),
     ],
+    "flight_runs": [
+        ("flight_run_id", "BIGINT"),
+        ("project", "VARCHAR"),
+        ("environment", "VARCHAR"),
+        ("flight", "VARCHAR"),
+        ("run_number", "BIGINT"),
+        ("status", "VARCHAR"),
+        ("trigger", "VARCHAR"),
+        ("flight_version", "INTEGER"),
+        ("started_by", "VARCHAR"),
+        ("queued_at", "TIMESTAMPTZ"),
+        ("started_at", "TIMESTAMPTZ"),
+        ("finished_at", "TIMESTAMPTZ"),
+        ("seconds", "DOUBLE"),
+        ("exit_code", "INTEGER"),
+        ("error", "VARCHAR"),
+    ],
 }
+# The column each table's rows are replaced by: a batch's runs, or its flight runs.
+KEYS = {"runs": "run_id", "run_steps": "run_id", "run_nodes": "run_id", "flight_runs": "flight_run_id"}
 
 
 def write(conn: duckdb.DuckDBPyConnection, batch: dict[str, list[dict[str, Any]]], database: str) -> None:
@@ -66,12 +86,15 @@ def write(conn: duckdb.DuckDBPyConnection, batch: dict[str, list[dict[str, Any]]
     attached = conn.execute("select 1 from duckdb_databases() where database_name = ?", [database]).fetchone()
     if not attached:
         conn.execute(f'create database if not exists "{database}"')
-    run_ids = [r["run_id"] for r in batch["runs"]]
+    ids = {
+        "run_id": [r["run_id"] for r in batch["runs"]],
+        "flight_run_id": [r["flight_run_id"] for r in batch.get("flight_runs", [])],
+    }
     for table, columns in TABLES.items():
         spec = ", ".join(f'"{c}" {t}' for c, t in columns)
         conn.execute(f'create table if not exists "{database}".main."{table}" ({spec})')
         conn.execute(f'create or replace temp table "staged_{table}" ({spec})')
-        rows = [tuple(row.get(c) for c, _ in columns) for row in batch[table]]
+        rows = [tuple(row.get(c) for c, _ in columns) for row in batch.get(table, [])]
         if rows:
             marks = ", ".join("?" for _ in columns)
             conn.executemany(f'insert into "staged_{table}" values ({marks})', rows)
@@ -79,8 +102,8 @@ def write(conn: duckdb.DuckDBPyConnection, batch: dict[str, list[dict[str, Any]]
     try:
         for table in TABLES:
             conn.execute(
-                f'delete from "{database}".main."{table}" where run_id in (select unnest(?::bigint[]))',
-                [run_ids],
+                f'delete from "{database}".main."{table}" where "{KEYS[table]}" in (select unnest(?::bigint[]))',
+                [ids[KEYS[table]]],
             )
             conn.execute(f'insert into "{database}".main."{table}" select * from "staged_{table}"')
         conn.execute("commit")
@@ -100,19 +123,25 @@ def copy_batch(token: str, batch: dict[str, list[dict[str, Any]]], work_dir: Any
 
 
 def copy_pending(worker: Any) -> int:
-    """Copy a batch of each project's finished runs that aren't in its duckbuild yet. Returns how many."""
+    """Copy a batch of each project's finished runs and flight runs that aren't in its duckbuild yet. Returns how
+    many."""
     copied = 0
     with worker.connect() as conn:
         projects = conn.execute(
-            "select p.id, p.history_connection_id from projects p where p.history_connection_id is not null"
+            "select p.id, e.connection_id as history_connection_id from projects p"
+            " join environments e on e.id = p.history_environment_id where e.connection_id is not null"
             f" and (p.history_error_at is null or p.history_error_at < now() - interval '{history.RETRY_AFTER}')"
-            " and exists (select 1 from runs r where r.project_id = p.id and r.finished_at is not null"
-            "             and r.history_copied_to is distinct from p.history_connection_id)"
+            " and (exists (select 1 from runs r where r.project_id = p.id and r.finished_at is not null"
+            "              and r.history_copied_to is distinct from e.connection_id)"
+            "  or exists (select 1 from flight_runs fr join flights f on f.id = fr.flight_id"
+            "             join environments fe on fe.id = f.environment_id where fe.project_id = p.id"
+            f"            and fr.status in {history.FINISHED_FLIGHT_RUNS}"
+            "             and fr.history_copied_to is distinct from e.connection_id))"
             " order by p.id"
         ).fetchall()
         for project in projects:
             batch = history.waiting(conn, project["id"], project["history_connection_id"])
-            if not batch["runs"]:
+            if not batch["runs"] and not batch["flight_runs"]:
                 continue
             try:
                 token = worker._connection_token(conn, project["history_connection_id"])
@@ -124,7 +153,6 @@ def copy_pending(worker: Any) -> int:
                 log.exception("Copying run history for project %s failed unexpectedly", project["id"])
                 history.mark_failed(conn, project["id"], f"Internal error: {type(e).__name__}")
                 continue
-            ids = [r["run_id"] for r in batch["runs"]]
-            history.mark_copied(conn, project["id"], project["history_connection_id"], ids)
-            copied += len(ids)
+            history.mark_copied(conn, project["id"], project["history_connection_id"], batch)
+            copied += len(batch["runs"]) + len(batch["flight_runs"])
     return copied

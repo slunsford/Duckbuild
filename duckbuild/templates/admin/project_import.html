@@ -3,7 +3,7 @@
 {% block title %}Import a Project{% endblock %}
 {% block content %}
 <header class="page-header"><h1>Import a Project</h1></header>
-<p class="page-intro">Make a new project from a file another project was exported to, here or on another Duckbuild. It brings the environments, their databases, shares and attachments, the jobs with their schedules, and who hears about them.</p>
+<p class="page-intro">Make a new project from a file another project was exported to, here or on another Duckbuild. It brings the environments, their source databases, databases and shares, the jobs with their schedules, and who hears about them.</p>
 <p class="page-intro">Connections are matched by name. One this instance doesn't have is added without a token, since a file never holds one: set it before the environments run. Nothing changes in MotherDuck until you apply a reconcile plan.</p>
 {% if problems %}
 <section class="import-problems" role="alert">

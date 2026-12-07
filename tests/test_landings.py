@@ -263,11 +263,11 @@ def test_the_job_form_sets_the_flights_trigger(app, admin, sql, keys, worker, re
     account = FakeAccount()
     worker.flight_api = account.open
     from tests.test_environments import ENV
-    from tests.test_ingest import FLIGHTS, add_connection
+    from tests.test_ingest import FLIGHTS, add_connection, reading
 
     add_connection(browser)
     browser.post("/projects/main/environments", data=FLIGHTS)
-    browser.post("/projects/main/environments", data=ENV)
+    browser.post("/projects/main/environments", data=ENV | reading(sql))
     ingest = sql.execute("select id from environments where slug = 'ingest'").fetchone()["id"]
     orders = sql.execute(
         "insert into flights (environment_id, name, path, flight_id) values (%s, 'orders', 'flights/orders',"
@@ -314,12 +314,12 @@ def test_a_job_can_watch_all_flights_including_later_ones(app, admin, sql):
     from duckbuild import operations
     from tests.test_api import agent, call, make_token
     from tests.test_environments import ENV
-    from tests.test_ingest import FLIGHTS, add_connection
+    from tests.test_ingest import FLIGHTS, add_connection, reading
 
     browser, _ = admin
     add_connection(browser)
     browser.post("/projects/main/environments", data=FLIGHTS)
-    browser.post("/projects/main/environments", data=ENV)
+    browser.post("/projects/main/environments", data=ENV | reading(sql))
     ingest = sql.execute("select id from environments where slug = 'ingest'").fetchone()["id"]
 
     def add_flight(name):

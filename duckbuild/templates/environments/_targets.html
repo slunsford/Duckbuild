@@ -1,24 +1,7 @@
 {#- A local environment's targets, and the profiles.yml they can be filled in from. #}
 {#- One output of the profile each, with the source databases it reads. A new row's key is made when it's added
-    (forms.js): it ties a target to its Default button and its sources. Every row sends every field, in order, so
-    the ones that don't apply are only hidden. #}
-{% macro source_row(s, key) -%}
-{% set reads = s.reads if s.reads != "flights" else (s.reads_from_id or "")|string %}
-<li class="source-row">
-  <select name="source_reads" aria-label="Source Database">
-    <option value="" {% if reads == "" %}selected{% endif %}>This Project's Flights Environment</option>
-    {% for f in flights %}<option value="{{ f.id }}" {% if reads == f.id|string %}selected{% endif %}>{% if f.project_id != (env.project_id if env else ctx.project.id) %}{{ f.project_name }} · {% endif %}{{ f.name }} ({{ f.target_database }})</option>
-    {% endfor %}
-    <option value="database" {% if reads == "database" %}selected{% endif %}>MotherDuck Database or Share</option>
-    <option value="file" {% if reads == "file" %}selected{% endif %}>Local File</option>
-  </select>
-  <button type="button" class="icon-button" data-remove-row aria-label="Remove Source Database" title="Remove Source Database"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
-  <input class="source-db" name="source_db" value="{{ s.source or '' if reads == 'database' else '' }}" placeholder="md:lookups or md:_share/lookups/…" aria-label="Database or Share" autocomplete="off" spellcheck="false" data-alias-source>
-  <input class="source-file" name="source_file" value="{{ s.source or '' if reads == 'file' else '' }}" placeholder="raw/ingest.duckdb" aria-label="File" autocomplete="off" spellcheck="false" data-alias-source>
-  <input class="source-alias" name="source_alias" value="{{ s.alias or '' }}" placeholder="alias" aria-label="Alias" autocomplete="off" spellcheck="false" data-alias {% if s.alias %}data-typed{% endif %}>
-  <input type="hidden" name="source_target" value="{{ key }}" data-parent-key>
-</li>
-{%- endmacro %}
+    (forms.js): it ties a target to its Default button and its sources. #}
+{% from "environments/_source_row.html" import source_row with context %}
 {% macro target_row(t, key) -%}
 <li class="target-row">
   <label>Name <input name="target_name" value="{{ t.name or '' }}" autocomplete="off" spellcheck="false"></label>
@@ -30,12 +13,12 @@
   </label>
   <label>Database <input name="target_db" value="{{ t.database or '' }}" autocomplete="off" spellcheck="false"></label>
   <label>Schema <input name="target_schema" value="{{ t.schema or '' }}" placeholder="main" autocomplete="off" spellcheck="false"></label>
-  <div class="target-wide target-sources" data-rows>
+  <div class="target-wide source-list" data-rows>
     <span class="field-title">Source Databases</span>
     <ol data-row-list>
-      {% for s in t.sources %}{{ source_row(s, key) }}{% endfor %}
+      {% for s in t.sources %}{{ source_row(s, "source", key, files=true) }}{% endfor %}
     </ol>
-    <template data-row-template>{{ source_row({"reads": "flights"}, key) }}</template>
+    <template data-row-template>{{ source_row({"reads": "flights"}, "source", key, files=true) }}</template>
     <button type="button" class="button button-small" data-add-row><i class="fa-solid fa-plus" aria-hidden="true"></i>Add a Source Database</button>
   </div>
   <div class="target-wide target-foot">
@@ -73,7 +56,7 @@
     <ol data-row-list>
       {% for t in values.get("targets") or [] %}{{ target_row(t, loop.index0) }}{% endfor %}
     </ol>
-    <template data-row-template>{{ target_row({"sources": [{"reads": "flights"}]}, "") }}</template>
+    <template data-row-template>{{ target_row({"sources": [{"reads": "flights"}] if flights|selectattr("project_id", "equalto", env.project_id if env else ctx.project.id)|list else []}, "") }}</template>
     {% if errors.get("targets") %}<p class="field-error">{{ errors.targets }}</p>{% endif %}
     <button type="button" class="button button-small" data-add-row><i class="fa-solid fa-plus" aria-hidden="true"></i>Add a Target</button>
   </div>

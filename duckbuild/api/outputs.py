@@ -96,6 +96,17 @@ RUN_STATUS = field(
     " run reads, found before dbt started).",
 )
 
+SOURCE_DATABASE = obj(
+    source=field(
+        "string?",
+        'A flights environment, "run history", a MotherDuck database or share (md:), or a local .duckdb file.',
+    ),
+    alias=field(
+        "string?",
+        "The name dbt sources use. Null for a flights environment or run history, which name their own.",
+    ),
+)
+
 ENVIRONMENT = obj(
     name=field("string"),
     slug=field("string"),
@@ -156,20 +167,7 @@ ENVIRONMENT = obj(
             database=field("string", "The database's name, or the file's without .duckdb."),
             schema=field("string?", "Null for dbt's default, main."),
             default=field("boolean"),
-            source_databases=items(
-                obj(
-                    source=field(
-                        "string?",
-                        "A flights environment, a MotherDuck database or share (md:), or a local .duckdb file. Null"
-                        " follows the project's only flights environment.",
-                    ),
-                    alias=field(
-                        "string?",
-                        "The name dbt sources use. Null for a flights environment, which has its own.",
-                    ),
-                ),
-                "What it reads.",
-            ),
+            source_databases=items(SOURCE_DATABASE, "What it reads."),
         ),
         "Local environments only: the profile's targets.",
     ),
@@ -179,16 +177,7 @@ ENVIRONMENT = obj(
         obj(type=field("string", "user or role."), name=field("string")),
         "Local environments only: the MotherDuck users and roles granted the raw data it reads.",
     ),
-    reads_raw_data_from=obj(
-        "The flights environment whose share it attaches, or null. A token limited to other projects sees only the alias.",
-        null=True,
-        environment=field("string"),
-        project=field("string"),
-        alias=field("string", "The name dbt sources use for it."),
-    ),
-    attachments=items(
-        obj(alias=field("string"), source=field("string")), "Databases and shares attached by hand."
-    ),
+    source_databases=items(SOURCE_DATABASE, "dbt environments only: what it reads, in order."),
     alert_recipients=items(field("string"), "Who hears about every job's failures and recoveries."),
     webhooks=items(
         obj(
@@ -366,7 +355,7 @@ OUTPUTS: dict[str, dict[str, Any]] = {
                 connection=field("string?", "Null for a local environment."),
                 service_account=field("string?"),
                 token_set=field("boolean?", "Null for a local environment."),
-                reads_raw_data_from=field("string?", "The flights environment it reads, by slug."),
+                reads_flights_from=items(field("string"), "The flights environments it reads, by slug."),
                 url=URL,
             )
         ),

@@ -1,8 +1,8 @@
 """A project's settings as a file: export one, and import it as a new project, here or on another instance.
 
-The file holds the project, its environments with their attachments, flight config, owned databases, shares and grants, their
+The file holds the project, its environments with their source databases, flight config, owned databases, shares and grants, their
 jobs with schedules and blackout windows, alert recipients for the project, its environments and jobs, a local environment's developers, the semantic layer's
-settings, the connection run history is copied as, and the connections they use. It never holds a token:
+settings, the environment run history is copied as, and the connections they use. It never holds a token:
 a connection the importing instance doesn't have is added without one, and someone sets it there.
 
 An import is a one-off copy, checked as strictly as the forms check the same settings. Nothing reads a file again,
@@ -15,7 +15,18 @@ from typing import Any
 
 from psycopg import sql
 
-from duckbuild import audit, connections, ingest, local, operations, reconcile, schedules, semantic, steps
+from duckbuild import (
+    audit,
+    connections,
+    history,
+    ingest,
+    local,
+    operations,
+    reconcile,
+    schedules,
+    semantic,
+    steps,
+)
 from duckbuild.db import Conn
 from duckbuild.schedules import DAY_SETS, ScheduleError
 from duckbuild.web import routes_environments as environments
@@ -60,23 +71,20 @@ def export(conn: Conn, project_id: int) -> dict[str, Any]:
     ).fetchone()
     assert project is not None
     envs = conn.execute(
-        "select e.*, e.ref_kind::text as ref_kind, c.name as connection_name,"
-        " r.slug as reads_slug, rp.slug as reads_project"
+        "select e.*, e.ref_kind::text as ref_kind, c.name as connection_name"
         " from environments e left join connections c on c.id = e.connection_id"
-        " left join environments r on r.id = e.reads_from_id left join projects rp on rp.id = r.project_id"
         " where e.project_id = %s order by e.kind = 'flights' desc, e.slug",
         (project_id,),
     ).fetchall()
     slugs = {e["id"]: e["slug"] for e in envs}
     layer = semantic.settings_for(conn, project_id)
-    history_connection = conn.execute(
-        "select c.id, c.name from projects p join connections c on c.id = p.history_connection_id where p.id = %s",
+    history_environment = conn.execute(
+        "select e.slug from projects p join environments e on e.id = p.history_environment_id where p.id = %s",
         (project_id,),
     ).fetchone()
     used = sorted(
         {e["connection_id"] for e in envs if e["connection_id"] is not None}
         | ({layer["semantic_connection_id"]} if layer["on"] else set())
-        | ({history_connection["id"]} if history_connection else set())
     )
     return {
         "duckbuild": FORMAT,
@@ -95,7 +103,7 @@ def export(conn: Conn, project_id: int) -> dict[str, Any]:
         }
         if layer["on"]
         else None,
-        "run_history": {"connection": history_connection["name"]} if history_connection else None,
+        "run_history": {"environment": history_environment["slug"]} if history_environment else None,
     }
 
 
@@ -111,17 +119,9 @@ def _export_environment(conn: Conn, env: dict[str, Any], slugs: dict[int, str]) 
             {"type": d["grantee_type"], "grantee": d["grantee"]} for d in ingest.developers(conn, env["id"])
         ]
     if env["kind"] in ingest.READING:
-        out["reads_from"] = (
-            "none"
-            if env["reads_nothing"]
-            else {"project": env["reads_project"], "environment": env["reads_slug"]}
-            if env["reads_slug"]
-            else None
+        out["source_databases"] = local.describe_sources(
+            conn, env["project_id"], ingest.sources(conn, env["id"])
         )
-    out["attachments"] = conn.execute(
-        "select alias, source from environment_attachments where environment_id = %s order by alias",
-        (env["id"],),
-    ).fetchall()
     if env["kind"] == "flights":
         out["deploy_without_snapshot"] = env["deploy_without_snapshot"]
         out["flight_config"] = conn.execute(
@@ -148,9 +148,9 @@ def _export_environment(conn: Conn, env: dict[str, Any], slugs: dict[int, str]) 
             ],
         }
         for s in conn.execute(
-            # The semantic layer's share follows from the project's settings, so it isn't exported on its own.
+            # The semantic layer's and run history's shares follow from settings, so they aren't exported.
             "select * from environment_shares where environment_id = %s and removed_at is null"
-            " and not for_semantic order by name",
+            " and not for_semantic and not for_history order by name",
             (env["id"],),
         )
     ]
@@ -320,11 +320,13 @@ def plan_import(conn: Conn, doc: dict[str, Any], slug: str = "", name: str = "")
     run_history = None
     if doc.get("run_history") is not None:
         raw = check.obj(doc.get("run_history"), "Run history")
-        run_history = {"connection": check.text(raw.get("connection"))}
-        if run_history["connection"] not in wanted:
+        run_history = {"environment": check.text(raw.get("environment"))}
+        env = by_slug.get(run_history["environment"])
+        if env is None or env["values"]["kind"] not in ("dbt", "flights"):
             check.problem(
                 "Run history",
-                f"its connection {run_history['connection'] or '(none)'} isn't among the file's connections.",
+                f"its environment {run_history['environment'] or '(none)'} isn't a dbt or flights environment"
+                " in the file.",
             )
 
     recipients = _check_recipients(check, doc, "Project")
@@ -362,7 +364,6 @@ def _check_environment(
         },
         kind,
     )
-    values.pop("reads_from", None)
     values["kind"] = kind
     for field, message in errs.items():
         check.problem(where, f"{field.replace('_', ' ')}: {message}")
@@ -386,10 +387,13 @@ def _check_environment(
         check.problem(
             where, "a local environment owns no databases or shares: developers' are in their own accounts."
         )
-    if kind == "local" and e.get("attachments"):
-        check.problem(where, "a local environment's targets each have their own source databases.")
-    if kind == "guides" and (e.get("databases") or e.get("shares") or e.get("attachments")):
-        check.problem(where, "a guides environment owns and attaches no databases or shares.")
+    if kind not in ingest.READING and e.get("source_databases"):
+        check.problem(
+            where,
+            "only a dbt environment has source databases of its own; a local environment's targets each have theirs.",
+        )
+    if kind == "guides" and (e.get("databases") or e.get("shares")):
+        check.problem(where, "a guides environment owns no databases or shares.")
 
     targets = []
     for t in check.items(e, "targets", where) if kind == "local" else []:
@@ -399,17 +403,15 @@ def _check_environment(
     for message in environments.check_targets(targets) if kind == "local" else []:
         check.problem(where, message)
 
-    attachments = []
-    for a in check.items(e, "attachments", where):
-        a = check.obj(a, f"{where}, attachment")
-        alias, src = check.text(a.get("alias")).strip(), check.text(a.get("source")).strip()
-        if not environments.ALIAS.match(alias) or not environments.ATTACH_SOURCE.match(src):
-            check.problem(
-                where, f"attachment {alias or '(no alias)'} needs a lowercase alias and an md: source."
-            )
-        attachments.append({"alias": alias, "source": src})
-    if len({a["alias"] for a in attachments}) != len(attachments):
-        check.problem(where, "two attachments share an alias.")
+    sources = local.parse_sources(
+        [check.obj(x, f"{where}, source") for x in check.items(e, "source_databases", where)]
+        if kind in ingest.READING
+        else []
+    )
+    if any(x["reads"] == "file" for x in sources):
+        check.problem(where, "only a local environment's targets read local files.")
+    for message in environments.check_sources("It", sources, lambda x: None):
+        check.problem(where, message)
 
     flight_config = []
     for c in check.items(e, "flight_config", where) if kind == "flights" else []:
@@ -476,8 +478,7 @@ def _check_environment(
     return {
         "values": values,
         "connection": connection,
-        "reads_from": e.get("reads_from"),
-        "attachments": attachments,
+        "sources": sources,
         "databases": databases,
         "flight_config": flight_config,
         "shares": shares,
@@ -602,47 +603,24 @@ def _resolve_references(
                 where,
                 f"job {job['values']['name']} defers to {target}, which isn't a dbt environment in the file.",
             )
-    env["reads_slug"] = env["reads_id"] = None
     env["warning"] = None
-    named = [(t, s) for t in env["targets"] for s in t["sources"] if s["flights"]]
-    for t, s in named:
+    named = [(f"target {t['name']}", s) for t in env["targets"] for s in t["sources"]]
+    named += [("it", s) for s in env["sources"]]
+    for who, s in named:
+        if not s["flights"]:
+            continue
         project, _, slug = s["flights"].rpartition("/")
         if project in ("", exported_slug):
             if slug not in by_slug or by_slug[slug]["values"]["kind"] != "flights":
-                check.problem(
-                    where, f"target {t['name']} reads {slug}, which isn't a flights environment in the file."
-                )
+                check.problem(where, f"{who} reads {slug}, which isn't a flights environment in the file.")
             s["reads_slug"] = slug
         elif row := _flights_elsewhere(conn, project, slug):
             s["reads_from_id"] = row["id"]
         else:
+            s["missing"] = True
             env["warning"] = (
-                f"{env['values']['name']}'s target {t['name']} read from {s['flights']}, which isn't here."
-                " It follows this project's only flights environment instead, if it has one."
+                f"{env['values']['name']}: {who} read from {s['flights']}, which isn't here, so it was left out."
             )
-    reads = env.pop("reads_from")
-    values = env["values"]
-    values["reads_nothing"] = reads == "none"
-    if values["kind"] not in ingest.READING or reads in (None, "none"):
-        return
-    if not isinstance(reads, dict) or not reads.get("environment"):
-        check.problem(where, "reads_from should be none, or a project and environment slug.")
-        return
-    if reads.get("project") in (None, exported_slug):
-        target = by_slug.get(reads["environment"])
-        if target is None or target["values"]["kind"] != "flights":
-            check.problem(
-                where, f"it reads from {reads['environment']}, which isn't a flights environment in the file."
-            )
-        env["reads_slug"] = reads["environment"]
-        return
-    if row := _flights_elsewhere(conn, reads["project"], reads["environment"]):
-        env["reads_id"] = row["id"]
-    else:
-        env["warning"] = (
-            f"{values['name']} read from {reads['project']}/{reads['environment']}, which isn't here."
-            " It follows this project's only flights environment instead, if it has one."
-        )
 
 
 def _flights_elsewhere(conn: Conn, project: str, slug: str) -> dict[str, Any] | None:
@@ -688,7 +666,6 @@ def apply_import(conn: Conn, settings, user_id: int, plan: dict[str, Any]) -> di
             v["production"], marked = v["production"] and not marked, marked or v["production"]
             columns = (
                 *environments.FIELDS,
-                "reads_nothing",
                 "production",
                 "for_viewers",
                 "github_deployments",
@@ -702,7 +679,6 @@ def apply_import(conn: Conn, settings, user_id: int, plan: dict[str, Any]) -> di
                 " returning *",
                 [
                     *(v[k] for k in environments.FIELDS),
-                    v["reads_nothing"],
                     v["production"],
                     v["for_viewers"],
                     v["github_deployments"],
@@ -731,9 +707,10 @@ def apply_import(conn: Conn, settings, user_id: int, plan: dict[str, Any]) -> di
             semantic.ensure_share(conn, project["id"])
         if run_history := plan.get("run_history"):
             conn.execute(
-                "update projects set history_connection_id = %s where id = %s",
-                (connection_ids[run_history["connection"]], project["id"]),
+                "update projects set history_environment_id = %s where id = %s",
+                (env_ids[run_history["environment"]], project["id"]),
             )
+            history.ensure_shares(conn, project["id"])
 
         others = {
             p["project_id"]
@@ -741,7 +718,8 @@ def apply_import(conn: Conn, settings, user_id: int, plan: dict[str, Any]) -> di
                 "select f.project_id from environments e"
                 " left join environment_targets t on t.environment_id = e.id"
                 " left join environment_target_sources s on s.target_id = t.id"
-                " join environments f on f.id in (e.reads_from_id, s.reads_from_id)"
+                " left join environment_sources o on o.environment_id = e.id"
+                " join environments f on f.id in (o.reads_from_id, s.reads_from_id)"
                 " where e.project_id = %s and f.project_id <> %s",
                 (project["id"], project["id"]),
             )
@@ -769,19 +747,17 @@ def apply_import(conn: Conn, settings, user_id: int, plan: dict[str, Any]) -> di
 
 def _fill_environment(conn: Conn, env: dict[str, Any], env_ids: dict[str, int]) -> None:
     row = env["row"]
-    reads_id = env["reads_id"] or (env_ids[env["reads_slug"]] if env["reads_slug"] else None)
-    if reads_id:
-        conn.execute("update environments set reads_from_id = %s where id = %s", (reads_id, row["id"]))
-    for s in (s for t in env["targets"] for s in t["sources"]):
+    for s in [*(s for t in env["targets"] for s in t["sources"]), *env["sources"]]:
         if s.get("reads_slug"):
             s["reads_from_id"] = env_ids[s["reads_slug"]]
+    # A flights environment in another project that isn't here is left out.
+    for t in env["targets"]:
+        t["sources"] = [s for s in t["sources"] if not s.get("missing")]
+    env["sources"] = [s for s in env["sources"] if not s.get("missing")]
     if env["targets"]:
         local.save_targets(conn, row["id"], env["targets"])
-    for a in env["attachments"]:
-        conn.execute(
-            "insert into environment_attachments (environment_id, alias, source) values (%s, %s, %s)",
-            (row["id"], a["alias"], a["source"]),
-        )
+    if env["sources"]:
+        ingest.save_sources(conn, row["id"], env["sources"])
     for c in env["flight_config"]:
         conn.execute(
             "insert into environment_flight_config (environment_id, name, value) values (%s, %s, %s)",

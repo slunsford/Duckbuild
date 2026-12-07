@@ -12,6 +12,7 @@ from duckbuild import diffs, runs
 from duckbuild.api import http, registry
 from tests.conftest import ORIGIN
 from tests.test_environments import ENV
+from tests.test_ingest import reading
 from tests.test_local import LOCAL, with_raw_data
 from tests.test_runs_web import make_viewer
 
@@ -49,7 +50,10 @@ def call(client: TestClient, tool: str, **args):
 
 
 def setup(browser, sql):
-    browser.post("/projects/main/environments", data=ENV)
+    """A production environment, reading the ingest flights environment as a new one starts to when there is one,
+    and a job."""
+    has_flights = sql.execute("select id from environments where slug = 'ingest'").fetchone()
+    browser.post("/projects/main/environments", data=ENV | (reading(sql) if has_flights else {}))
     browser.post("/prod/jobs", data={"name": "Nightly", "steps": ["build"], "enabled": "on"})
     return sql.execute("select id from jobs").fetchone()["id"]
 
@@ -278,10 +282,13 @@ def test_an_admin_token_changes_jobs_and_environments(app, admin, sql):
         "update_environment",
         environment="prod",
         schema="prod",
-        add_attachments=[{"alias": "lookups", "source": "md:lookups"}],
+        source_databases=[{"source": "md:lookups", "alias": "lookups"}, {"source": "run history"}],
         alert_recipients=["team@example.com"],
     ).json()
-    assert env["schema"] == "prod" and env["attachments"] == [{"alias": "lookups", "source": "md:lookups"}]
+    assert env["schema"] == "prod" and env["source_databases"] == [
+        {"source": "md:lookups", "alias": "lookups"},
+        {"source": "run history", "alias": None},
+    ]
     assert env["alert_recipients"] == ["team@example.com"]
     assert (
         call(client, "update_environment", environment="prod", alert_recipients=[]).json()["alert_recipients"]
@@ -290,9 +297,14 @@ def test_an_admin_token_changes_jobs_and_environments(app, admin, sql):
     assert call(client, "update_environment", environment="prod", database="bad name").status_code == 400
     changes = sql.execute(
         "select action, detail->>'via' as via from audit_log"
-        " where action in ('environment.update', 'environment.attach', 'alert_recipient.add')"
+        " where action in ('environment.update', 'environment.sources', 'alert_recipient.add') order by id"
     ).fetchall()
-    assert len(changes) == 3 and {c["via"] for c in changes} == {"api"}
+    # Each change through the API says so; the environment's sources were first set on the web form.
+    assert [c["action"] for c in changes if c["via"] == "api"] == [
+        "environment.sources",
+        "environment.update",
+        "alert_recipient.add",
+    ]
 
 
 def test_a_developers_profile_for_agents(app, admin, sql):

@@ -130,17 +130,20 @@ def check_same_project(conn: Conn, project_id: int, values: dict[str, Any], errs
 
 def landable_flights(
     conn: Conn, environment_id: int | None
-) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
-    """The flights environment a job's environment reads raw data from, and its flights: what the job can
-    watch."""
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The flights environments a job's environment reads from, and their flights: what the job can watch. Each
+    flight carries its environment's name, to tell apart flights of the same name when it reads several."""
     env = conn.execute("select * from environments where id = %s", (environment_id,)).fetchone()
-    source = ingest.reads_from(conn, env) if env else None
-    if source is None:
-        return None, []
-    return source, conn.execute(
-        "select id, name, missing_since from flights where environment_id = %s order by lower(name)",
-        (source["id"],),
+    sources = ingest.all_read(conn, env) if env else []
+    names = {f["id"]: f["name"] for f in sources}
+    flights = conn.execute(
+        "select id, name, missing_since, environment_id from flights where environment_id = any(%s)"
+        " order by lower(name), id",
+        (list(names),),
     ).fetchall()
+    for f in flights:
+        f["environment_name"] = names[f["environment_id"]] if len(sources) > 1 else None
+    return sources, flights
 
 
 def check_landed_flights(conn: Conn, values: dict[str, Any], errs: dict[str, Any]) -> None:
@@ -274,7 +277,7 @@ def _job_form(
         examples=STEP_EXAMPLES,
         environments=environments,
         job_environment=values.get("environment_id") or env["id"],
-        flights_source=source,
+        flights_sources=source,
         landable=flights,
         status_code=status,
         **_picker(),

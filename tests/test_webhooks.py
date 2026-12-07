@@ -285,13 +285,13 @@ def test_only_a_dbt_environment_has_a_webhooks_tab(app, admin, sql):
     """Only a dbt environment has jobs to call webhooks."""
     from tests.test_environments import ENV
     from tests.test_ingest import FLIGHTS, add_connection
-    from tests.test_local import LOCAL
+    from tests.test_local import LOCAL, named
 
     browser, _ = admin
     add_connection(browser)
     browser.post("/projects/main/environments", data=ENV)
     browser.post("/projects/main/environments", data=FLIGHTS)
-    browser.post("/projects/main/environments", data=LOCAL)
+    browser.post("/projects/main/environments", data=named(sql, LOCAL))
     envs = sql.execute("select slug, kind::text as kind from environments order by id").fetchall()
     assert sorted(e["kind"] for e in envs) == ["dbt", "flights", "local"]
     for slug, kind in ((e["slug"], e["kind"]) for e in envs):

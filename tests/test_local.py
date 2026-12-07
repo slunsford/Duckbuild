@@ -10,17 +10,28 @@ from duckbuild.worker.errors import RunError
 from tests.authenticator import Authenticator
 from tests.conftest import ORIGIN
 from tests.test_environments import ENV
-from tests.test_ingest import FLIGHTS, add_connection, env_row
+from tests.test_ingest import FLIGHTS, add_connection, env_row, reading
 from tests.test_portable import export, upload
 from tests.test_reconcile import seen_share
 from tests.test_runs_web import make_viewer
 from tests.test_worker import make_env, make_job
 
+INGEST = "ingest flights environment"
+
+
+def named(sql, data):
+    """The form's fields with the ingest flights environment's id where targets() left INGEST."""
+    if INGEST not in data.get("source_reads", []):
+        return data
+    row = sql.execute("select id from environments where slug = 'ingest' and kind = 'flights'").fetchone()
+    return {**data, "source_reads": [str(row["id"]) if r == INGEST else r for r in data["source_reads"]]}
+
 
 def targets(*rows, default=0):
-    """The form's fields for these targets. Each reads the project's flights environment unless it has `sources`."""
+    """The form's fields for these targets. Each reads the ingest flights environment unless it has `sources`, and
+    a source of {} reads it too: named() puts in its id."""
     blank = {"builds": "motherduck", "db": "dbt_dev", "schema": ""}
-    no_source = {"reads": "", "db": "", "file": "", "alias": ""}
+    no_source = {"reads": INGEST, "db": "", "file": "", "alias": ""}
     sources = [
         {"target": str(i), **no_source, **s} for i, row in enumerate(rows) for s in row.get("sources", [{}])
     ]
@@ -48,7 +59,7 @@ def with_raw_data(browser, sql):
     """A flights environment whose share's URL reconcile has read, and a local environment reading it."""
     add_connection(browser)
     browser.post("/projects/main/environments", data=FLIGHTS)
-    created = browser.post("/projects/main/environments", data=LOCAL, follow_redirects=False)
+    created = browser.post("/projects/main/environments", data=named(sql, LOCAL), follow_redirects=False)
     assert created.status_code == 303, created.text
     sql.execute("update environment_shares set url = %s where name = 'ingest'", (SHARE_URL,))
     return env_row(sql, "local")
@@ -97,7 +108,7 @@ def test_the_profile_follows_the_settings(admin, sql, worker, keys):
     built = local.build(sql, env)
     assert not built["profile_known"] and built["profile_name"] == "main"
     # A name set by hand is used until then.
-    browser.post("/local", data={**LOCAL, "profile_name": "warehouse"})
+    browser.post("/local", data=named(sql, {**LOCAL, "profile_name": "warehouse"}))
     built = local.build(sql, env_row(sql, "local"))
     assert built["profile_known"] and list(yaml.safe_load(built["entry"])) == ["warehouse"]
     assert 'name="profile_name" type="text" value="warehouse"' in browser.get("/local/settings").text
@@ -122,7 +133,9 @@ def test_the_profile_follows_the_settings(admin, sql, worker, keys):
 
     # Only a DuckDB file target, with a schema; and a share added by name, beside the raw data.
     lookups = {"reads": "database", "db": "md:ingest", "alias": "lookups"}
-    browser.post("/local", data={**LOCAL, **targets({**FILE, "schema": "dev", "sources": [{}, lookups]})})
+    browser.post(
+        "/local", data=named(sql, {**LOCAL, **targets({**FILE, "schema": "dev", "sources": [{}, lookups]})})
+    )
     env = env_row(sql, "local")
     built = local.build(sql, env)
     outputs = yaml.safe_load(built["entry"])["analytics"]
@@ -134,7 +147,7 @@ def test_the_profile_follows_the_settings(admin, sql, worker, keys):
     # Without a target, or with two of one name, it won't save.
     off = browser.post("/local", data={k: v for k, v in LOCAL.items() if not k.startswith("target_")})
     assert off.status_code == 422 and "Add at least one target." in off.text
-    same = browser.post("/local", data={**LOCAL, **targets(MD, {**FILE, "name": "md"})})
+    same = browser.post("/local", data=named(sql, {**LOCAL, **targets(MD, {**FILE, "name": "md"})}))
     assert same.status_code == 422 and "md is used twice." in same.text
 
 
@@ -150,7 +163,7 @@ def test_each_target_reads_its_own_sources_under_the_same_names(admin, sql):
         {"name": "bare", "builds": "file", "db": "bare", "sources": []},
         default=2,
     )
-    saved = browser.post("/local", data={**LOCAL, **rows}, follow_redirects=False)
+    saved = browser.post("/local", data=named(sql, {**LOCAL, **rows}), follow_redirects=False)
     # It reads the same flights environment as before, so there's nothing to reconcile.
     assert saved.status_code == 303 and "reconcile" not in saved.headers["location"]
     built = local.build(sql, env_row(sql, "local"))
@@ -190,17 +203,17 @@ def test_each_target_reads_its_own_sources_under_the_same_names(admin, sql):
             "builds into the file it reads",
         ),
     ):
-        page = browser.post("/local", data={**LOCAL, **targets({**MD, **bad})})
+        page = browser.post("/local", data=named(sql, {**LOCAL, **targets({**MD, **bad})}))
         assert page.status_code == 422 and message in page.text
 
     # An export keeps them.
-    browser.post("/local", data={**LOCAL, **rows})
+    browser.post("/local", data=named(sql, {**LOCAL, **rows}))
     doc = export(browser)
     assert upload(browser, doc, slug="copy", name="Copy").status_code == 200
     copied = next(e for e in export(browser, "copy")["environments"] if e["slug"] == "local")
     assert copied["targets"] == next(e for e in doc["environments"] if e["slug"] == "local")["targets"]
     assert [[s["source"] for s in t["source_databases"]] for t in copied["targets"]] == [
-        [None, "md:lookups"],
+        ["ingest", "md:lookups"],
         ["md:ingest_sample"],
         ["raw/ingest.duckdb", "raw/lookups.duckdb"],
         [],
@@ -225,7 +238,7 @@ def test_a_developer_chooses_the_default_target_before_downloading(admin, sql):
     assert 'href="/local/profiles.yml?target=local"' in page
 
     # With one target there's nothing to choose.
-    browser.post("/local", data={**LOCAL, **targets(MD)})
+    browser.post("/local", data=named(sql, {**LOCAL, **targets(MD)}))
     assert 'name="target"' not in browser.get("/local").text
 
 
@@ -241,7 +254,7 @@ def test_without_a_share_url_the_profile_says_what_to_do(admin, sql):
 def test_developers_are_granted_the_raw_data(admin, sql, worker):
     browser, _ = admin
     with_raw_data(browser, sql)
-    browser.post("/projects/main/environments", data=ENV)
+    browser.post("/projects/main/environments", data=ENV | reading(sql))
     added = browser.post("/local/developers", data={"grantee_type": "role", "grantee": "developers"})
     assert added.status_code == 200 and "developers" in added.text
     assert (
@@ -455,8 +468,8 @@ def test_people_create_their_databases_with_their_own_tokens(app, admin, worker,
         " values (%s, 'laptop', 'Laptop', 'local', 'release', 4)",
         (other_id,),
     )
-    laptop = sql.execute("select id from environments where slug = 'laptop'").fetchone()
-    local.save_targets(sql, laptop["id"], local.DEFAULT_TARGETS)
+    laptop = sql.execute("select id, project_id from environments where slug = 'laptop'").fetchone()
+    local.save_targets(sql, laptop["id"], local.new_targets(sql, laptop["project_id"]))
     # The same database name in another project hasn't been created yet.
     page = browser.get("/other/laptop").text
     assert "Create Database" in page and "No permission" not in page

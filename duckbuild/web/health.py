@@ -23,16 +23,12 @@ def environments(conn: Conn, project_id: int | None) -> list[dict[str, Any]]:
         (project_id,),
     ).fetchall()
     for env in envs:
-        flights = ingest.reads_from(conn, env)
-        env["raw_landed"] = (
-            conn.execute(
-                "select max(coalesce(fr.ended_at, fr.created_at)) as at from flight_runs fr"
-                " join flights f on f.id = fr.flight_id where f.environment_id = %s and fr.status = 'succeeded'",
-                (flights["id"],),
-            ).fetchone()["at"]
-            if flights
-            else None
-        )
+        read = [f["id"] for f in ingest.all_read(conn, env)]
+        env["raw_landed"] = conn.execute(
+            "select max(coalesce(fr.ended_at, fr.created_at)) as at from flight_runs fr"
+            " join flights f on f.id = fr.flight_id where f.environment_id = any(%s) and fr.status = 'succeeded'",
+            (read,),
+        ).fetchone()["at"]
         env["jobs"] = [
             job
             for job in conn.execute(

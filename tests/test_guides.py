@@ -110,7 +110,7 @@ def guides_env(sql, keys, slug="guides", **overrides) -> int:
         **overrides,
     }
     env_id = make_env(sql, keys, slug=slug, **values)
-    sql.execute("delete from environment_attachments where environment_id = %s", (env_id,))
+    sql.execute("delete from environment_sources where environment_id = %s", (env_id,))
     return env_id
 
 

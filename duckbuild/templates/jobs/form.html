@@ -100,13 +100,13 @@
   <fieldset class="landed-trigger">
     <legend>Flights Landed</legend>
     <input type="hidden" name="on_flights_landed" value="on">
-    {% if flights_source and landable %}
+    {% if flights_sources and landable %}
     <div class="choice-group {% if errors.get('landed_flights') %}has-error{% endif %}" role="group" aria-labelledby="landed-flights-label">
       <p class="choice-label" id="landed-flights-label">Flights</p>
       {#- All keeps the job watching every flight there, including ones deployed later; the others step aside. #}
       <label class="check landed-all"><input type="checkbox" name="landed_all_flights" {% if values.get('landed_all_flights') %}checked{% endif %}> All current and future flights</label>
       {% for f in landable %}
-      <label class="check"><input type="checkbox" name="landed_flights" value="{{ f.id }}" {% if f.id in values.get('landed_flights', []) %}checked{% endif %}> {{ f.name }}{% if f.missing_since %} <span class="muted">(not in the repository)</span>{% endif %}</label>
+      <label class="check"><input type="checkbox" name="landed_flights" value="{{ f.id }}" {% if f.id in values.get('landed_flights', []) %}checked{% endif %}> {{ f.name }}{% if f.environment_name %} <span class="muted">in {{ f.environment_name }}</span>{% endif %}{% if f.missing_since %} <span class="muted">(not in the repository)</span>{% endif %}</label>
       {% endfor %}
       {% if errors.get('landed_flights') %}<p class="field-error">{{ errors.landed_flights }}</p>{% endif %}
     </div>
@@ -117,13 +117,13 @@
     </div>
     <div class="landed-deadline">{{ field("landed_deadline_hours", "Landing Deadline", values, errors, type="number", hint="Hours after the first landing to start anyway. Leave empty to keep waiting.", attrs='min="1" max="168"') }}</div>
     {{ field("landed_wait_minutes", "Landing Delay", values, errors, type="number", hint="Minutes without another landing before it starts.", attrs='min="0" max="1440"') }}
-    {% elif flights_source %}
+    {% elif flights_sources %}
     {% if errors.get('landed_flights') %}<p class="form-error" role="alert">{{ errors.landed_flights }}</p>{% endif %}
-    <p class="field-hint"><a href="{{ env_url(flights_source.project_slug, flights_source.slug) }}">Deploy {{ flights_source.name }}'s flights</a> first.</p>
+    <p class="field-hint">Deploy {% for f in flights_sources %}<a href="{{ env_url(f.project_slug, f.slug) }}">{{ f.name }}'s flights</a>{% if not loop.last %} or {% endif %}{% endfor %} first.</p>
     {% else %}
     {% if errors.get('landed_flights') %}<p class="form-error" role="alert">{{ errors.landed_flights }}</p>{% endif %}
     {% set job_env = (environments|selectattr('id', 'equalto', job_environment)|first) or env %}
-    <p class="field-hint">{{ job_env.name }} reads from no flights environment. {% if ctx.can("admin") %}<a href="{{ env_url(job_env.project_slug, job_env.slug) }}/settings">Choose one in its settings</a>.{% endif %}</p>
+    <p class="field-hint">{{ job_env.name }} reads from no flights environment. {% if ctx.can("admin") %}<a href="{{ env_url(job_env.project_slug, job_env.slug) }}/settings">Add one to its source databases</a>.{% endif %}</p>
     {% endif %}
     <p class="field-hint" id="landed-help">Builds only what the new data affects.</p>
   </fieldset>

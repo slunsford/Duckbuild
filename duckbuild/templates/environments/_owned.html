@@ -40,6 +40,13 @@
           <td class="muted card-head">Target database</td>
           <td></td>
         </tr>
+        {% if owned.history %}
+        <tr>
+          <td class="card-head"><code>duckbuild</code></td>
+          <td class="muted card-head"><a href="/admin/projects/{{ env.project_slug }}">Run history</a></td>
+          <td></td>
+        </tr>
+        {% endif %}
         {% for d in owned.databases %}
         <tr {% if d.removed %}class="removed"{% endif %}>
           <td class="card-head"><code>{{ d.name }}</code></td>
@@ -105,6 +112,7 @@
         <span class="status status-danger"><i class="fa-regular fa-trash-can" aria-hidden="true"></i>Removed; drop waits for confirmation</span>
         {% else %}
         {% if s.for_semantic %}<span class="status status-ok"><i class="fa-solid fa-chart-line" aria-hidden="true"></i>Kept for the Semantic Layer</span>
+        {% elif s.for_history %}<span class="status status-ok"><i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i>Kept for Run History Readers</span>
         {% elif s.managed %}<span class="status status-ok"><i class="fa-solid fa-paper-plane" aria-hidden="true"></i>Kept for dbt Readers</span>{% endif %}
         {% if s.include_pattern is not none %}<span class="status status-muted" title="{{ s.include_pattern|join(', ') }}">{{ s.include_pattern|length }} table{{ "s" if s.include_pattern|length != 1 }}{% if s.secure_views %}, {{ s.secure_views|length }} with some columns{% endif %}</span>{% endif %}
         <span class="status status-type">{{ {"restricted": "Restricted", "organization": "Organization", "unrestricted": "Unrestricted"}[s.access] }}</span>
@@ -145,6 +153,8 @@
       </ul>
       {% elif s.for_semantic %}
       <p class="muted">Granted to the semantic layer's connection once reconcile applies it.</p>
+      {% elif s.for_history %}
+      <p class="muted">No dbt environment in another account reads run history yet.</p>
       {% elif s.managed %}
       <p class="muted">No dbt environment reads from it yet.</p>
       {% else %}
@@ -187,7 +197,7 @@
 
     {#- Closed until asked for, so the form isn't mistaken for a share that already exists. #}
     {% set adding = error and error_in == "shares" and "share_name" in form %}
-    {% set databases = [env.target_database] + owned.databases|rejectattr("removed")|map(attribute="name")|list %}
+    {% set databases = [env.target_database] + (["duckbuild"] if owned.history else []) + owned.databases|rejectattr("removed")|map(attribute="name")|list %}
     <details class="add-item add-share"{% if adding %} open{% endif %}>
       <summary class="button"><i class="fa-solid fa-plus" aria-hidden="true"></i>New Share</summary>
       <form class="inline-form new-share" method="post" action="{{ base }}/shares" hx-post="{{ base }}/shares" hx-target="#owned" hx-swap="outerHTML">

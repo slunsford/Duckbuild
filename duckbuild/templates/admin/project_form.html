@@ -47,14 +47,14 @@
   </fieldset>
   <fieldset>
     <legend>Run History</legend>
-    <div class="field {% if errors.get('history_connection_id') %}has-error{% endif %}">
-      <label for="history_connection_id">MotherDuck Connection</label>
-      <select id="history_connection_id" name="history_connection_id">
+    <div class="field {% if errors.get('history_environment_id') %}has-error{% endif %}">
+      <label for="history_environment_id">Environment</label>
+      <select id="history_environment_id" name="history_environment_id">
         <option value="">None: keep it in Duckbuild only</option>
-        {% for c in semantic_connections %}<option value="{{ c.id }}" {% if values.get('history_connection_id') == c.id %}selected{% endif %}>{{ c.name }}{% if c.organization %} ({{ c.organization }}){% endif %}</option>{% endfor %}
+        {% for e in history_environments %}<option value="{{ e.id }}" {% if values.get('history_environment_id') == e.id %}selected{% endif %}>{{ e.name }} ({{ e.connection_name }})</option>{% endfor %}
       </select>
-      {% if errors.get('history_connection_id') %}<p class="field-error">{{ errors.history_connection_id }}</p>
-      {% else %}<p class="field-hint">Copies every run, past ones included, to its <code>duckbuild</code> database.</p>{% endif %}
+      {% if errors.get('history_environment_id') %}<p class="field-error">{{ errors.history_environment_id }}</p>
+      {% else %}<p class="field-hint">Copies every run, past ones included, to a <code>duckbuild</code> database in its account, which it owns.</p>{% endif %}
     </div>
   </fieldset>
   {% endif %}

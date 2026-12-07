@@ -53,8 +53,8 @@ def make_env(sql, keys, slug="prod", no_token=False, **overrides) -> int:
         list(values.values()),
     ).fetchone()["id"]
     sql.execute(
-        "insert into environment_attachments (environment_id, alias, source) values"
-        " (%s, 'ingest', 'md:_share/ingest/0b8a3c9e-6f0f-4d4e-9a52-3f1d0c2b7a11')",
+        "insert into environment_sources (environment_id, position, reads, alias, source) values"
+        " (%s, 0, 'database', 'ingest', 'md:_share/ingest/0b8a3c9e-6f0f-4d4e-9a52-3f1d0c2b7a11')",
         (env_id,),
     )
     return env_id

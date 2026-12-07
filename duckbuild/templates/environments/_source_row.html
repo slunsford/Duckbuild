@@ -1,0 +1,23 @@
+{#- One source database: a flights environment, the project's own first for a new row, run history while
+    the project copies it, a MotherDuck database or share, or, on a developer's machine, a local file. Every row
+    sends every field, in order, so the ones that don't apply are only hidden. `prefix` names its fields: source_*
+    for a local environment's targets, with the target's key, and read_* for a dbt environment's own list. #}
+{% macro source_row(s, prefix, key=none, files=false) -%}
+{% set project_id = env.project_id if env else ctx.project.id %}
+{% set own = flights|selectattr("project_id", "equalto", project_id)|first %}
+{% set reads = s.reads if s.reads != "flights" else (s.reads_from_id or (own.id if own else ""))|string %}
+<li class="source-row">
+  <select name="{{ prefix }}_reads" aria-label="Source Database">
+    {% for f in flights %}<option value="{{ f.id }}" {% if reads == f.id|string %}selected{% endif %}>{% if f.project_id != project_id %}{{ f.project_name }} · {% endif %}{{ f.name }} ({{ f.target_database }})</option>
+    {% endfor %}
+    {% if history.on or reads == "history" %}<option value="history" {% if reads == "history" %}selected{% endif %}>Run History</option>{% endif %}
+    <option value="database" {% if reads == "database" %}selected{% endif %}>MotherDuck Database or Share</option>
+    {% if files %}<option value="file" {% if reads == "file" %}selected{% endif %}>Local File</option>{% endif %}
+  </select>
+  <button type="button" class="icon-button" data-remove-row aria-label="Remove Source Database" title="Remove Source Database"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+  <input class="source-db" name="{{ prefix }}_db" value="{{ s.source or '' if reads == 'database' else '' }}" placeholder="md:lookups or md:_share/lookups/…" aria-label="Database or Share" autocomplete="off" spellcheck="false" data-alias-source>
+  {% if files %}<input class="source-file" name="{{ prefix }}_file" value="{{ s.source or '' if reads == 'file' else '' }}" placeholder="raw/ingest.duckdb" aria-label="File" autocomplete="off" spellcheck="false" data-alias-source>{% endif %}
+  <input class="source-alias" name="{{ prefix }}_alias" value="{{ s.alias or '' }}" placeholder="alias" aria-label="Alias" autocomplete="off" spellcheck="false" data-alias {% if s.alias %}data-typed{% endif %}>
+  {% if key is not none %}<input type="hidden" name="{{ prefix }}_target" value="{{ key }}" data-parent-key>{% endif %}
+</li>
+{%- endmacro %}

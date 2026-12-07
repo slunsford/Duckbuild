@@ -181,40 +181,15 @@
 
   <fieldset data-for="dbt">
     <legend>Reads Data From</legend>
-    {% set project_id = env.project_id if env else values.get('project_id') %}
-    {% set own = flights|selectattr("project_id", "equalto", project_id)|list %}
-    <div class="field {% if errors.get('reads_from') %}has-error{% endif %}">
-      <label for="reads_from">Raw Data</label>
-      <select id="reads_from" name="reads_from">
-        <option value="" {% if not values.get('reads_from') %}selected{% endif %}>{% if own|length == 1 %}This Project's Flights Environment, {{ own[0].name }}{% else %}This Project's Flights Environment{% endif %}</option>
-        {% for f in flights %}
-        <option value="{{ f.id }}" {% if values.get('reads_from') == f.id|string %}selected{% endif %}>{% if f.project_id != project_id %}{{ f.project_name }} · {% endif %}{{ f.name }} ({{ f.target_database }})</option>
-        {% endfor %}
-        <option value="none" {% if values.get('reads_from') == 'none' %}selected{% endif %}>Nothing</option>
-      </select>
-      {% if errors.get('reads_from') %}<p class="field-error">{{ errors.reads_from }}</p>{% endif %}
-    </div>
-
-    {#- Any other database or share, each attached under an alias, which follows the source until it's typed over.
-        Rows appear when they're added (forms.js). #}
-    {% set rows = values.get('attachments') or [] %}
-    {% macro attach_row(a) -%}
-    <li class="pair-row">
-      <input name="attach_source" value="{{ a.get('source', '') }}" placeholder="md:lookups or md:_share/lookups/…" aria-label="Database or Share" autocomplete="off" spellcheck="false" data-alias-source>
-      <input name="attach_alias" value="{{ a.get('alias', '') }}" placeholder="{{ a.get('alias', '') or 'alias' }}" aria-label="Alias" autocomplete="off" spellcheck="false" data-alias {% if a.get('alias') %}data-typed{% endif %}>
-      <button type="button" class="icon-button" data-remove-row aria-label="Remove" title="Remove"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
-    </li>
-    {%- endmacro %}
-    <div class="field pair-rows {% if errors.get('attachments') %}has-error{% endif %}" data-rows>
-      <span class="field-title">Other Databases and Shares</span>
-      <div class="pair-head" aria-hidden="true"><span>Database or Share</span><span>Alias</span></div>
+    {% from "environments/_source_row.html" import source_row with context %}
+    <div class="field source-list {% if errors.get('sources') %}has-error{% endif %}" data-rows>
+      <span class="field-title">Source Databases</span>
       <ol data-row-list>
-        {% for a in rows %}{{ attach_row(a) }}{% endfor %}
+        {% for s in values.get('sources') or [] %}{{ source_row(s, "read") }}{% endfor %}
       </ol>
-      <template data-row-template>{{ attach_row({}) }}</template>
-      <button type="button" class="button button-small" data-add-row><i class="fa-solid fa-plus" aria-hidden="true"></i>Add a Database or Share</button>
-      {% if errors.get('attachments') %}<p class="field-error">{{ errors.attachments }}</p>
-      {% else %}<p class="field-hint"><code>md:&lt;name&gt;</code>, or a share's URL</p>{% endif %}
+      <template data-row-template>{{ source_row({"reads": "flights"}, "read") }}</template>
+      <button type="button" class="button button-small" data-add-row><i class="fa-solid fa-plus" aria-hidden="true"></i>Add a Source Database</button>
+      {% if errors.get('sources') %}<p class="field-error">{{ errors.sources }}</p>{% endif %}
     </div>
   </fieldset>
 

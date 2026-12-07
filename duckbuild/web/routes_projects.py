@@ -164,6 +164,7 @@ def _form(
         semantic_environments=semantic.environment_choices(ctx.conn, project["id"]) if project else [],
         semantic_connections=semantic.connection_choices(ctx.conn) if project else [],
         semantic_tables=semantic.TABLES,
+        history_environments=history.environment_choices(ctx.conn, project["id"]) if project else [],
         status_code=status,
     )
 
@@ -180,7 +181,7 @@ async def update_project(slug: str, ctx: Admin) -> Response:
     form = {k: str(v) for k, v in (await ctx.request.form()).items()}
     values, errs = validate_project(form)
     semantic_values, semantic_errs = semantic.validate(ctx.conn, project["id"], form)
-    history_values, history_errs = history.validate(ctx.conn, form)
+    history_values, history_errs = history.validate(ctx.conn, project["id"], form)
     values |= semantic_values | history_values
     errs |= semantic_errs | history_errs
     if not errs:
@@ -356,21 +357,6 @@ def delete_connection(connection_id: int, ctx: Admin, confirm: Annotated[str, Fo
                 "delete": "The semantic layer of "
                 + ", ".join(p["name"] for p in semantic_users)
                 + " runs as this connection. Choose another in the project's settings first."
-            },
-            status_code=422,
-        )
-    history_users = ctx.conn.execute(
-        "select name from projects where history_connection_id = %s order by lower(name)", (connection_id,)
-    ).fetchall()
-    if history_users:
-        return ctx.render(
-            "admin/connection_form.html",
-            connection=connection,
-            values=connection,
-            errors={
-                "delete": "The run history of "
-                + ", ".join(p["name"] for p in history_users)
-                + " is copied to this connection's account. Choose another in the project's settings first."
             },
             status_code=422,
         )

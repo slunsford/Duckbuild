@@ -191,3 +191,74 @@ def test_a_local_environments_fixed_targets_become_rows(postgresql):
         ("both", "analytics", "local", "file", "dbt_dev", "dev", True, "flights", True, None),
         ("file", "analytics", "local", "file", "dbt_dev", "dev", True, "database", False, "lookups"),
     ]
+
+
+def test_a_dbt_environments_raw_data_and_attachments_become_one_list(postgresql):
+    info = postgresql.info
+    url = f"postgresql://{info.user}@{info.host}:{info.port}/{info.dbname}"
+    files = sorted(
+        (f for f in resources.files("duckbuild.migrations").iterdir() if f.name.endswith(".sql")),
+        key=lambda f: f.name,
+    )
+    with Conn.connect(url, autocommit=True, row_factory=dict_row) as conn:
+        for f in files:
+            if f.name < "0081":
+                conn.execute(f.read_bytes())
+        conn.execute("insert into projects (slug, name, repo_url) values ('main', 'Main', 'r')")
+        conn.execute("insert into connections (name, service_account) values ('c', 'sa')")
+        conn.execute(
+            "insert into environments (project_id, connection_id, slug, name, kind, ref_kind, target_database,"
+            " source_name) select p.id, c.id, 'ingest', 'Ingest', 'flights', 'release', 'ingest', 'ingest'"
+            " from projects p, connections c"
+        )
+        # Follows the project's only flights environment, names it, and reads nothing.
+        for slug, named, nothing in (
+            ("follows", False, False),
+            ("named", True, False),
+            ("none", False, True),
+        ):
+            conn.execute(
+                "insert into environments (project_id, connection_id, slug, name, kind, ref_kind, target_database,"
+                " dbt_target, reads_from_id, reads_nothing)"
+                " select p.id, c.id, %s, %s, 'dbt', 'release', %s, 'prod',"
+                " case when %s then (select id from environments where slug = 'ingest') end, %s"
+                " from projects p, connections c",
+                (slug, slug, f"db_{slug}", named, nothing),
+            )
+        conn.execute(
+            "insert into environment_attachments (environment_id, alias, source)"
+            " select id, a, 'md:' || a from environments, (values ('lookups'), ('geo')) v(a)"
+            " where slug in ('named', 'none')"
+        )
+        # A local target that followed the project's flights environment.
+        conn.execute(
+            "insert into environments (project_id, slug, name, kind, ref_kind) select id, 'local', 'Local', 'local',"
+            " 'release' from projects"
+        )
+        conn.execute(
+            "insert into environment_targets (environment_id, position, name, builds_into, database, is_default)"
+            " select id, 0, 'md', 'motherduck', 'dbt_dev', true from environments where slug = 'local'"
+        )
+        conn.execute(
+            "insert into environment_target_sources (target_id, position, reads) select id, 0, 'flights'"
+            " from environment_targets"
+        )
+        for f in files:
+            if "0081" <= f.name < "0082":
+                with conn.transaction():
+                    conn.execute(f.read_bytes())
+        ingest = conn.execute("select id from environments where slug = 'ingest'").fetchone()["id"]
+        rows = conn.execute(
+            "select e.slug, s.reads, s.reads_from_id, s.alias from environment_sources s"
+            " join environments e on e.id = s.environment_id order by e.slug, s.position"
+        ).fetchall()
+        local = conn.execute("select reads, reads_from_id from environment_target_sources").fetchall()
+    assert [tuple(r.values()) for r in rows] == [
+        ("follows", "flights", ingest, None),
+        ("named", "flights", ingest, None),
+        ("named", "database", None, "geo"),
+        ("named", "database", None, "lookups"),
+        ("none", "database", None, "geo"),
+        ("none", "database", None, "lookups"),
+    ]
+    assert [tuple(r.values()) for r in local] == [("flights", ingest)]

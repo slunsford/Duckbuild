@@ -132,9 +132,15 @@ def _url(call: Call, path: str) -> str:
 
 
 def _visible_source(call: Call, source: str | None) -> str | None:
-    """A local target's source database, without naming a flights environment in a project the token can't see."""
+    """A source database, without naming a flights environment in a project the token can't see."""
     project, _, _ = (source or "").partition("/")
-    if not source or "/" not in source or source.startswith("md:") or source.endswith(".duckdb"):
+    if (
+        not source
+        or "/" not in source
+        or source.startswith("md:")
+        or source.endswith(".duckdb")
+        or " " in source
+    ):
         return source
     row = call.conn.execute("select id from projects where slug = %s", (project,)).fetchone()
     return source if row and call.identity.sees(row["id"]) else "another project"
@@ -226,7 +232,7 @@ def list_environments(call: Call) -> dict[str, Any]:
     ).fetchall()
     out = []
     for e in rows:
-        reads = ingest.reads_from(call.conn, e)
+        reads = ingest.all_read(call.conn, e)
         out.append(
             {
                 "name": e["name"],
@@ -238,11 +244,9 @@ def list_environments(call: Call) -> dict[str, Any]:
                 "connection": e["connection_name"],
                 "service_account": e["service_account"],
                 "token_set": e["token_set"] if e["kind"] != "local" else None,
-                "reads_raw_data_from": (
-                    reads["slug"] if call.identity.sees(reads["project_id"]) else "another project"
-                )
-                if reads
-                else None,
+                "reads_flights_from": [
+                    f["slug"] if call.identity.sees(f["project_id"]) else "another project" for f in reads
+                ],
                 "url": _url(call, f"/{project['slug']}/{e['slug']}"),
             }
         )
@@ -254,7 +258,7 @@ def list_environments(call: Call) -> dict[str, Any]:
     "read",
     "Get an Environment",
     "An environment's settings: what it follows, its connection (never the token, only its last four characters),"
-    " where it builds, its dbt target and version, what it attaches, the raw data it reads, its alert recipients"
+    " where it builds, its dbt target and version, the source databases it reads, its alert recipients"
     ", the webhooks its jobs can call, and its jobs.",
     {"project": PROJECT, "environment": ENVIRONMENT},
     ("environment",),
@@ -262,7 +266,6 @@ def list_environments(call: Call) -> dict[str, Any]:
 )
 def get_environment(call: Call) -> dict[str, Any]:
     env = _environment(call)
-    reads = ingest.attachment(call.conn, env)
     out: dict[str, Any] = {
         "name": env["name"],
         "slug": env["slug"],
@@ -316,22 +319,13 @@ def get_environment(call: Call) -> dict[str, Any]:
                 for d in ingest.developers(call.conn, env["id"])
             ],
         }
-    # A flights environment in a project the token can't see is named only by the alias it's attached under.
-    out["reads_raw_data_from"] = (
-        {
-            "environment": reads["flights"]["slug"],
-            "project": reads["flights"]["project_slug"],
-            "alias": reads["alias"],
-        }
-        if reads and call.identity.sees(reads["flights"]["project_id"])
-        else {"alias": reads["alias"]}
-        if reads
-        else None
-    )
-    out["attachments"] = call.conn.execute(
-        "select alias, source from environment_attachments where environment_id = %s order by alias",
-        (env["id"],),
-    ).fetchall()
+    if env["kind"] in ingest.READING:
+        out["source_databases"] = [
+            {**x, "source": _visible_source(call, x["source"])}
+            for x in local.describe_sources(
+                call.conn, env["project_id"], ingest.sources(call.conn, env["id"])
+            )
+        ]
     out["alert_recipients"] = [
         r["email"]
         for r in call.conn.execute(
@@ -1669,6 +1663,27 @@ def update_job(call: Call) -> dict[str, Any]:
     return {"changed": changes or ["Nothing: it already was that way."], **get_job(call)}
 
 
+SOURCE_DATABASES = {
+    "type": "array",
+    "items": {
+        "type": "object",
+        "properties": {
+            "source": {
+                "type": ["string", "null"],
+                "description": "A flights environment, as project/environment or just environment in this project;"
+                f' "{local.RUN_HISTORY}" for the project\'s run history; md:<database> or a share URL; a local .duckdb'
+                " file (local targets only).",
+            },
+            "alias": {
+                "type": ["string", "null"],
+                "description": "The name dbt sources use. A flights environment has its own, and run history is"
+                " duckbuild.",
+            },
+        },
+    },
+}
+
+
 ENVIRONMENT_CHANGES = {
     "follows": {"type": "string", "enum": ["release", "prerelease", "branch", "tag"]},
     "ref_name": {"type": "string", "description": "The branch or tag, when it follows one."},
@@ -1695,23 +1710,8 @@ ENVIRONMENT_CHANGES = {
                 "schema": {"type": ["string", "null"]},
                 "default": {"type": "boolean"},
                 "source_databases": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "source": {
-                                "type": ["string", "null"],
-                                "description": "A flights environment, as project/environment or just environment in"
-                                " this project; md:<database> or a share URL; a local .duckdb file; or null for the"
-                                " project's only flights environment.",
-                            },
-                            "alias": {
-                                "type": ["string", "null"],
-                                "description": "The name dbt sources use. A flights environment has its own.",
-                            },
-                        },
-                    },
-                    "description": "What it reads: the project's only flights environment if left out.",
+                    **SOURCE_DATABASES,
+                    "description": "What it reads: the project's flights environment if left out and it has exactly one.",
                 },
             },
             "required": ["name", "builds_into", "database"],
@@ -1722,20 +1722,11 @@ ENVIRONMENT_CHANGES = {
         "type": ["string", "null"],
         "description": "A local environment's dbt profile name. Each dbt run replaces it with the one in dbt_project.yml.",
     },
-    "reads_from": {
-        "type": ["string", "null"],
-        "description": "The flights environment it reads raw data from, as project/environment or just environment"
-        ' in this project; "none" to read nothing; null for the project\'s only flights environment.',
+    "source_databases": {
+        **SOURCE_DATABASES,
+        "description": "dbt environments: the source databases it reads, the whole list, replacing what's there."
+        " An empty list reads nothing.",
     },
-    "add_attachments": {
-        "type": "array",
-        "items": {
-            "type": "object",
-            "properties": {"alias": {"type": "string"}, "source": {"type": "string"}},
-            "required": ["alias", "source"],
-        },
-    },
-    "remove_attachments": {"type": "array", "items": {"type": "string"}, "description": "Aliases."},
     "production": {
         "type": "boolean",
         "description": "dbt environments: whether it's the project's production. Marking one moves the mark from the"
@@ -1775,15 +1766,6 @@ ENVIRONMENT_CHANGES = {
 }
 
 
-def _reads_from(call: Call, env: dict[str, Any]) -> str:
-    value = call.args["reads_from"]
-    if value is None:
-        return ""
-    if value == "none":
-        return "none"
-    return str(_flights_id(call, env, value))
-
-
 def _flights_id(call: Call, env: dict[str, Any], value: str) -> int:
     project, _, slug = value.rpartition("/")
     row = call.conn.execute(
@@ -1796,9 +1778,30 @@ def _flights_id(call: Call, env: dict[str, Any], value: str) -> int:
     return row["id"]
 
 
+def _sources(call: Call, env: dict[str, Any]) -> list[dict[str, Any]] | None:
+    """The source databases to give a dbt environment, or None to leave them."""
+    if "source_databases" not in call.args:
+        return None
+    if env["kind"] not in ingest.READING:
+        raise ToolError(
+            "invalid", "source_databases: only a dbt environment has its own; a local one's targets do."
+        )
+    rows = local.parse_sources(call.args["source_databases"] or [])
+    for source in rows:
+        if flights := source.pop("flights"):
+            source["reads_from_id"] = _flights_id(call, env, flights)
+    if any(r["reads"] == "file" for r in rows):
+        raise ToolError("invalid", "source_databases: only a local environment's targets read local files.")
+    if problems := environments.check_sources(
+        "It", rows, environments.flights_namer(call.conn, env["project_id"])
+    ):
+        raise ToolError("invalid", "source_databases: " + " ".join(problems))
+    return rows
+
+
 def _targets(call: Call, env: dict[str, Any]) -> list[dict[str, Any]] | None:
     """The targets to give a local environment, or None to leave them."""
-    given = [k for k in ("database", "schema", "reads_from", "add_attachments") if k in call.args]
+    given = [k for k in ("database", "schema") if k in call.args]
     if env["kind"] == "local" and given:
         raise ToolError("invalid", f"{given[0]}: a local environment's targets each have their own.")
     if "targets" not in call.args:
@@ -1811,6 +1814,8 @@ def _targets(call: Call, env: dict[str, Any]) -> list[dict[str, Any]] | None:
         for source in row["sources"]:
             if flights := source.pop("flights"):
                 source["reads_from_id"] = _flights_id(call, env, flights)
+        if "source_databases" not in t:
+            row["sources"] = ingest.new_sources(call.conn, env["project_id"])
         rows.append(row)
     if problems := environments.check_targets(rows, environments.flights_namer(call.conn, env["project_id"])):
         raise ToolError("invalid", "targets: " + " ".join(problems))
@@ -1821,8 +1826,8 @@ def _targets(call: Call, env: dict[str, Any]) -> list[dict[str, Any]] | None:
     "update_environment",
     "admin",
     "Change an Environment",
-    "Change an environment's ref, database, schema, dbt target and version, the raw data it reads, whether viewers"
-    " see it, its attachments and its alert recipients. Only what's given changes. Its connection and token can only be changed in the UI."
+    "Change an environment's ref, database, schema, dbt target and version, the source databases it reads, whether"
+    " viewers see it and its alert recipients. Only what's given changes. Its connection and token can only be changed in the UI."
     " Returns what changed.",
     {"project": PROJECT, "environment": ENVIRONMENT, **ENVIRONMENT_CHANGES},
     ("environment",),
@@ -1833,6 +1838,7 @@ def update_environment(call: Call) -> dict[str, Any]:
     env = _environment(call)
     a = call.args
     targets = _targets(call, env)
+    sources = _sources(call, env)
     form = {
         "slug": env["slug"],
         "name": env["name"],
@@ -1847,9 +1853,6 @@ def update_environment(call: Call) -> dict[str, Any]:
         "guides_dir": env["guides_dir"],
         "threads": str(a.get("threads", env["threads"])),
         "profile_name": a.get("profile_name", env["profile_name"]) or "",
-        "reads_from": _reads_from(call, env)
-        if "reads_from" in a
-        else ("none" if env["reads_nothing"] else str(env["reads_from_id"] or "")),
         "production": "on" if a.get("production", env["production"]) else "",
         "for_viewers": "on" if a.get("for_viewers", env["for_viewers"]) else "",
         "github_deployments": "on" if a.get("github_deployments", env["github_deployments"]) else "",
@@ -1863,12 +1866,28 @@ def update_environment(call: Call) -> dict[str, Any]:
         else "",
     }
     values, errs = environments.validate(form, env["kind"])
-    environments.check_reads_from(call.conn, values, errs)
     if errs:
         raise _form_errors(errs)
     changed = {k: {"from": env[k], "to": values[k]} for k in environments.SAVED if env[k] != values[k]}
     changes = [f"{k.replace('_', ' ')}: {v['from']} → {v['to']}" for k, v in changed.items()]
     before = ingest.all_read(call.conn, env)
+    if sources is not None and ingest.save_sources(call.conn, env["id"], sources):
+        described = local.describe_sources(call.conn, env["project_id"], sources)
+        changes.append(
+            "source databases: " + ", ".join(str(x["source"] or "project's flights") for x in described)
+        )
+        environments.saved(call.conn, {**env, **values}, env["project_id"])
+        for flights in before:
+            reconcile.supersede(call.conn, flights["project_id"])
+        operations.record(
+            call.conn,
+            call.actor_id,
+            "environment.sources",
+            "environment",
+            env["slug"],
+            {"to": described},
+            call.via,
+        )
     if targets is not None and local.save_targets(call.conn, env["id"], targets):
         names = [t["name"] for t in targets]
         changes.append(f"targets: {', '.join(names)}")
@@ -1896,50 +1915,6 @@ def update_environment(call: Call) -> dict[str, Any]:
         operations.record(
             call.conn, call.actor_id, "environment.update", "environment", env["slug"], changed, call.via
         )
-    for alias in a.get("remove_attachments") or []:
-        row = call.conn.execute(
-            "delete from environment_attachments where environment_id = %s and alias = %s returning alias, source",
-            (env["id"], alias),
-        ).fetchone()
-        if row is None:
-            raise ToolError("not_found", f"{env['name']} attaches nothing as {alias}.")
-        operations.record(
-            call.conn, call.actor_id, "environment.detach", "environment", env["slug"], row, call.via
-        )
-        changes.append(f"detached {alias}")
-    derived = ingest.attachment(call.conn, {**env, **values})
-    for item in a.get("add_attachments") or []:
-        alias, source = str(item.get("alias", "")).strip(), str(item.get("source", "")).strip()
-        if not environments.ALIAS.match(alias):
-            raise ToolError(
-                "invalid", f"attachment {alias or '(no alias)'}: aliases are lowercase letters, digits and _."
-            )
-        if derived and derived["alias"] == alias:
-            raise ToolError(
-                "invalid", f"attachment {alias}: that's where it reads {derived['flights']['name']}'s data."
-            )
-        if not environments.ATTACH_SOURCE.match(source):
-            raise ToolError(
-                "invalid", f"attachment {alias}: use md:<database> or a share URL, md:_share/<name>/<id>."
-            )
-        try:
-            with call.conn.transaction():
-                call.conn.execute(
-                    "insert into environment_attachments (environment_id, alias, source) values (%s, %s, %s)",
-                    (env["id"], alias, source),
-                )
-        except errors.UniqueViolation:
-            raise ToolError("conflict", f"The alias {alias} is already in use.") from None
-        operations.record(
-            call.conn,
-            call.actor_id,
-            "environment.attach",
-            "environment",
-            env["slug"],
-            {"alias": alias, "source": source},
-            call.via,
-        )
-        changes.append(f"attached {source} as {alias}")
     if "alert_recipients" in a:
         wanted = [str(e).strip().lower() for e in a["alert_recipients"] or []]
         bad = [e for e in wanted if not alerts.valid_email(e)]

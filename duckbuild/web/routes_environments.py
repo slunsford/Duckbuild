@@ -18,6 +18,7 @@ from duckbuild import (
     audit,
     connections,
     dbt_versions,
+    history,
     ingest,
     local,
     operations,
@@ -67,8 +68,6 @@ FIELDS = (
 # Everything the form saves, beyond the kind, project and connection.
 SAVED = (
     *FIELDS,
-    "reads_from_id",
-    "reads_nothing",
     "production",
     "for_viewers",
     "github_deployments",
@@ -81,9 +80,9 @@ FLIGHT_DEFAULTS = {
     "pr_flight_minutes": 10,
     "deploy_without_snapshot": False,
 }
-# Fields whose change reconcile has to carry to MotherDuck: what a dbt or flights environment owns and runs as,
-# and whose raw data it reads, which decides the share's grants.
-RECONCILED = ("target_database", "connection_id", "reads_from_id", "reads_nothing")
+# Fields whose change reconcile has to carry to MotherDuck: what a dbt or flights environment owns and runs as.
+# What it reads, which decides shares' grants, is its source databases.
+RECONCILED = ("target_database", "connection_id")
 
 SLUG = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
 IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
@@ -155,8 +154,6 @@ def validate(form: dict[str, str], kind: str) -> tuple[dict[str, Any], dict[str,
             dbt_schema=None,
             dbt_version=None,
             source_name=None,
-            reads_from_id=None,
-            reads_nothing=False,
             flights_dir="flights",
             threads=4,
         )
@@ -173,9 +170,7 @@ def validate(form: dict[str, str], kind: str) -> tuple[dict[str, Any], dict[str,
     elif problem := reconcile.protected_problem(values["target_database"]):
         errs["target_database"] = problem
     if kind == "flights":
-        values.update(
-            dbt_target=None, dbt_schema=None, dbt_version=None, reads_from_id=None, reads_nothing=False
-        )
+        values.update(dbt_target=None, dbt_schema=None, dbt_version=None)
         values["flights_dir"] = values["flights_dir"].strip("/") or "flights"
         if not FLIGHTS_DIR.match(values["flights_dir"]):
             errs["flights_dir"] = "A directory in the repository, such as flights."
@@ -186,12 +181,6 @@ def validate(form: dict[str, str], kind: str) -> tuple[dict[str, Any], dict[str,
         return values, errs
     values["source_name"] = None
     values["flights_dir"] = "flights"
-    reads = (form.get("reads_from") or "").strip()
-    values["reads_from"] = reads
-    values["reads_nothing"] = reads == "none"
-    values["reads_from_id"] = int(reads) if reads.isdigit() else None
-    if reads not in ("", "none") and not reads.isdigit():
-        errs["reads_from"] = "Choose a flights environment."
     if not TARGET.match(values["dbt_target"] or ""):
         errs["dbt_target"] = "Lowercase letters, digits, - and _."
     if not values["dbt_schema"]:
@@ -219,8 +208,6 @@ def _validate_local(form: dict[str, str], values: dict[str, Any], errs: dict[str
         dbt_schema=None,
         dbt_version=None,
         source_name=None,
-        reads_from_id=None,
-        reads_nothing=False,
         flights_dir="flights",
     )
     threads = str(values["threads"] or "4")
@@ -251,24 +238,39 @@ def check_targets(
             problems.append(f"{name} needs a database name of letters, digits and _.")
         if t["schema"] and not IDENTIFIER.match(t["schema"]):
             problems.append(f"{name}'s schema can have letters, digits and _.")
-        aliases: set[str] = set()
+        problems += check_sources(name, t["sources"], flights_name)
         for s in t["sources"]:
-            source = s["source"] or ""
-            if s["reads"] == "database" and not ATTACH_SOURCE.match(source):
-                problems.append(f"{name} reads md:<database> or a share URL, md:_share/<name>/<id>.")
-            elif s["reads"] == "file" and not SOURCE_FILE.match(source):
-                problems.append(f"{name} reads a .duckdb file, such as raw/ingest.duckdb.")
-            elif s["reads"] != "flights" and not ALIAS.match(s["alias"]):
-                problems.append(f"{name}'s alias for {source} needs lowercase letters, digits and _.")
-            if t["builds_into"] == "file" and source.removeprefix("./") == f"{t['database']}.duckdb":
+            if (
+                t["builds_into"] == "file"
+                and (s["source"] or "").removeprefix("./") == f"{t['database']}.duckdb"
+            ):
                 problems.append(f"{name} builds into the file it reads.")
-            alias = s["alias"] or flights_name(s)
-            if alias and alias in aliases:
-                problems.append(f"{name} has two source databases called {alias}.")
-            aliases.add(alias or "")
     default = next((t for t in rows if t["is_default"]), rows[0])
     for t in rows:
         t["is_default"] = t is default
+    return problems
+
+
+def check_sources(
+    name: str, rows: list[dict[str, Any]], flights_name: Callable[[dict[str, Any]], str | None]
+) -> list[str]:
+    """What's wrong with a list of source databases, each problem a sentence about `name`, which reads them."""
+    problems: list[str] = []
+    aliases: set[str] = set()
+    for s in rows:
+        source = s["source"] or ""
+        if s["reads"] == "flights" and not (s.get("reads_from_id") or s.get("flights")):
+            problems.append(f"{name} needs a flights environment chosen for each flights row.")
+        elif s["reads"] == "database" and not ATTACH_SOURCE.match(source):
+            problems.append(f"{name} reads md:<database> or a share URL, md:_share/<name>/<id>.")
+        elif s["reads"] == "file" and not SOURCE_FILE.match(source):
+            problems.append(f"{name} reads a .duckdb file, such as raw/ingest.duckdb.")
+        elif s["reads"] in ("database", "file") and not ALIAS.match(s["alias"]):
+            problems.append(f"{name}'s alias for {source} needs lowercase letters, digits and _.")
+        alias = s["alias"] or (history.DATABASE if s["reads"] == "history" else flights_name(s))
+        if alias and alias in aliases:
+            problems.append(f"{name} has two source databases called {alias}.")
+        aliases.add(alias or "")
     return problems
 
 
@@ -278,6 +280,35 @@ def flights_namer(conn: Conn, project_id: int) -> Callable[[dict[str, Any]], str
         return flights["source_name"] if flights else None
 
     return name
+
+
+def _source_rows(data, prefix: str, columns: tuple[str, ...], files: bool) -> list[dict[str, Any]]:
+    """Source database rows from the form, each with what it reads and, for a database, share or file, its
+    source and alias. A flights row's reads is the flights environment's id, or empty for the project's only one."""
+    out = []
+    for s in _form_rows(data, prefix, columns):
+        kinds = ("history", "database", "file") if files else ("history", "database")
+        reads = s["reads"] if s["reads"] in kinds else "flights"
+        source = {"database": s["db"], "file": s.get("file", "")}.get(reads)
+        out.append(
+            {
+                **({"target": s["target"]} if "target" in s else {}),
+                "reads": reads,
+                "reads_from_id": int(s["reads"]) if s["reads"].isdigit() else None,
+                "source": source,
+                "alias": None if source is None else s["alias"] or local.default_alias(source),
+            }
+        )
+    return out
+
+
+def _known_flights(conn: Conn, rows: list[dict[str, Any]]) -> list[str]:
+    known = {None, *(f["id"] for f in ingest.flights_environments(conn))}
+    return (
+        ["Choose a flights environment that exists."]
+        if any(s["reads_from_id"] not in known for s in rows)
+        else []
+    )
 
 
 def _form_rows(data, prefix: str, columns: tuple[str, ...]) -> list[dict[str, str]]:
@@ -292,17 +323,8 @@ def read_targets(
     """The form's targets, in order, with each one's source databases. Only a local environment's are checked and
     saved, but the rest are kept for the form to show again. Problems go into errs["targets"], all at once."""
     sources: dict[str, list[dict[str, Any]]] = {}
-    for s in _form_rows(data, "source", ("target", "reads", "db", "file", "alias")):
-        reads = s["reads"] if s["reads"] in ("database", "file") else "flights"
-        source = {"database": s["db"], "file": s["file"]}.get(reads)
-        sources.setdefault(s["target"], []).append(
-            {
-                "reads": reads,
-                "reads_from_id": int(s["reads"]) if s["reads"].isdigit() else None,
-                "source": source,
-                "alias": None if source is None else s["alias"] or local.default_alias(source),
-            }
-        )
+    for s in _source_rows(data, "source", ("target", "reads", "db", "file", "alias"), files=True):
+        sources.setdefault(s.pop("target"), []).append(s)
     rows = [
         {
             "name": t["name"],
@@ -318,46 +340,23 @@ def read_targets(
     if kind != "local":
         return
     problems = check_targets(rows, flights_namer(conn, project_id))
-    known = {None, *(f["id"] for f in ingest.flights_environments(conn))}
-    if any(s["reads_from_id"] not in known for t in rows for s in t["sources"]):
-        problems.append("Choose a flights environment that exists.")
+    problems += _known_flights(conn, [s for t in rows for s in t["sources"]])
     if problems:
         errs["targets"] = " ".join(problems)
 
 
-def read_attachments(
+def read_sources(
     data, conn: Conn, values: dict[str, Any], kind: str, project_id: int, errs: dict[str, str]
-):
-    """The databases and shares the form attaches, as {alias, source} rows. Blank rows are skipped; problems go
-    into errs["attachments"], all at once. Only a dbt environment has them."""
-    if kind != "dbt":
-        values["attachments"] = []
+) -> None:
+    """A dbt environment's source databases, in order. Problems go into errs["sources"], all at once."""
+    if kind not in ingest.READING:
+        values["sources"] = []
         return
-    aliases = [str(a).strip() for a in data.getlist("attach_alias")]
-    sources = [str(v).strip() for v in data.getlist("attach_source")]
-    # An alias left empty is the source's name: md:lookups and md:_share/lookups/<id> are both lookups.
-    rows = [
-        {"alias": a or local.default_alias(v), "source": v}
-        for a, v in zip(aliases, sources, strict=False)
-        if a or v
-    ]
-    values["attachments"] = rows
-    problems: list[str] = []
-    seen: set[str] = set()
-    raw = ingest.reads_from(conn, {**values, "kind": kind, "project_id": project_id})
-    for row in rows:
-        alias, source = row["alias"], row["source"]
-        if not ALIAS.match(alias):
-            problems.append(f"{alias or 'A row'} needs an alias of lowercase letters, digits and _.")
-        elif alias in seen:
-            problems.append(f"{alias} is used twice.")
-        elif raw and alias == raw["source_name"]:
-            problems.append(f"{alias} is where this environment reads {raw['name']}'s data.")
-        if not ATTACH_SOURCE.match(source):
-            problems.append(f"{alias or 'A row'}: use md:<database> or a share URL, md:_share/<name>/<id>.")
-        seen.add(alias)
+    rows = _source_rows(data, "read", ("reads", "db", "alias"), files=False)
+    values["sources"] = rows
+    problems = check_sources("It", rows, flights_namer(conn, project_id)) + _known_flights(conn, rows)
     if problems:
-        errs["attachments"] = " ".join(problems)
+        errs["sources"] = " ".join(problems)
 
 
 CONFIG_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,99}$")
@@ -423,39 +422,18 @@ def save_flight_config(conn: Conn, env: dict[str, Any], rows: list[dict[str, str
     return True
 
 
-def save_attachments(conn: Conn, env: dict[str, Any], rows: list[dict[str, str]], actor_id: int) -> bool:
-    """Make the environment attach exactly these rows. Returns whether anything changed."""
-    have = {a["alias"]: a for a in _attachments(conn, env["id"])}
-    want = {r["alias"]: r["source"] for r in rows}
-    changed = False
-    for alias, row in have.items():
-        if want.get(alias) != row["source"]:
-            conn.execute("delete from environment_attachments where id = %s", (row["id"],))
-            audit.record(
-                conn,
-                actor_id,
-                "environment.detach",
-                "environment",
-                env["slug"],
-                {"alias": alias, "source": row["source"]},
-            )
-            changed = True
-    for alias, source in want.items():
-        if alias not in have or have[alias]["source"] != source:
-            conn.execute(
-                "insert into environment_attachments (environment_id, alias, source) values (%s, %s, %s)",
-                (env["id"], alias, source),
-            )
-            audit.record(
-                conn,
-                actor_id,
-                "environment.attach",
-                "environment",
-                env["slug"],
-                {"alias": alias, "source": source},
-            )
-            changed = True
-    return changed
+def save_sources(conn: Conn, env: dict[str, Any], rows: list[dict[str, Any]], actor_id: int) -> bool:
+    """Make a dbt environment read exactly these source databases. Returns whether anything changed."""
+    if env["kind"] not in ingest.READING:
+        return False
+    before = local.describe_sources(conn, env["project_id"], ingest.sources(conn, env["id"]))
+    if not ingest.save_sources(conn, env["id"], rows):
+        return False
+    after = local.describe_sources(conn, env["project_id"], rows)
+    audit.record(
+        conn, actor_id, "environment.sources", "environment", env["slug"], {"from": before, "to": after}
+    )
+    return True
 
 
 def _connections(conn: Conn) -> list[dict[str, Any]]:
@@ -498,6 +476,7 @@ def _form_page(
         connections=_connections(ctx.conn),
         kinds=ingest.KINDS,
         flights=ingest.flights_environments(ctx.conn),
+        history=history.status(ctx.conn, env["project_id"] if env else ctx.project["id"]),
         dbt=_dbt_choices(ctx.conn),
         status_code=status,
     )
@@ -517,17 +496,6 @@ def _dbt_choices(conn: Conn) -> dict[str, Any]:
     }
 
 
-def check_reads_from(conn: Conn, values: dict[str, Any], errs: dict[str, str]) -> None:
-    """A dbt environment can read from any flights environment, in its project or another."""
-    if (
-        values.get("reads_from_id")
-        and not conn.execute(
-            "select 1 from environments where id = %s and kind = 'flights'", (values["reads_from_id"],)
-        ).fetchone()
-    ):
-        errs["reads_from"] = "Choose a flights environment."
-
-
 def saved(conn: Conn, env: dict[str, Any], project_id: int) -> None:
     """After an environment is saved: keep a flights environment's share and the semantic layer's, and make ready
     plans out of date."""
@@ -536,7 +504,8 @@ def saved(conn: Conn, env: dict[str, Any], project_id: int) -> None:
     if env.get("kind") == "dbt" and env.get("dbt_version"):
         dbt_versions.want(conn, env["dbt_version"])
     semantic.ensure_share(conn, project_id)
-    reconcile.supersede(conn, project_id)
+    for pid in history.ensure_shares(conn, project_id):
+        reconcile.supersede(conn, pid)
     # A dbt environment reading from another project's flights environment changes that project's grants.
     for flights in ingest.all_read(conn, {**env, "project_id": project_id}):
         reconcile.supersede(conn, flights["project_id"])
@@ -600,13 +569,6 @@ def _load(conn: Conn, project: str, slug: str) -> dict[str, Any]:
     return env
 
 
-def _attachments(conn: Conn, env_id: int) -> list[dict[str, Any]]:
-    return conn.execute(
-        "select id, alias, source from environment_attachments where environment_id = %s order by alias",
-        (env_id,),
-    ).fetchall()
-
-
 @legacy.get("")
 def current_environments(ctx: Operator) -> Response:
     """The Environments tab, for the project picked in the nav."""
@@ -661,9 +623,9 @@ def new_environment(project: str, ctx: Admin) -> Response:
         "flights_dir": "flights",
         "guides_dir": "guides",
         "threads": 4,
-        "targets": local.DEFAULT_TARGETS,
+        "targets": local.new_targets(ctx.conn, ctx.project["id"]) if ctx.project else [],
         **FLIGHT_DEFAULTS,
-        "attachments": [],
+        "sources": ingest.new_sources(ctx.conn, ctx.project["id"]) if ctx.project else [],
         "flight_config": [],
         "profile_name": local.project_profile(ctx.conn, ctx.project["id"]) if ctx.project else None,
     }
@@ -700,6 +662,7 @@ def fill_in_profile(
         notes=values["notes"],
         errors={"targets": " ".join(problems)} if problems else {},
         flights=ingest.flights_environments(ctx.conn),
+        history=history.status(ctx.conn, current["id"]),
     )
 
 
@@ -713,9 +676,8 @@ async def create_environment(project: str, ctx: Admin) -> Response:
     values["kind"] = kind
     if kind not in ingest.KINDS:
         errs["kind"] = "Choose what this environment is for."
-    check_reads_from(ctx.conn, values, errs)
     read_targets(data, ctx.conn, values, kind, current["id"], errs)
-    read_attachments(data, ctx.conn, values, kind, current["id"], errs)
+    read_sources(data, ctx.conn, values, kind, current["id"], errs)
     read_flight_config(data, values, kind, errs)
     picked = _resolve_connection(ctx, form, values, errs, kind)
     env = None
@@ -734,9 +696,9 @@ async def create_environment(project: str, ctx: Admin) -> Response:
                     assert env is not None
                     if kind == "local":
                         local.save_targets(ctx.conn, env["id"], values["targets"])
-                    saved(ctx.conn, env, env["project_id"])
                     assert ctx.user is not None
-                    save_attachments(ctx.conn, env, values["attachments"], ctx.user["id"])
+                    save_sources(ctx.conn, env, values["sources"], ctx.user["id"])
+                    saved(ctx.conn, env, env["project_id"])
                     save_flight_config(ctx.conn, env, values["flight_config"], ctx.user["id"])
         except errors.UniqueViolation:
             errs["slug"] = "Another environment in this project uses this slug."
@@ -750,7 +712,7 @@ async def create_environment(project: str, ctx: Admin) -> Response:
         "environment",
         env["slug"],
         {
-            **{k: v for k, v in values.items() if k not in ("attachments", "flight_config", "targets")},
+            **{k: v for k, v in values.items() if k not in ("sources", "flight_config", "targets")},
             **({"targets": [t["name"] for t in values["targets"]]} if kind == "local" else {}),
             "kind": kind,
             "project_id": current["id"],
@@ -814,13 +776,11 @@ def show_environment(project: str, slug: str, ctx: Operator, target: str | None 
 @scoped.get("/{slug}/settings")
 def edit_environment(project: str, slug: str, ctx: Admin) -> Response:
     env = _load(ctx.conn, project, slug)
-    reads = "none" if env["reads_nothing"] else str(env["reads_from_id"] or "")
     values = {
         **env,
         "connection_id": str(env["connection_id"]),
-        "reads_from": reads,
         "targets": ingest.targets(ctx.conn, env["id"]),
-        "attachments": _attachments(ctx.conn, env["id"]),
+        "sources": ingest.sources(ctx.conn, env["id"]),
         "flight_config": flight_config(ctx.conn, env["id"]),
     }
     return _form_page(ctx, env, values, {})
@@ -835,7 +795,6 @@ def edit_databases(project: str, slug: str, ctx: Admin) -> Response:
         "environments/databases.html",
         env=env,
         tab="databases",
-        derived=ingest.attachment(ctx.conn, env),
         owned=reconcile.owned(ctx.conn, env) if env["kind"] != "local" else None,
         developers=ingest.developers(ctx.conn, env["id"]),
         grantee_types=reconcile.GRANTEE_TYPES,
@@ -864,13 +823,13 @@ async def update_environment(project: str, slug: str, ctx: Admin) -> Response:
     form = {k: str(v) for k, v in data.items()}
     # What an environment is for, and its slug, are fixed when it's created: too much is named after the slug.
     values, errs = validate({**form, "slug": env["slug"]}, env["kind"])
-    check_reads_from(ctx.conn, values, errs)
     read_targets(data, ctx.conn, values, env["kind"], env["project_id"], errs)
-    read_attachments(data, ctx.conn, values, env["kind"], env["project_id"], errs)
+    read_sources(data, ctx.conn, values, env["kind"], env["project_id"], errs)
     read_flight_config(data, values, env["kind"], errs)
     picked = _resolve_connection(ctx, form, values, errs, env["kind"])
     before = ingest.all_read(ctx.conn, env)
-    targets_changed = False
+    before_history = ingest.reads_history(ctx.conn, env)
+    targets_changed = sources_changed = False
     if not errs and picked is not None:
         try:
             with ctx.conn.transaction():
@@ -885,9 +844,11 @@ async def update_environment(project: str, slug: str, ctx: Admin) -> Response:
                     values["connection_id"] = connection_id
                     if env["kind"] == "local":
                         targets_changed = local.save_targets(ctx.conn, env["id"], values["targets"])
-                    saved(ctx.conn, {**env, **values}, env["project_id"])
                     assert ctx.user is not None
-                    save_attachments(ctx.conn, {**env, **values}, values["attachments"], ctx.user["id"])
+                    sources_changed = save_sources(
+                        ctx.conn, {**env, **values}, values["sources"], ctx.user["id"]
+                    )
+                    saved(ctx.conn, {**env, **values}, env["project_id"])
                     # Deployed flights carry their config, so a change goes out with a deploy. So does a new
                     # database, or key for it, since every flight's config names it.
                     database_moved = env["kind"] == "flights" and any(
@@ -923,12 +884,14 @@ async def update_environment(project: str, slug: str, ctx: Admin) -> Response:
             values["slug"],
             {"targets": [t["name"] for t in values["targets"]]},
         )
+    # What it reads decides the grants of the shares it reads.
+    reads_changed = {f["id"] for f in ingest.all_read(ctx.conn, env)} != {f["id"] for f in before} or (
+        ingest.reads_history(ctx.conn, env) != before_history
+    )
     if env["kind"] == "local":
-        # Reconcile only grants its developers the raw data its targets read.
-        reads = {f["id"] for f in ingest.all_read(ctx.conn, env)}
-        prompted = reads != {f["id"] for f in before}
+        prompted = reads_changed
     else:
-        prompted = env["kind"] != "guides" and any(k in changed for k in RECONCILED)
+        prompted = env["kind"] != "guides" and (any(k in changed for k in RECONCILED) or sources_changed)
     prompt = "?reconcile=1" if prompted else ""
     return RedirectResponse(f"{ctx.env_path(project, values['slug'])}/settings{prompt}", status_code=303)
 
@@ -942,6 +905,9 @@ def delete_environment(project: str, slug: str, ctx: Admin, confirm: Annotated[s
     # Removes Duckbuild's record only. Databases and shares in MotherDuck are left alone.
     # The connection stays: other environments may use it.
     ctx.conn.execute("delete from environments where id = %s", (env["id"],))
+    # A reader of run history fewer may leave its kept share unneeded.
+    for pid in history.ensure_shares(ctx.conn, env["project_id"]):
+        reconcile.supersede(ctx.conn, pid)
     # With one flights environment fewer, another may be the one an environment reads from by default.
     operations.watch_all_flights(ctx.conn)
     audit.record(ctx.conn, ctx.user["id"], "environment.delete", "environment", slug)
@@ -1005,10 +971,10 @@ def create_database(project: str, slug: str, ctx: Operator, token: Annotated[int
 def _developers_partial(
     ctx: Ctx, env: dict[str, Any], error: str | None = None, form=None, prompt: bool = False
 ) -> Response:
-    flights = ingest.reads_from(ctx.conn, env) if prompt else None
+    reads = ingest.all_read(ctx.conn, env) if prompt else []
     return ctx.render(
         "environments/_developers.html",
-        reconcile_project=flights["project_slug"] if flights else None,
+        reconcile_project=reads[0]["project_slug"] if reads else env["project_slug"] if prompt else None,
         env=env,
         developers=ingest.developers(ctx.conn, env["id"]),
         grantee_types=reconcile.GRANTEE_TYPES,
@@ -1019,9 +985,11 @@ def _developers_partial(
 
 
 def _developers_changed(ctx: Ctx, env: dict[str, Any]) -> None:
-    """The raw-data share's grants changed, so the flights environment's project needs a fresh plan."""
-    if flights := ingest.reads_from(ctx.conn, env):
+    """The grants of the shares it reads changed, so the projects that keep them need a fresh plan."""
+    for flights in ingest.all_read(ctx.conn, env):
         reconcile.supersede(ctx.conn, flights["project_id"])
+    if ingest.reads_history(ctx.conn, env):
+        reconcile.supersede(ctx.conn, env["project_id"])
 
 
 @scoped.post("/{slug}/developers")

@@ -2,7 +2,7 @@
 
 import json
 
-from tests.test_environments import ENV
+from tests.test_environments import ENV, reads
 from tests.test_ingest import FLIGHTS, add_connection
 from tests.test_reconcile import setup_environment
 from tests.test_worker import make_job
@@ -15,7 +15,9 @@ def build_project(browser, sql) -> None:
     owned = setup_environment(browser)
     share = sql.execute("select id from environment_shares where name = 'marts'").fetchone()["id"]
     browser.post(f"{owned}/shares/{share}/grants", data={"grantee_type": "role", "grantee": "analysts"})
-    browser.post("/main/prod", data={**ENV, "attach_alias": "lookups", "attach_source": "md:lookups"})
+    ingest_id = sql.execute("select id from environments where slug = 'ingest'").fetchone()["id"]
+    # Named outright, rather than following the project's only flights environment.
+    browser.post("/main/prod", data={**ENV, **reads(str(ingest_id), ("database", "md:lookups", "lookups"))})
     browser.post("/main/prod/recipients", data={"email": "team@example.com"})
     browser.post("/admin/projects/main/recipients", data={"email": "lead@example.com"})
     browser.post(
@@ -23,8 +25,6 @@ def build_project(browser, sql) -> None:
         data=ENV | {"slug": "ci", "name": "CI", "target_database": "analytics_ci", "dbt_target": "ci"},
     )
     envs = {r["slug"]: r["id"] for r in sql.execute("select id, slug from environments")}
-    # Named outright, rather than following the project's only flights environment.
-    sql.execute("update environments set reads_from_id = %s where id = %s", (envs["ingest"], envs["prod"]))
     job = make_job(
         sql,
         envs["ci"],
@@ -76,7 +76,10 @@ def test_export_holds_every_setting_but_no_token(admin, sql):
     envs = {e["slug"]: e for e in doc["environments"]}
     assert envs["ingest"]["shares"][0]["managed"] is True
     prod = envs["prod"]
-    assert prod["reads_from"] == {"project": "main", "environment": "ingest"}
+    assert prod["source_databases"] == [
+        {"source": "ingest", "alias": None},
+        {"source": "md:lookups", "alias": "lookups"},
+    ]
     assert prod["databases"] == ["analytics_marts"]
     assert prod["shares"] == [
         {
@@ -89,7 +92,6 @@ def test_export_holds_every_setting_but_no_token(admin, sql):
             "grants": [{"type": "role", "grantee": "analysts"}],
         }
     ]
-    assert prod["attachments"] == [{"alias": "lookups", "source": "md:lookups"}]
     assert prod["alert_recipients"] == ["team@example.com"]
     assert doc["alert_recipients"] == ["lead@example.com"]
     (job,) = envs["ci"]["jobs"]
@@ -115,8 +117,7 @@ def test_import_makes_the_same_project_reusing_connections(admin, sql):
     copy = export(browser, "copy")
     for d in (doc, copy):
         del d["exported_at"], d["project"]["slug"], d["project"]["name"]
-    # The copy reads from its own flights environment, not the original's.
-    next(e for e in doc["environments"] if e["slug"] == "prod")["reads_from"]["project"] = "copy"
+    # The copy reads from its own flights environment, not the original's: both name it by slug alone.
     assert copy == doc
     assert sql.execute("select count(*) as n from connections").fetchone()["n"] == 2
 

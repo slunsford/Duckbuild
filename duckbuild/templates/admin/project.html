@@ -32,8 +32,8 @@
   <p class="muted">Kept in Duckbuild only. <a href="/admin/projects/{{ project.slug }}/edit">Copy it to MotherDuck</a>.</p>
   {% else %}
   <dl class="details">
-    <dt>Copied To</dt><dd><code>{{ history.database }}</code> as {{ history.connection_name }} <span class="muted">{{ history.service_account }}</span></dd>
-    <dt>Tables</dt><dd><code>runs</code>, <code>run_steps</code>, <code>run_nodes</code></dd>
+    <dt>Copied To</dt><dd><a href="{{ env_url(project.slug, history.environment_slug) }}/settings/databases"><code>{{ history.database }}</code></a>, owned by {{ history.environment_name }} as {{ history.connection_name }} <span class="muted">{{ history.service_account }}</span></dd>
+    <dt>Tables</dt><dd><code>runs</code>, <code>run_steps</code>, <code>run_nodes</code>, <code>flight_runs</code></dd>
     <dt>Last Copied</dt><dd>{% if history.copied_at %}{{ datetime(history.copied_at) }}{% else %}Not yet{% endif %}{% if history.waiting %} · {{ history.waiting }} run{{ "s" if history.waiting != 1 }} to copy{% endif %}</dd>
   </dl>
   {% if history.error %}
