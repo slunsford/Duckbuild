@@ -39,10 +39,27 @@ RETRY = "5 minutes"
 # Mint a new token when the current one has less than this left.
 RENEW_WITHIN = "6 hours"
 # Read-scaling tokens, which make every query read-only on MotherDuck's side, come with these plans only.
-NEEDS_PLAN = (
-    "The semantic layer needs a MotherDuck Business or Enterprise plan: MotherDuck refused to make a"
-    " read-only token for this connection."
+NEEDS_PLAN = "Read-only tokens need a MotherDuck Business or Enterprise plan."
+# A read-scaling token can't mint another, and MotherDuck words that as a missing authorization.
+NEEDS_FULL_TOKEN = (
+    "The connection's token may be a read scaling token, which can't make others:"
+    " give it the service account's read/write token."
 )
+
+
+def _refused(said: str) -> str:
+    """Why a 403 from the mint endpoint, in MotherDuck's words, with the likely cause."""
+    lowered = said.lower()
+    if "authorization" in lowered or "read scaling" in lowered or "read_scaling" in lowered:
+        hint = NEEDS_FULL_TOKEN
+    elif "plan" in lowered or not said:
+        hint = NEEDS_PLAN
+    else:
+        hint = ""
+    message = "MotherDuck refused to make a read-only token for this connection" + (
+        f": {said.rstrip('.')}." if said else "."
+    )
+    return f"{message} {hint}".strip()
 
 
 def mint_read_token(token: str) -> tuple[str, datetime]:
@@ -63,7 +80,7 @@ def mint_read_token(token: str) -> tuple[str, datetime]:
     except urllib.error.HTTPError as e:
         said = _said(e)
         if e.code == 403:
-            raise RunError(NEEDS_PLAN + (f" MotherDuck said: {said}" if said else "")) from None
+            raise RunError(_refused(said)) from None
         raise RunError(
             f"MotherDuck refused to make a read-only token ({e.code} {e.reason})"
             + (f": {said}" if said else ".")
@@ -110,7 +127,8 @@ def refresh_tokens(worker: Worker, conn: Conn) -> None:
         "  t.connection_id is null"
         "  or (t.sealed is not null and (t.minted_from is distinct from c.token_secret_id"
         f"      or t.expires_at < now() + interval '{RENEW_WITHIN}'))"
-        f"  or (t.sealed is null and t.error_at < now() - interval '{RETRY}'))"
+        f"  or (t.sealed is null and (t.minted_from is distinct from c.token_secret_id"
+        f"      or t.error_at < now() - interval '{RETRY}')))"
     ).fetchall()
     for row in due:
         try:
@@ -125,9 +143,13 @@ def refresh_tokens(worker: Worker, conn: Conn) -> None:
         except RunError as e:
             log.warning("No read-only token for connection %s: %s", row["name"], e)
             conn.execute(
-                "insert into semantic_tokens (connection_id, error, error_at) values (%s, %s, now())"
-                " on conflict (connection_id) do update set error = excluded.error, error_at = now()",
-                (row["id"], str(e)),
+                "insert into semantic_tokens (connection_id, error, error_at, minted_from)"
+                " values (%s, %s, now(), %s) on conflict (connection_id) do update"
+                " set error = excluded.error, error_at = now(),"
+                # Which token failed, so a rotation retries at once; a good token from before keeps its own.
+                " minted_from = case when semantic_tokens.sealed is null then excluded.minted_from"
+                "  else semantic_tokens.minted_from end",
+                (row["id"], str(e), row["token_secret_id"]),
             )
             continue
         conn.execute(

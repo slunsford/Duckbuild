@@ -12,6 +12,7 @@ from nacl.public import PrivateKey, SealedBox
 from duckbuild import reconcile, sealing, semantic
 from duckbuild.worker import artifacts
 from duckbuild.worker import semantic as semantic_work
+from duckbuild.worker.errors import RunError
 from tests.test_api import agent, call, fake_semantic, make_token, serve_semantic
 from tests.test_environments import ENV
 from tests.test_portable import export, upload
@@ -185,6 +186,27 @@ def test_the_worker_mints_read_only_tokens_only_the_semantic_service_can_open(ad
     with worker.connect() as conn:
         semantic_work.refresh_tokens(worker, conn)
     assert minted[-1] == "md_rotated_token_efgh"
+
+    # A refused mint waits to retry, but rotating the token again retries at once.
+    def refuse(token):
+        raise RunError("MotherDuck refused to make a read-only token for this connection.")
+
+    sql.execute("delete from semantic_tokens")
+    worker.mint_read_token = refuse
+    with worker.connect() as conn:
+        semantic_work.refresh_tokens(worker, conn)
+    worker.mint_read_token = mint
+    with worker.connect() as conn:
+        semantic_work.refresh_tokens(worker, conn)
+    assert minted[-1] == "md_rotated_token_efgh"
+    browser.post(
+        "/admin/connections/1",
+        data={"name": "Prod writer", "service_account": "prod_sa", "token": "md_rotated_token_ijkl"},
+    )
+    with worker.connect() as conn:
+        semantic_work.refresh_tokens(worker, conn)
+    assert minted[-1] == "md_rotated_token_ijkl"
+    assert sql.execute("select error from semantic_tokens").fetchone()["error"] is None
     # Turned off, the token is forgotten.
     browser.post("/admin/projects/main", data=PROJECT | {"semantic_environment_id": ""})
     with worker.connect() as conn:
@@ -389,7 +411,7 @@ def test_keygen_prints_the_semantic_key_pair(capsys, monkeypatch):
     assert "SECRETS" not in out and "SEMANTIC" not in out and "DUCKBUILD_SIGN_IN_KEY=" in out
 
 
-def test_a_refused_token_names_the_plans_it_needs(monkeypatch):
+def test_a_refused_token_says_why_in_motherducks_words(monkeypatch):
     import io
     import urllib.error
 
@@ -398,13 +420,26 @@ def test_a_refused_token_names_the_plans_it_needs(monkeypatch):
     from duckbuild.worker import semantic as semantic_work
     from duckbuild.worker.errors import RunError
 
+    said = {"message": ""}
+
     def refuse(request, timeout):
-        body = io.BytesIO(b'{"message": "Read scaling tokens cannot create tokens"}')
+        body = io.BytesIO(json.dumps(said).encode())
         raise urllib.error.HTTPError(request.full_url, 403, "Forbidden", {}, body)
 
     monkeypatch.setattr(semantic_work.urllib.request, "urlopen", refuse)
-    with pytest.raises(RunError) as refused:
-        semantic_work.mint_read_token("md-token")
-    assert str(refused.value) == (
-        semantic_work.NEEDS_PLAN + " MotherDuck said: Read scaling tokens cannot create tokens"
+
+    def refusal(message):
+        said["message"] = message
+        with pytest.raises(RunError) as refused:
+            semantic_work.mint_read_token("md-token")
+        return str(refused.value)
+
+    # A read scaling token can't mint another, which MotherDuck calls a missing authorization.
+    assert refusal("Client lacks platform authorization required for tokens.createShortLived") == (
+        "MotherDuck refused to make a read-only token for this connection: Client lacks platform"
+        " authorization required for tokens.createShortLived. " + semantic_work.NEEDS_FULL_TOKEN
+    )
+    assert refusal("Read-scaling tokens require a Business plan").endswith(semantic_work.NEEDS_PLAN)
+    assert refusal("Something else") == (
+        "MotherDuck refused to make a read-only token for this connection: Something else."
     )

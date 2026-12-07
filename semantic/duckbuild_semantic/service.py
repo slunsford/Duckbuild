@@ -14,6 +14,7 @@ import datetime as dt
 import hashlib
 import json
 import logging
+import tempfile
 import threading
 import time
 import uuid
@@ -139,10 +140,25 @@ def lock_down(conn: duckdb.DuckDBPyConnection) -> None:
         conn.execute(statement)
 
 
+def duckdb_home() -> Path:
+    """Where DuckDB keeps its extensions. The image's user has no home directory, so it can't default to ~/.duckdb."""
+    home = Path(tempfile.gettempdir()) / "duckbuild-semantic"
+    (home / "extensions").mkdir(parents=True, exist_ok=True)
+    return home
+
+
 def connect_motherduck(token: str) -> duckdb.DuckDBPyConnection:
     """A locked-down connection as the read-scaling token's account. The token goes in config, never a string."""
     session = hashlib.sha256(token.encode()).hexdigest()[:16]
-    conn = duckdb.connect(f"md:?session_name=semantic_{session}", config={"motherduck_token": token})
+    home = duckdb_home()
+    conn = duckdb.connect(
+        f"md:?session_name=semantic_{session}",
+        config={
+            "motherduck_token": token,
+            "home_directory": str(home),
+            "extension_directory": str(home / "extensions"),
+        },
+    )
     lock_down(conn)
     return conn
 
