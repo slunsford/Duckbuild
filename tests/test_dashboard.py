@@ -87,19 +87,26 @@ def test_settings_area_is_for_admins(app, admin):
     assert (
         page.count("data-drawer-arrive") == 2 and 'aria-controls="section-nav" data-drawer-arrive' not in page
     )
-    # The sections' column is open until it's folded away, which a cookie keeps.
-    assert "section-folded" not in browser.get("/admin/users").text
+    # The sections' links are pinned (with an Unpin button) until they're folded away, which a cookie keeps.
+    page = browser.get("/admin/users").text
+    assert "section-folded" not in page and 'data-section-pin aria-label="Unpin"' in page
     browser.cookies.set("duckbuild_section", "0")
-    assert "section-folded" in browser.get("/admin/users").text
+    page = browser.get("/admin/users").text
+    assert "section-folded" in page and 'data-section-pin aria-label="Pin"' in page
+    browser.cookies.delete("duckbuild_section")
+    # Elsewhere, admins' pages carry Settings' links for its icon to show, none of them current.
+    page = browser.get("/runs").text
+    assert 'data-peek="settings-peek"' in page and 'id="settings-peek"' in page
+    assert 'id="settings-peek"' not in browser.get("/admin/users").text
     viewer = make_viewer(app, browser)
-    assert ">Settings<" not in viewer.get("/").text
+    assert ">Settings<" not in viewer.get("/").text and "settings-peek" not in viewer.get("/").text
     assert viewer.get("/admin/users").status_code == 403
 
 
 def test_setup_checklist_asks_for_the_github_app_for_a_github_repo(app, admin, sql):
     browser, _ = admin
     # The fixture's repository isn't on GitHub, so the app isn't a step.
-    assert 'href="/admin/github"' not in browser.get("/").text
+    assert "Set Up the GitHub App" not in browser.get("/").text
 
     sql.execute("update projects set repo_url = 'https://github.com/acme/analytics.git'")
     assert '<a href="/admin/github">Set Up the GitHub App</a>' in browser.get("/").text

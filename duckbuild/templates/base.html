@@ -35,7 +35,8 @@
 {%- endmacro -%}
 <!doctype html>
 {#- is-loading holds off transitions until the page has loaded (nav.js takes it off); see base.css. #}
-{#- Settings and a docs site are always the rail, with their links pinned beside it (section-nav.css). #}
+{#- Settings and a docs site are always the rail, with their links pinned beside it unless they were folded away
+    (section-nav.css). #}
 {#- Arriving at or leaving Settings or a docs site, their column comes or goes (web/section_motion.py). -#}
 {%- set motion = section_motion(request, section_nav, user) -%}
 {#- The theme chosen in the sidebar or the jump menu, kept in a cookie so the page arrives in it. #}
@@ -146,11 +147,13 @@
       </div>
       {% endif %}
       {% if user.role == "admin" %}
-      <a href="/admin/projects" data-tip="Settings" {% if path.startswith('/admin') %}aria-current="page"{% endif %}{{ opens_drawer('settings') }}{{ arrives('settings') }}><i class="fa-solid fa-gear" aria-hidden="true"></i><span>Settings</span>{{ drawer_caret('settings', 'right') }}</a>
+      <a href="/admin/projects" data-tip="Settings" {% if path.startswith('/admin') %}aria-current="page"{% endif %}{{ opens_drawer('settings') }}{{ arrives('settings') }}{% if section_nav != 'settings' %} data-peek="settings-peek"{% endif %}><i class="fa-solid fa-gear" aria-hidden="true"></i><span>Settings</span>{{ drawer_caret('settings', 'right') }}</a>
       {% endif %}
     </nav>
     {% if section_nav == 'settings' %}{% include "admin/_settings_nav.html" %}
     {% elif section_nav == 'docs' %}{% include "docs/_docs_nav.html" %}{% endif %}
+    {#- Elsewhere, Settings' links for its icon to show over the page on a wide screen. #}
+    {% if user.role == "admin" and section_nav != 'settings' %}{% include "admin/_settings_nav.html" %}{% endif %}
     </div>
     {% if section_nav %}<div class="drawer-scrim" data-drawer-close></div>{% endif %}
     <div class="sidebar-tools">

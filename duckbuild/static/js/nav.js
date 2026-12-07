@@ -20,8 +20,9 @@
   });
 
   // Settings and a docs site have their own links, which the section's own icon (in the rail or the tab bar) opens and
-  // closes, rather than reloading the page. On a wide screen they're pinned open until they're folded away; elsewhere
-  // they start closed, and tapping outside them (the scrim) or Escape closes them too.
+  // closes, rather than reloading the page. On a wide screen they're pinned open until they're folded away, and folded,
+  // they show over the page while the pointer is on the icon (peek). Elsewhere they start closed, and tapping outside
+  // them (the scrim) or Escape closes them too.
   const root = document.documentElement;
   const wide = matchMedia("(width >= 64rem)");
   const drawerOpen = () => root.classList.contains("drawer-open");
@@ -30,10 +31,13 @@
 
   function linksChanged() {
     for (const toggle of toggles()) toggle.setAttribute("aria-expanded", String(linksOpen()));
+    for (const pin of document.querySelectorAll("[data-section-pin]")) {
+      pin.ariaLabel = pin.title = linksOpen() ? "Unpin" : "Pin";
+    }
     if (linksOpen()) showCurrent();
   }
 
-  // The column's width and the page move only while this is set, not as the page loads or the window resizes.
+  // The page moves only while this is set, not as the page loads or the window resizes.
   function animateSection() {
     root.classList.remove("section-opening", "section-from-expanded");
     root.classList.add("section-animating");
@@ -47,9 +51,13 @@
     linksChanged();
   }
 
-  // A cookie keeps the choice, so the server renders the page that way next time.
+  // A cookie keeps the choice, apart from the sidebar's, so the server renders the page that way next time. Pinned from
+  // a peek, the links stay where they are and the page moves over; folded with the pointer still on the icon, they
+  // don't peek until it has left.
   function setColumn(open) {
     animateSection();
+    setPeek(null);
+    peekHeld = !open && Boolean(document.querySelector(`${icon}:hover`));
     root.classList.toggle("section-folded", !open);
     document.cookie = `duckbuild_section=${open ? 1 : 0}; path=/; max-age=31536000; samesite=lax`;
     linksChanged();
@@ -60,11 +68,12 @@
       if (event.metaKey || event.ctrlKey || event.shiftKey) return;
       event.preventDefault();
       (wide.matches ? setColumn : setDrawer)(!linksOpen());
-    } else if (event.target.closest("[data-drawer-close]")) setDrawer(false);
+    } else if (event.target.closest("[data-section-pin]")) setColumn(!linksOpen());
+    else if (event.target.closest("[data-drawer-close]")) setDrawer(false);
     else if (leavesSheet(event)) {
       // Leaving for a page without the section, a phone's open sheet slides closed over that page: it takes a copy of
       // the sheet as it stands.
-      const sheet = document.querySelector(".section-nav");
+      const sheet = document.getElementById("section-nav");
       const copy = sheet.cloneNode(true);
       copy.removeAttribute("id");
       const scroll = sheet.querySelector(".section-nav-body")?.scrollTop || 0;
@@ -77,7 +86,7 @@
       if (event.metaKey || event.ctrlKey || event.shiftKey) return;
       // With the links open, how tall they are, so the phone's sheet can grow or shrink from there; and so switching
       // back here later can grow or shrink to it (drawer-early.js).
-      const height = drawerOpen() && document.querySelector(".section-nav").offsetHeight;
+      const height = drawerOpen() && document.getElementById("section-nav").offsetHeight;
       sessionStorage.setItem("duckbuild_drawer_arrive", height ? `open:${height}` : "1");
       if (height && root.dataset.sectionNav) {
         sessionStorage.setItem(`duckbuild_sheet_height:${root.dataset.sectionNav}`, String(height));
@@ -92,8 +101,60 @@
     return phone.matches && drawerOpen() && !still.matches && !(event.metaKey || event.ctrlKey || event.shiftKey);
   }
 
+  // The peek: a section's links over the page, from its icon in the sidebar of a wide screen. The section's own icon
+  // peeks them while they're folded away; elsewhere, Settings' icon peeks Settings' links beside the rail or the
+  // expanded sidebar (base.html), after a longer wait, since it's mostly clicked to go there. Shown a moment after the pointer comes onto the icon, so passing over it on
+  // the way elsewhere doesn't flash it, and kept a moment after it leaves the icon or the links, so it can cross the
+  // rail to them.
+  const icons = ".sidebar [data-drawer-toggle], .sidebar [data-peek]";
+  const icon = ".sidebar [data-drawer-toggle]";
+  let peekTimer;
+  let peekHeld = false; // Just folded with the pointer still on the icon: no peek until it leaves.
+  let peeked = null;
+  const peeking = () => Boolean(peeked);
+  function cardFor(item) {
+    if (item.matches(icon)) return root.classList.contains("section-folded") ? document.getElementById("section-nav") : null;
+    return document.getElementById(item.dataset.peek);
+  }
+  function setPeek(card) {
+    clearTimeout(peekTimer);
+    peeked?.classList.remove("is-peeking");
+    peeked = card || null;
+    if (peeked) {
+      peeked.classList.add("is-peeking");
+      hideTip();
+    }
+  }
+  const unpeekSoon = () => {
+    clearTimeout(peekTimer);
+    if (peeked) peekTimer = setTimeout(setPeek, 300, null);
+  };
+  document.addEventListener("pointerover", (event) => {
+    if (event.pointerType === "touch" || !wide.matches) return;
+    const over = event.target.closest?.(`${icons}, .section-nav`);
+    if (!over) return;
+    if (over.matches(".section-nav")) {
+      if (over === peeked) clearTimeout(peekTimer);
+      return;
+    }
+    const card = over.matches(icon) && peekHeld ? null : cardFor(over);
+    if (!card) return unpeekSoon();
+    clearTimeout(peekTimer);
+    if (card !== peeked) peekTimer = setTimeout(setPeek, over.matches(icon) ? 80 : 350, card);
+  });
+  document.addEventListener("pointerout", (event) => {
+    const from = event.target.closest?.(`${icons}, .section-nav`);
+    if (!from || event.relatedTarget?.closest?.(`${icons}, .section-nav`)) return;
+    if (from.matches(icon)) peekHeld = false;
+    clearTimeout(peekTimer);
+    unpeekSoon();
+  });
+
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && drawerOpen()) {
+    if (event.key === "Escape" && peeking()) {
+      setPeek(null);
+      peekHeld = true;
+    } else if (event.key === "Escape" && drawerOpen()) {
       setDrawer(false);
       toggles().find((toggle) => toggle.offsetParent)?.focus({ preventScroll: true });
     }
@@ -107,7 +168,7 @@
   // Arriving from a section with its sheet open (leavesSheet), the copy of it slides closed, with its scrim, and goes.
   const left = sessionStorage.getItem("duckbuild_drawer_leave");
   sessionStorage.removeItem("duckbuild_drawer_leave");
-  if (left && phone.matches && !document.querySelector(".section-nav")) {
+  if (left && phone.matches && !document.getElementById("section-nav")) {
     const { html, scroll } = JSON.parse(left);
     const scrim = document.createElement("div");
     scrim.className = "drawer-scrim drawer-leaving";
@@ -132,21 +193,24 @@
   window.addEventListener("pageshow", (event) => {
     if (event.persisted) setDrawer(false);
   });
-  // Grown wide enough to pin the links, there's no drawer left to hold the page still for.
-  wide.addEventListener("change", () => setDrawer(false));
+  // Grown wide enough to pin the links, there's no drawer left to hold the page still for; narrowed, nothing to peek.
+  wide.addEventListener("change", () => {
+    setDrawer(false);
+    setPeek(null);
+  });
 
   // The section's links scroll in the sidebar's middle, or in the drawer. Going from page to page in the same
   // section keeps where they were scrolled to; otherwise, and if the current page would be out of sight, it's
   // brought to the middle.
   function scroller() {
-    const body = document.querySelector(".section-nav-body");
+    const body = document.querySelector("#section-nav .section-nav-body");
     if (body && body.scrollHeight > body.clientHeight && getComputedStyle(body).overflowY !== "visible") return body;
     return document.querySelector(".sidebar-middle");
   }
 
   function showCurrent() {
     const box = scroller();
-    const current = document.querySelector('.section-nav [aria-current="page"]');
+    const current = document.querySelector('#section-nav [aria-current="page"]');
     if (!box || !current || !current.offsetParent) return;
     const top = current.getBoundingClientRect().top - box.getBoundingClientRect().top;
     // Its bottom padding is left out: on a phone that part is under the tab bar.
@@ -157,18 +221,18 @@
   }
 
   const scrollKey = () => {
-    const nav = document.querySelector(".section-nav");
+    const nav = document.getElementById("section-nav");
     return `duckbuild_section_scroll:${nav?.dataset.scrollKey ?? nav?.querySelector(".section-nav-title")?.textContent}`;
   };
   document.addEventListener("DOMContentLoaded", () => {
-    if (!document.querySelector(".section-nav")) return;
+    if (!document.getElementById("section-nav")) return;
     const box = scroller();
     const saved = sessionStorage.getItem(scrollKey());
     if (box && saved) box.scrollTop = Number(saved);
     showCurrent();
   });
   window.addEventListener("pagehide", () => {
-    const box = document.querySelector(".section-nav") && scroller();
+    const box = document.getElementById("section-nav") && scroller();
     if (box) sessionStorage.setItem(scrollKey(), String(box.scrollTop));
   });
 
@@ -183,9 +247,11 @@
     return sidebar && sidebar.offsetWidth > 0 && sidebar.offsetWidth < 80;
   }
 
+  // Not for a section's own icon on a wide screen, where its links show beside it instead, pinned or peeking.
   function showTip(event) {
     const item = event.target.closest?.(".sidebar [data-tip]");
     if (!item || !railShown() || item.closest("details[open]")) return hideTip();
+    if (wide.matches && item.matches("[data-drawer-toggle]")) return hideTip();
     if (!tip.isConnected) document.body.append(tip);
     const box = item.getBoundingClientRect();
     tip.textContent = item.dataset.tip;
@@ -319,7 +385,7 @@
   document.addEventListener("htmx:afterSettle", (event) => setUp(event.target));
 
   // The sidebar's scrolling lists fade at an end while there's more past it. One that runs to the bottom of the
-  // window (the pinned column, a phone's sheet) goes off it instead, with no fade there.
+  // window (a phone's sheet) goes off it instead, with no fade there.
   function updateEnds(list) {
     const max = list.scrollHeight - list.clientHeight;
     const toEdge = list.getBoundingClientRect().bottom >= window.innerHeight - 1;

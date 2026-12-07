@@ -1,12 +1,17 @@
-{#- Settings' sections, in the sidebar (or its drawer): see base.html. #}
-<nav class="section-nav" id="section-nav" aria-labelledby="section-nav-title">
+{#- Settings' sections, in the sidebar (or its drawer): see base.html. Outside Settings, for admins, a copy that its
+    icon in the sidebar shows over the page (borrowed; nav.js), with none of them current and nothing to pin. #}
+{%- set borrowed = section_nav != 'settings' %}
+<nav class="section-nav{% if borrowed %} section-borrowed{% endif %}" {% if borrowed %}id="settings-peek" aria-label="Settings"{% else %}id="section-nav" aria-labelledby="section-nav-title"{% endif %}>
   <div class="section-nav-head">
-    <span class="section-nav-title" id="section-nav-title">Settings</span>
+    <span class="section-nav-title"{% if not borrowed %} id="section-nav-title"{% endif %}>Settings</span>
+    {%- if not borrowed %}
+    {% include "_section_pin.html" %}
+    {%- endif %}
   </div>
   <div class="section-nav-body">
     <ul class="section-links">
       {%- for href, label, glyph, _ in settings_sections %}
-      <li><a href="{{ href }}" {% if path.startswith(href) or settings_section == href %}aria-current="page"{% endif %}><i class="{{ glyph }}" aria-hidden="true"></i><span>{{ label }}</span></a></li>
+      <li><a href="{{ href }}" {% if not borrowed and (path.startswith(href) or settings_section == href) %}aria-current="page"{% endif %}><i class="{{ glyph }}" aria-hidden="true"></i><span>{{ label }}</span></a></li>
       {%- endfor %}
     </ul>
   </div>

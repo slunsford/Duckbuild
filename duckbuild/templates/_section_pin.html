@@ -1,0 +1,4 @@
+{#- On a wide screen, in the top right of a section's links: pins them beside the rail, or folds them away again
+    (section-nav.css, nav.js). -#}
+{%- set pin_label = "Pin" if request.cookies.get("duckbuild_section") == "0" else "Unpin" -%}
+<button class="icon-button section-pin" type="button" data-section-pin aria-label="{{ pin_label }}" title="{{ pin_label }}"><i class="fa-solid fa-thumbtack" aria-hidden="true"></i><i class="fa-solid fa-thumbtack-slash" aria-hidden="true"></i></button>

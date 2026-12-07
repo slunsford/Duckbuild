@@ -79,7 +79,7 @@
 }
 /* Where the sidebar's middle, or a section's links, scroll, their ends fade while there's more past them (nav.js).
    A middle holding the section's drawer is left unmasked, since a mask would hide the drawer too. */
-:is(.sidebar-middle:not(:has(.section-nav)), .section-nav-body) {
+:is(.sidebar-middle:not(:has(#section-nav)), .section-nav-body) {
   --fade: 1.75rem;
   &.has-more-after { mask-image: linear-gradient(to bottom, black calc(100% - var(--fade)), transparent); }
   &.has-more-before { mask-image: linear-gradient(to bottom, transparent, black var(--fade)); }
@@ -312,9 +312,9 @@
   }
 
   /* Beside the sidebar, the page is a sheet inset from the window's edges, its content centered in it. */
-  body.has-sidebar { background: var(--sidebar-bg); }
+  /* --inset: how far the page (and a section's links beside it) sit in from the window's edges. */
+  body.has-sidebar { --inset: 0.5rem; background: var(--sidebar-bg); }
   .has-sidebar .page {
-    --inset: 0.5rem;
     max-width: none;
     min-height: calc(100dvh - 2 * var(--inset));
     margin: var(--inset) var(--inset) var(--inset) var(--sidebar-width);
