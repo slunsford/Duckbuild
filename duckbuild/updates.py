@@ -191,7 +191,8 @@ def running_runs(conn: Conn) -> int:
 
 def admin_emails(conn: Conn) -> list[str]:
     rows = conn.execute(
-        "select lower(email) as email from users where role = 'admin' and disabled_at is null order by 1"
+        "select lower(email) as email from users where kind = 'person' and role = 'admin' and disabled_at is null"
+        " order by 1"
     ).fetchall()
     return [r["email"] for r in rows]
 

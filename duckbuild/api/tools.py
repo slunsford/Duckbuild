@@ -85,7 +85,7 @@ def _environment(call: Call, kinds: tuple[str, ...] | None = None) -> dict[str, 
     slug = call.text("environment")
     env = call.conn.execute(
         "select e.*, e.ref_kind::text as ref_kind, p.slug as project_slug, p.name as project_name,"
-        " c.name as connection_name, c.service_account, s.hint as token_hint"
+        " c.name as connection_name, c.username, s.hint as token_hint"
         " from environments e join projects p on p.id = e.project_id left join connections c on c.id = e.connection_id"
         " left join secrets s on s.id = c.token_secret_id where e.project_id = %s and e.slug = %s",
         (project["id"], slug),
@@ -224,7 +224,7 @@ def list_projects(call: Call) -> dict[str, Any]:
 def list_environments(call: Call) -> dict[str, Any]:
     project = _project(call, call.text("project"))
     rows = call.conn.execute(
-        "select e.*, e.ref_kind::text as ref_kind, c.name as connection_name, c.service_account,"
+        "select e.*, e.ref_kind::text as ref_kind, c.name as connection_name, c.username,"
         " c.token_secret_id is not null as token_set"
         " from environments e left join connections c on c.id = e.connection_id where e.project_id = %s"
         " order by e.kind = 'flights' desc, e.kind = 'guides', e.kind = 'local', lower(e.name)",
@@ -242,7 +242,7 @@ def list_environments(call: Call) -> dict[str, Any]:
                 "database": e["target_database"],
                 "schema": e["dbt_schema"],
                 "connection": e["connection_name"],
-                "service_account": e["service_account"],
+                "username": e["username"],
                 "token_set": e["token_set"] if e["kind"] != "local" else None,
                 "reads_flights_from": [
                     f["slug"] if call.identity.sees(f["project_id"]) else "another project" for f in reads
@@ -278,7 +278,7 @@ def get_environment(call: Call) -> dict[str, Any]:
     if env["kind"] != "local":
         out["connection"] = {
             "name": env["connection_name"],
-            "service_account": env["service_account"],
+            "username": env["username"],
             "token": f"••••{env['token_hint']}" if env["token_hint"] else None,
         }
     if env["kind"] == "dbt":
@@ -402,7 +402,7 @@ def get_local_profile(call: Call) -> dict[str, Any]:
     "list_connections",
     "read",
     "List Connections",
-    "MotherDuck service accounts environments run as, by name, organization and service account, with whether a"
+    "MotherDuck accounts environments run as, by name, organization and username, with whether a"
     " token is set and what the last Validate check found. Never the token.",
     read_only=True,
 )
@@ -410,7 +410,7 @@ def list_connections(call: Call) -> dict[str, Any]:
     """Connections are shared across projects; a token limited to some projects sees only the ones they use."""
     projects = None if call.identity.projects is None else list(call.identity.projects)
     rows = call.conn.execute(
-        "select c.name, c.organization, c.service_account, c.token_secret_id is not null as token_set,"
+        "select c.name, c.organization, c.username, c.token_secret_id is not null as token_set,"
         " c.token_secret_id, c.check_requested_at, c.check_started_at, c.checked_at, c.checked_as, c.check_error,"
         " (select count(*) from environments e where e.connection_id = c.id"
         "   and (%(p)s::bigint[] is null or e.project_id = any(%(p)s))) as environments"
@@ -1152,7 +1152,7 @@ def query_data_diff(call: Call) -> dict[str, Any]:
     "operate",
     "Run a Job",
     "Queue a run of a job as it's defined. It waits in its environment's queue like any other run, and writes to"
-    " MotherDuck as the environment's service account. Returns the run's id; follow it with get_run.",
+    " MotherDuck as the environment's MotherDuck account. Returns the run's id; follow it with get_run.",
     {"job_id": JOB_ID},
     ("job_id",),
     read_only=False,
@@ -2157,7 +2157,7 @@ def get_flight_run(call: Call) -> dict[str, Any]:
     "operate",
     "Deploy Flights",
     "Queue a deploy of a flights environment: it checks out what the environment follows and pushes each flight"
-    " that differs from what's in MotherDuck, as the environment's service account. A deploy already waiting is"
+    " that differs from what's in MotherDuck, as the environment's MotherDuck account. A deploy already waiting is"
     " returned instead of queueing another. Follow it with get_run.",
     {"project": PROJECT, "environment": ENVIRONMENT},
     ("environment",),
@@ -2237,7 +2237,7 @@ def list_guides(call: Call) -> dict[str, Any]:
     "operate",
     "Publish Guides",
     "Queue a publish of a guides environment: it checks out what the environment follows, checks every guide, and"
-    " publishes each one that differs from MotherDuck, as the environment's service account. A mistake in any"
+    " publishes each one that differs from MotherDuck, as the environment's MotherDuck account. A mistake in any"
     " guide publishes none. A publish already waiting is returned instead of queueing another. Follow it with"
     " get_run.",
     {"project": PROJECT, "environment": ENVIRONMENT},
@@ -2261,7 +2261,7 @@ def publish_guides(call: Call) -> dict[str, Any]:
     "run_flight",
     "operate",
     "Run a Flight",
-    "Start a run of a flight in MotherDuck now. It runs as the environment's service account, with the flight's"
+    "Start a run of a flight in MotherDuck now. It runs as the environment's MotherDuck account, with the flight's"
     " own settings and secrets. Returns Duckbuild's id for the run; follow it with get_flight_run.",
     {"project": PROJECT, "environment": ENVIRONMENT, "flight": FLIGHT},
     ("environment", "flight"),

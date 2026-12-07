@@ -178,7 +178,7 @@ def _targets(
                 if guide.guide_id in theirs:
                     raise RunError(
                         f"Its id is guide {guide.guide_id}, which another environment publishing as"
-                        f" {env['service_account']} already publishes."
+                        f" {env['username']} already publishes."
                     )
                 try:
                     current = api.get(guide.guide_id)
@@ -186,7 +186,7 @@ def _targets(
                     if not _gone(e):
                         raise
                     raise RunError(
-                        f"MotherDuck has no guide {guide.guide_id} that {env['service_account']} can see. Take the"
+                        f"MotherDuck has no guide {guide.guide_id} that {env['username']} can see. Take the"
                         " id out to publish it as a new guide."
                     ) from None
                 same = row is not None and str(row["guide_id"]).lower() == guide.guide_id
@@ -213,7 +213,7 @@ def _targets(
             ]
             if len(matches) > 1:
                 raise RunError(
-                    f"{env['service_account']} has {len(matches)} guides called {guide.title} in"
+                    f"{env['username']} has {len(matches)} guides called {guide.title} in"
                     f" {guide.topic or 'no topic'} ({', '.join(str(g['id']) for g in matches)}). Set its id to the"
                     " one to publish to."
                 )
@@ -309,7 +309,7 @@ def _push(
             log_writer.write(f"{guide.path} is no longer in MotherDuck; publishing it again.")
         elif target.how == "take_over":
             log_writer.write(
-                f"Taking over {guide.path}: {env['service_account']} already has a guide called {guide.title} in"
+                f"Taking over {guide.path}: {env['username']} already has a guide called {guide.title} in"
                 " MotherDuck."
             )
         elif target.how == "adopt":

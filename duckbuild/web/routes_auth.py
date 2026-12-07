@@ -361,15 +361,7 @@ def _account_page(
         push_key=push.public_key(ctx.conn, ctx.settings),
         token_scopes=tokens.scopes_for(ctx.user["role"]),
         token_expiry=tokens.EXPIRY_DAYS,
-        token_form=token_form
-        or {
-            # A viewer's token can only query metrics; anyone else's starts as read.
-            "control_scope": "read" if tokens.scopes_for(ctx.user["role"]) else "",
-            "query": not tokens.scopes_for(ctx.user["role"]),
-            "expires": "90",
-            "reach": "all",
-            "projects": [],
-        },
+        token_form=token_form or tokens.blank_form(ctx.user["role"]),
         token_errors=token_errors or {},
         new_token=new_token,
         status_code=status,

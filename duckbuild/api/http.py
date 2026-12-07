@@ -162,7 +162,11 @@ async def list_routes(request: Request) -> JSONResponse:
     return JSONResponse(
         {
             "version": VERSION,
-            "token": {"label": identity.label, "owner": identity.user["email"], "scopes": identity.scopes},
+            "token": {
+                "label": identity.label,
+                "owner": identity.user["email"] or identity.user["display_name"],
+                "scopes": identity.scopes,
+            },
             "routes": [describe(r) for r in ROUTES if r.tool in allowed],
         }
     )

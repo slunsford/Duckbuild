@@ -72,7 +72,7 @@ def status(conn: Conn, project_id: int) -> dict[str, Any]:
     """Where a project's history goes, how many finished runs wait to be copied, and the latest error."""
     row = conn.execute(
         "select p.history_environment_id as environment_id, e.slug as environment_slug, e.name as environment_name,"
-        " e.connection_id, c.name as connection_name, c.service_account,"
+        " e.connection_id, c.name as connection_name, c.username,"
         " p.history_error as error, p.history_error_at as error_at, p.history_copied_at as copied_at,"
         " (select count(*) from runs r where r.project_id = p.id and r.finished_at is not null"
         "    and r.history_copied_to is distinct from e.connection_id)"
@@ -199,7 +199,7 @@ def readers(conn: Conn, connection_id: int) -> list[dict[str, Any]]:
     """The environments, in any project, that read the duckbuild of this account through its share: dbt
     environments that run as another account, and local environments, with their developers."""
     found = conn.execute(
-        "select r.id, r.name, r.kind, r.connection_id, c.service_account from environments r"
+        "select r.id, r.name, r.kind, r.connection_id, c.username from environments r"
         " left join connections c on c.id = r.connection_id join projects p on p.id = r.project_id"
         " join environments h on h.id = p.history_environment_id"
         f" where h.connection_id = %s and r.kind in ('dbt', 'local') and {_READS_HISTORY}"

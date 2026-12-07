@@ -18,7 +18,7 @@ def test_connection_token_is_sealed_rotated_and_shared(admin, sql, keys):
     assert "<code>••••••abcd</code>" in page and "md_secret_token" not in page
 
     # Blank keeps the token; a new one replaces it and the old secret is deleted.
-    data = {"name": "Prod writer", "service_account": "prod_sa"}
+    data = {"name": "Prod writer", "username": "prod_sa"}
     browser.post(f"/admin/connections/{connection['id']}", data=data)
     assert sql.execute("select token_secret_id from connections").fetchone()["token_secret_id"] == first
     browser.post(f"/admin/connections/{connection['id']}", data={**data, "token": "md_rotated_token_wxyz"})

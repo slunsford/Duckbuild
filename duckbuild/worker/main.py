@@ -83,7 +83,7 @@ STALE_AFTER = "2 minutes"
 RECONCILE_STALE_AFTER = "15 minutes"
 # A run's environment with its project and the connection it runs as: the sealed token, never opened here.
 ENVIRONMENT_FOR_RUN = (
-    "select e.*, e.ref_kind::text as ref_kind, c.name as connection_name, c.service_account, s.sealed"
+    "select e.*, e.ref_kind::text as ref_kind, c.name as connection_name, c.username, s.sealed"
     " from environments e join connections c on c.id = e.connection_id"
     " left join secrets s on s.id = c.token_secret_id where e.id = %s"
 )
@@ -424,7 +424,7 @@ class Worker:
                 for note in self.prepare_account(
                     token, env["target_database"], attachments, self.settings.work_dir
                 ):
-                    log_writer.write(f"{note} for {env['service_account']} ({env['connection_name']})")
+                    log_writer.write(f"{note} for {env['username']} ({env['connection_name']})")
                     if run["database_override"] and note == f"{CREATED}{run['database_override']}":
                         # Remember it, so cleanup drops this database and never one it didn't make.
                         conn.execute(
@@ -1076,10 +1076,10 @@ class Worker:
             try:
                 token = self._connection_token(conn, connection_id)
                 account = conn.execute(
-                    "select service_account from connections where id = %s", (connection_id,)
+                    "select username from connections where id = %s", (connection_id,)
                 ).fetchone()
                 observed[str(connection_id)] = self.read_account(
-                    token, self.settings.work_dir, username=account["service_account"] if account else None
+                    token, self.settings.work_dir, username=account["username"] if account else None
                 )
             except RunError as e:
                 observed[str(connection_id)] = {"error": str(e)}

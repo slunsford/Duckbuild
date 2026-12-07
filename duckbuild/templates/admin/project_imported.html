@@ -10,7 +10,7 @@
   <ol class="next-steps">
     {% if added %}
     <li>Set a token for each connection the import added:
-      <ul>{% for c in added %}<li><a href="/admin/connections/{{ c.id }}">{{ c.name }}</a> <span class="muted"><code>{{ c.service_account }}</code></span></li>{% endfor %}</ul>
+      <ul>{% for c in added %}<li><a href="/admin/connections/{{ c.id }}">{{ c.name }}</a> <span class="muted"><code>{{ c.username }}</code></span></li>{% endfor %}</ul>
     </li>
     {% endif %}
     {% set reused = plan.connections|selectattr("existing")|list %}

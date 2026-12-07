@@ -92,7 +92,7 @@ RESULT = field("string", "What happened, in a sentence.")
 CHANGED = items(field("string"), "What changed, one line each.")
 RUN_STATUS = field(
     "string",
-    "queued, running, success, failed, error, cancelled, or blocked (the service account was missing something the"
+    "queued, running, success, failed, error, cancelled, or blocked (the MotherDuck account was missing something the"
     " run reads, found before dbt started).",
 )
 
@@ -135,7 +135,7 @@ ENVIRONMENT = obj(
     connection=obj(
         "The MotherDuck account it runs as. Not on a local environment, whose developers use their own.",
         name=field("string"),
-        service_account=field("string"),
+        username=field("string"),
         token=field("string?", "The token's last four characters, never the token. Null if none is set."),
     ),
     dbt_target=field("string", "dbt environments only."),
@@ -353,7 +353,7 @@ OUTPUTS: dict[str, dict[str, Any]] = {
                 database=field("string?", "Null for a local or guides environment."),
                 schema=field("string?"),
                 connection=field("string?", "Null for a local environment."),
-                service_account=field("string?"),
+                username=field("string?"),
                 token_set=field("boolean?", "Null for a local environment."),
                 reads_flights_from=items(field("string"), "The flights environments it reads, by slug."),
                 url=URL,
@@ -416,7 +416,7 @@ OUTPUTS: dict[str, dict[str, Any]] = {
             obj(
                 name=field("string"),
                 organization=field("string?"),
-                service_account=field("string"),
+                username=field("string"),
                 token_set=field("boolean"),
                 token_check=field(
                     "string",

@@ -686,7 +686,9 @@ def test_new_job_form_offers_ci_and_merge_types_that_build_only_what_changed(adm
     )
     assert 'name="on_pull_request"' not in scheduled and 'name="add_schedule"' in scheduled
     # The environment comes before the type, since a merge type depends on it.
-    assert scheduled.index('name="environment_id"') < scheduled.index('<h2 class="type-cards-title">Type</h2>')
+    assert scheduled.index('name="environment_id"') < scheduled.index(
+        '<h2 class="type-cards-title">Type</h2>'
+    )
 
     # CI builds what changed in pull requests, so it shows only the pull request settings, always on.
     ci_form = browser.get("/main/ci/jobs/new?type=ci").text

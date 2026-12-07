@@ -132,7 +132,7 @@ def use_passkeys(conn: Conn, base_url: str, host: str) -> list[tuple[str, str]]:
     audit.record(conn, None, "sign_in.method", "instance", None, {"method": "passkeys", "via": "cli"})
     admins = conn.execute(
         "select id, email, exists (select 1 from passkeys p where p.user_id = u.id and p.rp_id = %s) as has_passkey"
-        " from users u where role = 'admin' and disabled_at is null order by id",
+        " from users u where kind = 'person' and role = 'admin' and disabled_at is null order by id",
         (host,),
     ).fetchall()
     if any(a["has_passkey"] for a in admins):

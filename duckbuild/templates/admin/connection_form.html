@@ -6,7 +6,7 @@
 <form class="form" method="post" action="{% if connection %}/admin/connections/{{ connection.id }}{% else %}/admin/connections{% endif %}"{% if connection %} data-save-bar="/admin/connections/{{ connection.id }}" autocomplete="off"{% endif %}>
   {{ field("name", "Name", values, errors, required=True) }}
   {{ field("organization", "Organization", values, errors, hint="Optional") }}
-  {{ field("service_account", "Service Account", values, errors, required=True) }}
+  {{ field("username", "Username", values, errors, required=True) }}
   {% if connection and connection.token_hint is not none %}
   <div class="field {% if errors.get('token') %}has-error{% endif %}">
     <span class="field-title">Token</span>

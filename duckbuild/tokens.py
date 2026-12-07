@@ -5,6 +5,9 @@ the owner's current role (an operator up to operate, an admin up to admin), so d
 at once, and disabling them ends their tokens. A viewer holds no control scope at all: viewers are for the data going
 into BI, so their tokens hold only the semantic layer's query scope.
 
+A service account's tokens work the same way: its role caps them, and disabling it ends them. Only an admin makes
+those, on the service account's page.
+
 A token can also be limited to some projects: it then sees and acts on nothing outside them. Otherwise it reaches
 every project, as people do.
 
@@ -74,6 +77,17 @@ def scopes_for(role: str) -> tuple[str, ...]:
     return CONTROL_SCOPES[: CONTROL_SCOPES.index(allowed) + 1] if allowed else ()
 
 
+def blank_form(role: str) -> dict[str, Any]:
+    """The token form as it starts: a viewer's token can only query metrics; anyone else's starts as read."""
+    return {
+        "control_scope": "read" if scopes_for(role) else "",
+        "query": not scopes_for(role),
+        "expires": "90",
+        "reach": "all",
+        "projects": [],
+    }
+
+
 def validate(
     form: dict[str, str], role: str, project_ids: list[str] | None = None, known: set[int] | None = None
 ) -> tuple[dict[str, Any], dict[str, str]]:
@@ -95,7 +109,7 @@ def validate(
     if not 1 <= len(values["label"]) <= LABEL_MAX:
         errs["label"] = f"Name it, in up to {LABEL_MAX} characters, e.g. Claude Code on my laptop."
     if values["control_scope"] and values["control_scope"] not in scopes_for(role):
-        errs["control_scope"] = "Choose what it may do. Your role caps it."
+        errs["control_scope"] = "Choose what it may do, up to what the role allows."
     elif not values["control_scope"] and not values["query"]:
         errs["control_scope"] = "Choose what it may do: see Duckbuild, query metrics, or both."
     if values["expires"] not in ("", *(str(d) for d in EXPIRY_DAYS)):
@@ -111,9 +125,11 @@ def create(
     expires_days: int | None,
     project_ids: list[int] | None = None,
     query: bool = False,
+    actor_id: int | None = None,
 ) -> tuple[dict, str]:
-    """Make a token, limited to `project_ids` when given. Returns its row and the token itself, which is never
-    stored and can't be shown again."""
+    """Make a token for `user_id`, limited to `project_ids` when given. `actor_id` is who made it, when that's an
+    admin making one for a service account. Returns its row and the token itself, which is never stored and can't
+    be shown again."""
     secret = PREFIX + auth.new_token()
     expires_at = datetime.now(UTC) + timedelta(days=expires_days) if expires_days else None
     row = conn.execute(
@@ -137,7 +153,7 @@ def create(
         )
     audit.record(
         conn,
-        user_id,
+        actor_id or user_id,
         "api_token.create",
         "api_token",
         row["id"],
@@ -147,6 +163,7 @@ def create(
             "query": query,
             "expires_at": expires_at.isoformat() if expires_at else None,
             "projects": project_ids or "all",
+            **({"owner": user_id} if actor_id and actor_id != user_id else {}),
         },
     )
     return row, secret
@@ -163,14 +180,17 @@ def for_user(conn: Conn, user_id: int) -> list[dict[str, Any]]:
     ).fetchall()
 
 
-def revoke(conn: Conn, user_id: int, token_id: int) -> dict[str, Any] | None:
+def revoke(conn: Conn, user_id: int, token_id: int, actor_id: int | None = None) -> dict[str, Any] | None:
+    """Revoke one of `user_id`'s tokens. `actor_id` is who did, when that's an admin revoking a service account's."""
     row = conn.execute(
         "update api_tokens set revoked_at = now() where id = %s and user_id = %s and revoked_at is null"
         " returning id, label",
         (token_id, user_id),
     ).fetchone()
     if row:
-        audit.record(conn, user_id, "api_token.revoke", "api_token", token_id, {"label": row["label"]})
+        audit.record(
+            conn, actor_id or user_id, "api_token.revoke", "api_token", token_id, {"label": row["label"]}
+        )
     return row
 
 
@@ -180,7 +200,7 @@ def authenticate(conn: Conn, header: str | None) -> Identity:
     if scheme.lower() != "bearer" or not secret.strip():
         raise TokenError("Send an API token as Authorization: Bearer <token>. Make one on your account page.")
     row = conn.execute(
-        "select t.*, u.email, u.display_name, u.role::text as role, u.disabled_at"
+        "select t.*, u.email, u.display_name, u.kind, u.role::text as role, u.disabled_at"
         " from api_tokens t join users u on u.id = t.user_id where t.token_hash = %s",
         (auth.token_hash(secret.strip()),),
     ).fetchone()
@@ -193,7 +213,7 @@ def authenticate(conn: Conn, header: str | None) -> Identity:
         raise TokenError("The token's owner has been disabled.")
     if row["last_used_at"] is None or now - row["last_used_at"] > TOUCH_EVERY:
         conn.execute("update api_tokens set last_used_at = now() where id = %s", (row["id"],))
-    user = {k: row[k] for k in ("email", "display_name", "role")} | {"id": row["user_id"]}
+    user = {k: row[k] for k in ("email", "display_name", "kind", "role")} | {"id": row["user_id"]}
     projects = (
         frozenset(
             r["project_id"]

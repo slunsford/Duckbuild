@@ -80,9 +80,10 @@ class Ctx:
         return hosts.latest(self.conn, self.settings)
 
     def members(self) -> list[dict[str, Any]]:
-        """Everyone with an active account, by name, for fields that suggest people."""
+        """Everyone with an active account, by name, for fields that suggest people. Not service accounts."""
         return self.conn.execute(
-            "select display_name, email from users where disabled_at is null order by lower(display_name), email"
+            "select display_name, email from users where kind = 'person' and disabled_at is null"
+            " order by lower(display_name), email"
         ).fetchall()
 
     def use_project(self, slug: str) -> dict[str, Any]:

@@ -11,7 +11,7 @@ from duckbuild import audit, checks, sealing
 from duckbuild.db import Conn
 from duckbuild.settings import Settings
 
-FIELDS = ("name", "organization", "service_account")
+FIELDS = ("name", "organization", "username")
 MISSING_KEY = "Tokens can't be saved: DUCKBUILD_SECRETS_PUBLIC_KEY isn't set on the web service."
 
 
@@ -23,8 +23,8 @@ def validate(form: dict[str, str]) -> tuple[dict[str, Any], dict[str, str]]:
     if len(values["organization"]) > 60:
         errs["organization"] = "At most 60 characters."
     values["organization"] = values["organization"] or None
-    if not 1 <= len(values["service_account"]) <= 100:
-        errs["service_account"] = "Required, up to 100 characters."
+    if not 1 <= len(values["username"]) <= 100:
+        errs["username"] = "Required, up to 100 characters."
     return values, errs
 
 
@@ -40,7 +40,7 @@ def create(
     try:
         with conn.transaction():
             row = conn.execute(
-                "insert into connections (name, organization, service_account) values (%s, %s, %s) returning *",
+                "insert into connections (name, organization, username) values (%s, %s, %s) returning *",
                 [values[k] for k in FIELDS],
             ).fetchone()
     except errors.UniqueViolation:

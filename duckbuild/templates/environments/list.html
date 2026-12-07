@@ -39,7 +39,7 @@
       <td data-label="Connection"><span class="muted">Each developer's own</span></td>
       <td data-label="Token"><span class="muted">Each developer's own</span></td>
       {% else %}
-      <td data-label="Connection">{{ env.connection_name }} <span class="muted"><code>{{ env.service_account }}</code></span></td>
+      <td data-label="Connection">{{ env.connection_name }} <span class="muted"><code>{{ env.username }}</code></span></td>
       <td data-label="Token">{% if env.has_token %}<span class="status status-ok"><i class="fa-solid fa-check" aria-hidden="true"></i>Set</span>{% else %}<span class="status status-warn"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>Missing</span>{% endif %}</td>
       {% endif %}
     </tr>

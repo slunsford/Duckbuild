@@ -143,3 +143,19 @@
 <{{ tag }} class="button button-primary"{% if href %} href="{{ href }}"{% endif %}><i class="fa-solid fa-right-to-bracket" aria-hidden="true"></i>Sign In with {{ "Single Sign-on" if name == "single sign-on" else name }}</{{ tag }}>
 {%- endif %}
 {%- endmacro %}
+
+{#- Which projects a token is for: every one, or those ticked. Nothing to choose with only one project.
+Import it with context, since it reads the projects from ctx. #}
+{% macro project_choice(legend, form, errors) -%}
+{% if ctx.projects|length > 1 %}
+<fieldset class="token-reach {% if errors.get('projects') %}has-error{% endif %}">
+  <legend>{{ legend }}</legend>
+  <label class="check"><input type="radio" name="reach" value="all" {% if form.get('reach') != 'some' %}checked{% endif %}> Every project</label>
+  <label class="check"><input type="radio" name="reach" value="some" {% if form.get('reach') == 'some' %}checked{% endif %}> Selected projects</label>
+  <div class="token-projects">
+    {% for p in ctx.projects %}<label class="check"><input type="checkbox" name="projects" value="{{ p.id }}" {% if p.id in form.get('projects', []) %}checked{% endif %}> {{ p.name }}</label>{% endfor %}
+  </div>
+  {% if errors.get('projects') %}<p class="field-error">{{ errors.projects }}</p>{% endif %}
+</fieldset>
+{% endif %}
+{%- endmacro %}

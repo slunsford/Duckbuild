@@ -290,7 +290,7 @@ async def update_connection(connection_id: int, ctx: Admin) -> Response:
         try:
             with ctx.conn.transaction():
                 ctx.conn.execute(
-                    "update connections set name = %s, organization = %s, service_account = %s,"
+                    "update connections set name = %s, organization = %s, username = %s,"
                     " updated_at = now() where id = %s",
                     [*(values[k] for k in connections.FIELDS), connection_id],
                 )
@@ -307,7 +307,7 @@ async def update_connection(connection_id: int, ctx: Admin) -> Response:
     }
     if changed:
         audit.record(ctx.conn, ctx.user["id"], "connection.update", "connection", connection_id, changed)
-    if "service_account" in changed and not form.get("token", "").strip():
+    if "username" in changed and not form.get("token", "").strip():
         # The last check compared the token with the old name.
         checks.request_connection(ctx.conn, connection_id)
     return RedirectResponse(f"/admin/connections/{connection_id}", status_code=303)

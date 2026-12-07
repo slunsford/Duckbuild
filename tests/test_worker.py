@@ -32,7 +32,7 @@ def make_env(sql, keys, slug="prod", no_token=False, **overrides) -> int:
             "insert into projects (slug, name, repo_url) values ('main', 'Main', '') returning id"
         ).fetchone()
     connection = sql.execute(
-        "insert into connections (name, service_account, token_secret_id) values (%s, %s, %s) returning id",
+        "insert into connections (name, username, token_secret_id) values (%s, %s, %s) returning id",
         (f"{slug} connection", f"{slug}_sa", secret),
     ).fetchone()["id"]
     values = {

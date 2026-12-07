@@ -109,7 +109,7 @@ def admin(app) -> tuple[TestClient, Authenticator]:
     )
     browser.post(
         "/admin/connections",
-        data={"name": "Prod writer", "service_account": "prod_sa", "token": "md_secret_token_abcd"},
+        data={"name": "Prod writer", "username": "prod_sa", "token": "md_secret_token_abcd"},
     )
     return browser, authenticator
 

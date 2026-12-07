@@ -216,7 +216,7 @@ def test_a_dbt_environment_reads_run_history_through_a_kept_share(admin, sql):
     assert ">Run History</option>" in browser.get("/projects/main/environments/new").text
     browser.post(
         "/admin/connections",
-        data={"name": "Analytics", "service_account": "analytics_sa", "token": "md_x_5678"},
+        data={"name": "Analytics", "username": "analytics_sa", "token": "md_x_5678"},
     )
     other = sql.execute("select id from connections where name = 'Analytics'").fetchone()["id"]
     reader = ENV | {

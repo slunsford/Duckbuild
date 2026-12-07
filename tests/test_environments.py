@@ -44,10 +44,10 @@ def test_create_environment(admin, sql):
     assert response.headers["location"] == "/prod?reconcile=1"
 
     env = sql.execute(
-        "select e.ref_name, p.slug as project, c.service_account from environments e"
+        "select e.ref_name, p.slug as project, c.username from environments e"
         " join projects p on p.id = e.project_id join connections c on c.id = e.connection_id"
     ).fetchone()
-    assert env == {"ref_name": None, "project": "main", "service_account": "prod_sa"}
+    assert env == {"ref_name": None, "project": "main", "username": "prod_sa"}
 
     page = browser.get("/main/prod/settings").text
     assert 'action="/prod"' in page and "md_secret_token" not in page
@@ -62,7 +62,7 @@ def test_new_connection_from_the_environment_form_joins_the_shared_list(admin, s
         "connection_id": "new",
         "new_name": "Acme prod",
         "new_organization": "Acme",
-        "new_service_account": "acme_sa",
+        "new_username": "acme_sa",
         "new_token": "md_acme_token_wxyz",
     }
     response = browser.post("/projects/main/environments", data={**ENV, **new}, follow_redirects=False)
@@ -105,7 +105,7 @@ def test_unsealable_new_token_saves_nothing(app, admin, sql):
             **ENV,
             "connection_id": "new",
             "new_name": "X",
-            "new_service_account": "x",
+            "new_username": "x",
             "new_token": "md_nope",
         },
     )

@@ -48,13 +48,13 @@ def connection_state(connection: dict[str, Any]) -> str:
     return "failed" if connection.get("check_error") else "valid"
 
 
-def account_mismatch(signed_in_as: str, service_account: str) -> str | None:
+def account_mismatch(signed_in_as: str, username: str) -> str | None:
     """Why a token that signed in isn't the connection's account, or None when it is."""
-    if signed_in_as.strip().lower() == service_account.strip().lower():
+    if signed_in_as.strip().lower() == username.strip().lower():
         return None
     return (
-        f"The token signs in as {signed_in_as}, not {service_account}."
-        f" Set the service account to {signed_in_as}, or use {service_account}'s token."
+        f"The token signs in as {signed_in_as}, not {username}."
+        f" Set the username to {signed_in_as}, or use {username}'s token."
     )
 
 

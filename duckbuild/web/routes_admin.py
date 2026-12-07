@@ -8,7 +8,7 @@ from fastapi import APIRouter, Form, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from psycopg import sql
 
-from duckbuild import audit, auth, branding, directory, hosts, invites
+from duckbuild import audit, auth, branding, directory, hosts, invites, service_accounts, tokens
 from duckbuild.oidc import OIDCError
 from duckbuild.web.context import Admin, Ctx, NotFound, Public
 
@@ -204,7 +204,7 @@ def _users_page(
         "select u.id, u.email, u.display_name, u.role::text as role, u.photo_version, u.created_at, u.disabled_at,"
         " greatest(u.last_sign_in_at, (select max(last_used_at) from passkeys p where p.user_id = u.id))"
         " as last_sign_in"
-        " from users u order by u.disabled_at nulls first, u.display_name"
+        " from users u where u.kind = 'person' order by u.disabled_at nulls first, u.display_name"
     ).fetchall()
     pending = ctx.conn.execute(
         "select encode(token_hash, 'hex') as id, email, role::text as role, expires_at,"
@@ -329,7 +329,8 @@ def revoke_invite(invite_id: str, ctx: Admin) -> Response:
 
 def _other_active_admins(ctx: Ctx, user_id: int) -> int:
     row = ctx.conn.execute(
-        "select count(*) as n from users where role = 'admin' and disabled_at is null and id <> %s",
+        "select count(*) as n from users where kind = 'person' and role = 'admin' and disabled_at is null"
+        " and id <> %s",
         (user_id,),
     ).fetchone()
     return row["n"] if row else 0
@@ -339,7 +340,8 @@ def _target(ctx: Ctx, user_id: int) -> dict[str, Any]:
     # Lock admins while changing roles, so two admins can't demote each other at once.
     ctx.conn.execute("select id from users where role = 'admin' for update")
     user = ctx.conn.execute(
-        "select id, email, role::text as role, disabled_at from users where id = %s", (user_id,)
+        "select id, email, role::text as role, disabled_at from users where id = %s and kind = 'person'",
+        (user_id,),
     ).fetchone()
     if user is None:
         raise NotFound()
@@ -386,6 +388,144 @@ def enable_user(user_id: int, ctx: Admin) -> Response:
     assert ctx.user is not None
     audit.record(ctx.conn, ctx.user["id"], "user.enable", "user", user_id)
     return RedirectResponse("/admin/users", status_code=303)
+
+
+# Service accounts: for apps and automation, which use the API through their tokens and never sign in.
+
+
+def _service_accounts_page(
+    ctx: Ctx, *, values: dict | None = None, errors: dict | None = None, status: int = 200
+) -> Response:
+    return ctx.render(
+        "admin/service_accounts.html",
+        accounts=service_accounts.list_all(ctx.conn),
+        roles=auth.ROLES,
+        values=values or {"role": "viewer"},
+        errors=errors or {},
+        status_code=status,
+    )
+
+
+@router.get("/service-accounts")
+def service_accounts_page(ctx: Admin) -> Response:
+    return _service_accounts_page(ctx)
+
+
+@router.post("/service-accounts")
+async def create_service_account(ctx: Admin) -> Response:
+    form = {k: str(v) for k, v in (await ctx.request.form()).items()}
+    values, errs = service_accounts.validate(form)
+    assert ctx.user is not None
+    account = None if errs else service_accounts.create(ctx.conn, ctx.user["id"], values)
+    if account is None and not errs:
+        errs["name"] = "Another service account has this name."
+    if errs:
+        return _service_accounts_page(ctx, values=values, errors=errs, status=422)
+    assert account is not None
+    return RedirectResponse(f"/admin/service-accounts/{account['id']}", status_code=303)
+
+
+def _service_account(ctx: Ctx, account_id: int) -> dict[str, Any]:
+    account = service_accounts.get(ctx.conn, account_id)
+    if account is None:
+        raise NotFound()
+    return account
+
+
+def _service_account_page(
+    ctx: Ctx,
+    account: dict[str, Any],
+    *,
+    values: dict | None = None,
+    errors: dict | None = None,
+    token_form: dict | None = None,
+    token_errors: dict | None = None,
+    new_token: dict | None = None,
+    status: int = 200,
+) -> Response:
+    return ctx.render(
+        "admin/service_account.html",
+        settings_section="/admin/service-accounts",
+        account=account,
+        roles=auth.ROLES,
+        values=values or account,
+        errors=errors or {},
+        api_tokens=tokens.for_user(ctx.conn, account["id"]),
+        token_scopes=tokens.scopes_for(account["role"]),
+        token_expiry=tokens.EXPIRY_DAYS,
+        token_form=token_form or tokens.blank_form(account["role"]),
+        token_errors=token_errors or {},
+        new_token=new_token,
+        status_code=status,
+    )
+
+
+@router.get("/service-accounts/{account_id}")
+def service_account_page(account_id: int, ctx: Admin) -> Response:
+    return _service_account_page(ctx, _service_account(ctx, account_id))
+
+
+@router.post("/service-accounts/{account_id}")
+async def update_service_account(account_id: int, ctx: Admin) -> Response:
+    account = _service_account(ctx, account_id)
+    form = {k: str(v) for k, v in (await ctx.request.form()).items()}
+    values, errs = service_accounts.validate(form)
+    assert ctx.user is not None
+    if not errs and not service_accounts.update(ctx.conn, ctx.user["id"], account, values):
+        errs["name"] = "Another service account has this name."
+    if errs:
+        return _service_account_page(ctx, account, values=values, errors=errs, status=422)
+    return RedirectResponse(f"/admin/service-accounts/{account_id}", status_code=303)
+
+
+@router.post("/service-accounts/{account_id}/disable")
+def disable_service_account(account_id: int, ctx: Admin) -> Response:
+    assert ctx.user is not None
+    service_accounts.set_disabled(ctx.conn, ctx.user["id"], _service_account(ctx, account_id), True)
+    return RedirectResponse(f"/admin/service-accounts/{account_id}", status_code=303)
+
+
+@router.post("/service-accounts/{account_id}/enable")
+def enable_service_account(account_id: int, ctx: Admin) -> Response:
+    assert ctx.user is not None
+    service_accounts.set_disabled(ctx.conn, ctx.user["id"], _service_account(ctx, account_id), False)
+    return RedirectResponse(f"/admin/service-accounts/{account_id}", status_code=303)
+
+
+@router.post("/service-accounts/{account_id}/tokens")
+async def create_service_account_token(account_id: int, ctx: Admin) -> Response:
+    account = _service_account(ctx, account_id)
+    data = await ctx.request.form()
+    values, errs = tokens.validate(
+        {k: str(v) for k, v in data.items()},
+        account["role"],
+        [str(v) for v in data.getlist("projects")],
+        {p["id"] for p in ctx.projects},
+    )
+    if errs:
+        return _service_account_page(ctx, account, token_form=values, token_errors=errs, status=422)
+    assert ctx.user is not None
+    row, secret = tokens.create(
+        ctx.conn,
+        account["id"],
+        values["label"],
+        values["control_scope"],
+        int(values["expires"]) if values["expires"] else None,
+        values["projects"] or None,
+        query=values["query"],
+        actor_id=ctx.user["id"],
+    )
+    # Rendered rather than redirected, so the token is never in a URL or a later page.
+    return _service_account_page(ctx, account, new_token={"secret": secret, **row})
+
+
+@router.post("/service-accounts/{account_id}/tokens/{token_id}/revoke")
+def revoke_service_account_token(account_id: int, token_id: int, ctx: Admin) -> Response:
+    account = _service_account(ctx, account_id)
+    assert ctx.user is not None
+    if tokens.revoke(ctx.conn, account["id"], token_id, actor_id=ctx.user["id"]) is None:
+        raise NotFound()
+    return RedirectResponse(f"/admin/service-accounts/{account_id}#api-tokens", status_code=303)
 
 
 # Audit log

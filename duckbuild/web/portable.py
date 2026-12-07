@@ -92,7 +92,7 @@ def export(conn: Conn, project_id: int) -> dict[str, Any]:
         "project": dict(project),
         "alert_recipients": _recipients(conn, "project_id", project_id),
         "connections": conn.execute(
-            "select name, organization, service_account from connections where id = any(%s) order by name",
+            "select name, organization, username from connections where id = any(%s) order by name",
             (used,),
         ).fetchall(),
         "environments": [_export_environment(conn, e, slugs) for e in envs],
@@ -276,17 +276,17 @@ def plan_import(conn: Conn, doc: dict[str, Any], slug: str = "", name: str = "")
     existing = {
         r["name"]: r
         for r in conn.execute(
-            "select id, name, service_account, token_secret_id is not null as has_token from connections"
+            "select id, name, username, token_secret_id is not null as has_token from connections"
             " where name = any(%s)",
             (list(wanted),),
         )
     }
     for cname, values in wanted.items():
-        if cname in existing and existing[cname]["service_account"] != values["service_account"]:
+        if cname in existing and existing[cname]["username"] != values["username"]:
             check.problem(
                 f"Connection {cname}",
-                f"this instance has a connection of that name for {existing[cname]['service_account']},"
-                f" not {values['service_account']}. Rename one of them first.",
+                f"this instance has a connection of that name for {existing[cname]['username']},"
+                f" not {values['username']}. Rename one of them first.",
             )
 
     envs: list[dict[str, Any]] = []

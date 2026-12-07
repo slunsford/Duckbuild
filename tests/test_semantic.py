@@ -31,7 +31,7 @@ PROJECT = {
 def add_reader(browser) -> int:
     browser.post(
         "/admin/connections",
-        data={"name": "Semantic reader", "service_account": "semantic_sa", "token": "md_reader_token_wxyz"},
+        data={"name": "Semantic reader", "username": "semantic_sa", "token": "md_reader_token_wxyz"},
     )
     return 2
 
@@ -181,7 +181,7 @@ def test_the_worker_mints_read_only_tokens_only_the_semantic_service_can_open(ad
     # Rotating the connection's token mints a new one at once.
     browser.post(
         "/admin/connections/1",
-        data={"name": "Prod writer", "service_account": "prod_sa", "token": "md_rotated_token_efgh"},
+        data={"name": "Prod writer", "username": "prod_sa", "token": "md_rotated_token_efgh"},
     )
     with worker.connect() as conn:
         semantic_work.refresh_tokens(worker, conn)
@@ -201,7 +201,7 @@ def test_the_worker_mints_read_only_tokens_only_the_semantic_service_can_open(ad
     assert minted[-1] == "md_rotated_token_efgh"
     browser.post(
         "/admin/connections/1",
-        data={"name": "Prod writer", "service_account": "prod_sa", "token": "md_rotated_token_ijkl"},
+        data={"name": "Prod writer", "username": "prod_sa", "token": "md_rotated_token_ijkl"},
     )
     with worker.connect() as conn:
         semantic_work.refresh_tokens(worker, conn)

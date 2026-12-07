@@ -55,7 +55,7 @@ def settings_for(conn: Conn, project_id: int) -> dict[str, Any]:
         "select p.id, p.slug, p.semantic_environment_id, p.semantic_connection_id, p.semantic_tables,"
         " e.name as environment_name, e.slug as environment_slug, e.target_database, e.for_viewers,"
         " e.connection_id as environment_connection_id,"
-        " c.name as connection_name, c.service_account, c.token_secret_id is not null as connection_has_token"
+        " c.name as connection_name, c.username, c.token_secret_id is not null as connection_has_token"
         " from projects p left join environments e on e.id = p.semantic_environment_id"
         " left join connections c on c.id = p.semantic_connection_id where p.id = %s",
         (project_id,),
@@ -77,7 +77,7 @@ def environment_choices(conn: Conn, project_id: int) -> list[dict[str, Any]]:
 
 def connection_choices(conn: Conn) -> list[dict[str, Any]]:
     return conn.execute(
-        "select id, name, service_account, organization from connections order by lower(name)"
+        "select id, name, username, organization from connections order by lower(name)"
     ).fetchall()
 
 
@@ -171,7 +171,7 @@ def ensure_share(conn: Conn, project_id: int) -> None:
 def derived_grants(conn: Conn, share: dict[str, Any]) -> list[dict[str, Any]]:
     """The grant a kept semantic share needs: read for the semantic layer's connection's account."""
     row = conn.execute(
-        "select c.id, c.service_account, e.connection_id as owner from environment_shares s"
+        "select c.id, c.username, e.connection_id as owner from environment_shares s"
         " join environments e on e.id = s.environment_id join projects p on p.semantic_environment_id = e.id"
         " join connections c on c.id = p.semantic_connection_id where s.id = %s and s.removed_at is null",
         (share["id"],),
@@ -181,7 +181,7 @@ def derived_grants(conn: Conn, share: dict[str, Any]) -> list[dict[str, Any]]:
     return [
         {
             "grantee_type": "user",
-            "grantee": row["service_account"],
+            "grantee": row["username"],
             "environments": ["the semantic layer"],
             "connection_ids": [row["id"]],
         }

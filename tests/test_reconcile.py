@@ -694,7 +694,7 @@ def test_checking_finds_leftovers_from_the_latest_run(admin, sql, worker):
 
 def reader(attachments, id=2, connection_id=2):
     e = env(id=id, connection_id=connection_id, target="analytics_dev")
-    e["service_account"] = "dev_sa"
+    e["username"] = "dev_sa"
     e["attachments"] = [{"alias": alias, "source": source} for alias, source in attachments]
     return e
 
@@ -843,7 +843,9 @@ def test_a_blocked_run_offers_its_fix_then_runs_again(admin, sql, worker):
 
     def prepare(token, target_database, attachments, work_dir):
         if "ingest" not in state["attached"]:
-            raise Blocked("The service account has no database or share named ingest (attached as ingest).")
+            raise Blocked(
+                "The MotherDuck account has no database or share named ingest (attached as ingest)."
+            )
         return []
 
     ran = []

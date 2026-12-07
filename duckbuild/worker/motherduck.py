@@ -51,7 +51,7 @@ def connect(token: str, work_dir: Path) -> duckdb.DuckDBPyConnection:
             config={"motherduck_token": token, "extension_directory": str(extensions)},
         )
     except duckdb.Error as e:
-        raise RunError(f"Couldn't connect to MotherDuck as the service account: {e}") from e
+        raise RunError(f"Couldn't connect to MotherDuck as the connection's account: {e}") from e
     try:
         conn.execute(f"attach if not exists ':memory:' as {LOCAL}")
         conn.execute(f"use {LOCAL}")
@@ -105,7 +105,7 @@ def prepare_account(
                     done.append(f"Attached the share {name} as {a['alias']}")
                 if missing:
                     raise Blocked(
-                        "The service account has no database or share named "
+                        "The MotherDuck account has no database or share named "
                         + ", ".join(missing)
                         + ", and none is shared with it."
                     )
@@ -120,7 +120,7 @@ def prepare_account(
                 else "No secrets stored in MotherDuck"
             )
         except duckdb.Error as e:
-            raise RunError(f"Couldn't prepare the service account's databases: {e}") from e
+            raise RunError(f"Couldn't prepare the MotherDuck account's databases: {e}") from e
     return done
 
 

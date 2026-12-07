@@ -43,7 +43,7 @@ NEEDS_PLAN = "Read-only tokens need a MotherDuck Business or Enterprise plan."
 # A read-scaling token can't mint another, and MotherDuck words that as a missing authorization.
 NEEDS_FULL_TOKEN = (
     "The connection's token may be a read scaling token, which can't make others:"
-    " give it the service account's read/write token."
+    " give it the account's read/write token."
 )
 
 

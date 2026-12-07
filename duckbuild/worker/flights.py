@@ -147,7 +147,7 @@ def _plan(conn: Conn, api: Any, env: dict[str, Any], setup: Setup) -> list[Plan]
                 Plan(
                     flight,
                     "refused",
-                    refused=f"{taken[flight.name]} already deploys a flight by that name as {env['service_account']}.",
+                    refused=f"{taken[flight.name]} already deploys a flight by that name as {env['username']}.",
                 )
             )
             continue
@@ -242,7 +242,7 @@ def _deploy(
             log_writer.write(f"{plan.flight.name} is no longer in MotherDuck; deploying it again.")
         elif plan.how == "take_over":
             log_writer.write(
-                f"Taking over {plan.flight.name}, which {env['service_account']} already has in MotherDuck."
+                f"Taking over {plan.flight.name}, which {env['username']} already has in MotherDuck."
             )
     plans = [p for p in plans if p.how != "refused"]
     if any(p.new or p.wanted for p in plans) and not _snapshot(api, env, run, log_writer):
@@ -724,7 +724,7 @@ def _try_pr(
         try:
             if current is not None and str(current["flight_id"]) != ours.get(name):
                 raise RunError(
-                    f"{env['service_account']} already has a flight called {name} that Duckbuild didn't make"
+                    f"{env['username']} already has a flight called {name} that Duckbuild didn't make"
                 )
             if current is None:
                 flight_id = str(api.create(name, flights.changes(trial, None))["flight_id"])

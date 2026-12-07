@@ -139,9 +139,9 @@ def test_import_adds_missing_connections_without_a_token(admin, sql):
     response = upload(browser, doc, slug="other")
     assert response.status_code == 200, response.text
     added = sql.execute(
-        "select id, service_account, token_secret_id from connections where name = 'Elsewhere'"
+        "select id, username, token_secret_id from connections where name = 'Elsewhere'"
     ).fetchone()
-    assert added["service_account"] == "prod_sa" and added["token_secret_id"] is None
+    assert added["username"] == "prod_sa" and added["token_secret_id"] is None
     assert f'href="/admin/connections/{added["id"]}">Elsewhere</a>' in response.text
 
 
@@ -154,7 +154,7 @@ def test_import_turns_down_a_file_with_problems_and_changes_nothing(admin, sql):
     assert taken.status_code == 422 and "A project with the slug main already exists" in taken.text
 
     bad = json.loads(json.dumps(doc))
-    bad["connections"][0]["service_account"] = "someone_else"
+    bad["connections"][0]["username"] = "someone_else"
     bad["environments"][0]["target_database"] = "not a name"
     bad["environments"][0]["jobs"] = [{"name": "Broken", "steps": ["init"], "schedules": [{"cron": "nope"}]}]
     response = upload(browser, bad, slug="other")

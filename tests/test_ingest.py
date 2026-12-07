@@ -20,7 +20,7 @@ FLIGHTS = {
 def add_connection(browser, name="Flights", account="flights_sa"):
     browser.post(
         "/admin/connections",
-        data={"name": name, "service_account": account, "token": f"md_{account}_token_wxyz"},
+        data={"name": name, "username": account, "token": f"md_{account}_token_wxyz"},
     )
 
 

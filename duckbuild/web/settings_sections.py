@@ -7,13 +7,19 @@ SETTINGS_SECTIONS = [
         "/admin/connections",
         "Connections",
         "fa-solid fa-plug",
-        "motherduck token service account organization database",
+        "motherduck token username service account organization database",
     ),
     (
         "/admin/users",
         "People",
         "fa-solid fa-users",
         "users accounts invite invites roles admin operator viewer email address",
+    ),
+    (
+        "/admin/service-accounts",
+        "Service Accounts",
+        "fa-solid fa-robot",
+        "api tokens apps automation bots ci integrations bi metrics",
     ),
     (
         "/admin/sign-in",

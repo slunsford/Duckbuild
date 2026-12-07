@@ -33,14 +33,14 @@ def check_connections(worker: Any, conn: Conn) -> int:
         "update connections set check_requested_at = null, check_started_at = now() where id = ("
         "  select id from connections where check_requested_at is not null and check_started_at is null"
         "  order by check_requested_at limit 1 for update skip locked"
-        ") returning id, service_account"
+        ") returning id, username"
     ).fetchone():
         done += 1
         found: dict[str, Any] | None = None
         try:
             token = worker._connection_token(conn, row["id"])
             found = worker.check_account(token, worker.settings.work_dir)
-            error = checks.account_mismatch(found["user"], row["service_account"])
+            error = checks.account_mismatch(found["user"], row["username"])
         except RunError as e:
             error = str(e)
         except Exception as e:
@@ -93,7 +93,7 @@ def answer_token_requests(worker: Any, conn: Conn) -> int:
                     worker.settings.work_dir,
                 )
         except RunError as e:
-            error = str(e).replace(" as the service account", "")
+            error = str(e).replace(" as the connection's account", "")
         except Exception as e:
             log.exception("Personal token request %s failed unexpectedly", row["id"])
             error = f"Internal error: {type(e).__name__}"

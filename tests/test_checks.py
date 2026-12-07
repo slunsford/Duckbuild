@@ -61,7 +61,7 @@ def test_validate_button_reports_a_token_for_another_account(admin, worker, sql)
 
 def test_a_connection_that_cant_sign_in_fails_with_motherducks_reason(admin, worker, sql):
     def refused(token, work_dir):
-        raise RunError("Couldn't connect to MotherDuck as the service account: invalid token")
+        raise RunError("Couldn't connect to MotherDuck as the connection's account: invalid token")
 
     worker.check_account = refused
     check_work.answer_pending(worker)
@@ -70,14 +70,14 @@ def test_a_connection_that_cant_sign_in_fails_with_motherducks_reason(admin, wor
     assert c["checked_as"] is None
 
 
-def test_renaming_the_service_account_checks_again(admin, worker, sql):
+def test_renaming_the_username_checks_again(admin, worker, sql):
     browser, _ = admin
     worker.check_account = lambda token, work_dir: {"user": "prod_sa", "databases": 0, "shares": 0}
     check_work.answer_pending(worker)
     c = connection(sql)
     browser.post(
         f"/admin/connections/{c['id']}",
-        data={"name": "Prod writer", "service_account": "other_sa", "token": ""},
+        data={"name": "Prod writer", "username": "other_sa", "token": ""},
     )
     assert connection(sql)["check_requested_at"] is not None
     check_work.answer_pending(worker)
@@ -250,7 +250,7 @@ def test_a_refused_token_shows_motherducks_reason_alone():
     from duckbuild.worker.motherduck import refusal
 
     raw = (
-        "Couldn't connect to MotherDuck as the service account: Invalid Input Error: Initialization function"
+        "Couldn't connect to MotherDuck as the connection's account: Invalid Input Error: Initialization function"
         ' "motherduck_duckdb_cpp_init" from file "/tmp/x.duckdb_extension" threw an exception: "Invalid Error:'
         " Request failed: Your request is not authenticated. Please check your MotherDuck token. (Jwt is not"
         " in the form of Header.Payload.Signature, request id: 'abc')\""
@@ -265,7 +265,7 @@ def test_creating_a_connection_with_a_token_opens_its_page_to_show_the_check(adm
     browser, _ = admin
     response = browser.post(
         "/admin/connections",
-        data={"name": "Staging", "service_account": "staging_sa", "token": "md_staging_token_wxyz"},
+        data={"name": "Staging", "username": "staging_sa", "token": "md_staging_token_wxyz"},
         follow_redirects=False,
     )
     c = connection(sql, "Staging")
@@ -275,10 +275,12 @@ def test_creating_a_connection_with_a_token_opens_its_page_to_show_the_check(adm
 
     worker.check_account = lambda token, work_dir: {"user": "someone_else", "databases": 0, "shares": 0}
     check_work.answer_pending(worker)
-    assert "signs in as someone_else, not staging_sa" in browser.get(f"/admin/connections/{c['id']}/check").text
+    assert (
+        "signs in as someone_else, not staging_sa" in browser.get(f"/admin/connections/{c['id']}/check").text
+    )
 
     # Without a token there's nothing to check, so it goes back to the list.
     blank = browser.post(
-        "/admin/connections", data={"name": "Later", "service_account": "later_sa"}, follow_redirects=False
+        "/admin/connections", data={"name": "Later", "username": "later_sa"}, follow_redirects=False
     )
     assert blank.headers["location"] == "/admin/connections?saved=1"

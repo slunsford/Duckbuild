@@ -264,7 +264,7 @@ def _page(
     keys = oidc.keys(ctx.conn)
     linked = bool(me["oidc_subject"]) and me["oidc_issuer"] == ctx.instance["oidc_issuer"]
     without_passkeys = ctx.conn.execute(
-        "select display_name from users u where disabled_at is null"
+        "select display_name from users u where kind = 'person' and disabled_at is null"
         " and not exists (select 1 from passkeys p where p.user_id = u.id) order by display_name"
     ).fetchall()
     return ctx.render(

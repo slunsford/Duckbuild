@@ -61,6 +61,7 @@ def test_settings_area_is_for_admins(app, admin):
         ("/admin/projects", "Projects"),
         ("/admin/connections", "Connections"),
         ("/admin/users", "People"),
+        ("/admin/service-accounts", "Service Accounts"),
         ("/admin/email", "Email"),
         ("/admin/branding", "Branding"),
         ("/admin/audit", "Audit Log"),
@@ -70,7 +71,7 @@ def test_settings_area_is_for_admins(app, admin):
         nav = page[
             page.index('class="section-nav"') : page.index("</nav>", page.index('class="section-nav"'))
         ]
-        assert f'href="{path}" aria-current="page"' in nav and nav.count("<li>") == 9
+        assert f'href="{path}" aria-current="page"' in nav and nav.count("<li>") == 10
         assert 'class="has-sidebar has-section"' in page and "data-drawer-toggle" in page
         assert f"<h1>{label}</h1>" in page and 'class="tabs"' not in page
     # A section's inner pages are marked under it, with their own heading.
@@ -83,7 +84,9 @@ def test_settings_area_is_for_admins(app, admin):
     # On a phone or a tablet, coming to Settings or the docs from another page's icon opens their links.
     assert " ".join(browser.get("/").text.split()).count("data-drawer-arrive") == 4
     page = " ".join(browser.get("/admin/users").text.split())
-    assert page.count("data-drawer-arrive") == 2 and 'aria-controls="section-nav" data-drawer-arrive' not in page
+    assert (
+        page.count("data-drawer-arrive") == 2 and 'aria-controls="section-nav" data-drawer-arrive' not in page
+    )
     # The sections' column is open until it's folded away, which a cookie keeps.
     assert "section-folded" not in browser.get("/admin/users").text
     browser.cookies.set("duckbuild_section", "0")

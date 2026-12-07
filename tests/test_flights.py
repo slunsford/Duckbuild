@@ -569,7 +569,7 @@ def test_flight_pages(app, admin, sql, keys, worker, repo):
     browser, _ = admin
     browser.post(
         "/admin/connections",
-        data={"name": "Flights", "service_account": "ingest_sa", "token": "md_flights_token_1"},
+        data={"name": "Flights", "username": "ingest_sa", "token": "md_flights_token_1"},
     )
     response = browser.post("/projects/main/environments", data={**FLIGHTS, "flights_dir": "/pipelines/"})
     assert response.status_code in (200, 303), response.text

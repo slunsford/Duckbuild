@@ -438,7 +438,7 @@ def save_sources(conn: Conn, env: dict[str, Any], rows: list[dict[str, Any]], ac
 
 def _connections(conn: Conn) -> list[dict[str, Any]]:
     return conn.execute(
-        "select c.id, c.name, c.organization, c.service_account, c.token_secret_id is not null as has_token"
+        "select c.id, c.name, c.organization, c.username, c.token_secret_id is not null as has_token"
         " from connections c order by lower(c.organization) nulls last, lower(c.name)"
     ).fetchall()
 
@@ -557,7 +557,7 @@ def _connection_id(
 def _load(conn: Conn, project: str, slug: str) -> dict[str, Any]:
     env = conn.execute(
         "select e.*, e.ref_kind::text as ref_kind, p.slug as project_slug, p.name as project_name,"
-        " c.name as connection_name, c.organization, c.service_account, s.hint as token_hint,"
+        " c.name as connection_name, c.organization, c.username, s.hint as token_hint,"
         " s.created_at as token_set_at"
         " from environments e join projects p on p.id = e.project_id"
         " left join connections c on c.id = e.connection_id"
@@ -589,7 +589,7 @@ def old_environment_paths(ctx: Admin, rest: str = "") -> Response:
 def project_environments(ctx: Ctx, project_id: int) -> dict[str, Any]:
     """What the Environments tab shows of a project's environments."""
     envs = ctx.conn.execute(
-        "select e.*, e.ref_kind::text as ref_kind, c.name as connection_name, c.service_account,"
+        "select e.*, e.ref_kind::text as ref_kind, c.name as connection_name, c.username,"
         " c.token_secret_id is not null as has_token, p.slug as project_slug"
         " from environments e left join connections c on c.id = e.connection_id"
         " join projects p on p.id = e.project_id"

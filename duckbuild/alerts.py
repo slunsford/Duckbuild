@@ -415,7 +415,7 @@ def _failure(conn: Conn, run: dict[str, Any], base_url: str) -> mail.Message:
         subject=f"[{instance['name']}] {'Blocked' if blocked else 'Failed'}: {where}",
         headline=f"{where} {'is blocked' if blocked else 'failed'}",
         intro=(
-            f"Run #{run['id']} didn't start dbt: the service account is missing something the run reads. Its page"
+            f"Run #{run['id']} didn't start dbt: its MotherDuck account is missing something the run reads. Its page"
             " shows what, and can fix it and run it again."
             if blocked
             else f"Run #{run['id']} failed."

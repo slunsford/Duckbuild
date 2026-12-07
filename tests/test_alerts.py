@@ -178,7 +178,7 @@ def test_a_blocked_run_alerts_and_says_what_it_needs(worker, sql, job):
     from duckbuild.worker.errors import Blocked
 
     def prepare(*args):
-        raise Blocked("The service account has no database or share named ingest (attached as ingest).")
+        raise Blocked("The MotherDuck account has no database or share named ingest (attached as ingest).")
 
     worker.prepare_account = prepare
     worker.read_account = lambda token, work_dir, username=None: {"databases": [], "shares": []}

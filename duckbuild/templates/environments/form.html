@@ -82,7 +82,7 @@
       <label for="connection_id">Connection</label>
       <select id="connection_id" name="connection_id">
         {% for c in connections %}
-        <option value="{{ c.id }}" {% if values.get('connection_id')|string == c.id|string %}selected{% endif %}>{% if c.organization %}{{ c.organization }} · {% endif %}{{ c.name }} ({{ c.service_account }}){% if not c.has_token %} — no token{% endif %}</option>
+        <option value="{{ c.id }}" {% if values.get('connection_id')|string == c.id|string %}selected{% endif %}>{% if c.organization %}{{ c.organization }} · {% endif %}{{ c.name }} ({{ c.username }}){% if not c.has_token %} — no token{% endif %}</option>
         {% endfor %}
         <option value="new" {% if values.get('connection_id') == 'new' or not connections %}selected{% endif %}>New Connection…</option>
       </select>
@@ -92,7 +92,7 @@
     <div class="new-connection" data-for="dbt flights guides">
       {{ field("new_name", "Connection Name", values, errors) }}
       {{ field("new_organization", "Organization", values, errors, hint="Optional") }}
-      {{ field("new_service_account", "Service Account", values, errors) }}
+      {{ field("new_username", "Username", values, errors) }}
       {{ field("new_token", "Token", {}, errors, type="password", hint="Runs can't start until it's set.", attrs='autocomplete="off"') }}
     </div>
     {#- Not marked required: it's hidden for a guides environment, which has none, and the server checks it. #}

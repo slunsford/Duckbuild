@@ -32,7 +32,7 @@
   <p class="muted">Kept in Duckbuild only. <a href="/admin/projects/{{ project.slug }}/edit">Copy it to MotherDuck</a>.</p>
   {% else %}
   <dl class="details">
-    <dt>Copied To</dt><dd><a href="{{ env_url(project.slug, history.environment_slug) }}/settings/databases"><code>{{ history.database }}</code></a>, owned by {{ history.environment_name }} as {{ history.connection_name }} <span class="muted">{{ history.service_account }}</span></dd>
+    <dt>Copied To</dt><dd><a href="{{ env_url(project.slug, history.environment_slug) }}/settings/databases"><code>{{ history.database }}</code></a>, owned by {{ history.environment_name }} as {{ history.connection_name }} <span class="muted">{{ history.username }}</span></dd>
     <dt>Tables</dt><dd><code>runs</code>, <code>run_steps</code>, <code>run_nodes</code>, <code>flight_runs</code></dd>
     <dt>Last Copied</dt><dd>{% if history.copied_at %}{{ datetime(history.copied_at) }}{% else %}Not yet{% endif %}{% if history.waiting %} · {{ history.waiting }} run{{ "s" if history.waiting != 1 }} to copy{% endif %}</dd>
   </dl>
@@ -52,7 +52,7 @@
   {% else %}
   <dl class="details">
     <dt>Environment</dt><dd>{{ s.environment_name }}{% if not semantic.built %} <span class="status status-warn">No Successful Build Yet</span>{% endif %}</dd>
-    <dt>Connection</dt><dd>{{ s.connection_name }} <span class="muted">{{ s.service_account }}</span></dd>
+    <dt>Connection</dt><dd>{{ s.connection_name }} <span class="muted">{{ s.username }}</span></dd>
     <dt>Reads</dt><dd>{% if s.through_share %}Through the share <code>{{ semantic.share.name if semantic.share else "" }}</code>, attached as <code>{{ s.target_database }}</code>{% else %}<code>{{ s.target_database }}</code> directly{% endif %}</dd>
     {% if s.through_share %}
     <dt>Tables</dt><dd>{{ semantic_tables[s.semantic_tables] }}{% if s.semantic_tables == "semantic_models" and semantic.share and semantic.share.include_pattern is not none %}: <code>{{ semantic.share.include_pattern|join(", ") or "none yet" }}</code>{% if semantic.share.secure_views %}, with only the columns the semantic models read from {{ semantic.share.secure_views|length }} of them{% endif %}{% endif %}</dd>

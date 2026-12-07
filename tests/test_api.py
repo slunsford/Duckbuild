@@ -80,13 +80,13 @@ def test_a_role_caps_the_scopes_its_tokens_can_have(app, admin, sql):
     browser, _ = admin
     operator = make_viewer(app, browser, "operator")
     refused = operator.post("/account/tokens", data={"label": "x", "control_scope": "admin", "expires": "30"})
-    assert refused.status_code == 422 and "Your role caps it" in refused.text
+    assert refused.status_code == 422 and "up to what the role allows" in refused.text
     assert 'value="admin"' not in operator.get("/account").text
     assert 'value="admin"' in browser.get("/account").text
     # Viewers are for the data going into BI: their tokens only query metrics, never see Duckbuild itself.
     viewer = make_viewer(app, browser)
     refused = viewer.post("/account/tokens", data={"label": "x", "control_scope": "read", "query": "on"})
-    assert refused.status_code == 422 and "Your role caps it" in refused.text
+    assert refused.status_code == 422 and "up to what the role allows" in refused.text
     page = viewer.get("/account").text
     assert (
         'id="api-tokens"' in page and 'name="control_scope" value=""' in page and 'value="read"' not in page

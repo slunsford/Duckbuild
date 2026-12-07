@@ -28,7 +28,7 @@ SOURCE_KINDS = ("flights", "history", "database", "file")
 
 FLIGHTS = (
     "select e.id, e.slug, e.name, e.project_id, e.connection_id, e.target_database, e.source_name,"
-    " c.service_account, p.slug as project_slug, p.name as project_name,"
+    " c.username, p.slug as project_slug, p.name as project_name,"
     " (select s.name from environment_shares s where s.environment_id = e.id and s.managed"
     "  and s.removed_at is null order by s.id desc limit 1) as share_name,"
     " (select s.url from environment_shares s where s.environment_id = e.id and s.managed"
@@ -142,7 +142,7 @@ def readers(conn: Conn, flights: dict[str, Any]) -> list[dict[str, Any]]:
     A local environment has no service account; it lists the developers its share is granted to instead.
     """
     found = conn.execute(
-        "select e.id, e.name, e.slug, e.kind, e.connection_id, c.service_account, p.slug as project_slug,"
+        "select e.id, e.name, e.slug, e.kind, e.connection_id, c.username, p.slug as project_slug,"
         " p.name as project_name"
         " from environments e left join connections c on c.id = e.connection_id"
         " join projects p on p.id = e.project_id"
@@ -200,7 +200,7 @@ def reader_grants(owner_connection_id: int, found: list[dict[str, Any]]) -> list
             for d in reader["developers"]:
                 need(d["grantee_type"], d["grantee"], reader["name"], None)
         elif reader["connection_id"] != owner_connection_id:
-            need("user", reader["service_account"], reader["name"], reader["connection_id"])
+            need("user", reader["username"], reader["name"], reader["connection_id"])
     return list(grants.values())
 
 
