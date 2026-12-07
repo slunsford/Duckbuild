@@ -449,8 +449,13 @@ def test_a_schedule_paces_a_flights_job(worker, sql, keys, repo):
     follow(worker)
     assert landings.fire_due(sql, cutoff - timedelta(minutes=30)) == 0
 
-    # At the time itself it builds what has landed, without the flight that hasn't.
+    # At the time itself it builds what has landed, without the flight due in the window that hasn't.
     later = next_time()
+    due = (later - timedelta(minutes=30)).astimezone(UTC)
+    sql.execute(
+        "insert into flight_schedules (flight_id, cron, timezone) values (%s, %s, 'UTC')",
+        (events, f"{due.minute} {due.hour} * * *"),
+    )
     Scheduler(worker.settings, now=lambda: later + timedelta(seconds=30)).tick(sql)
     second = sql.execute("select max(id) as id from runs where job_id = %s", (job_id,)).fetchone()["id"]
     assert second != first
@@ -468,6 +473,38 @@ def test_a_schedule_paces_a_flights_job(worker, sql, keys, repo):
         "outcome": "skipped",
         "reason": "Nothing has landed since its last run, so there's nothing new to build.",
     }
+
+
+def test_all_waits_only_for_flights_due_in_the_window(worker, sql, keys, repo):
+    account, _, job_id = landed_setup(worker, sql, keys, repo, mode="all", watch=["orders", "events"])
+    ids = {r["name"]: r["id"] for r in sql.execute("select id, name from flights")}
+    now = datetime.now(UTC).replace(second=0, microsecond=0)
+    cutoff = now + timedelta(hours=1)
+    sql.execute(
+        "insert into job_schedules (job_id, cron, timezone, next_run_at) values (%s, %s, 'UTC', %s)",
+        (job_id, f"{cutoff.minute} {cutoff.hour} * * *", cutoff),
+    )
+    # orders runs in the window; events runs once a day, hours from it.
+    daily = cutoff + timedelta(hours=6)
+    for name, cron in [("orders", "*/30 * * * *"), ("events", f"{daily.minute} {daily.hour} * * *")]:
+        sql.execute(
+            "insert into flight_schedules (flight_id, cron, timezone) values (%s, %s, 'UTC')",
+            (ids[name], cron),
+        )
+    assert landings.due(sql, job_id, cutoff, 120) == ["orders"]
+
+    account.add_run("orders", "SUCCEEDED", exit_code=0)
+    follow(worker)
+    assert landings.due(sql, job_id, cutoff, 120) == []
+    # events isn't due, so it doesn't hold the job until its time.
+    assert landings.fire_due(sql, cutoff - timedelta(minutes=30)) == 1
+
+    # Due in the window but blacked out, it isn't waited for either.
+    sql.execute(
+        "insert into flight_blackouts (flight_id, starts_at, ends_at) values (%s, '00:00', '23:59')",
+        (ids["orders"],),
+    )
+    assert landings.due(sql, job_id, cutoff + timedelta(days=1), 120) == []
 
 
 def test_a_failed_runs_landings_go_to_the_next_run(worker, sql, keys, repo):

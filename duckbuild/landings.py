@@ -8,8 +8,10 @@ run and test steps to the dbt sources reading the tables those flights wrote, an
 When it can't tell which tables were written, or which sources read them, it builds everything the job builds.
 
 A job with schedules runs at most once per scheduled time. Each time is a cutoff, with a window before it: inside
-the window the job starts once its landings have settled and none of its flights is still running; at the time
-itself it starts with whatever has landed since its last run, or skips the time if nothing has.
+the window the job starts once its landings have settled and none of its flights is still running, and, when it
+waits for all of them, once each flight scheduled to run in the window has landed since; a flight that isn't, such
+as a daily one on another time, doesn't hold it up. At the time itself it starts with whatever has landed since its
+last run, or skips the time if nothing has.
 """
 
 import json
@@ -216,7 +218,8 @@ def fire_due(conn: Conn, now: datetime) -> int:
                 if now < cutoff["next_run_at"] - timedelta(minutes=job["landed_window_minutes"]):
                     continue
                 if running(conn, job["id"]) or (
-                    job["on_flights_landed"] == "all" and len(job["landed"]) < job["watching"]
+                    job["on_flights_landed"] == "all"
+                    and due(conn, job["id"], cutoff["next_run_at"], job["landed_window_minutes"])
                 ):
                     continue
             missing: list[str] = []
@@ -309,10 +312,52 @@ def running(conn: Conn, job_id: int) -> list[str]:
     ]
 
 
+def due(conn: Conn, job_id: int, cutoff: datetime, window_minutes: int) -> list[str]:
+    """The flights a job watches that are scheduled to run in the window before a cutoff and haven't landed since
+    the first such time. A Duckbuild schedule's times in a blackout window don't count, since it won't start then."""
+    start = cutoff - timedelta(minutes=window_minutes)
+    first: dict[int, tuple[str, datetime]] = {}
+    for s in conn.execute(
+        "select s.flight_id, f.name, s.cron, s.timezone, s.in_motherduck from job_flights w"
+        " join flights f on f.id = w.flight_id join flight_schedules s on s.flight_id = f.id"
+        " where w.job_id = %s and s.enabled",
+        (job_id,),
+    ).fetchall():
+        blackouts = (
+            []
+            if s["in_motherduck"]
+            else [
+                schedules.Blackout(**b)
+                for b in conn.execute(
+                    "select timezone, days::text as days, starts_at, ends_at from flight_blackouts"
+                    " where flight_id = %s",
+                    (s["flight_id"],),
+                ).fetchall()
+            ]
+        )
+        moment = start - timedelta(seconds=1)
+        while (
+            moment := schedules.next_run(s["cron"], s["timezone"], moment)
+        ) is not None and moment < cutoff:
+            if not any(b.covers(moment) for b in blackouts):
+                if s["flight_id"] not in first or moment < first[s["flight_id"]][1]:
+                    first[s["flight_id"]] = (s["name"], moment)
+                break
+    return sorted(
+        name
+        for flight_id, (name, since) in first.items()
+        if not conn.execute(
+            "select 1 from flight_landings where job_id = %s and flight_id = %s and landed_at >= %s limit 1",
+            (job_id, flight_id, since),
+        ).fetchone()
+    )
+
+
 def fire_cutoff(conn: Conn, job: dict[str, Any], due_at: datetime) -> tuple[str, str, int | None]:
     """A flights landed job's scheduled time: it runs with whatever has landed since its last run, even if some
     of its flights haven't landed or are still running, and skips the time if nothing has. Returns the outcome,
-    the reason and the run."""
+    the reason and the run. The flights it went without are those still running or scheduled to run in the window
+    and not yet landed, so a flight that wasn't due, such as a daily one on another time, isn't named."""
     landed = [
         r["name"]
         for r in conn.execute(
@@ -323,17 +368,10 @@ def fire_cutoff(conn: Conn, job: dict[str, Any], due_at: datetime) -> tuple[str,
     ]
     if not landed:
         return "skipped", "Nothing has landed since its last run, so there's nothing new to build.", None
+    window = conn.execute("select landed_window_minutes from jobs where id = %s", (job["id"],)).fetchone()
+    assert window is not None
     without = sorted(
-        set(running(conn, job["id"]))
-        | {
-            r["name"]
-            for r in conn.execute(
-                "select f.name from job_flights w join flights f on f.id = w.flight_id where w.job_id = %(job)s"
-                " and not exists (select 1 from flight_landings l where l.job_id = %(job)s and l.flight_id = f.id"
-                f"   and (l.run_id is null or l.run_id in ({UNBUILT})))",
-                {"job": job["id"]},
-            ).fetchall()
-        }
+        (set(running(conn, job["id"])) | set(due(conn, job["id"], due_at, window["landed_window_minutes"])))
         - set(landed)
     )
     reason = f"Its time at {_fmt(due_at)} came: {_names(landed)} landed"
