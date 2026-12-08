@@ -162,6 +162,30 @@ def test_changed_flights_run_once_deployed(worker, sql, keys, repo):
     assert "orders's run 2: failed" in log and "  done" in log
 
 
+def test_a_deploys_runs_show_on_the_flight_and_the_deploy(app, admin, worker, sql, keys, repo):
+    account = FakeAccount()
+    worker.flight_api = account.open
+    env_id = flights_env(sql, keys)
+    write_flight(repo, "orders", meta={"name": "orders"})
+    run_id = deploy(worker, sql, env_id)
+    row = sql.execute("select * from flight_runs").fetchone()
+    assert (row["run_number"], row["trigger"], row["deploy_run_id"], row["status"]) == (
+        1,
+        "deploy",
+        run_id,
+        "succeeded",
+    )
+    assert row["log"]
+
+    browser, _ = admin
+    flight_page = browser.get("/ingest/flights/orders").text
+    assert "Started by deploy #" in flight_page and "fa-rocket" in flight_page
+    run_page = browser.get(f"/ingest/flights/orders/runs/{row['id']}").text
+    assert f'<a href="/runs/{run_id}">deploy #{run_id}</a>' in run_page
+    deploy_page = browser.get(f"/runs/{run_id}").text
+    assert "Flight Runs" in deploy_page and f"/ingest/flights/orders/runs/{row['id']}" in deploy_page
+
+
 def test_a_flight_that_doesnt_match_after_deploying_isnt_run(worker, sql, keys, repo):
     account = FakeAccount()
     worker.flight_api = account.open
@@ -327,9 +351,8 @@ def test_a_failed_pull_request_run_fails_its_check(app, sql, keys, worker, hub, 
         "| orders | Changes main.py; runs once deployed |"
         f" [Failed](http://testserver/runs/{run['id']}/flights/{kept}) |" in done["output"]["summary"]
     )
-    assert (
-        "Production's latest run of it" not in done["output"]["text"]
-    )  # Nothing has read production's runs yet.
+    # The deploy recorded the run it started, so the check compares with it.
+    assert "Production's latest run of it succeeded." in done["output"]["text"]
     [comment] = hub.to("/issues/7/comments", "POST")
     assert "#### Flights: Ingest" in comment["body"]
 
@@ -457,7 +480,12 @@ def test_a_check_says_what_each_run_loaded_beside_production(app, admin, worker,
     assert got["no_rows"] == ["ingest.main.none"] and got["url"].endswith(f"/flights/{run['id']}")
 
     # It never counts as a run of the real flight.
-    assert sql.execute("select count(*) as n from flight_runs where run_number <> 90").fetchone()["n"] == 0
+    assert (
+        sql.execute(
+            "select count(*) as n from flight_runs where run_number <> 90 and trigger is distinct from 'deploy'"
+        ).fetchone()["n"]
+        == 0
+    )
 
 
 def test_change_words():

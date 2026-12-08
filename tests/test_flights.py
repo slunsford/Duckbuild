@@ -604,7 +604,10 @@ def test_flight_pages(app, admin, sql, keys, worker, repo):
     ).fetchone()["id"]
     sql.execute("update flights set alert_state = 'failing', failing_since_id = %s", (failed,))
     page = " ".join(browser.get("/").text.split())
-    assert 'Failing</span> <a href="/ingest/flights/orders">orders</a> <span class="muted">flight in Ingest' in page
+    assert (
+        'Failing</span> <a href="/ingest/flights/orders">orders</a> <span class="muted">flight in Ingest'
+        in page
+    )
     assert f'href="/ingest/flights/orders/runs/{failed}">run #7</a>' in page
     sql.execute("update flights set alert_state = 'ok', failing_since_id = null")
     sql.execute("delete from flight_runs")

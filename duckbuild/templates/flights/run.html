@@ -14,7 +14,7 @@
 <header class="page-header">
   <div>
     <h1>{{ label }} {{ flight_status(run.status) }}</h1>
-    <p class="page-subtitle">{{ flight_started(run) }}</p>
+    <p class="page-subtitle">{% if run.trigger == "deploy" and run.deploy_run_id %}Started by <a href="/runs/{{ run.deploy_run_id }}">deploy #{{ run.deploy_run_id }}</a>{% else %}{{ flight_started(run) }}{% endif %}</p>
   </div>
   <div class="header-actions">
     {% if motherduck_url %}<a class="button" href="{{ motherduck_url }}" target="_blank" rel="noopener"><i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>Open in MotherDuck</a>{% endif %}

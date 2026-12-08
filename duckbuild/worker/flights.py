@@ -200,7 +200,7 @@ def deploy(worker: Worker, conn: Conn, run: dict[str, Any]) -> None:
         setup = _setup(worker, conn, run, env, log_writer, run_dir)
         worker._deployment_started(conn, run["id"], log_writer)
         with worker.flight_api(token, worker.settings.work_dir) as api:
-            status = _deploy(worker, conn, api, env, run, setup, heartbeat, log_writer)
+            status = _deploy(worker, conn, api, env, run, setup, heartbeat, log_writer, token)
         _missing(conn, env, setup.found, setup.problems, log_writer)
         worker._finish(conn, run["id"], status, exit_code=0 if status == "success" else 1)
     except Cancelled:
@@ -229,6 +229,7 @@ def _deploy(
     setup: Setup,
     heartbeat: process.Heartbeat,
     log_writer: process.RunLog,
+    token: str,
 ) -> str:
     ok = not setup.problems
     plans = _plan(conn, api, env, setup)
@@ -292,6 +293,11 @@ def _deploy(
             [(p.flight.name, p.flight_id, p.flight.max_runtime_sec) for p in to_run],
             heartbeat,
             log_writer,
+            started=lambda _name, flight_id, found: _record_deploy_run(conn, env, run, flight_id, found),
+            polled=lambda _name, flight_id, found: _update_deploy_run(conn, env, flight_id, found),
+            finished=lambda _name, flight_id, _result, _found: _finish_deploy_run(
+                worker, conn, api, env, flight_id, token
+            ),
         )
         ok = all(r["status"] == "succeeded" for r in results.values())
     if ok:
@@ -395,6 +401,55 @@ def _verify(api: Any, pushed: list[Plan], log_writer: process.RunLog) -> bool:
     return ok
 
 
+def _record_deploy_run(
+    conn: Conn, env: dict[str, Any], run: dict[str, Any], flight_id: str, started: dict[str, Any]
+) -> None:
+    """Record a run the deploy started as it starts, so the flight's page and the deploy's show it going. Reading
+    the flight's runs then follows it like any other, and finds it already known."""
+    values = run_values(started)
+    conn.execute(
+        "insert into flight_runs (flight_id, run_number, run_uuid, status, is_scheduled, flight_version,"
+        " started_by, created_at, started_at, trigger, deploy_run_id)"
+        " select f.id, %(run_number)s, %(run_uuid)s, %(status)s, %(is_scheduled)s, %(flight_version)s,"
+        " %(started_by)s, coalesce(%(created_at)s, now()), %(started_at)s, 'deploy', %(deploy)s"
+        " from flights f where f.environment_id = %(env)s and f.flight_id = %(flight_id)s"
+        " on conflict (flight_id, run_number) do update set trigger = 'deploy', deploy_run_id = excluded.deploy_run_id",
+        {**values, "env": env["id"], "flight_id": flight_id, "deploy": run["id"]},
+    )
+
+
+def _update_deploy_run(conn: Conn, env: dict[str, Any], flight_id: str, found: dict[str, Any]) -> None:
+    """Keep a run the deploy is waiting on up to date while it goes, since the worker's usual reading of runs waits
+    behind the deploy."""
+    values = run_values(found)
+    conn.execute(
+        "update flight_runs r set status = %(status)s, flight_version = %(flight_version)s,"
+        " started_at = %(started_at)s from flights f where f.id = r.flight_id and f.environment_id = %(env)s"
+        " and f.flight_id = %(flight_id)s and r.run_number = %(run_number)s and r.status in ('pending', 'running')",
+        {**values, "env": env["id"], "flight_id": flight_id},
+    )
+
+
+def _finish_deploy_run(
+    worker: Worker, conn: Conn, api: Any, env: dict[str, Any], flight_id: str, token: str
+) -> None:
+    """Record how a run the deploy waited on ended, with its log and alerts, as reading the flight's runs does.
+    If someone's watching it, its page may be recording that already."""
+    locked = conn.execute("select pg_try_advisory_lock(%s, %s) as ok", (LOCK_SPACE, env["id"])).fetchone()
+    if not (locked and locked["ok"]):
+        return
+    try:
+        flight = conn.execute(
+            "select * from flights where environment_id = %s and flight_id = %s", (env["id"], flight_id)
+        ).fetchone()
+        if flight is not None:
+            read_runs(worker, conn, api, flight, token)
+    except RunError as e:
+        log.warning("Couldn't record the end of a deploy's run of flight %s: %s", flight_id, e)
+    finally:
+        conn.execute("select pg_advisory_unlock(%s, %s)", (LOCK_SPACE, env["id"]))
+
+
 def _run_and_wait(
     worker: Worker,
     api: Any,
@@ -405,12 +460,14 @@ def _run_and_wait(
     at_once: int | None = None,
     started: Callable[[str, str, dict[str, Any]], None] | None = None,
     finished: Callable[[str, str, dict[str, Any], dict[str, Any] | None], None] | None = None,
+    polled: Callable[[str, str, dict[str, Any]], None] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Run each flight (name, id, max runtime) once, `at_once` at a time if given, and wait for them all. Returns each
     one's {status, run_number, tail}, where status is a run status, "not started" or "timed out". A flight in `limited`
     ran under that many seconds' limit, so a run cut off near it was stopped by the limit, not by a fault.
-    `started` is called as each run starts, with its name, id and run as MotherDuck has it, and `finished` as it ends, with
-    its name, id, result and run (None when Duckbuild stopped waiting for it)."""
+    `started` is called as each run starts, with its name, id and run as MotherDuck has it, `polled` each time a run
+    that's still going is read, the same way, and `finished` as it ends, with its name, id, result and run (None when
+    Duckbuild stopped waiting for it)."""
     results: dict[str, dict[str, Any]] = {}
     waiting = list(items)
     pending: dict[str, tuple[str, int, float]] = {}
@@ -438,6 +495,8 @@ def _run_and_wait(
             found = next((r for r in api.runs(flight_id, 5) if r["run_number"] == number), None)
             status = flights.run_status(found.get("status"), found.get("exit_code")) if found else None
             if found is None or status not in flights.FINISHED:
+                if found is not None and polled:
+                    polled(name, flight_id, found)
                 if time.monotonic() > deadline:
                     del pending[name]
                     log_writer.write(f"Stopped waiting for {name}'s run {number}.")
