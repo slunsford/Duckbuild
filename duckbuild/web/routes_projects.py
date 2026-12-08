@@ -21,7 +21,7 @@ PROJECT_FIELDS = ("slug", "name", "repo_url", "dbt_project_dir", "pages_dir")
 # Pages under /admin/projects/ that a project's own page would hide.
 PROJECT_PAGES = frozenset({"new", "import"})
 # Pages the picker can return to: lists of the current project. A detail page belongs to one project.
-SWITCH_TARGETS = {"/", "/runs", "/jobs", "/environments"}
+SWITCH_TARGETS = {"/", "/runs", "/runs/flights", "/jobs", "/environments"}
 
 
 # The picker

@@ -7,7 +7,7 @@
 </a>
 {%- endmacro -%}
 {%- set path = request.url.path -%}
-{#- The Deploy page has tabs for runs, jobs and environments, and an environment's pages sit under it:
+{#- The Deploy page has tabs for runs, flight runs, jobs and environments, and an environment's pages sit under it:
     /<project>/<environment>/…, and /projects/<project>/environments/… for creating and reconciling them. -#}
 {%- set in_deploy = path.startswith(('/jobs', '/runs', '/tasks', '/environments', '/projects/'))
     or (ctx is defined and ctx and path.split('/')[1] in ctx.projects|map(attribute='slug')) -%}
@@ -130,8 +130,8 @@
       <a href="/runs" data-tip="Deploy" {% if in_deploy %}aria-current="page"{% endif %}><i class="fa-solid fa-rocket" aria-hidden="true"></i><span>Deploy</span></a>
       {#- Its tabs, indented beneath it in the expanded sidebar; the rail hides them. #}
       <div class="site-subnav">
-        {%- set deploy_tab = '/runs' if path.startswith('/runs') else '/jobs' if path.startswith('/jobs') else '/environments' %}
-        {% for href, label in [("/runs", "Runs"), ("/jobs", "Jobs"), ("/environments", "Environments")] %}
+        {%- set deploy_tab = '/runs/flights' if path.startswith('/runs/flights') else '/runs' if path.startswith('/runs') else '/jobs' if path.startswith('/jobs') else '/environments' %}
+        {% for href, label in [("/runs", "Runs"), ("/runs/flights", "Flights"), ("/jobs", "Jobs"), ("/environments", "Environments")] %}
         <a href="{{ href }}" {% if in_deploy and deploy_tab == href %}aria-current="page"{% endif %}>{{ label }}</a>
         {% endfor %}
       </div>

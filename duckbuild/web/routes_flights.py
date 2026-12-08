@@ -14,6 +14,8 @@ from duckbuild.web.context import Admin, Ctx, NotFound, Operator
 from duckbuild.web.routes_alerts import recipients_for
 from duckbuild.web.routes_schedules import _posted_schedule, blackouts_for, posted_blackout
 
+# The Deploy page's Flights tab, at /runs/flights.
+router = APIRouter()
 # At /<project>/<environment>/…; included with the other environment pages.
 scoped = APIRouter(prefix="/{project}")
 
@@ -81,6 +83,71 @@ def _with_schedules(conn: Conn, rows: list[dict[str, Any]]) -> list[dict[str, An
         f["next_at"] = min((t for t in times if t is not None), default=None)
         f["remind"] = f["remind_to_schedule"] and not mine and f["missing_since"] is None
     return rows
+
+
+# The flight runs list's status choices, as flights/detail.html labels them.
+FLIGHT_RUN_STATUSES = {
+    "requested": "Starting",
+    "pending": "Pending",
+    "running": "Running",
+    "succeeded": "Succeeded",
+    "failed": "Failed",
+    "interrupted": "Interrupted",
+    "cancelled": "Cancelled",
+    "error": "Didn't Start",
+}
+
+# What the filter on the flight runs list matches each word against: the run's number (with or without #), its
+# flight, its environment, and who started it, in MotherDuck or in Duckbuild.
+FLIGHT_RUN_MATCHES = (
+    "(ltrim(w, '#') = r.run_number::text"
+    " or f.name ilike '%%' || w || '%%' or e.name ilike '%%' || w || '%%'"
+    " or r.started_by ilike '%%' || w || '%%' or u.display_name ilike '%%' || w || '%%')"
+)
+
+
+@router.get("/runs/flights")
+def list_flight_runs(
+    ctx: Operator, environment: str | None = None, before: int | None = None, q: str = "", status: str = ""
+) -> Response:
+    """Every run of the project's flights, newest first, 50 at a time: in one environment, with a status, or whose
+    number, flight, environment or starter has every word typed in the filter."""
+    status = status if status in FLIGHT_RUN_STATUSES else ""
+    rows = ctx.conn.execute(
+        "select r.*, f.name as flight_name, e.name as environment_name, e.slug, p.slug as project_slug"
+        " from flight_runs r join flights f on f.id = r.flight_id join environments e on e.id = f.environment_id"
+        " join projects p on p.id = e.project_id left join users u on u.id = r.requested_by"
+        " where e.project_id = %(project)s and (%(env)s::text is null or e.slug = %(env)s)"
+        " and (%(before)s::bigint is null or r.id < %(before)s) and (%(status)s = '' or r.status = %(status)s)"
+        # A run without a number or a starter has nulls there, which must count as no match.
+        f" and not exists (select 1 from unnest(%(words)s::text[]) w where not coalesce({FLIGHT_RUN_MATCHES}, false))"
+        " order by r.id desc limit 50",
+        {
+            "env": environment,
+            "before": before,
+            "project": ctx.project_id,
+            "status": status,
+            "words": q.split(),
+        },
+    ).fetchall()
+    for r in rows:
+        r["flight_url"] = flight_url({"name": r["flight_name"]}, ctx.env_path(r["project_slug"], r["slug"]))
+    environments = ctx.conn.execute(
+        "select slug, name, kind, production from environments where project_id = %s and kind = 'flights'"
+        " order by production desc, name",
+        (ctx.project_id,),
+    ).fetchall()
+    return ctx.render(
+        "flights/list.html",
+        runs=rows,
+        environment=environment,
+        environments=environments,
+        older=rows[-1]["id"] if len(rows) == 50 else None,
+        active=any(r["status"] in flights.ACTIVE for r in rows),
+        q=q,
+        status=status,
+        statuses=FLIGHT_RUN_STATUSES,
+    )
 
 
 def _flights_environment(conn: Conn, project: str, slug: str) -> dict[str, Any]:

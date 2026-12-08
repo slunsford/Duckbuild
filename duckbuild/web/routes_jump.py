@@ -13,6 +13,7 @@ router = APIRouter()
 PAGES = [
     ("/", "Dashboard", "fa-solid fa-gauge-high", "overview stats trends"),
     ("/runs", "Runs", "fa-solid fa-play", "history logs"),
+    ("/runs/flights", "Flights", "fa-solid fa-paper-plane", "flight runs motherduck"),
     ("/jobs", "Jobs", "fa-solid fa-list-check", "schedules triggers"),
     (
         "/environments",

@@ -217,6 +217,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(routes_docs.router)
     app.include_router(routes_environments.router)
     app.include_router(routes_environments.legacy)
+    # Before the runs' own pages, or /runs/{run_id} would take /runs/flights.
+    app.include_router(routes_flights.router)
     app.include_router(routes_runs.router)
     app.include_router(routes_tasks.router)
     app.include_router(routes_schedules.router)

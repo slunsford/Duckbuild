@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% from "_macros.html" import datetime, deploy_header with context %}
+{% from "_status.html" import environment_icon, flight_status, flight_trigger %}
+{% block title %}Flights{% endblock %}
+{% block content %}
+{{ deploy_header("/runs/flights") }}
+{#- The filter keeps the environment, and the environment links keep the filter. #}
+{%- set kept = {"q": q, "status": status}|dictsort|selectattr(1)|list %}
+<div class="runs-toolbar">
+{% if environments|length > 1 %}
+<nav class="filter-bar" id="flight-runs-environments" aria-label="Filter by Environment">
+  <a href="/flights{% if kept %}?{{ kept|urlencode }}{% endif %}" {% if not environment %}aria-current="page"{% endif %}>All</a>
+  {% for e in environments %}<a href="/runs/flights?{{ ([("environment", e.slug)] + kept)|urlencode }}" {% if e.slug == environment %}aria-current="page"{% endif %}>{{ environment_icon(e) }}{{ e.name }}</a>{% endfor %}
+</nav>
+{% endif %}
+
+{#- Filters as you type, across every flight run rather than only the 50 shown; without script, Enter sends it. #}
+<form class="runs-filter" method="get" action="/runs/flights" role="search"
+      hx-get="/runs/flights" hx-trigger="input delay:300ms, change, search" hx-target="#flight-runs-results" hx-select="#flight-runs-results" hx-swap="outerHTML" hx-select-oob="#flight-runs-environments" hx-push-url="true">
+  {% if environment %}<input type="hidden" name="environment" value="{{ environment }}">{% endif %}
+  <select name="status" aria-label="Status">
+    <option value="">Any Status</option>
+    {% for key, label in statuses.items() %}<option value="{{ key }}" {% if key == status %}selected{% endif %}>{{ label }}</option>{% endfor %}
+  </select>
+  <div class="filter-box" data-filter-field>
+    <label class="filter-box-field">
+      <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+      <input type="search" name="q" value="{{ q }}" placeholder="Filter flight runs" title="By number, flight, environment or who started it" aria-label="Filter Flight Runs" autocomplete="off" spellcheck="false">
+    </label>
+    <kbd class="filter-box-hint" aria-hidden="true" {% if q %}hidden{% endif %}>/</kbd>
+    <button class="filter-box-clear" type="button" aria-label="Clear the Filter" {% if not q %}hidden{% endif %}><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+  </div>
+</form>
+</div>
+
+{#- While a run shown is still going, the list reads itself again every few seconds. #}
+<div id="flight-runs-results" {% if active %}hx-get="{{ request.url }}" hx-trigger="every 5s" hx-select="#flight-runs-results" hx-target="this" hx-swap="outerHTML"{% endif %}>
+<table class="data-table">
+  <thead><tr><th>Run</th><th>Status</th><th>Flight</th><th>Environment</th><th>Started</th><th>Took</th></tr></thead>
+  <tbody>
+    {% for r in runs %}
+    <tr>
+      <td class="card-head"><a href="{{ r.flight_url }}/runs/{{ r.id }}">{% if r.run_number %}#{{ r.run_number }}{% else %}Starting{% endif %}</a></td>
+      <td class="card-head">{{ flight_status(r.status) }}</td>
+      <td data-label="Flight"><a href="{{ r.flight_url }}">{{ r.flight_name }}</a></td>
+      <td data-label="Environment"><a href="{{ env_url(r.project_slug, r.slug) }}">{{ r.environment_name }}</a></td>
+      <td data-label="Started">{{ flight_trigger(r) }} {{ datetime(r.started_at or r.created_at) }}</td>
+      <td data-label="Took">{% if r.started_at and r.ended_at %}{{ (r.ended_at - r.started_at).total_seconds()|duration }}{% endif %}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="6" class="muted">{% if q or status %}No flight runs match.{% else %}No flight runs yet.{% endif %}</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% if older %}<p><a class="button" href="/runs/flights?{{ ([("before", older)] + ([("environment", environment)] if environment else []) + kept)|urlencode }}">Older Runs</a></p>{% endif %}
+</div>
+{% endblock %}

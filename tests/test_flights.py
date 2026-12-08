@@ -1,5 +1,6 @@
 import contextlib
 import json
+import re
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -667,3 +668,44 @@ def test_a_deploy_reminds_its_recipients_to_schedule_new_flights(worker, sql, ke
     # Once one has a schedule, it's not named again; a deploy that creates nothing reminds no one.
     second = deploy(worker, sql, env_id)
     assert alerts.on_new_flights(sql, second, "http://x") is None
+
+
+def test_the_flights_tab_lists_every_flight_run(admin, sql, keys):
+    browser, _ = admin
+    ingest_id = flights_env(sql, keys)
+    events_id = flights_env(
+        sql, keys, slug="events", name="Events", target_database="events", source_name="events"
+    )
+    ids = {}
+    for env_id, name in ((ingest_id, "orders"), (events_id, "clicks")):
+        ids[name] = sql.execute(
+            "insert into flights (environment_id, name, path, flight_id) values (%s, %s, %s, %s) returning id",
+            (env_id, name, f"flights/{name}", str(uuid.uuid4())),
+        ).fetchone()["id"]
+    orders = sql.execute(
+        "insert into flight_runs (flight_id, run_number, status, started_by) values (%s, 7, 'succeeded', 'ingest_sa')"
+        " returning id",
+        (ids["orders"],),
+    ).fetchone()["id"]
+    clicks = sql.execute(
+        "insert into flight_runs (flight_id, run_number, status, trigger) values (%s, 3, 'failed', 'schedule')"
+        " returning id",
+        (ids["clicks"],),
+    ).fetchone()["id"]
+
+    def listed(query):
+        page = browser.get(f"/runs/flights?{query}").text
+        return {int(n) for n in re.findall(r'/flights/\w+/runs/(\d+)">#', page)}
+
+    page = browser.get("/runs/flights").text
+    assert 'href="/runs/flights" aria-current="page"' in page
+    assert 'href="/runs" aria-current="page"' not in page
+    assert listed("") == {orders, clicks}
+    assert listed("environment=events") == {clicks}
+    assert listed("status=failed") == {clicks}
+    assert listed("q=orders") == {orders}
+    assert listed("q=%237") == {orders}
+    assert listed("q=ingest_sa") == {orders}
+    assert listed("q=events+orders") == set()
+    assert listed("status=nope") == {orders, clicks}
+    assert "No flight runs match." in browser.get("/runs/flights?q=nothing").text

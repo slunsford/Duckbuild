@@ -101,7 +101,7 @@
 ) }}
 {%- endmacro %}
 
-{# The Deploy page: its title, its tabs (runs, the jobs that start them, and the environments they run in) and, from a call block,
+{# The Deploy page: its title, its tabs (runs, flight runs, the jobs that start runs, and the environments they run in) and, from a call block,
    the current tab's actions. Import it `with context`. #}
 {% macro deploy_header(current) -%}
 <header class="page-header">
@@ -111,6 +111,7 @@
 <nav class="tabs" aria-label="Deploy">
   {% for href, label, glyph in [
     ("/runs", "Runs", "fa-solid fa-play"),
+    ("/runs/flights", "Flights", "fa-solid fa-paper-plane"),
     ("/jobs", "Jobs", "fa-solid fa-list-check"),
     ("/environments", "Environments", "fa-solid fa-layer-group"),
   ] %}
