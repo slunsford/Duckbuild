@@ -79,7 +79,12 @@ def jump(ctx: Viewer, docs: str = "") -> Response:
     ).fetchall()
     return ctx.render(
         "_jump.html",
-        pages=[PAGES[0], *_docs_pages(ctx), *PAGES[1:]],
+        # Flights only while the project has a flights environment, as on the Deploy page.
+        pages=[
+            PAGES[0],
+            *_docs_pages(ctx),
+            *[p for p in PAGES[1:] if p[0] != "/runs/flights" or any(t[0] == p[0] for t in ctx.deploy_tabs)],
+        ],
         settings=SETTINGS_SECTIONS if admin else [],
         environments=environments,
         jobs=jobs,

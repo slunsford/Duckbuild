@@ -672,6 +672,11 @@ def test_a_deploy_reminds_its_recipients_to_schedule_new_flights(worker, sql, ke
 
 def test_the_flights_tab_lists_every_flight_run(admin, sql, keys):
     browser, _ = admin
+    make_env(sql, keys)
+    # A project without a flights environment has no Flights tab.
+    assert 'href="/runs/flights"' not in browser.get("/runs").text
+    assert 'href="/runs/flights"' not in browser.get("/jump").text
+    assert browser.get("/runs/flights", follow_redirects=False).headers["location"] == "/runs"
     ingest_id = flights_env(sql, keys)
     events_id = flights_env(
         sql, keys, slug="events", name="Events", target_database="events", source_name="events"
@@ -709,3 +714,4 @@ def test_the_flights_tab_lists_every_flight_run(admin, sql, keys):
     assert listed("q=events+orders") == set()
     assert listed("status=nope") == {orders, clicks}
     assert "No flight runs match." in browser.get("/runs/flights?q=nothing").text
+    assert 'href="/runs/flights"' in browser.get("/jump").text

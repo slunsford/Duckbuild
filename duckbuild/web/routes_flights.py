@@ -112,6 +112,14 @@ def list_flight_runs(
 ) -> Response:
     """Every run of the project's flights, newest first, 50 at a time: in one environment, with a status, or whose
     number, flight, environment or starter has every word typed in the filter."""
+    environments = ctx.conn.execute(
+        "select slug, name, kind, production from environments where project_id = %s and kind = 'flights'"
+        " order by production desc, name",
+        (ctx.project_id,),
+    ).fetchall()
+    if not environments:
+        # The tab is only there while the project has a flights environment, e.g. after switching projects.
+        return RedirectResponse("/runs", status_code=303)
     status = status if status in FLIGHT_RUN_STATUSES else ""
     rows = ctx.conn.execute(
         "select r.*, f.name as flight_name, e.name as environment_name, e.slug, p.slug as project_slug"
@@ -132,11 +140,6 @@ def list_flight_runs(
     ).fetchall()
     for r in rows:
         r["flight_url"] = flight_url({"name": r["flight_name"]}, ctx.env_path(r["project_slug"], r["slug"]))
-    environments = ctx.conn.execute(
-        "select slug, name, kind, production from environments where project_id = %s and kind = 'flights'"
-        " order by production desc, name",
-        (ctx.project_id,),
-    ).fetchall()
     return ctx.render(
         "flights/list.html",
         runs=rows,

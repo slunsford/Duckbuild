@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import Annotated, Any
 from urllib.parse import quote
 
@@ -72,6 +73,24 @@ class Ctx:
         ).fetchall()
         prefix = "/docs/" if len(self.projects) == 1 else f"/docs/{self.project['slug']}/"
         return [(f"{prefix}{r['slug']}/", r["name"]) for r in rows]
+
+    @cached_property
+    def deploy_tabs(self) -> list[tuple[str, str, str]]:
+        """The Deploy page's tabs, as (path, label, icon). Flights is there only while the project has a flights
+        environment."""
+        flights = (
+            self.project is not None
+            and self.conn.execute(
+                "select exists (select 1 from environments where project_id = %s and kind = 'flights') as found",
+                (self.project["id"],),
+            ).fetchone()["found"]
+        )
+        return [
+            ("/runs", "Runs", "fa-solid fa-play"),
+            *([("/runs/flights", "Flights", "fa-solid fa-paper-plane")] if flights else []),
+            ("/jobs", "Jobs", "fa-solid fa-list-check"),
+            ("/environments", "Environments", "fa-solid fa-layer-group"),
+        ]
 
     def host_change(self) -> dict[str, Any] | None:
         """The move to this host name, with what's left of it, for admins on the Settings pages."""

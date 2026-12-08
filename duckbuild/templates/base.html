@@ -131,7 +131,7 @@
       {#- Its tabs, indented beneath it in the expanded sidebar; the rail hides them. #}
       <div class="site-subnav">
         {%- set deploy_tab = '/runs/flights' if path.startswith('/runs/flights') else '/runs' if path.startswith('/runs') else '/jobs' if path.startswith('/jobs') else '/environments' %}
-        {% for href, label in [("/runs", "Runs"), ("/runs/flights", "Flights"), ("/jobs", "Jobs"), ("/environments", "Environments")] %}
+        {% for href, label, _ in (ctx.deploy_tabs if ctx is defined and ctx else []) %}
         <a href="{{ href }}" {% if in_deploy and deploy_tab == href %}aria-current="page"{% endif %}>{{ label }}</a>
         {% endfor %}
       </div>

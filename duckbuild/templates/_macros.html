@@ -101,7 +101,8 @@
 ) }}
 {%- endmacro %}
 
-{# The Deploy page: its title, its tabs (runs, flight runs, the jobs that start runs, and the environments they run in) and, from a call block,
+{# The Deploy page: its title, its tabs (runs, flight runs, the jobs that start runs, and the environments they run in;
+   see Ctx.deploy_tabs) and, from a call block,
    the current tab's actions. Import it `with context`. #}
 {% macro deploy_header(current) -%}
 <header class="page-header">
@@ -109,12 +110,7 @@
   {% if caller is defined %}<div class="header-actions">{{ caller() }}</div>{% endif %}
 </header>
 <nav class="tabs" aria-label="Deploy">
-  {% for href, label, glyph in [
-    ("/runs", "Runs", "fa-solid fa-play"),
-    ("/runs/flights", "Flights", "fa-solid fa-paper-plane"),
-    ("/jobs", "Jobs", "fa-solid fa-list-check"),
-    ("/environments", "Environments", "fa-solid fa-layer-group"),
-  ] %}
+  {% for href, label, glyph in ctx.deploy_tabs %}
   <a href="{{ href }}" {% if current == href %}aria-current="page"{% endif %}><i class="{{ glyph }}" aria-hidden="true"></i>{{ label }}</a>
   {% endfor %}
 </nav>
