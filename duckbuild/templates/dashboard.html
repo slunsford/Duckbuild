@@ -40,7 +40,8 @@
       {% if j.kind == "flight" %}{% set url = env_url(j.project_slug, j.slug) ~ "/flights/" ~ j.name|urlencode %}{% set run_url = url ~ "/runs/" ~ j.since_id %}
       {% else %}{% set url = "/jobs/" ~ j.id %}{% set run_url = "/runs/" ~ j.since_id %}{% endif %}
       <li><span class="status status-danger"><i class="fa-solid fa-circle-xmark" aria-hidden="true"></i>Failing</span> <a href="{{ url }}">{{ j.name }}</a>
-        <span class="muted">{% if j.kind == "flight" %}flight {% endif %}in {{ j.environment_name }}</span>
+        {#- A flight says which environment it's in only when there's more than one flights environment. #}
+        <span class="muted">{% if j.kind != "flight" %}in {{ j.environment_name }}{% elif ctx.flights_environments > 1 %}flight in {{ j.environment_name }}{% else %}flight{% endif %}</span>
         {% if j.since_id %}<span class="feed-meta">Since <a href="{{ run_url }}">run #{{ j.since_number or j.since_id }}</a></span>{% endif %}</li>
       {% endfor %}
     </ul>
@@ -94,7 +95,7 @@
       {% for f in flights %}
       {% set url = env_url(f.project_slug, f.slug) ~ "/flights/" ~ f.name|urlencode %}
       <tr>
-        <td class="card-head"><a href="{{ url }}">{{ f.name }}</a> <span class="muted">in <a href="{{ env_url(f.project_slug, f.slug) }}#flights">{{ f.environment_name }}</a></span></td>
+        <td class="card-head"><a href="{{ url }}">{{ f.name }}</a>{% if ctx.flights_environments > 1 %} <span class="muted">in <a href="{{ env_url(f.project_slug, f.slug) }}#flights">{{ f.environment_name }}</a></span>{% endif %}</td>
         <td data-label="Last Run">{% if f.last_run_id %}<a href="{{ url }}/runs/{{ f.last_run_id }}">{{ flight_status(f.last_status) }}</a> <span class="muted">{{ datetime(f.last_run_at) }}</span>{% else %}<span class="muted">Never</span>{% endif %}</td>
         <td data-label="Next Run">{% if f.next_at %}{{ datetime(f.next_at) }}{% elif not f.schedules %}<a class="status status-warn" href="{{ url }}#schedules">No Schedule</a>{% elif not f.schedules|selectattr("enabled")|list %}<span class="muted">Paused</span>{% else %}—{% endif %}</td>
       </tr>

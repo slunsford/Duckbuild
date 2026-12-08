@@ -75,19 +75,23 @@ class Ctx:
         return [(f"{prefix}{r['slug']}/", r["name"]) for r in rows]
 
     @cached_property
+    def flights_environments(self) -> int:
+        """How many flights environments the project has. With none there's no Flights tab, and with one a flight
+        needn't say which environment it's in."""
+        if self.project is None:
+            return 0
+        return self.conn.execute(
+            "select count(*) as n from environments where project_id = %s and kind = 'flights'",
+            (self.project["id"],),
+        ).fetchone()["n"]
+
+    @cached_property
     def deploy_tabs(self) -> list[tuple[str, str, str]]:
         """The Deploy page's tabs, as (path, label, icon). Flights is there only while the project has a flights
         environment."""
-        flights = (
-            self.project is not None
-            and self.conn.execute(
-                "select exists (select 1 from environments where project_id = %s and kind = 'flights') as found",
-                (self.project["id"],),
-            ).fetchone()["found"]
-        )
         return [
             ("/runs", "Runs", "fa-solid fa-play"),
-            *([("/runs/flights", "Flights", "fa-solid fa-paper-plane")] if flights else []),
+            *([("/runs/flights", "Flights", "fa-solid fa-paper-plane")] if self.flights_environments else []),
             ("/jobs", "Jobs", "fa-solid fa-list-check"),
             ("/environments", "Environments", "fa-solid fa-layer-group"),
         ]

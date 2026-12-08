@@ -3,7 +3,10 @@
 {% from "_status.html" import environment_icon, flight_status, flight_trigger %}
 {% block title %}Flights{% endblock %}
 {% block content %}
-{{ deploy_header("/runs/flights") }}
+{#- With one flights environment, its flights and their settings are a button away. #}
+{% if environments|length == 1 %}{% set only = environments[0] %}
+{% call deploy_header("/runs/flights") %}<a class="button" href="{{ env_url(ctx.project.slug, only.slug) }}#flights"><i class="fa-solid fa-layer-group" aria-hidden="true"></i>{{ only.name }}</a>{% endcall %}
+{% else %}{{ deploy_header("/runs/flights") }}{% endif %}
 {#- The filter keeps the environment, and the environment links keep the filter. #}
 {%- set kept = {"q": q, "status": status}|dictsort|selectattr(1)|list %}
 <div class="runs-toolbar">
@@ -33,22 +36,24 @@
 </form>
 </div>
 
+{#- With one flights environment, every run is in it, so there's no Environment column. #}
+{%- set several = ctx.flights_environments > 1 %}
 {#- While a run shown is still going, the list reads itself again every few seconds. #}
 <div id="flight-runs-results" {% if active %}hx-get="{{ request.url }}" hx-trigger="every 5s" hx-select="#flight-runs-results" hx-target="this" hx-swap="outerHTML"{% endif %}>
 <table class="data-table">
-  <thead><tr><th>Run</th><th>Status</th><th>Flight</th><th>Environment</th><th>Started</th><th>Took</th></tr></thead>
+  <thead><tr><th>Run</th><th>Status</th><th>Flight</th>{% if several %}<th>Environment</th>{% endif %}<th>Started</th><th>Took</th></tr></thead>
   <tbody>
     {% for r in runs %}
     <tr>
       <td class="card-head"><a href="{{ r.flight_url }}/runs/{{ r.id }}">{% if r.run_number %}#{{ r.run_number }}{% else %}Starting{% endif %}</a></td>
       <td class="card-head">{{ flight_status(r.status) }}</td>
       <td data-label="Flight"><a href="{{ r.flight_url }}">{{ r.flight_name }}</a></td>
-      <td data-label="Environment"><a href="{{ env_url(r.project_slug, r.slug) }}">{{ r.environment_name }}</a></td>
+      {% if several %}<td data-label="Environment"><a href="{{ env_url(r.project_slug, r.slug) }}">{{ r.environment_name }}</a></td>{% endif %}
       <td data-label="Started">{{ flight_trigger(r) }} {{ datetime(r.started_at or r.created_at) }}</td>
       <td data-label="Took">{% if r.started_at and r.ended_at %}{{ (r.ended_at - r.started_at).total_seconds()|duration }}{% endif %}</td>
     </tr>
     {% else %}
-    <tr><td colspan="6" class="muted">{% if q or status %}No flight runs match.{% else %}No flight runs yet.{% endif %}</td></tr>
+    <tr><td colspan="{{ 6 if several else 5 }}" class="muted">{% if q or status %}No flight runs match.{% else %}No flight runs yet.{% endif %}</td></tr>
     {% endfor %}
   </tbody>
 </table>

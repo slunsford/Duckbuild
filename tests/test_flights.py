@@ -605,10 +605,11 @@ def test_flight_pages(app, admin, sql, keys, worker, repo):
     ).fetchone()["id"]
     sql.execute("update flights set alert_state = 'failing', failing_since_id = %s", (failed,))
     page = " ".join(browser.get("/").text.split())
+    # With one flights environment, it doesn't say which.
     assert (
-        'Failing</span> <a href="/ingest/flights/orders">orders</a> <span class="muted">flight in Ingest'
-        in page
+        'Failing</span> <a href="/ingest/flights/orders">orders</a> <span class="muted">flight</span>' in page
     )
+    assert '<a href="/ingest/flights/orders">orders</a></td>' in page
     assert f'href="/ingest/flights/orders/runs/{failed}">run #7</a>' in page
     sql.execute("update flights set alert_state = 'ok', failing_since_id = null")
     sql.execute("delete from flight_runs")
@@ -678,6 +679,10 @@ def test_the_flights_tab_lists_every_flight_run(admin, sql, keys):
     assert 'href="/runs/flights"' not in browser.get("/jump").text
     assert browser.get("/runs/flights", follow_redirects=False).headers["location"] == "/runs"
     ingest_id = flights_env(sql, keys)
+    # With one flights environment, runs don't say which.
+    page = browser.get("/runs/flights").text
+    assert "No flight runs yet." in page and "<th>Environment</th>" not in page
+    assert '<a class="button" href="/ingest#flights">' in page
     events_id = flights_env(
         sql, keys, slug="events", name="Events", target_database="events", source_name="events"
     )
@@ -704,6 +709,7 @@ def test_the_flights_tab_lists_every_flight_run(admin, sql, keys):
 
     page = browser.get("/runs/flights").text
     assert 'href="/runs/flights" aria-current="page"' in page
+    assert "<th>Environment</th>" in page and '<a class="button" href="/ingest#flights">' not in page
     assert 'href="/runs" aria-current="page"' not in page
     assert listed("") == {orders, clicks}
     assert listed("environment=events") == {clicks}
@@ -715,3 +721,11 @@ def test_the_flights_tab_lists_every_flight_run(admin, sql, keys):
     assert listed("status=nope") == {orders, clicks}
     assert "No flight runs match." in browser.get("/runs/flights?q=nothing").text
     assert 'href="/runs/flights"' in browser.get("/jump").text
+    # With two, the dashboard says which environment each flight is in.
+    sql.execute(
+        "update flights set alert_state = 'failing', failing_since_id = %s where id = %s",
+        (clicks, ids["clicks"]),
+    )
+    page = " ".join(browser.get("/").text.split())
+    assert '<span class="muted">flight in Events</span>' in page
+    assert '<span class="muted">in <a href="/events#flights">Events</a></span>' in page

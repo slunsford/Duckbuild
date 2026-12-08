@@ -563,6 +563,15 @@
   .page { padding-top: 1.25rem; }
   h1 { font-size: 1.45rem; }
   .page-header { margin-bottom: 1.25rem; }
+  /* A header action drops the words marked as more ("New Environment" is "New"), so a pair stays beside the title. */
+  .header-actions .button-more {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
   .panel { padding: 1rem; border-radius: var(--radius); }
   .tabs, .filter-bar {
     flex-wrap: nowrap;
