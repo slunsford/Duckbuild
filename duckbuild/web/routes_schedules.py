@@ -6,7 +6,7 @@ from typing import Annotated, Any, LiteralString
 from fastapi import APIRouter, Form
 from fastapi.responses import RedirectResponse, Response
 
-from duckbuild import audit, operations, schedules
+from duckbuild import audit, job_types, operations, schedules
 from duckbuild.db import Conn
 from duckbuild.schedules import DAY_SETS, ScheduleError
 from duckbuild.web.context import Ctx, NotFound, Operator
@@ -46,9 +46,11 @@ def show_job(job_id: int, ctx: Operator) -> Response:
     ).fetchall()
     recent = ctx.conn.execute(
         "select r.id, r.status::text as status, r.trigger, r.pr_number, r.queued_at, r.started_at, r.finished_at, r.git_sha,"
-        " p.repo_url, u.display_name as triggered_by_name, e.ref_kind::text as ref_kind, e.ref_name, r.git_ref"
+        " p.repo_url, u.display_name as triggered_by_name, e.ref_kind::text as ref_kind, e.ref_name, r.git_ref,"
+        " pr.title as pr_title, pr.url as pr_url"
         " from runs r join environments e on e.id = r.environment_id join projects p on p.id = e.project_id"
         " left join users u on u.id = r.triggered_by"
+        " left join pull_requests pr on pr.project_id = r.project_id and pr.number = r.pr_number"
         " where r.job_id = %s order by r.id desc limit 20",
         (job_id,),
     ).fetchall()
@@ -59,7 +61,19 @@ def show_job(job_id: int, ctx: Operator) -> Response:
         next_at=_next_at(_schedules(ctx, job)) if job["enabled"] else None,
         triggers=triggers,
         recent_runs=recent,
+        pr_groups=_by_pull_request(recent) if job_types.kind_of(job) == job_types.CI else None,
     )
+
+
+def _by_pull_request(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A CI job's runs under their pull requests, the one with the newest run first."""
+    groups: dict[int | None, dict[str, Any]] = {}
+    for r in runs:
+        group = groups.setdefault(
+            r["pr_number"], {"number": r["pr_number"], "title": r["pr_title"], "url": r["pr_url"], "runs": []}
+        )
+        group["runs"].append(r)
+    return list(groups.values())
 
 
 def _schedule_tab(

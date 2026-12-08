@@ -2,6 +2,15 @@
 {% from "_macros.html" import commit, datetime with context %}
 {% from "_status.html" import run_status, run_trigger %}
 {% block title %}{{ job.name }}{% endblock %}
+{% macro run_row(r) %}
+      <tr>
+        <td class="card-head"><a href="/runs/{{ r.id }}">#{{ r.id }}</a></td>
+        <td class="card-head">{{ run_status(r.status) }}</td>
+        <td data-label="Commit">{% if r.git_sha %}{{ commit(r) }}{% endif %}</td>
+        <td data-label="Queued">{{ run_trigger(r) }} {{ datetime(r.queued_at) }}</td>
+        <td data-label="Duration">{% if r.started_at and r.finished_at %}{{ (r.finished_at - r.started_at).total_seconds()|duration }}{% endif %}</td>
+      </tr>
+{% endmacro %}
 {% block content %}
 {% include "jobs/_header.html" %}
 
@@ -11,19 +20,26 @@
     {% if next_at %}<span class="muted">Next run {{ datetime(next_at) }}</span>{% endif %}
   </header>
   {% if recent_runs %}
-  <table class="data-table">
+  <table class="data-table{{ ' pr-groups' if pr_groups }}">
     <thead><tr><th>Run</th><th>Status</th><th>Commit</th><th>Queued</th><th>Duration</th></tr></thead>
+    {% if pr_groups %}
+    {% for g in pr_groups %}
     <tbody>
-      {% for r in recent_runs %}
-      <tr>
-        <td class="card-head"><a href="/runs/{{ r.id }}">#{{ r.id }}</a></td>
-        <td class="card-head">{{ run_status(r.status) }}</td>
-        <td data-label="Commit">{% if r.git_sha %}{{ commit(r) }}{% endif %}</td>
-        <td data-label="Queued">{{ run_trigger(r) }} {{ datetime(r.queued_at) }}</td>
-        <td data-label="Duration">{% if r.started_at and r.finished_at %}{{ (r.finished_at - r.started_at).total_seconds()|duration }}{% endif %}</td>
+      <tr class="pr-group">
+        <th colspan="5" scope="rowgroup">
+          <i class="fa-solid fa-code-pull-request" aria-hidden="true"></i>
+          {%- if g.number %} <a href="{{ g.url }}" target="_blank" rel="noopener">#{{ g.number }}</a>{% if g.title %} {{ g.title }}{% endif %}
+          {%- else %} No Pull Request{% endif %}
+        </th>
       </tr>
-      {% endfor %}
+      {% for r in g.runs %}{{ run_row(r) }}{% endfor %}
     </tbody>
+    {% endfor %}
+    {% else %}
+    <tbody>
+      {% for r in recent_runs %}{{ run_row(r) }}{% endfor %}
+    </tbody>
+    {% endif %}
   </table>
   {% else %}
   <p class="muted">No runs yet.</p>

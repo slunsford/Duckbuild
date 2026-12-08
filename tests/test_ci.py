@@ -9,7 +9,7 @@ import pytest
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
-from duckbuild import ci, github, runs, sealing, tasks
+from duckbuild import ci, github, runs, sealing, steps, tasks
 from duckbuild.worker import git as worker_git
 from duckbuild.worker.motherduck import CREATED
 from tests.conftest import git
@@ -1222,3 +1222,44 @@ def test_a_merge_job_is_named_and_badged_for_what_its_environment_follows(admin,
     assert "</i>Release</span>" in browser.get(f"/jobs/{jid}").text
     sql.execute("update environments set ref_kind = 'branch', ref_name = 'main' where slug = 'ci'")
     assert "</i>Merge</span>" in browser.get(f"/jobs/{jid}").text
+
+
+def test_a_ci_jobs_runs_are_grouped_under_their_pull_requests(admin, sql, keys):
+    browser, _ = admin
+    env_id = make_env(sql, keys, slug="ci")
+    job = make_job(sql, env_id, name="PR build", on_pull_request=True)
+    sql.execute(
+        "insert into pull_requests (project_id, number, title, url, head_sha, state)"
+        " select project_id, n, 'Pull ' || n, 'https://github.com/o/r/pull/' || n, 'abc', 'open'"
+        " from environments, (values (7), (8)) as v(n) where id = %s",
+        (env_id,),
+    )
+    first, second, third = (
+        runs.enqueue(
+            sql,
+            environment_id=env_id,
+            job_id=job,
+            steps=[steps.parse("build")],
+            trigger="ci",
+            pr_number=n,
+            pr_sha="abc",
+        )
+        for n in (7, 8, 7)
+    )
+    page = browser.get(f"/jobs/{job}").text
+    # The pull request with the newest run comes first, with its runs under it, linked to GitHub.
+    assert page.index('href="https://github.com/o/r/pull/7"') < page.index(
+        'href="https://github.com/o/r/pull/8"'
+    )
+    assert page.index(f"/runs/{third}") < page.index(f"/runs/{first}") < page.index("pull/8")
+    assert page.index("pull/8") < page.index(f"/runs/{second}")
+    assert "Pull 7" in page and page.count('class="pr-group"') == 2
+
+
+def test_other_jobs_runs_are_not_grouped(admin, sql, keys):
+    browser, _ = admin
+    env_id = make_env(sql, keys)
+    job = make_job(sql, env_id)
+    runs.enqueue(sql, environment_id=env_id, job_id=job, steps=[steps.parse("build")], trigger="manual")
+    page = browser.get(f"/jobs/{job}").text
+    assert "pr-group" not in page
