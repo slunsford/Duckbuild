@@ -89,11 +89,20 @@ def dashboard(ctx: Viewer, range: int = 30, environment: str | None = None) -> R
         " where r.status in ('queued', 'running') and e.project_id = %(p)s order by r.status desc, r.id",
         pid,
     ).fetchall()
+    # Jobs and flights together, the longest failing first.
     failing = conn.execute(
-        "select j.id, j.name, e.name as environment_name, j.failing_since_run_id,"
+        "select 'job' as kind, j.id, j.name, e.name as environment_name, null as project_slug, null as slug,"
+        " j.failing_since_run_id as since_id, j.failing_since_run_id as since_number,"
         " (select finished_at from runs where id = j.failing_since_run_id) as since"
         " from jobs j join environments e on e.id = j.environment_id"
-        " where j.alert_state = 'failing' and e.project_id = %(p)s order by since nulls last",
+        " where j.alert_state = 'failing' and e.project_id = %(p)s"
+        " union all"
+        " select 'flight', f.id, f.name, e.name, p.slug, e.slug, x.id, x.run_number, coalesce(x.ended_at, x.created_at)"
+        " from flights f join environments e on e.id = f.environment_id join projects p on p.id = e.project_id"
+        " left join flight_runs x on x.id = f.failing_since_id"
+        # A flight gone from the repository is only waiting to be deleted.
+        " where f.alert_state = 'failing' and f.missing_since is null and e.project_id = %(p)s"
+        " order by since nulls last",
         pid,
     ).fetchall()
     upcoming = conn.execute(
