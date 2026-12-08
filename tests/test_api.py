@@ -734,6 +734,14 @@ def test_the_reference_page_lists_every_tool(app, admin):
     assert "/api/v1/jobs/{job_id}" in page.text and "curl http://testserver/api/v1/jobs/12" in page.text
     assert "lines[].text" in page.text and "Untrusted" in page.text
     assert "(not for your role)" in page.text  # A viewer can't make operate or admin tokens.
+    # Which scopes each role's tokens can have, a person's or a service account's.
+    assert "Who Can Make Tokens" in page.text and 'Viewer <span class="muted">(your role)</span>' in page.text
+    assert '<td data-label="Scopes">Query Metrics</td>' in page.text
+    assert "Query Metrics, Read, Operate, Admin" in page.text
+    assert (
+        'href="/admin/service-accounts"' not in page.text
+        and 'href="/admin/service-accounts"' in browser.get("/api").text
+    )
     assert app.browser().get("/api", follow_redirects=False).status_code == 303
     assert 'href="/api"' in browser.get("/account").text
 
@@ -745,6 +753,7 @@ def test_the_reference_page_lists_every_tool(app, admin):
     assert "`GET /api/v1/projects/{project}/runs`" in markdown and "`lines[].text` (untrusted)" in markdown
     # Backticks in a description are code on the page and stay backticks in the Markdown.
     assert "<code>next</code>" in page.text and "Pass the returned `next`" in markdown
+    assert "| Operator | Query Metrics, Read, Operate |" in markdown
 
 
 def test_the_json_api_names_resources_by_path(app, admin, sql):

@@ -7,6 +7,7 @@ from urllib.parse import urlencode
 
 from markupsafe import Markup, escape
 
+from duckbuild import tokens
 from duckbuild.api.http import BY_TOOL, PREFIX, Route
 from duckbuild.api.registry import MAX_RESULT_BYTES, RATE_LIMIT, REGISTRY, Tool, ToolError
 
@@ -19,7 +20,7 @@ SCOPES = (
     ),
     ("read", "Read", "See settings, jobs, runs, logs and results."),
     ("operate", "Operate", "Read, see data diffs, and start, cancel and pause runs, jobs and schedules."),
-    ("admin", "Admin", "Operate, and change jobs and environments. Only an admin can make an admin token."),
+    ("admin", "Admin", "Operate, and change jobs and environments."),
 )
 
 ERRORS = [
@@ -177,7 +178,24 @@ def build(base_url: str) -> dict[str, Any]:
                 ],
             }
         )
-    return {"groups": groups, "errors": ERRORS, "rate_limit": RATE_LIMIT, "max_kb": MAX_RESULT_BYTES // 1024}
+    labels = {scope: label for scope, label, _ in SCOPES}
+    # What each role's tokens may hold, a person's and a service account's alike: query for anyone, and the
+    # control scopes up to the role's cap.
+    roles = [
+        {
+            "role": role,
+            "label": role.title(),
+            "scopes": [labels[s] for s in ("query", *tokens.scopes_for(role))],
+        }
+        for role in tokens.ROLE_CAP
+    ]
+    return {
+        "groups": groups,
+        "roles": roles,
+        "errors": ERRORS,
+        "rate_limit": RATE_LIMIT,
+        "max_kb": MAX_RESULT_BYTES // 1024,
+    }
 
 
 def _cell(text: Any) -> str:
@@ -246,6 +264,15 @@ def markdown(data: dict[str, Any], mcp_url: str, api_url: str) -> str:
             f"| {g['label']} | {_cell(g['about'])} | {', '.join(f'`{t["name"]}`' for t in g['tools'])} |"
             for g in data["groups"]
         ],
+        "",
+        "### Who Can Make Tokens",
+        "",
+        "A person makes their own tokens on their account page. Only an admin makes a service account's, on its"
+        " page under Settings › Service Accounts. Either way, the account's role caps the scopes:",
+        "",
+        "| Role | Scopes |",
+        "| --- | --- |",
+        *[f"| {r['label']} | {', '.join(r['scopes'])} |" for r in data["roles"]],
     ]
     for g in data["groups"]:
         out += ["", f"## {g['label']}"]

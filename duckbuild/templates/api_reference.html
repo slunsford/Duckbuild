@@ -76,6 +76,20 @@
       {% endfor %}
     </tbody>
   </table>
+
+  <h3>Who Can Make Tokens</h3>
+  <p class="reference-lead">A person makes their own tokens on <a href="/account#api-tokens">their account page</a>. Only an admin makes a service account's, on its page under {% if user.role == "admin" %}<a href="/admin/service-accounts">Settings › Service Accounts</a>{% else %}Settings › Service Accounts{% endif %}. Either way, the account's role caps the scopes:</p>
+  <table class="data-table">
+    <thead><tr><th>Role</th><th>Scopes</th></tr></thead>
+    <tbody>
+      {% for r in roles %}
+      <tr>
+        <td class="card-head">{{ r.label }}{% if r.role == user.role %} <span class="muted">(your role)</span>{% endif %}</td>
+        <td data-label="Scopes">{{ r.scopes|join(", ") }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
 </section>
 
 {% for g in groups %}
