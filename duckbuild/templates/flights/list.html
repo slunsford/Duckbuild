@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import datetime, deploy_header with context %}
+{% from "_macros.html" import datetime, deploy_header, live_region with context %}
 {% from "_status.html" import environment_icon, flight_status, flight_trigger %}
 {% block title %}Flights{% endblock %}
 {% block content %}
@@ -19,7 +19,7 @@
 
 {#- Filters as you type, across every flight run rather than only the 50 shown; without script, Enter sends it. #}
 <form class="runs-filter" method="get" action="/runs/flights" role="search"
-      hx-get="/runs/flights" hx-trigger="input delay:300ms, change, search" hx-target="#flight-runs-results" hx-select="#flight-runs-results" hx-swap="outerHTML" hx-select-oob="#flight-runs-environments" hx-push-url="true">
+      hx-get="/runs/flights" hx-trigger="input delay:300ms, change, search" hx-target="#flight-runs-results" hx-select="#flight-runs-results" hx-swap="outerHTML" hx-select-oob="#flight-runs-environments" hx-push-url="true" hx-sync="closest main:replace">
   {% if environment %}<input type="hidden" name="environment" value="{{ environment }}">{% endif %}
   <select name="status" aria-label="Status">
     <option value="">Any Status</option>
@@ -38,8 +38,9 @@
 
 {#- With one flights environment, every run is in it, so there's no Environment column. #}
 {%- set several = ctx.flights_environments > 1 %}
-{#- While a run shown is still going, the list reads itself again every few seconds. #}
-<div id="flight-runs-results" {% if active %}hx-get="{{ request.url }}" hx-trigger="every 5s" hx-select="#flight-runs-results" hx-target="this" hx-swap="outerHTML"{% endif %}>
+{#- The list reads itself again while it sits open (live_region), at this same address. #}
+{%- set here = request.url.path ~ ("?" ~ request.url.query if request.url.query else "") %}
+<div {{ live_region("flight-runs-results", here, active, filtered=True) }}>
 <table class="data-table">
   <thead><tr><th>Run</th><th>Status</th><th>Flight</th>{% if several %}<th>Environment</th>{% endif %}<th>Started</th><th>Took</th></tr></thead>
   <tbody>

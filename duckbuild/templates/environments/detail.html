@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import commit, confirm_button, datetime with context %}
+{% from "_macros.html" import commit, confirm_button, datetime, live_region with context %}
 {% from "_status.html" import flight_status, run_status %}
 {% block title %}{{ env.name }}{% endblock %}
 {% block content %}
@@ -112,7 +112,9 @@
 {% elif env.kind == "local" %}
 {% include "environments/_profile.html" %}
 {% else %}
-<section class="panel" id="jobs">
+{#- Each job's last run, and the runs and tasks below, read themselves again while the page sits open
+    (live_region). #}
+<section class="panel" {{ live_region("jobs", env_url(env.project_slug, env.slug), jobs|selectattr("last_status", "in", ["queued", "running"])|list) }}>
   <header class="panel-header">
     <h2>Jobs</h2>
     {% if ctx.can("admin") %}<a class="button" href="{{ env_url(env.project_slug, env.slug) }}/jobs/new"><i class="fa-solid fa-plus" aria-hidden="true"></i>New Job</a>{% endif %}
@@ -140,6 +142,8 @@
 </section>
 {% endif %}
 
+{%- set going = ["queued", "running"] %}
+<div {{ live_region("environment-activity", env_url(env.project_slug, env.slug), recent_runs|selectattr("status", "in", going)|list or recent_tasks|selectattr("status", "in", going)|list) }}>
 {% if recent_runs %}
 <section class="panel">
   <header class="panel-header">
@@ -189,5 +193,6 @@
   {% endif %}
 </section>
 {% endif %}
+</div>
 
 {% endblock %}

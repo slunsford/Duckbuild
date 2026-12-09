@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import commit, datetime with context %}
+{% from "_macros.html" import commit, datetime, live_region with context %}
 {% from "_status.html" import run_status, run_trigger %}
 {% block title %}{{ job.name }}{% endblock %}
 {% macro run_row(r) %}
@@ -14,6 +14,8 @@
 {% block content %}
 {% include "jobs/_header.html" %}
 
+{#- Its runs and trigger log read themselves again while the page sits open (live_region). #}
+<div {{ live_region("job-activity", "/jobs/" ~ job.id, recent_runs|selectattr("status", "in", ["queued", "running"])|list) }}>
 <section class="panel">
   <header class="panel-header">
     <h2>Runs</h2>
@@ -66,4 +68,5 @@
   <p class="muted">Nothing has triggered this job yet.</p>
   {% endif %}
 </section>
+</div>
 {% endblock %}

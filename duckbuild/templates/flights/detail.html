@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import breadcrumbs, confirm_button, datetime with context %}
+{% from "_macros.html" import breadcrumbs, confirm_button, datetime, live_region with context %}
 {% from "_status.html" import flight_status, flight_trigger %}
 {% block title %}{{ flight.name }} · {{ flight.environment_name }}{% endblock %}
 {% block content %}
@@ -104,7 +104,8 @@
 {% set recipients_url = url ~ "/recipients" %}
 {% include "_recipients.html" %}
 
-<section class="panel" id="flight-runs" {% if active %}hx-get="{{ url }}" hx-trigger="every 5s" hx-select="#flight-runs" hx-target="this" hx-swap="outerHTML"{% endif %}>
+{#- Its runs read themselves again while the page sits open (live_region). #}
+<section class="panel" {{ live_region("flight-runs", url, active) }}>
   <h2>Runs</h2>
   {% if runs %}
   <table class="data-table">

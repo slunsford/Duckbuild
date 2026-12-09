@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import datetime %}
+{% from "_macros.html" import datetime, live_region %}
 {% from "_status.html" import environment_icon, run_status, run_trigger %}
 {% block title %}Dashboard{% endblock %}
 {% block content %}
@@ -17,6 +17,10 @@
 </details>
 {% endif %}
 
+{#- What runs now, what needs attention and the latest runs read themselves again while the page sits open
+    (live_region). The trends stay as they were drawn. #}
+{%- set here = request.url.path ~ ("?" ~ request.url.query if request.url.query else "") %}
+<div {{ live_region("dashboard-live", here, active) }}>
 <div class="dashboard-grid">
   <section class="panel">
     <h2>Now</h2>
@@ -90,6 +94,7 @@
   <p class="muted">No runs yet.</p>
   {% endif %}
 </section>
+</div>
 
 {% set t = trends %}
 {% macro trend_link(range, env) -%}/?range={{ range }}{% if env %}&environment={{ env }}{% endif %}#trends{%- endmacro %}

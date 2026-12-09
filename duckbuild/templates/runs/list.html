@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import commit, datetime, deploy_header with context %}
+{% from "_macros.html" import commit, datetime, deploy_header, live_region with context %}
 {% from "_status.html" import environment_icon, run_status, run_trigger %}
 {% block title %}Runs{% endblock %}
 {% block content %}
@@ -17,7 +17,7 @@
 {#- Filters as you type, across every run rather than only the 50 shown (htmx swaps in the results); without script,
     Enter sends it. #}
 <form class="runs-filter" method="get" action="/runs" role="search"
-      hx-get="/runs" hx-trigger="input delay:300ms, change, search" hx-target="#runs-results" hx-select="#runs-results" hx-swap="outerHTML" hx-select-oob="#runs-environments" hx-push-url="true">
+      hx-get="/runs" hx-trigger="input delay:300ms, change, search" hx-target="#runs-results" hx-select="#runs-results" hx-swap="outerHTML" hx-select-oob="#runs-environments" hx-push-url="true" hx-sync="closest main:replace">
   {% if environment %}<input type="hidden" name="environment" value="{{ environment }}">{% endif %}
   <select name="status" aria-label="Status">
     <option value="">Any Status</option>
@@ -34,7 +34,9 @@
 </form>
 </div>
 
-<div id="runs-results">
+{#- The list reads itself again while it sits open (live_region), at this same address. #}
+{%- set here = request.url.path ~ ("?" ~ request.url.query if request.url.query else "") %}
+<div {{ live_region("runs-results", here, runs|selectattr("status", "in", ["queued", "running"])|list, filtered=True) }}>
 <table class="data-table">
   <thead><tr><th>Run</th><th>Status</th><th>Environment</th><th>Job</th><th>Commit</th><th>Queued</th><th>Duration</th></tr></thead>
   <tbody>

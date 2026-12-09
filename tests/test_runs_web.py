@@ -206,3 +206,36 @@ def test_the_runs_list_filters_by_words_and_status(admin, sql, keys):
     assert listed("status=nope") == {first, second}
     page = browser.get("/runs?q=night&status=failed").text
     assert "No runs match." in page and 'value="night"' in page and '<option value="failed" selected>' in page
+
+
+def test_run_lists_read_themselves_again_while_open(admin, sql):
+    browser, _ = admin
+    browser.post("/projects/main/environments", data=ENV)
+    browser.post("/main/prod/jobs", data={"name": "Nightly", "steps": ["build"], "enabled": "on"})
+    job = sql.execute("select id from jobs").fetchone()["id"]
+
+    def poll(path, region):
+        """The region's interval and the address it reads, or None when it doesn't poll."""
+        page = browser.get(path).text
+        match = re.search(rf'id="{region}" hx-get="([^"]*)" hx-trigger="every (\d+s) ', page)
+        return match and (match.group(2), match.group(1).replace("&amp;", "&"))
+
+    # Nothing going: every page still reads itself, slowly, so a run that starts later turns up.
+    assert poll("/", "dashboard-live") == ("15s", "/")
+    assert poll("/runs?q=nightly", "runs-results") == ("15s", "/runs?q=nightly")
+    assert poll(f"/jobs/{job}", "job-activity") == ("15s", f"/jobs/{job}")
+    assert poll("/main/prod", "environment-activity") == ("15s", "/prod")
+    assert poll("/main/prod", "jobs") == ("15s", "/prod")
+
+    # A run going: faster, until it ends.
+    browser.post(f"/jobs/{job}/run")
+    assert poll("/", "dashboard-live")[0] == "5s"
+    assert poll("/runs", "runs-results")[0] == "5s"
+    assert poll(f"/jobs/{job}", "job-activity")[0] == "5s"
+    assert poll("/main/prod", "environment-activity")[0] == "5s"
+    assert poll("/main/prod", "jobs")[0] == "5s"
+
+    # The filter wins over a poll in flight, and a hidden tab doesn't poll but reads at once on coming back.
+    page = browser.get("/runs").text
+    assert 'hx-sync="closest main:replace"' in page and 'hx-sync="closest main:abort"' in page
+    assert "[document.visibilityState == 'visible']" in page and "visibilitychange" in page

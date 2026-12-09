@@ -116,6 +116,14 @@
 </nav>
 {%- endmacro %}
 
+{#- The attributes of a region that reads itself again while its page sits open, by fetching `url` and swapping in
+    its own copy: every 5 seconds while something in it is going (`active`), every 15 seconds otherwise, and as soon
+    as its tab comes back into view. It doesn't poll while the tab is hidden. With `filtered`, it gives way to the filter
+    form that targets it, which syncs on the page with `hx-sync="closest main:replace"`. -#}
+{% macro live_region(id, url, active=False, filtered=False) -%}
+id="{{ id }}" hx-get="{{ url }}" hx-trigger="every {{ '5s' if active else '15s' }} [document.visibilityState == 'visible'], visibilitychange[document.visibilityState == 'visible'] from:document" hx-select="#{{ id }}" hx-target="this" hx-swap="outerHTML"{% if filtered %} hx-sync="closest main:abort"{% endif %}
+{%- endmacro %}
+
 {#- A commit's short hash, linked to its page in the repository when the repository has a web address. -#}
 {% macro commit(run, length=8) -%}
 {%- set url = commit_url(run.repo_url, run.git_sha) -%}
