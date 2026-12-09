@@ -9,7 +9,7 @@
 {{ environment_breadcrumbs(env, "New Job") }}
 <header class="page-header">
   <div>
-    <h1>New Job {{ job_type({"on_pull_request": job_kind == "ci", "on_merges_and_releases": job_kind in ("merge", "release"), "on_flights_landed": job_kind == "flights", "ref_kind": env.ref_kind}) }}</h1>
+    <h1>New Job {{ job_type({"on_pull_request": job_kind == "ci", "on_merges_and_releases": job_kind in ("merge", "release"), "ref_kind": env.ref_kind}) }}</h1>
   </div>
 </header>
 {% endif %}
@@ -18,7 +18,7 @@
     <div class="field {% if errors.get('environment_id') %}has-error{% endif %}">
       <label for="environment_id">Environment</label>
       <select id="environment_id" name="environment_id" form="job-form" data-job-environment>
-        {% for e in environments %}<option value="{{ e.id }}" data-path="{{ env_url(e.project_slug, e.slug) }}" data-git-kind="{{ 'merge' if e.ref_kind == 'branch' else 'release' }}" {% if e.id == job_environment %}selected{% endif %}>{{ e.name }}</option>{% endfor %}
+        {% for e in environments %}<option value="{{ e.id }}" data-path="{{ env_url(e.project_slug, e.slug) }}" data-git-kind="{{ 'merge' if e.ref_kind == 'branch' else 'release' }}" data-reads-flights="{{ 'yes' if e.reads_flights else 'no' }}" {% if e.id == job_environment %}selected{% endif %}>{{ e.name }}</option>{% endfor %}
       </select>
       {% if errors.get('environment_id') %}<p class="field-error">{{ errors.environment_id }}</p>{% endif %}
     </div>
@@ -94,53 +94,13 @@
   </fieldset>
   {% endif %}
 
-  {% if job_kind == 'flights' %}
-  {#- Paced by schedules when it has any: on the New job form, when the box below is ticked. #}
-  {% set paced = job.schedule_total > 0 if job else form.get('add_schedule') %}
-  <fieldset class="landed-trigger">
-    <legend>Flights Landed</legend>
-    <input type="hidden" name="on_flights_landed" value="on">
-    {% if flights_sources and landable %}
-    <div class="choice-group {% if errors.get('landed_flights') %}has-error{% endif %}" role="group" aria-labelledby="landed-flights-label">
-      <p class="choice-label" id="landed-flights-label">Flights</p>
-      {#- All keeps the job watching every flight there, including ones deployed later; the others step aside. #}
-      <label class="check landed-all"><input type="checkbox" name="landed_all_flights" {% if values.get('landed_all_flights') %}checked{% endif %}> All current and future flights</label>
-      {% for f in landable %}
-      <label class="check"><input type="checkbox" name="landed_flights" value="{{ f.id }}" {% if f.id in values.get('landed_flights', []) %}checked{% endif %}> {{ f.name }}{% if f.environment_name %} <span class="muted">in {{ f.environment_name }}</span>{% endif %}{% if f.missing_since %} <span class="muted">(not in the repository)</span>{% endif %}</label>
-      {% endfor %}
-      {% if errors.get('landed_flights') %}<p class="field-error">{{ errors.landed_flights }}</p>{% endif %}
-    </div>
-    <div class="choice-group" role="radiogroup" aria-labelledby="landed-mode-label">
-      <p class="choice-label" id="landed-mode-label">Start</p>
-      <label class="check"><input type="radio" name="landed_mode" value="all" {% if values.get('on_flights_landed') != 'each' %}checked{% endif %}> After all flights land</label>
-      <label class="check"><input type="radio" name="landed_mode" value="each" {% if values.get('on_flights_landed') == 'each' %}checked{% endif %}> After each flight lands</label>
-    </div>
-    <div class="landed-deadline">{{ field("landed_deadline_hours", "Landing Deadline", values, errors, type="number", hint="Hours after the first landing to start anyway. Leave empty to keep waiting.", attrs='min="1" max="168"') }}</div>
-    {{ field("landed_wait_minutes", "Landing Delay", values, errors, type="number", hint="Minutes without another landing before it starts.", attrs='min="0" max="1440"') }}
-    {% elif flights_sources %}
-    {% if errors.get('landed_flights') %}<p class="form-error" role="alert">{{ errors.landed_flights }}</p>{% endif %}
-    <p class="field-hint">Deploy {% for f in flights_sources %}<a href="{{ env_url(f.project_slug, f.slug) }}">{{ f.name }}'s flights</a>{% if not loop.last %} or {% endif %}{% endfor %} first.</p>
-    {% else %}
-    {% if errors.get('landed_flights') %}<p class="form-error" role="alert">{{ errors.landed_flights }}</p>{% endif %}
-    {% set job_env = (environments|selectattr('id', 'equalto', job_environment)|first) or env %}
-    <p class="field-hint">{{ job_env.name }} reads from no flights environment. {% if ctx.can("admin") %}<a href="{{ env_url(job_env.project_slug, job_env.slug) }}/settings">Add one to its source databases</a>.{% endif %}</p>
-    {% endif %}
-    <p class="field-hint" id="landed-help">Builds only what the new data affects.</p>
-  </fieldset>
-
-  <fieldset class="landed-pace schedule-form {{ 'is-paced' if paced }}">
-    <legend>Schedule</legend>
-    {% if job %}
-    <p class="field-hint">{% if paced %}Runs once per time on <a href="/jobs/{{ job.id }}/settings/schedule">its schedule</a>.{% else %}Runs after every landing, unless it has <a href="/jobs/{{ job.id }}/settings/schedule">a schedule</a>.{% endif %}</p>
-    {% else %}
-    <label class="check"><input type="checkbox" name="add_schedule" {% if paced %}checked{% endif %}> Run on a schedule</label>
-    <p class="field-hint">When the data has to be fresh.</p>
-    <div class="schedule-fields">
-      {% include "jobs/_schedule_fields.html" %}
-      {% if errors.get('schedule') %}<p class="form-error" role="alert">{{ errors.schedule }}</p>{% endif %}
-    </div>
-    {% endif %}
-    <div class="landed-window">{{ field("landed_window_minutes", "Landing Window", values, errors, type="number", hint="Minutes before each time when landings can start it.", attrs='min="0" max="1440"') }}</div>
+  {% if job_kind == 'scheduled' and environments|selectattr('reads_flights')|list %}
+  {#- Only for an environment that reads a flights environment: hidden while another is chosen. #}
+  <fieldset class="landed-options">
+    <legend>Flights</legend>
+    <label class="check"><input type="checkbox" name="landed_only" aria-describedby="landed-help" {% if values.get('landed_only') %}checked{% endif %}> Build only sources that landed</label>
+    <p class="field-hint" id="landed-help">Each scheduled run builds what flights loaded since the last successful run, and what's downstream.</p>
+    <label class="check landed-other"><input type="checkbox" name="other_sources" {% if values.get('other_sources') %}checked{% endif %}> Always build sources that don't come from flights</label>
   </fieldset>
   {% endif %}
 

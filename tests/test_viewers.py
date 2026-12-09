@@ -100,7 +100,7 @@ def test_viewers_have_no_jobs_runs_or_environments(app, admin, sql):
     assert 'title="Deploy"' not in viewer.get("/account").text
 
 
-def test_a_flights_landed_run_says_what_landed_and_what_it_built(app, admin, sql):
+def test_a_run_of_what_landed_says_what_landed_and_what_it_built(app, admin, sql):
     browser, _ = admin
     jobs = setup(browser, sql)
     from tests.test_ingest import FLIGHTS, add_connection
@@ -120,9 +120,10 @@ def test_a_flights_landed_run_says_what_landed_and_what_it_built(app, admin, sql
     run = finished_run(
         sql,
         jobs["Nightly"],
-        trigger="flights",
+        trigger="schedule",
         landed_scope="sources",
         landed_sources=["shop.orders"],
+        other_sources=["crm.accounts"],
         landed_empty=["ingest.main.refunds"],
     )
     sql.execute("insert into run_landings (run_id, flight_run_id) values (%s, %s)", (run, flight_run))
@@ -131,6 +132,7 @@ def test_a_flights_landed_run_says_what_landed_and_what_it_built(app, admin, sql
     assert '<a href="/ingest/flights/orders">orders</a>' in page
     assert f'<a href="/ingest/flights/orders/runs/{flight_run}">#7</a>' in page
     assert "<li><code>shop.orders</code></li>" in page and "downstream" not in page
+    assert "<dt>Other Sources</dt>" in page and "<li><code>crm.accounts</code></li>" in page
     assert "<li><code>ingest.main.refunds</code></li>" in page and "landed-list" not in page
 
     # Agents read the same through the API, and the flight run's tables.
@@ -145,6 +147,7 @@ def test_a_flights_landed_run_says_what_landed_and_what_it_built(app, admin, sql
         "flights": [{"name": "orders", "runs": [7]}],
         "scope": "sources",
         "sources": ["shop.orders"],
+        "other_sources": ["crm.accounts"],
         "no_rows": ["ingest.main.refunds"],
     }
     got = call(client, "get_flight_run", flight_run_id=flight_run).json()

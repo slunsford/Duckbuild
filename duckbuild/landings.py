@@ -1,27 +1,21 @@
-"""Running dbt when flights land: which tables a flight wrote, when a job starts, and what its run builds.
+"""Building what flights loaded: which tables a flight wrote, and what a scheduled job's run builds from them.
 
-A job watches some of the flights of the flights environment its environment reads raw data from. When one of
-them succeeds, the worker publishes the new data to the share's readers and records a landing for each job
-watching it. The scheduler starts the job once the landings have settled: after each flight, or once all of
-them have landed, and only when no new landing has arrived for the job's wait. The run then narrows its build,
-run and test steps to the dbt sources reading the tables those flights wrote, and what's downstream of them.
-When it can't tell which tables were written, or which sources read them, it builds everything the job builds.
-
-A job with schedules runs at most once per scheduled time. Each time is a cutoff, with a window before it: inside
-the window the job starts once its landings have settled and none of its flights is still running, and, when it
-waits for all of them, once each flight scheduled to run in the window has landed since; a flight that isn't, such
-as a daily one on another time, doesn't hold it up. At the time itself it starts with whatever has landed since its
-last run, or skips the time if nothing has.
+A scheduled job can build only what landed. When a flight of a flights environment its environment reads succeeds,
+the worker notes the tables it wrote and publishes the new data to the share's readers: the flight run has landed.
+Each scheduled run of the job takes in the flight runs that landed since its last successful run began, and narrows
+its build, run and test steps to the dbt sources reading the tables they loaded, and what's downstream of them. By
+default it also builds every source that doesn't come from a flights environment, since nothing says when that
+data changed. When it can't tell which tables were written, or which sources read them, it builds everything.
 """
 
 import json
 import logging
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from duckbuild import runs, schedules
+from duckbuild import ingest
 from duckbuild.db import Conn
 from duckbuild.flights import events
 
@@ -150,271 +144,75 @@ def in_database(tables: list[str] | None, database: str) -> list[str] | None:
 # Landing
 
 
-def record(conn: Conn, flight_run_id: int) -> int:
-    """Record a successful flight run as landed for each enabled job watching its flight. Returns how many."""
-    rows = conn.execute(
-        "insert into flight_landings (job_id, flight_id, flight_run_id)"
-        " select j.id, r.flight_id, r.id from flight_runs r join job_flights w on w.flight_id = r.flight_id"
-        " join jobs j on j.id = w.job_id where r.id = %s and j.enabled and j.on_flights_landed is not null"
-        " on conflict do nothing returning id",
-        (flight_run_id,),
-    ).fetchall()
-    return len(rows)
-
-
-def watched(conn: Conn, flight_id: int) -> bool:
+def watched(conn: Conn, flights_environment_id: int) -> bool:
+    """Whether an enabled job builds what lands from a flights environment, so its runs are published and noted."""
     return bool(
         conn.execute(
-            "select 1 from job_flights w join jobs j on j.id = w.job_id"
-            " where w.flight_id = %s and j.enabled and j.on_flights_landed is not null limit 1",
-            (flight_id,),
+            "select 1 from jobs j join environment_sources s on s.environment_id = j.environment_id"
+            " where s.reads_from_id = %s and j.enabled and j.landed_only limit 1",
+            (flights_environment_id,),
         ).fetchone()
     )
 
 
-# Runs whose landings the job's next run picks up again, since they didn't build them. A cancelled run isn't a
-# failure: someone chose to stop it.
-UNBUILT = "select id from runs where job_id = %(job)s and status in ('failed', 'error', 'blocked')"
+def last_success(conn: Conn, job_id: int, before: datetime) -> datetime | None:
+    """When the job's latest successful run before `before` began. What landed since then is what's new."""
+    row = conn.execute(
+        "select max(started_at) as at from runs where job_id = %s and status = 'success' and pr_number is null"
+        " and started_at < %s",
+        (job_id, before),
+    ).fetchone()
+    return row["at"] if row else None
 
 
-def fire_due(conn: Conn, now: datetime) -> int:
-    """Start each job whose landings have settled. Returns how many jobs it started or added landings to.
-
-    A job waiting for all its flights starts anyway once its deadline has passed since the first landing, with
-    what has landed. Whatever starts also takes in the landings of the job's failed runs, so it rebuilds them.
-    """
-    handled = 0
-    with conn.transaction():
-        jobs = conn.execute(
-            "select j.id, j.name, j.on_flights_landed, j.landed_wait_minutes, j.landed_deadline_hours,"
-            " j.landed_window_minutes,"
-            " exists (select 1 from job_schedules s where s.job_id = j.id) as paced,"
-            " (select s.id from job_schedules s where s.job_id = j.id and s.enabled and not j.schedules_paused"
-            "   and s.next_run_at is not null order by s.next_run_at limit 1) as cutoff_schedule,"
-            " (select max(l.landed_at) from flight_landings l where l.job_id = j.id and l.run_id is null)"
-            "   as last_landed,"
-            " (select min(l.landed_at) from flight_landings l where l.job_id = j.id and l.run_id is null)"
-            "   as first_landed,"
-            " array(select distinct l.flight_id from flight_landings l where l.job_id = j.id and l.run_id is null)"
-            "   as landed,"
-            " (select count(*) from job_flights w where w.job_id = j.id) as watching"
-            " from jobs j where j.enabled and j.on_flights_landed is not null"
-            " and exists (select 1 from flight_landings l where l.job_id = j.id and l.run_id is null)"
-            " order by j.id for update of j skip locked"
-        ).fetchall()
-        for job in jobs:
-            if (now - job["last_landed"]).total_seconds() < job["landed_wait_minutes"] * 60:
-                continue  # Another landing may follow; wait for things to settle.
-            cutoff = None
-            if job["paced"]:
-                # Only inside the window before the next scheduled time, once every flight it waits for is in.
-                # The time itself is the scheduler's (see fire_cutoff).
-                if job["cutoff_schedule"] is None:
-                    continue
-                cutoff = conn.execute(
-                    "select * from job_schedules where id = %s", (job["cutoff_schedule"],)
-                ).fetchone()
-                assert cutoff is not None
-                if now < cutoff["next_run_at"] - timedelta(minutes=job["landed_window_minutes"]):
-                    continue
-                if running(conn, job["id"]) or (
-                    job["on_flights_landed"] == "all"
-                    and due(conn, job["id"], cutoff["next_run_at"], job["landed_window_minutes"])
-                ):
-                    continue
-            missing: list[str] = []
-            if (
-                not job["paced"]
-                and job["on_flights_landed"] == "all"
-                and len(job["landed"]) < job["watching"]
-            ):
-                deadline = job["landed_deadline_hours"]
-                if deadline is None or (now - job["first_landed"]).total_seconds() < deadline * 3600:
-                    continue
-                missing = [
-                    r["name"]
-                    for r in conn.execute(
-                        "select f.name from job_flights w join flights f on f.id = w.flight_id"
-                        " where w.job_id = %s and not (f.id = any(%s)) order by f.name",
-                        (job["id"], job["landed"]),
-                    ).fetchall()
-                ]
-            names = [
-                r["name"]
-                for r in conn.execute(
-                    "select distinct f.name from flight_landings l join flights f on f.id = l.flight_id"
-                    " where l.job_id = %s and l.run_id is null order by f.name",
-                    (job["id"],),
-                ).fetchall()
-            ]
-            what = f"{_names(names)} landed"
-            if cutoff is not None:
-                what += f", within the window before its time at {_fmt(cutoff['next_run_at'])}"
-            if missing:
-                hours = job["landed_deadline_hours"]
-                what += (
-                    f"; {_names(missing)} {'has' if len(missing) == 1 else 'have'}n't landed in"
-                    f" {hours} hour{'s' if hours != 1 else ''}, so building what has"
-                )
-            failed = [
-                r["run_id"]
-                for r in conn.execute(
-                    f"select distinct run_id from flight_landings where job_id = %(job)s and run_id in ({UNBUILT})"
-                    " order by run_id",
-                    {"job": job["id"]},
-                ).fetchall()
-            ]
-            if failed:
-                what += f". It also rebuilds what {_names([f'run #{r}' for r in failed])} didn't"
-            waiting = conn.execute(
-                "select id from runs where job_id = %s and status = 'queued' order by id limit 1",
-                (job["id"],),
-            ).fetchone()
-            run_id = waiting["id"] if waiting else runs.enqueue_job(conn, job["id"], "flights")
-            take(conn, job["id"], run_id)
-            if cutoff is not None:
-                # This time is used: the next landings wait for the next one's window.
-                conn.execute(
-                    "update job_schedules set next_run_at = %s, last_fired_at = %s where id = %s",
-                    (
-                        schedules.next_run(cutoff["cron"], cutoff["timezone"], cutoff["next_run_at"]),
-                        now,
-                        cutoff["id"],
-                    ),
-                )
-            conn.execute(
-                "insert into trigger_log (job_id, schedule_id, kind, outcome, reason, run_id)"
-                " values (%s, %s, 'flights', %s, %s, %s)",
-                (
-                    job["id"],
-                    cutoff["id"] if cutoff is not None else None,
-                    "skipped" if waiting else "queued",
-                    f"{what}. Run #{run_id} hasn't started yet, so it builds these too."
-                    if waiting
-                    else f"{what}.",
-                    run_id,
-                ),
-            )
-            handled += 1
-    return handled
-
-
-def running(conn: Conn, job_id: int) -> list[str]:
-    """The flights a job watches that are starting or running now."""
-    return [
-        r["name"]
-        for r in conn.execute(
-            "select distinct f.name from job_flights w join flights f on f.id = w.flight_id"
-            " join flight_runs r on r.flight_id = f.id"
-            " where w.job_id = %s and r.status in ('requested', 'pending', 'running') order by f.name",
-            (job_id,),
-        ).fetchall()
-    ]
-
-
-def due(conn: Conn, job_id: int, cutoff: datetime, window_minutes: int) -> list[str]:
-    """The flights a job watches that are scheduled to run in the window before a cutoff and haven't landed since
-    the first such time. A Duckbuild schedule's times in a blackout window don't count, since it won't start then."""
-    start = cutoff - timedelta(minutes=window_minutes)
-    first: dict[int, tuple[str, datetime]] = {}
-    for s in conn.execute(
-        "select s.flight_id, f.name, s.cron, s.timezone, s.in_motherduck from job_flights w"
-        " join flights f on f.id = w.flight_id join flight_schedules s on s.flight_id = f.id"
-        " where w.job_id = %s and s.enabled",
-        (job_id,),
-    ).fetchall():
-        blackouts = (
-            []
-            if s["in_motherduck"]
-            else [
-                schedules.Blackout(**b)
-                for b in conn.execute(
-                    "select timezone, days::text as days, starts_at, ends_at from flight_blackouts"
-                    " where flight_id = %s",
-                    (s["flight_id"],),
-                ).fetchall()
-            ]
-        )
-        moment = start - timedelta(seconds=1)
-        while (
-            moment := schedules.next_run(s["cron"], s["timezone"], moment)
-        ) is not None and moment < cutoff:
-            if not any(b.covers(moment) for b in blackouts):
-                if s["flight_id"] not in first or moment < first[s["flight_id"]][1]:
-                    first[s["flight_id"]] = (s["name"], moment)
-                break
-    return sorted(
-        name
-        for flight_id, (name, since) in first.items()
-        if not conn.execute(
-            "select 1 from flight_landings where job_id = %s and flight_id = %s and landed_at >= %s limit 1",
-            (job_id, flight_id, since),
-        ).fetchone()
-    )
-
-
-def fire_cutoff(conn: Conn, job: dict[str, Any], due_at: datetime) -> tuple[str, str, int | None]:
-    """A flights landed job's scheduled time: it runs with whatever has landed since its last run, even if some
-    of its flights haven't landed or are still running, and skips the time if nothing has. Returns the outcome,
-    the reason and the run. The flights it went without are those still running or scheduled to run in the window
-    and not yet landed, so a flight that wasn't due, such as a daily one on another time, isn't named."""
-    landed = [
-        r["name"]
-        for r in conn.execute(
-            "select distinct f.name from flight_landings l join flights f on f.id = l.flight_id"
-            f" where l.job_id = %(job)s and (l.run_id is null or l.run_id in ({UNBUILT})) order by f.name",
-            {"job": job["id"]},
-        ).fetchall()
-    ]
-    if not landed:
-        return "skipped", "Nothing has landed since its last run, so there's nothing new to build.", None
-    window = conn.execute("select landed_window_minutes from jobs where id = %s", (job["id"],)).fetchone()
-    assert window is not None
-    without = sorted(
-        (set(running(conn, job["id"])) | set(due(conn, job["id"], due_at, window["landed_window_minutes"])))
-        - set(landed)
-    )
-    reason = f"Its time at {_fmt(due_at)} came: {_names(landed)} landed"
-    if without:
-        reason += f"; building without {_names(without)}, which {'has' if len(without) == 1 else 'have'}n't landed yet"
-    run_id = runs.enqueue_job(conn, job["id"], "flights")
-    take(conn, job["id"], run_id)
-    return "queued", reason + ".", run_id
-
-
-def _fmt(moment: datetime) -> str:
-    return moment.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
-
-
-def take(conn: Conn, job_id: int, run_id: int) -> list[str]:
-    """Give a run the job's landings still to build: new ones, and those of its failed runs. Returns the flights
-    they came from."""
-    rows = conn.execute(
-        "update flight_landings l set run_id = %(run)s from flights f"
-        f" where f.id = l.flight_id and l.job_id = %(job)s and (l.run_id is null or l.run_id in ({UNBUILT}))"
-        " returning f.name, l.flight_run_id",
-        {"run": run_id, "job": job_id},
+def _landed(conn: Conn, environment_id: int, since: datetime, until: datetime) -> list[dict[str, Any]]:
+    """The flight runs that landed in a window, from the flights environments an environment reads."""
+    env = conn.execute("select * from environments where id = %s", (environment_id,)).fetchone()
+    read = [f["id"] for f in ingest.all_read(conn, env)] if env else []
+    return conn.execute(
+        "select r.id, f.name from flight_runs r join flights f on f.id = r.flight_id"
+        " where f.environment_id = any(%s) and r.landed_at >= %s and r.landed_at < %s order by f.name, r.id",
+        (read, since, until),
     ).fetchall()
+
+
+def anything_landed(conn: Conn, job: dict[str, Any], now: datetime) -> bool:
+    """Whether a job that builds what landed has anything to build from flights. Without a successful run to build
+    since, everything is new."""
+    since = last_success(conn, job["id"], now)
+    return since is None or bool(_landed(conn, job["environment_id"], since, now))
+
+
+def take(conn: Conn, run: dict[str, Any], until: datetime) -> tuple[list[str], datetime | None]:
+    """Give a run what landed since its job's last successful run began, up to its own start. Returns the flights
+    it came from and when the window began: None when there's no successful run to build since."""
+    since = last_success(conn, run["job_id"], until)
+    if since is None:
+        return [], None
+    rows = _landed(conn, run["environment_id"], since, until)
     if rows:
-        # Kept with the run, so its page says what it took in even after a failure moves them on.
         conn.execute(
             "insert into run_landings (run_id, flight_run_id) select %s, unnest(%s::bigint[]) on conflict do nothing",
-            (run_id, [r["flight_run_id"] for r in rows]),
+            (run["id"], [r["id"] for r in rows]),
         )
-    return sorted({r["name"] for r in rows})
+    return sorted({r["name"] for r in rows}), since
 
 
 def for_run(conn: Conn, run_id: int) -> dict[str, Any] | None:
-    """What a run took in for its page: each flight with its runs, and how the run chose what to build from them.
-    None when it took in no landings."""
+    """What a run built from flights landing, for its page: each flight with its runs, and how it chose what to
+    build. None when it didn't build what landed."""
+    run = conn.execute(
+        "select landed_scope, landed_sources, other_sources, landed_empty from runs where id = %s", (run_id,)
+    ).fetchone()
+    if run is None or run["landed_scope"] is None:
+        return None
     rows = conn.execute(
         "select f.name, e.slug as environment_slug, p.slug as project_slug, r.id as flight_run_id, r.run_number"
         " from run_landings l join flight_runs r on r.id = l.flight_run_id join flights f on f.id = r.flight_id"
-        " join environments e on e.id = f.environment_id join projects p on p.id = e.project_id where l.run_id = %s order by f.name, r.run_number, r.id",
+        " join environments e on e.id = f.environment_id join projects p on p.id = e.project_id where l.run_id = %s"
+        " order by f.name, r.run_number, r.id",
         (run_id,),
     ).fetchall()
-    if not rows:
-        return None
     flights: dict[str, dict[str, Any]] = {}
     for r in rows:
         flight = flights.setdefault(
@@ -427,48 +225,38 @@ def for_run(conn: Conn, run_id: int) -> dict[str, Any] | None:
             },
         )
         flight["runs"].append({"id": r["flight_run_id"], "number": r["run_number"]})
-    run = conn.execute(
-        "select trigger, landed_scope, landed_sources, landed_empty from runs where id = %s", (run_id,)
-    ).fetchone()
     return {
         "flights": list(flights.values()),
-        "narrowed": run["trigger"] == "flights",
         "scope": run["landed_scope"],
         "sources": run["landed_sources"] or [],
+        "other": run["other_sources"] or [],
         "empty": run["landed_empty"] or [],
     }
 
 
-def _names(names: list[str]) -> str:
-    if len(names) <= 1:
-        return "".join(names)
-    return ", ".join(names[:-1]) + " and " + names[-1]
+def names(items: list[str]) -> str:
+    if len(items) <= 1:
+        return "".join(items)
+    return ", ".join(items[:-1]) + " and " + items[-1]
 
 
 # What the run builds
 
 
-def landed_tables(
-    conn: Conn, run_id: int
-) -> tuple[list[str], list[str] | None, dict[str, Any] | None, list[str]]:
-    """The flights that landed for a run, the tables they loaded rows into (None if any run's are unknown), the
-    flights environment they came from, and the tables they wrote that got no rows in any of them."""
+def landed_tables(conn: Conn, run_id: int) -> tuple[list[str] | None, list[str]]:
+    """The tables the flight runs a run took in loaded rows into (None if any run's are unknown), and the tables
+    they wrote that got no rows in any of them."""
     rows = conn.execute(
-        "select f.name, r.wrote, r.empty, e.target_database, e.source_name from flight_landings l"
-        " join flight_runs r on r.id = l.flight_run_id join flights f on f.id = l.flight_id"
-        " join environments e on e.id = f.environment_id where l.run_id = %s order by f.name",
+        "select r.wrote, r.empty from run_landings l join flight_runs r on r.id = l.flight_run_id"
+        " where l.run_id = %s",
         (run_id,),
     ).fetchall()
-    if not rows:
-        return [], None, None, []
-    names = sorted({r["name"] for r in rows})
-    source = {"database": rows[0]["target_database"], "alias": rows[0]["source_name"]}
     if any(r["wrote"] is None for r in rows):
-        return names, None, source, []
+        return None, []
     # A table counts once any of the runs loaded rows into it.
     wrote = {t for r in rows for t in r["wrote"]}
     loaded = {t for r in rows for t in set(r["wrote"]) - set(r["empty"] or [])}
-    return names, sorted(loaded), source, sorted(wrote - loaded)
+    return sorted(loaded), sorted(wrote - loaded)
 
 
 def state_run(conn: Conn, job_id: int) -> int | None:
@@ -483,28 +271,37 @@ def state_run(conn: Conn, job_id: int) -> int | None:
     return state["run_id"] if state else None
 
 
-def selectors(manifest: Path, tables: list[str], database: str, alias: str) -> list[str] | None:
-    """dbt selectors for the sources that read these tables, and everything downstream of them.
+def selectors(
+    manifest: Path, tables: list[str], flights: list[tuple[str, str]]
+) -> tuple[list[str], list[str]] | None:
+    """dbt selectors for the sources that read these tables, and for the sources that don't come from flights at
+    all, each with everything downstream of it. None if there's no manifest to read.
 
-    dbt sources name the flights' database by the alias it's attached under, so a table in `database` is the
-    source whose database is `alias`, with the same schema and identifier. None if there's no manifest to read.
+    `flights` are the flights environments' databases with the aliases they're attached under. dbt sources name a
+    flights database by its alias, or by the database itself, with the same schema and identifier as the table.
     """
     try:
         nodes = json.loads(manifest.read_text()).get("sources", {})
     except OSError, ValueError:
         return None
-    by_table = {}
+    alias_of = {database.lower(): alias.lower() for database, alias in flights}
+    from_flights = set(alias_of) | set(alias_of.values())
+    by_table: dict[str, list[str]] = {}
+    other: set[str] = set()
     for source in nodes.values():
-        key = ".".join(str(source.get(k) or "").lower() for k in ("database", "schema", "identifier"))
-        by_table.setdefault(key, []).append(f"source:{source['source_name']}.{source['name']}+")
+        database = str(source.get("database") or "").lower()
+        key = ".".join([database, *(str(source.get(k) or "").lower() for k in ("schema", "identifier"))])
+        selector = f"source:{source['source_name']}.{source['name']}+"
+        by_table.setdefault(key, []).append(selector)
+        if database not in from_flights:
+            other.add(selector)
     found: set[str] = set()
     for table in tables:
-        _, schema, name = table.split(".", 2)
-        found.update(by_table.get(f"{alias.lower()}.{schema}.{name}", []))
-        # A source may also name the database itself rather than the alias.
-        if alias.lower() != database.lower():
-            found.update(by_table.get(f"{database.lower()}.{schema}.{name}", []))
-    return sorted(found)
+        database, schema, name = table.split(".", 2)
+        found.update(by_table.get(f"{database}.{schema}.{name}", []))
+        if (alias := alias_of.get(database)) and alias != database:
+            found.update(by_table.get(f"{alias}.{schema}.{name}", []))
+    return sorted(found), sorted(other - found)
 
 
 def narrow(args: list[str], select: list[str]) -> list[str] | None:

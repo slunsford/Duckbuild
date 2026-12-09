@@ -35,10 +35,10 @@
 {%- if type in ENVIRONMENT_TYPES %}<i class="fa-solid {{ ENVIRONMENT_TYPES[type][1] }}" aria-hidden="true"></i>{% endif -%}
 {%- endmacro %}
 
-{# Marks a CI, merge, release or flights landed job; a scheduled job gets nothing. #}
+{# Marks a CI, merge or release job; a scheduled job gets nothing. #}
 {% macro job_type(job) -%}
 {%- set label = job_type_label(job) -%}
-{%- if label %}{{ type_chip(label, {"CI": "fa-code-pull-request", "Flights": "fa-plane-arrival", "Release": "fa-tag"}.get(label, "fa-code-merge"), job_named_for_type(job)) }}{% endif -%}
+{%- if label %}{{ type_chip(label, {"CI": "fa-code-pull-request", "Release": "fa-tag"}.get(label, "fa-code-merge"), job_named_for_type(job)) }}{% endif -%}
 {%- endmacro %}
 
 {# How a run started, in words: the run page says it, and the trigger icon's tooltip. #}
@@ -50,7 +50,6 @@
 {%- elif run.trigger == "git" -%}Started by {{ "release " ~ run.git_ref if run.git_ref else "a release" }}
 {%- elif run.trigger == "ci" and run.triggered_by_name -%}Rerun by {{ run.triggered_by_name }} for pull request #{{ run.pr_number }}
 {%- elif run.trigger == "ci" -%}Started by {{ "pull request #" ~ run.pr_number if run.pr_number else "a pull request" }}
-{%- elif run.trigger == "flights" -%}Started when flights landed
 {%- else -%}Started by {{ run.trigger }}{%- endif -%}
 {%- endmacro %}
 
@@ -61,7 +60,6 @@
   "schedule": "fa-regular fa-calendar",
   "git": "fa-solid fa-code-merge" if run.ref_kind == "branch" else "fa-solid fa-tag",
   "ci": "fa-solid fa-code-pull-request",
-  "flights": "fa-solid fa-plane-arrival",
 }.get(run.trigger, "fa-solid fa-bolt") -%}
 {%- set words = run_started(run) -%}
 <span class="run-trigger" title="{{ words }}"><i class="{{ glyph }}" aria-hidden="true"></i><span class="visually-hidden">{{ words }}</span></span>

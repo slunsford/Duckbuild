@@ -1,6 +1,6 @@
 # Writing Flights
 
-Flights are MotherDuck's Python jobs. Duckbuild deploys them from the repository, runs them on their schedules, watches their runs, and starts dbt builds when they land. This guide covers what Duckbuild reads from a flight. MotherDuck's own guide covers writing the Python.
+Flights are MotherDuck's Python jobs. Duckbuild deploys them from the repository, runs them on their schedules, watches their runs, and lets scheduled dbt jobs build only what they loaded. This guide covers what Duckbuild reads from a flight. MotherDuck's own guide covers writing the Python.
 
 ## Files
 
@@ -40,7 +40,7 @@ A flight that fails must exit non-zero, for example by letting an exception esca
 
 ## Saying What It Loaded
 
-When a flight a dbt job watches succeeds, the job builds only the dbt sources that read the tables the flight loaded rows into, and what's downstream of them. To know which tables those are, Duckbuild reads MotherDuck's `@flight-run` progress lines from the flight's log. Print one when a step starts and one when it ends, each on its own flushed line. A logger's prefix before the marker is fine if it's only times, numbers and a level, such as `2026-05-31 10:22:01 INFO @flight-run load ok`:
+A scheduled dbt job can build only what landed: each scheduled run builds the dbt sources that read the tables the environment's flights loaded rows into since its last successful run, and what's downstream of them. To know which tables those are, Duckbuild reads MotherDuck's `@flight-run` progress lines from the flight's log. Print one when a step starts and one when it ends, each on its own flushed line. A logger's prefix before the marker is fine if it's only times, numbers and a level, such as `2026-05-31 10:22:01 INFO @flight-run load ok`:
 
 ```python
 print("@flight-run load running", flush=True)
@@ -50,7 +50,7 @@ print(f"@flight-run load ok rows={count} effect=table:main.orders", flush=True)
 
 - `effect=table:<name>` names a table the step wrote. Name several in one field, comma-separated: `effect=table:main.orders,table:main.items`. Quote the value if it has a space.
 - A name without a database is in the environment's database, so `main.orders` is enough. Tables in other databases are left out, since dbt doesn't read them through the environment's share.
-- `rows=<n>` on the same line says how many rows the step added or changed. Print `rows=0` when it found nothing new. A table is left out of the build when every finished step that names it printed `rows=0` or was `skipped`. When nothing the flight wrote got rows, the job's run builds nothing.
+- `rows=<n>` on the same line says how many rows the step added or changed. Print `rows=0` when it found nothing new. A table is left out of the build when every finished step that names it printed `rows=0` or was `skipped`. When nothing the flights wrote got rows, the job's run builds none of their sources.
 - Without `rows=`, Duckbuild assumes the table got rows. The same goes for a count above 0 on a line naming several tables, since it can't tell which got them. Print a step per table when that matters.
 - A step's `running` line doesn't count; the `ok`, `failed` or `skipped` line does.
 

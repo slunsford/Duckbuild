@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from psycopg.types.json import Jsonb
 
-from duckbuild import alerts, audit, flight_checks, flights, landings, operations
+from duckbuild import alerts, audit, flight_checks, flights, landings
 from duckbuild.db import Conn
 from duckbuild.worker import process
 from duckbuild.worker.errors import RunError
@@ -273,8 +273,6 @@ def _deploy(
             continue
         _record(conn, env, run, setup, plan)
         pushed.append(plan)
-    # A job watching all flights watches the new ones too.
-    operations.watch_all_flights(conn)
 
     ok = _grants(api, pushed, log_writer) and ok
     verified = _verify(api, pushed, log_writer)
@@ -1263,7 +1261,7 @@ def read_runs(worker: Worker, conn: Conn, api: Any, flight: dict[str, Any], toke
                 alerts.on_flight_run_finished(conn, row["id"], worker.settings.base_url, quiet=first)
         except Exception:
             log.exception("Couldn't evaluate alerts for flight run %s", row["id"])
-        if values["status"] == "succeeded" and not first and landings.watched(conn, flight["id"]):
+        if values["status"] == "succeeded" and not first and landings.watched(conn, flight["environment_id"]):
             land(conn, api, flight, row["id"], values, text, truncated)
     conn.execute("update flights set checked_at = now() where id = %s", (flight["id"],))
 
@@ -1330,8 +1328,8 @@ def land(
     log_text: str,
     truncated: bool,
 ) -> None:
-    """A watched flight succeeded: note which tables it wrote, publish them to the share's readers, and record a
-    landing for each job watching it."""
+    """A flight that a job builds from succeeded: note which tables it wrote and publish them to the share's
+    readers. Once they're published, it has landed."""
     env = conn.execute(
         "select e.target_database, s.name as share_name, s.update_mode from environments e"
         " left join environment_shares s on s.environment_id = e.id and s.managed and s.removed_at is null"
@@ -1355,6 +1353,6 @@ def land(
     except RunError as e:
         log.warning("Couldn't publish %s's new data to the share's readers: %s", flight["name"], e)
     conn.execute(
-        "update flight_runs set wrote = %s, empty = %s where id = %s", (wrote, nothing or None, flight_run_id)
+        "update flight_runs set wrote = %s, empty = %s, landed_at = now() where id = %s",
+        (wrote, nothing or None, flight_run_id),
     )
-    landings.record(conn, flight_run_id)

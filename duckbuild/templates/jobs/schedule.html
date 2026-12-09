@@ -14,7 +14,6 @@
     </form>
     {% endif %}
   </header>
-  {% if job.on_flights_landed %}<p class="panel-intro">When the data has to be fresh.</p>{% endif %}
   {% if job.schedules_paused %}<p class="panel-intro">Paused. Runs from git and by hand still start.</p>{% endif %}
   {% if schedules %}
   <table class="data-table">
@@ -50,7 +49,7 @@
     </tbody>
   </table>
   {% else %}
-  <p class="muted">{% if job.on_flights_landed %}No times yet.{% else %}No schedules yet.{% endif %}</p>
+  <p class="muted">No schedules yet.</p>
   {% endif %}
 
   {% if not editing %}

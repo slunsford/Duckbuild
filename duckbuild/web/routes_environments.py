@@ -510,8 +510,6 @@ def saved(conn: Conn, env: dict[str, Any], project_id: int) -> None:
     # A dbt environment reading from another project's flights environment changes that project's grants.
     for flights in ingest.all_read(conn, {**env, "project_id": project_id}):
         reconcile.supersede(conn, flights["project_id"])
-    # A job watching all flights follows what its environment reads from now.
-    operations.watch_all_flights(conn)
 
 
 def _resolve_connection(
@@ -920,8 +918,6 @@ def delete_environment(project: str, slug: str, ctx: Admin, confirm: Annotated[s
     # A reader of run history fewer may leave its kept share unneeded.
     for pid in history.ensure_shares(ctx.conn, env["project_id"]):
         reconcile.supersede(ctx.conn, pid)
-    # With one flights environment fewer, another may be the one an environment reads from by default.
-    operations.watch_all_flights(ctx.conn)
     audit.record(ctx.conn, ctx.user["id"], "environment.delete", "environment", slug)
     return RedirectResponse(ctx.environments_path(project), status_code=303)
 

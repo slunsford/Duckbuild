@@ -36,7 +36,7 @@ from duckbuild.docs import content as docs_content
 from duckbuild.schedules import ScheduleError
 from duckbuild.web import ansi, results
 from duckbuild.web import routes_environments as environments
-from duckbuild.web.routes_runs import check_job, check_schedules_allowed, landable_flights, validate_job
+from duckbuild.web.routes_runs import check_job, check_schedules_allowed, validate_job
 from duckbuild.web.routes_webhooks import job_webhook_names, webhooks_for
 
 PROJECT = {
@@ -180,7 +180,7 @@ def get_pages_guide(call: Call) -> dict[str, Any]:
     "Get the Guide to Writing Flights",
     "What Duckbuild reads from a flight in the repository: its files and flight.metadata.json, the config key that"
     " names its database, pull request runs, and the @flight-run lines that say which tables it loaded and how"
-    " many rows, which decide what a flights landed job builds. Read it before writing or changing a flight.",
+    " many rows, which decide what a job building what landed builds. Read it before writing or changing a flight.",
     read_only=True,
     idempotent=True,
 )
@@ -548,18 +548,8 @@ def get_job(call: Call) -> dict[str, Any]:
             "diff_sample_rows": job["diff_samples"] if job["on_pull_request"] else None,
             "diff_skip_time_columns": job["diff_skip_time_columns"] if job["on_pull_request"] else None,
             "merges_and_releases": job["on_merges_and_releases"],
-            "flights_landed": {
-                "start": job["on_flights_landed"],
-                "flights": operations.job_flight_names(call.conn, job["id"]),
-                "all_flights": job["landed_all_flights"],
-                "wait_minutes": job["landed_wait_minutes"],
-                "start_anyway_after_hours": job["landed_deadline_hours"]
-                if job["on_flights_landed"] == "all"
-                else None,
-                "window_minutes": job["landed_window_minutes"],
-            }
-            if job["on_flights_landed"]
-            else None,
+            "landed_only": job["landed_only"],
+            "other_sources": job["other_sources"] if job["landed_only"] else None,
         },
         "schedules_paused": job["schedules_paused"],
         "schedules": _schedules(call, job),
@@ -694,7 +684,7 @@ def _fingerprint(call: Call, run_id: int) -> tuple:
     "read",
     "Get a Run",
     "A run's status, trigger, git ref and commit, dbt and DuckDB versions, timings and each step's status; a running"
-    " run reports its current step, and a run that took in flights landing says which flights, how it chose what to"
+    " run reports its current step, and a run that built what landed says which flights, how it chose what to"
     " build, the sources and the tables that got no rows. With wait_seconds (up to 30), it waits for the run's status or a step's to change"
     " before answering, so a run can be followed without polling in a tight loop.",
     {"run_id": RUN_ID, "wait_seconds": {"type": "integer", "description": "0 to 30. Default 0."}},
@@ -746,14 +736,15 @@ def get_run(call: Call) -> dict[str, Any]:
 
 
 def _landed(call: Call, run_id: int) -> dict[str, Any] | None:
-    """What a run took in from flights landing, and how it chose what to build from it."""
+    """What landed for a run, and how it chose what to build from it."""
     landed = landings.for_run(call.conn, run_id)
     if landed is None:
         return None
     return {
         "flights": [{"name": f["name"], "runs": [r["number"] for r in f["runs"]]} for f in landed["flights"]],
-        "scope": landed["scope"] if landed["narrowed"] else "all",
+        "scope": landed["scope"],
         "sources": landed["sources"],
+        "other_sources": landed["other"],
         "no_rows": landed["empty"],
     }
 
@@ -1378,8 +1369,8 @@ JOB_PROPERTIES = {
     },
     "on_pull_request": {
         "type": "boolean",
-        "description": "Run on pull requests (CI). A job starts one way: at most one of on_pull_request,"
-        " on_merges_and_releases and on_flights_landed, and a job with either of the first two has no schedules.",
+        "description": "Run on pull requests (CI). A job starts one way: on_pull_request and"
+        " on_merges_and_releases can't both be set, and a job with either has no schedules.",
     },
     "pull_request_builds_into": {"type": "string", "enum": ["database", "schema"]},
     "diff_sample_rows": {
@@ -1391,35 +1382,15 @@ JOB_PROPERTIES = {
         "description": "Leave columns that change with time alone out of a pull request's data diff: counts of"
         " days since or until a date, and metadata timestamps such as synced_at. Default true.",
     },
-    "on_flights_landed": {
-        "type": ["string", "null"],
-        "enum": ["each", "all", None],
-        "description": "Run when flights land: once all watched flights have landed, after each one lands, or"
-        " null for never. Default all.",
-    },
-    "landed_flights": {
-        "type": "array",
-        "items": {"type": "string"},
-        "description": "The flights it watches, by name, from the flights environment its environment reads.",
-    },
-    "landed_all_flights": {
+    "landed_only": {
         "type": "boolean",
-        "description": "Watch every flight of the flights environment its environment reads, including flights"
-        " deployed later, instead of landed_flights.",
+        "description": "For a scheduled job whose environment reads a flights environment: each scheduled run builds"
+        " only the dbt sources that flights loaded since the job's last successful run, and what's downstream."
+        " Runs started by hand build everything. Default false.",
     },
-    "landed_deadline_hours": {
-        "type": ["integer", "null"],
-        "description": "With on_flights_landed all: hours after the first landing to start anyway with what has"
-        " landed, 1 to 168, or null to wait as long as it takes. Default 3.",
-    },
-    "landed_wait_minutes": {
-        "type": "integer",
-        "description": "Minutes without another landing before it starts, 0 to 1440. Default 2.",
-    },
-    "landed_window_minutes": {
-        "type": "integer",
-        "description": "With schedules, which make a flights landed job run at most once per scheduled time:"
-        " minutes before each time when landings can start it, 0 to 1440. Default 120.",
+    "other_sources": {
+        "type": "boolean",
+        "description": "With landed_only: also build every source that doesn't come from flights. Default true.",
     },
     "on_merges_and_releases": {
         "type": "boolean",
@@ -1461,53 +1432,14 @@ def _job_form(call: Call, current: dict[str, Any], environment_id: int, project_
     ]
     if get("diff_skip_time_columns", current.get("diff_skip_time_columns", True)):
         pairs.append(("diff_skip_time_columns", "on"))
-    landed = get("on_flights_landed", current.get("on_flights_landed"))
-    if landed:
-        pairs += [("on_flights_landed", "on"), ("landed_mode", str(landed))]
-    pairs.append(
-        ("landed_wait_minutes", str(get("landed_wait_minutes", current.get("landed_wait_minutes", 2))))
-    )
-    pairs.append(
-        (
-            "landed_window_minutes",
-            str(get("landed_window_minutes", current.get("landed_window_minutes", 120))),
-        )
-    )
-    deadline = get("landed_deadline_hours", current.get("landed_deadline_hours", 3) if current else 3)
-    pairs.append(("landed_deadline_hours", "" if deadline is None else str(deadline)))
-    names = get("landed_flights")
-    if names is None:
-        ids = (
-            [
-                r["flight_id"]
-                for r in call.conn.execute(
-                    "select flight_id from job_flights where job_id = %s", (current.get("id"),)
-                )
-            ]
-            if current.get("id")
-            else []
-        )
-    else:
-        if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
-            raise ToolError("invalid", "landed_flights should be a list of flight names.")
-        _, flights = landable_flights(call.conn, environment_id)
-        by_name = {f["name"]: f["id"] for f in flights}
-        unknown = [n for n in names if n not in by_name]
-        if unknown:
-            raise ToolError(
-                "invalid",
-                f"landed_flights: no flight {', '.join(unknown)} in the flights environment this environment reads.",
-            )
-        ids = [by_name[n] for n in names]
-    pairs += [("landed_flights", str(i)) for i in ids]
-    if get("landed_all_flights", current.get("landed_all_flights", False)):
-        pairs.append(("landed_all_flights", "on"))
     for key, column in (
         ("enabled", "enabled"),
         ("on_pull_request", "on_pull_request"),
         ("on_merges_and_releases", "on_merges_and_releases"),
+        ("landed_only", "landed_only"),
+        ("other_sources", "other_sources"),
     ):
-        if get(key, current.get(column, key == "enabled")):
+        if get(key, current.get(column, key in ("enabled", "other_sources"))):
             pairs.append((column, "on"))
     return FormData(pairs)
 

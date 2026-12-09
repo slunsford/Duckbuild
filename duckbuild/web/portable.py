@@ -21,7 +21,6 @@ from duckbuild import (
     history,
     ingest,
     local,
-    operations,
     reconcile,
     schedules,
     semantic,
@@ -46,11 +45,8 @@ JOB_FIELDS = (
     "diff_samples",
     "diff_skip_time_columns",
     "on_merges_and_releases",
-    "on_flights_landed",
-    "landed_wait_minutes",
-    "landed_deadline_hours",
-    "landed_window_minutes",
-    "landed_all_flights",
+    "landed_only",
+    "other_sources",
 )
 
 
@@ -159,15 +155,6 @@ def _export_environment(conn: Conn, env: dict[str, Any], slugs: dict[int, str]) 
         {
             **{k: j[k] for k in JOB_FIELDS},
             "defer_to": slugs.get(j["defer_environment_id"]),
-            # By name: flights are deployed from the repository, so their ids differ between instances.
-            "landed_flights": [
-                r["name"]
-                for r in conn.execute(
-                    "select f.name from job_flights w join flights f on f.id = w.flight_id where w.job_id = %s"
-                    " order by f.name",
-                    (j["id"],),
-                )
-            ],
             "schedules": conn.execute(
                 "select cron, timezone, enabled from job_schedules where job_id = %s order by id", (j["id"],)
             ).fetchall(),
@@ -503,7 +490,6 @@ def _check_job(check: _Checker, j: dict[str, Any], env_where: str) -> dict[str, 
         check.problem(where, "it has no steps.")
     for position, message in step_errors.items():
         check.problem(where, f"step {position + 1}: {message}")
-    deadline = j.get("landed_deadline_hours", 3)
     values = {
         "name": name,
         "steps": job_steps,
@@ -516,26 +502,13 @@ def _check_job(check: _Checker, j: dict[str, Any], env_where: str) -> dict[str, 
         else 20,
         "diff_skip_time_columns": j.get("diff_skip_time_columns", True) is True,
         "on_merges_and_releases": j.get("on_merges_and_releases") is True,
-        "on_flights_landed": j.get("on_flights_landed")
-        if j.get("on_flights_landed") in ("each", "all")
-        else None,
-        # Null waits as long as it takes; anything else out of range gets the default.
-        "landed_deadline_hours": deadline
-        if deadline is None or (isinstance(deadline, int) and 1 <= deadline <= 168)
-        else 3,
-        "landed_wait_minutes": j["landed_wait_minutes"]
-        if isinstance(j.get("landed_wait_minutes"), int) and 0 <= j["landed_wait_minutes"] <= 1440
-        else 2,
-        "landed_window_minutes": j["landed_window_minutes"]
-        if isinstance(j.get("landed_window_minutes"), int) and 0 <= j["landed_window_minutes"] <= 1440
-        else 120,
-        "landed_flights": [check.text(n) for n in check.items(j, "landed_flights", where)],
-        "landed_all_flights": j.get("landed_all_flights") is True,
+        "landed_only": j.get("landed_only") is True,
+        "other_sources": j.get("other_sources", True) is True,
     }
-    if values["on_pull_request"] + values["on_merges_and_releases"] + bool(values["on_flights_landed"]) > 1:
-        check.problem(
-            where, "it starts more than one way; a job runs on pull requests, merges, or flights landing."
-        )
+    if values["on_pull_request"] and values["on_merges_and_releases"]:
+        check.problem(where, "it starts more than one way; a job runs on pull requests or on merges.")
+    if values["landed_only"] and (values["on_pull_request"] or values["on_merges_and_releases"]):
+        check.problem(where, "only a scheduled job can build only what landed.")
     found = []
     for s in check.items(j, "schedules", where):
         s = check.obj(s, f"{where}, schedule")
@@ -743,8 +716,6 @@ def apply_import(conn: Conn, settings, user_id: int, plan: dict[str, Any]) -> di
                 "connections_reused": [c["name"] for c in plan["connections"] if c["existing"]],
             },
         )
-    # A job watching all flights watches every one its new environment reads that's deployed already.
-    operations.watch_all_flights(conn)
     return {"project": project, "added": added, "warnings": warnings}
 
 
@@ -807,8 +778,8 @@ def _fill_environment(conn: Conn, env: dict[str, Any], env_ids: dict[str, int]) 
         created = conn.execute(
             "insert into jobs (environment_id, name, steps, defer_environment_id, enabled, schedules_paused,"
             " on_pull_request, pr_isolation, diff_samples, diff_skip_time_columns, on_merges_and_releases,"
-            " on_flights_landed, landed_wait_minutes, landed_deadline_hours, landed_window_minutes, landed_all_flights)"
-            " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id",
+            " landed_only, other_sources)"
+            " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id",
             (
                 row["id"],
                 v["name"],
@@ -821,22 +792,11 @@ def _fill_environment(conn: Conn, env: dict[str, Any], env_ids: dict[str, int]) 
                 v["diff_samples"],
                 v["diff_skip_time_columns"],
                 v["on_merges_and_releases"],
-                v["on_flights_landed"],
-                v["landed_wait_minutes"],
-                v["landed_deadline_hours"],
-                v["landed_window_minutes"],
-                v["landed_all_flights"],
+                v["landed_only"],
+                v["other_sources"],
             ),
         ).fetchone()
         assert created is not None
-        # The flights it watches, if the flights environment it reads has deployed them already; a deploy
-        # doesn't link them later, so the job's form shows which to choose again.
-        conn.execute(
-            "insert into job_flights (job_id, flight_id)"
-            " select %s, f.id from flights f join environments e on e.id = f.environment_id"
-            " where e.project_id = %s and f.name = any(%s) on conflict do nothing",
-            (created["id"], row["project_id"], v["landed_flights"]),
-        )
         for s in job["schedules"]:
             running = s["enabled"] and not v["schedules_paused"]
             conn.execute(

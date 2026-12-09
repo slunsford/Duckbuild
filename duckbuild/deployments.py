@@ -2,7 +2,7 @@
 
 GitHub then shows each environment's latest deployment on the repository, a history per environment, and on
 commits and merged pull requests where they've been deployed. A deployment is a run that ships code: one a
-merge, a release or a person started, a flight deploy, and a scheduled or flights-landed run only when it builds
+merge, a release or a person started, a flight deploy, and a scheduled run only when it builds
 a different commit from the environment's last deployment, so refreshing the same code doesn't bury the history.
 Pull request runs report as check runs instead. This needs the GitHub App's Deployments permission; without it,
 the run says so in its log and carries on.

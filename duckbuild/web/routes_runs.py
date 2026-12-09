@@ -92,8 +92,11 @@ def _other_environments(conn: Conn, project_id: int) -> list[dict[str, Any]]:
 def check_job(conn: Conn, project_id: int, values: dict[str, Any], errs: dict[str, Any]) -> None:
     """What validating a job needs the database for."""
     check_same_project(conn, project_id, values, errs)
-    if "environment_id" not in errs:
-        check_landed_flights(conn, values, errs)
+    # Building only what landed takes a flights environment to land from.
+    if values["landed_only"] and (
+        "environment_id" in errs or not reads_flights(conn, values["environment_id"])
+    ):
+        values["landed_only"] = False
 
 
 def check_schedules_allowed(
@@ -128,31 +131,10 @@ def check_same_project(conn: Conn, project_id: int, values: dict[str, Any], errs
             errs[key] = message
 
 
-def landable_flights(
-    conn: Conn, environment_id: int | None
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """The flights environments a job's environment reads from, and their flights: what the job can watch. Each
-    flight carries its environment's name, to tell apart flights of the same name when it reads several."""
+def reads_flights(conn: Conn, environment_id: int | None) -> bool:
+    """Whether an environment reads from a flights environment, so its scheduled jobs can build what landed."""
     env = conn.execute("select * from environments where id = %s", (environment_id,)).fetchone()
-    sources = ingest.all_read(conn, env) if env else []
-    names = {f["id"]: f["name"] for f in sources}
-    flights = conn.execute(
-        "select id, name, missing_since, environment_id from flights where environment_id = any(%s)"
-        " order by lower(name), id",
-        (list(names),),
-    ).fetchall()
-    for f in flights:
-        f["environment_name"] = names[f["environment_id"]] if len(sources) > 1 else None
-    return sources, flights
-
-
-def check_landed_flights(conn: Conn, values: dict[str, Any], errs: dict[str, Any]) -> None:
-    """A job can only watch flights its environment reads the data of."""
-    if not values["landed_flights"] or values.get("landed_all_flights"):
-        return
-    _, flights = landable_flights(conn, values["environment_id"])
-    if not set(values["landed_flights"]) <= {f["id"] for f in flights}:
-        errs["landed_flights"] = "Choose flights of the flights environment this environment reads from."
+    return bool(env and ingest.all_read(conn, env))
 
 
 def validate_job(form, default_environment_id: int) -> tuple[dict[str, Any], dict[str, str]]:
@@ -165,16 +147,11 @@ def validate_job(form, default_environment_id: int) -> tuple[dict[str, Any], dic
         "enabled": form.get("enabled") == "on",
         "on_pull_request": form.get("on_pull_request") == "on",
         "on_merges_and_releases": form.get("on_merges_and_releases") == "on",
-        "on_flights_landed": (
-            form.get("landed_mode") if form.get("landed_mode") in ("each", "all") else "all"
-        )
-        if form.get("on_flights_landed") == "on"
-        else None,
-        "landed_wait_minutes": str(form.get("landed_wait_minutes", "2")).strip(),
-        "landed_deadline_hours": str(form.get("landed_deadline_hours", "3")).strip(),
-        "landed_window_minutes": str(form.get("landed_window_minutes", "120")).strip(),
-        "landed_flights": [int(v) for v in form.getlist("landed_flights") if str(v).isdigit()],
-        "landed_all_flights": form.get("landed_all_flights") == "on",
+        # Only a scheduled job builds what landed; it keeps building other sources unless told not to.
+        "landed_only": form.get("landed_only") == "on"
+        and form.get("on_pull_request") != "on"
+        and form.get("on_merges_and_releases") != "on",
+        "other_sources": form.get("other_sources") == "on" or form.get("landed_only") != "on",
         "pr_isolation": "schema" if form.get("pr_isolation") == "schema" else "database",
         "diff_samples": str(form.get("diff_samples", "20")).strip(),
         # Only a CI job's form has the checkbox; any other job keeps the default.
@@ -189,35 +166,9 @@ def validate_job(form, default_environment_id: int) -> tuple[dict[str, Any], dic
         errs["environment_id"] = "Choose an environment."
     if not 1 <= len(values["name"]) <= 80:
         errs["name"] = "Between 1 and 80 characters."
-    wait = values["landed_wait_minutes"]
-    if wait.isdigit() and 0 <= int(wait) <= 1440:
-        values["landed_wait_minutes"] = int(wait)
-    else:
-        values["landed_wait_minutes"] = 2
-        if values["on_flights_landed"]:
-            errs["landed_wait_minutes"] = "A number of minutes, from 0 to 1440."
-    deadline = values["landed_deadline_hours"]
-    if not deadline:
-        values["landed_deadline_hours"] = None
-    elif deadline.isdigit() and 1 <= int(deadline) <= 168:
-        values["landed_deadline_hours"] = int(deadline)
-    else:
-        values["landed_deadline_hours"] = 3
-        if values["on_flights_landed"] == "all":
-            errs["landed_deadline_hours"] = (
-                "A number of hours from 1 to 168, or empty to wait as long as it takes."
-            )
-    window = values["landed_window_minutes"]
-    if window.isdigit() and 0 <= int(window) <= 1440:
-        values["landed_window_minutes"] = int(window)
-    else:
-        values["landed_window_minutes"] = 120
-        if values["on_flights_landed"]:
-            errs["landed_window_minutes"] = "A number of minutes, from 0 to 1440."
-    if values["on_pull_request"] + values["on_merges_and_releases"] + bool(values["on_flights_landed"]) > 1:
+    if values["on_pull_request"] and values["on_merges_and_releases"]:
         errs["triggers"] = (
-            "A job starts one way: on pull requests, on merges and releases, or when flights land. Make another"
-            " job for each."
+            "A job starts one way: on pull requests, or on merges and releases. Make another job for each."
         )
     samples = values["diff_samples"]
     if samples.isdigit() and int(samples) <= 100:
@@ -226,8 +177,6 @@ def validate_job(form, default_environment_id: int) -> tuple[dict[str, Any], dic
         values["diff_samples"] = 20
         if values["on_pull_request"]:
             errs["diff_samples"] = "A number of rows, from 0 to 100."
-    if values["on_flights_landed"] and not values["landed_flights"] and not values["landed_all_flights"]:
-        errs["landed_flights"] = "Choose at least one flight."
     if not job_steps:
         errs["steps"] = "Add at least one step."
     elif step_errors:
@@ -255,15 +204,8 @@ def _job_form(
     kind = kind or (
         job_types.kind_of({**job, "ref_kind": chosen["ref_kind"]}) if job else job_types.SCHEDULED
     )
-    source, flights = landable_flights(ctx.conn, values.get("environment_id") or env["id"])
-    if job and "landed_flights" not in values:
-        values = {
-            **values,
-            "landed_flights": [
-                r["flight_id"]
-                for r in ctx.conn.execute("select flight_id from job_flights where job_id = %s", (job["id"],))
-            ],
-        }
+    for e in environments:
+        e["reads_flights"] = reads_flights(ctx.conn, e["id"])
     return ctx.render(
         "jobs/form.html",
         env=env,
@@ -277,8 +219,6 @@ def _job_form(
         examples=STEP_EXAMPLES,
         environments=environments,
         job_environment=values.get("environment_id") or env["id"],
-        flights_sources=source,
-        landable=flights,
         status_code=status,
         **_picker(),
     )
@@ -302,7 +242,7 @@ def _picker() -> dict[str, Any]:
 def list_jobs(ctx: Operator, environment: str | None = None) -> Response:
     """Every job across environments, with when it runs next and how it last went."""
     rows = ctx.conn.execute(
-        "select j.id, j.name, j.enabled, j.schedules_paused, j.alert_state, j.on_pull_request, j.on_merges_and_releases, j.on_flights_landed, e.ref_kind::text as ref_kind, e.slug, p.slug as project_slug, e.name as environment_name,"
+        "select j.id, j.name, j.enabled, j.schedules_paused, j.alert_state, j.on_pull_request, j.on_merges_and_releases, j.landed_only, e.ref_kind::text as ref_kind, e.slug, p.slug as project_slug, e.name as environment_name,"
         " (select min(s.next_run_at) from job_schedules s where s.job_id = j.id and s.enabled"
         "  and not j.schedules_paused) as next_run_at,"
         " (select count(*) from job_schedules s where s.job_id = j.id and s.enabled) as schedule_count,"

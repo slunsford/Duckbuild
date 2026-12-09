@@ -1,30 +1,44 @@
-{#- The flights a run took in and the sources it built from, as rows of a details list. Flights link only where
-    their pages exist for the reader. A long list starts closed, under its count. -#}
+{#- What landed for a run since its job's last successful run and the sources it built, as rows of a details list.
+    Flights link only where their pages exist for the reader. A long list starts closed, under its count. -#}
 {% macro listed(count, noun) %}
 {% if count > 5 %}<details class="landed-list"><summary>{{ count }} {{ noun }}</summary>{{ caller() }}</details>
 {% else %}{{ caller() }}{% endif %}
 {% endmacro %}
 
+{% macro source_list(sources) %}
+<dd>{% call listed(sources|length, "sources") %}<ul class="plain-list">
+  {% for s in sources %}<li><code>{{ s }}</code></li>
+  {% endfor %}</ul>{% endcall %}</dd>
+{% endmacro %}
+
 {% macro landed_rows(landed) %}
+{% if landed.scope == "no_last_run" %}
+<dt>Sources</dt><dd>All: there's no successful run to build since</dd>
+{% else %}
 <dt>Landed</dt>
+{% if landed.flights %}
 <dd>{% call listed(landed.flights|length, "flights") %}<ul class="plain-list">
   {% for f in landed.flights %}<li>{% if f.url %}<a href="{{ f.url }}">{{ f.name }}</a>{% else %}{{ f.name }}{% endif %} ({% for r in f.runs %}{% if f.url %}<a href="{{ f.url }}/runs/{{ r.id }}">#{{ r.number }}</a>{% else %}#{{ r.number }}{% endif %}{{ ", " if not loop.last }}{% endfor %})</li>
   {% endfor %}</ul>{% endcall %}</dd>
-{% if not landed.narrowed %}
-<dt>Sources</dt><dd>All: it builds everything the job builds</dd>
-{% elif landed.scope == "sources" %}
+{% else %}
+<dd>Nothing since the last successful run</dd>
+{% endif %}
+{% endif %}
+{% if landed.scope == "sources" %}
 <dt>Sources</dt>
-<dd>{% call listed(landed.sources|length, "sources") %}<ul class="plain-list">
-  {% for s in landed.sources %}<li><code>{{ s }}</code></li>
-  {% endfor %}</ul>{% endcall %}</dd>
+{{ source_list(landed.sources) }}
 {% elif landed.scope == "unknown_tables" %}
 <dt>Sources</dt><dd>All: it couldn't tell which tables the flights wrote</dd>
 {% elif landed.scope == "no_build" %}
 <dt>Sources</dt><dd>All: there's no successful build to find the sources in yet</dd>
 {% elif landed.scope == "no_sources" %}
-<dt>Sources</dt><dd>None: no dbt source reads what landed, so there was nothing to build</dd>
+<dt>Sources</dt><dd>None: no dbt source reads what landed</dd>
 {% elif landed.scope == "no_rows" %}
-<dt>Sources</dt><dd>None: nothing that landed got any rows, so there was nothing to build</dd>
+<dt>Sources</dt><dd>None: nothing that landed got any rows</dd>
+{% endif %}
+{% if landed.other %}
+<dt>Other Sources</dt>
+{{ source_list(landed.other) }}
 {% endif %}
 {% if landed.empty %}
 <dt>No Rows</dt>

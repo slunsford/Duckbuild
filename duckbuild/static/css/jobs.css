@@ -9,16 +9,13 @@ body:has(option[data-git-kind="merge"]:checked) .type-cards li:has(> [data-kind=
 fieldset.schedule-form:has(input[name="add_schedule"]):not(:has(input[name="add_schedule"]:checked)) .schedule-fields { display: none; }
 fieldset.schedule-form .schedule-fields { margin-top: 1rem; }
 
-/* While All is ticked, each flight is ticked and locked, and looks it. */
-.landed-trigger .check:has(input[name="landed_flights"]:disabled) { opacity: 0.6; }
-
-/* A flights landed job's schedule: the window applies only with them, and replaces waiting all day for all. */
-.landed-pace {
-  &:not(.is-paced, :has(input[name="add_schedule"]:checked)) .landed-window:not(:has(.has-error)) { display: none; }
-  .landed-window input { width: 8rem; }
+/* Building only what landed needs an environment that reads a flights environment, and other sources are a part of
+   it. */
+body:has(#environment_id option[data-reads-flights="no"]:checked) .landed-options { display: none; }
+.landed-options {
+  &:not(:has(input[name="landed_only"]:checked)) .landed-other { display: none; }
+  .landed-other { margin-top: 0.6rem; }
 }
-/* A hidden field still shows when it has an error, so a refused form always says why. */
-.form:has(.landed-pace.is-paced, .landed-pace input[name="add_schedule"]:checked) .landed-deadline:not(:has(.has-error)) { display: none; }
 
 .editing-row .schedule-form { margin: 0; padding: 0; border: 0; }
 
@@ -106,13 +103,6 @@ fieldset.schedule-form .schedule-fields { margin-top: 1rem; }
 
   .field { margin: 0; }
 }
-
-.landed-trigger {
-  input[type="number"] { width: 8rem; }
-  /* Starting anyway only applies when waiting for all of them. */
-  &:not(:has(input[name="landed_mode"][value="all"]:checked)) .landed-deadline { display: none; }
-}
-.landed-trigger .field-hint + .field-hint { margin-top: 0.6rem; }
 
 /* A webhook's When and URL stay on one line; the name and job list wrap instead. */
 .webhooks-table :is(.webhook-when, .webhook-url) { white-space: nowrap; }

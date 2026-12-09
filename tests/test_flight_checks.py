@@ -97,7 +97,9 @@ def test_what_a_job_would_build_had_the_run_landed(worker, sql, keys, repo):
     assert builds() == [["shop.orders"]]
     assert builds(wrote=None) == [None]
     assert builds(wrote=["ingest.main.empty"]) == [[]]
-    assert builds(name="events") == []  # No job watches it.
+    # Only jobs that build what landed would build anything.
+    sql.execute("update jobs set landed_only = false")
+    assert builds() == []
 
 
 def test_only_so_many_run_at_once():

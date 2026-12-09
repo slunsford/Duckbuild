@@ -7,7 +7,7 @@ e.g. {"via": "api", "token": "Claude Code", "tool": "run_job"}, so an agent's ch
 from datetime import UTC, datetime
 from typing import Any
 
-from duckbuild import audit, diffs, ingest, job_types, reruns, runs, schedules
+from duckbuild import audit, diffs, job_types, reruns, runs, schedules
 from duckbuild.db import Conn
 
 
@@ -240,11 +240,8 @@ JOB_FIELDS = (
     "diff_samples",
     "diff_skip_time_columns",
     "on_merges_and_releases",
-    "on_flights_landed",
-    "landed_wait_minutes",
-    "landed_deadline_hours",
-    "landed_window_minutes",
-    "landed_all_flights",
+    "landed_only",
+    "other_sources",
 )
 
 
@@ -263,7 +260,6 @@ def create_job(
         tuple(values[k] for k in JOB_FIELDS),
     ).fetchone()
     assert job is not None
-    set_job_flights(conn, job["id"], _watching(conn, values))
     if schedule is not None:
         conn.execute(
             "insert into job_schedules (job_id, cron, timezone, next_run_at) values (%s, %s, %s, %s)",
@@ -303,70 +299,9 @@ def update_job(
         (*(values[k] for k in JOB_FIELDS), job["id"]),
     )
     changed = {k: {"from": job[k], "to": values[k]} for k in JOB_FIELDS if job[k] != values[k]}
-    if values["on_flights_landed"] is None:
-        conn.execute("delete from flight_landings where job_id = %s and run_id is null", (job["id"],))
-    before = job_flight_names(conn, job["id"])
-    if set_job_flights(conn, job["id"], _watching(conn, values)):
-        changed["landed_flights"] = {"from": before, "to": job_flight_names(conn, job["id"])}
     if changed:
         record(conn, actor_id, "job.update", "job", job["id"], changed, via)
     return changed
-
-
-def job_flight_names(conn: Conn, job_id: int) -> list[str]:
-    return [
-        r["name"]
-        for r in conn.execute(
-            "select f.name from job_flights w join flights f on f.id = w.flight_id where w.job_id = %s order by f.name",
-            (job_id,),
-        ).fetchall()
-    ]
-
-
-def all_flight_ids(conn: Conn, environment_id: int | None) -> list[int]:
-    """Every flight of the flights environments a job's environment reads from."""
-    env = conn.execute("select * from environments where id = %s", (environment_id,)).fetchone()
-    read = [f["id"] for f in ingest.all_read(conn, env)] if env else []
-    return [
-        r["id"]
-        for r in conn.execute("select id from flights where environment_id = any(%s) order by id", (read,))
-    ]
-
-
-def _watching(conn: Conn, values: dict[str, Any]) -> list[int]:
-    """The flights a job's values watch: all of them, or those chosen."""
-    if values.get("on_flights_landed") and values.get("landed_all_flights"):
-        return all_flight_ids(conn, values["environment_id"])
-    return values.get("landed_flights") or []
-
-
-def watch_all_flights(conn: Conn) -> None:
-    """Keep each job that watches all flights watching every one there is now: after a deploy adds one, or when
-    the environment it reads from changes."""
-    for job in conn.execute(
-        "select id, environment_id from jobs where landed_all_flights and on_flights_landed is not null"
-    ).fetchall():
-        set_job_flights(conn, job["id"], all_flight_ids(conn, job["environment_id"]))
-
-
-def set_job_flights(conn: Conn, job_id: int, flight_ids: list[int]) -> bool:
-    """Make the flights a job watches exactly these. Returns whether anything changed."""
-    removed = conn.execute(
-        "delete from job_flights where job_id = %s and not (flight_id = any(%s)) returning flight_id",
-        (job_id, flight_ids),
-    ).fetchall()
-    added = conn.execute(
-        "insert into job_flights (job_id, flight_id) select %s, unnest(%s::bigint[]) on conflict do nothing"
-        " returning flight_id",
-        (job_id, flight_ids),
-    ).fetchall()
-    if removed:
-        # A flight that's no longer watched doesn't start the job, even if it already landed.
-        conn.execute(
-            "delete from flight_landings where job_id = %s and run_id is null and not (flight_id = any(%s))",
-            (job_id, flight_ids),
-        )
-    return bool(removed or added)
 
 
 # Flights

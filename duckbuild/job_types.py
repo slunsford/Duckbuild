@@ -10,11 +10,11 @@ from typing import Any
 
 CHANGED_ONLY = "build --select state:modified+"
 
-# A job starts one way: on its schedules (or by hand), on pull requests, on merges, on releases, or when flights
-# land. Any job can also be started by hand. Merge and release jobs share one trigger, a move of the environment's
-# ref, so which one a job is follows from its environment: a merge for a branch, a release for a tag or release.
-SCHEDULED, CI, MERGE, RELEASE, FLIGHTS = "scheduled", "ci", "merge", "release", "flights"
-KINDS = (SCHEDULED, CI, MERGE, RELEASE, FLIGHTS)
+# A job starts one way: on its schedules, on pull requests, on merges or on releases. Any job can also be started by
+# hand. Merge and release jobs share one trigger, a move of the environment's ref, so which one a job is follows
+# from its environment: a merge for a branch, a release for a tag or release.
+SCHEDULED, CI, MERGE, RELEASE = "scheduled", "ci", "merge", "release"
+KINDS = (SCHEDULED, CI, MERGE, RELEASE)
 
 CHOICES = [
     {
@@ -29,11 +29,6 @@ CHOICES = [
         "text": "Builds what changed after each merge to the environment's branch.",
     },
     {"kind": RELEASE, "title": "Release", "text": "Builds what changed when a release is published."},
-    {
-        "kind": FLIGHTS,
-        "title": "Flights Landed",
-        "text": "Builds what reads the data flights just loaded, after each landing or on a schedule.",
-    },
 ]
 
 
@@ -58,9 +53,8 @@ def starting_values(kind: str, env: dict[str, Any]) -> dict[str, Any]:
         "pr_isolation": "database",
         "diff_samples": 20,
         "diff_skip_time_columns": True,
-        "landed_wait_minutes": 2,
-        "landed_deadline_hours": 3,
-        "landed_window_minutes": 120,
+        "landed_only": False,
+        "other_sources": True,
     }
     if kind == CI:
         return {
@@ -78,8 +72,6 @@ def starting_values(kind: str, env: dict[str, Any]) -> dict[str, Any]:
             "on_merges_and_releases": True,
             "defer_environment_id": env["id"],
         }
-    if kind == FLIGHTS:
-        return {**base, "on_flights_landed": "all"}
     return base
 
 
@@ -88,8 +80,6 @@ def label(job: dict[str, Any]) -> str | None:
     kind = kind_of(job)
     if kind == CI:
         return "CI"
-    if kind == FLIGHTS:
-        return "Flights"
     return {MERGE: "Merge", RELEASE: "Release"}.get(kind)
 
 
@@ -100,9 +90,7 @@ def named_for_type(job: dict[str, Any]) -> bool:
 
 
 def has_triggers(job: dict[str, Any]) -> bool:
-    return bool(
-        job.get("on_pull_request") or job.get("on_merges_and_releases") or job.get("on_flights_landed")
-    )
+    return bool(job.get("on_pull_request") or job.get("on_merges_and_releases"))
 
 
 def normalize(kind: str | None) -> str:
@@ -110,8 +98,7 @@ def normalize(kind: str | None) -> str:
 
 
 def takes_schedules(job: dict[str, Any]) -> bool:
-    """Whether a job can have schedules: a scheduled job runs on them, and a flights landed job is paced by them.
-    A CI or merge job starts from git."""
+    """Whether a job can have schedules: a CI, merge or release job starts from git."""
     return not (job.get("on_pull_request") or job.get("on_merges_and_releases"))
 
 
@@ -122,6 +109,4 @@ def kind_of(job: dict[str, Any]) -> str:
         return CI
     if job.get("on_merges_and_releases"):
         return git_kind(job) or MERGE
-    if job.get("on_flights_landed"):
-        return FLIGHTS
     return SCHEDULED

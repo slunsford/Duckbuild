@@ -461,16 +461,15 @@ class Worker:
                 "--target",
                 env["dbt_target"],
             ]
-            if run["job_id"] is not None and run["pr_number"] is None and run["trigger"] != "flights":
-                # A build of everything the job builds covers what has landed too, so a narrowed build of the
-                # same landings doesn't follow it. If this run fails, its next one picks them up again.
-                covered = landings.take(conn, run["job_id"], run["id"])
-                if covered:
-                    log_writer.write(
-                        f"This build covers what landed from {', '.join(covered)} since the last one."
-                    )
-            if run["trigger"] == "flights":
-                narrowed = self._narrow_to_landings(conn, run, env, run_steps, log_writer)
+            job = (
+                conn.execute(
+                    "select landed_only, other_sources from jobs where id = %s", (run["job_id"],)
+                ).fetchone()
+                if run["job_id"] is not None and run["trigger"] == "schedule"
+                else None
+            )
+            if job and job["landed_only"]:
+                narrowed = self._narrow_to_landings(conn, run, env, job, run_steps, log_writer)
                 if narrowed is None:
                     conn.execute("update run_steps set status = 'skipped' where run_id = %s", (run["id"],))
                     self._finish(conn, run["id"], "success", exit_code=0)
@@ -1379,57 +1378,86 @@ class Worker:
         conn: Conn,
         run: dict[str, Any],
         env: dict[str, Any],
+        job: dict[str, Any],
         run_steps: list[dict[str, Any]],
         log_writer: process.RunLog,
     ) -> list[dict[str, Any]] | None:
-        """Narrow a flights-landed run to the sources reading what landed. None when nothing reads it.
+        """Narrow a scheduled run of a job that builds what landed to the sources reading what flights loaded since
+        its last successful run, and unless the job says not to, the sources that don't come from flights. None when
+        there's nothing to build.
 
         The sources come from the latest successful build's manifest: this environment's, else the one the job
         defers to. When the tables or the manifest are unknown, the steps run as the job defines them.
         """
-        names, tables, source, nothing = landings.landed_tables(conn, run["id"])
-        if names:
-            log_writer.write(f"Landed: {', '.join(names)}")
-        if tables is None or source is None:
+        landed, since = landings.take(conn, run, run["started_at"])
+        if since is None:
+            log_writer.write(
+                "There's no successful run to build since, so building everything the job builds."
+            )
+            self._landed_scope(conn, run["id"], "no_last_run")
+            return run_steps
+        log_writer.write(
+            f"Landed since {since.astimezone(UTC):%Y-%m-%d %H:%M} UTC: {', '.join(landed) or 'nothing'}"
+        )
+        tables, nothing = landings.landed_tables(conn, run["id"])
+        if tables is None:
             log_writer.write("Couldn't tell which tables landed, so building everything the job builds.")
             self._landed_scope(conn, run["id"], "unknown_tables")
             return run_steps
         if nothing:
             log_writer.write(f"Leaving out {', '.join(nothing)}, which got no rows.")
-        if not tables and nothing:
-            log_writer.write("Nothing that landed got any rows, so there's nothing to build.")
-            self._landed_scope(conn, run["id"], "no_rows", empty=nothing)
+        if not landed and not job["other_sources"]:
+            log_writer.write("Nothing has landed since the last successful run, so there's nothing to build.")
+            self._landed_scope(conn, run["id"], "nothing_landed")
             return None
         state_run = landings.state_run(conn, run["job_id"])
-        select = (
+        found = (
             landings.selectors(
                 artifacts.run_artifacts_dir(self.settings.artifacts_dir, state_run) / "manifest.json",
                 tables,
-                source["database"],
-                source["alias"],
+                [(f["target_database"], f["source_name"]) for f in ingest.all_read(conn, env)],
             )
             if state_run is not None
             else None
         )
-        if select is None:
+        if found is None:
             log_writer.write(
                 "There's no successful build to find the sources in yet, so building everything the job builds."
             )
             self._landed_scope(conn, run["id"], "no_build", empty=nothing)
             return run_steps
-        if not select:
-            log_writer.write(
-                f"No dbt source reads {', '.join(tables) or 'what landed'}, so there's nothing to build."
-            )
-            self._landed_scope(conn, run["id"], "no_sources", empty=nothing)
-            return None
-        log_writer.write(f"Building what reads {', '.join(tables)}: {' '.join(select)}")
-        self._landed_scope(
-            conn, run["id"], "sources", [s.removeprefix("source:").removesuffix("+") for s in select], nothing
+        select, other = found
+        if not job["other_sources"]:
+            other = []
+        scope = (
+            "sources"
+            if select
+            else "nothing_landed"
+            if not landed
+            else "no_rows"
+            if not tables and nothing
+            else "no_sources"
         )
+        if tables and not select:
+            log_writer.write(f"No dbt source reads {', '.join(tables)}.")
+        if select:
+            log_writer.write(f"Building what reads {', '.join(tables)}: {' '.join(select)}")
+        if other:
+            log_writer.write(f"Building the sources that don't come from flights: {' '.join(other)}")
+        self._landed_scope(
+            conn,
+            run["id"],
+            scope,
+            [s.removeprefix("source:").removesuffix("+") for s in select],
+            nothing,
+            [s.removeprefix("source:").removesuffix("+") for s in other],
+        )
+        if not select and not other:
+            log_writer.write("There's nothing to build.")
+            return None
         narrowed = []
         for step in run_steps:
-            args = landings.narrow(step["args"], select)
+            args = landings.narrow(step["args"], [*select, *other])
             if args is not None:
                 conn.execute(
                     "update run_steps set args = %s where run_id = %s and position = %s",
@@ -1446,11 +1474,13 @@ class Worker:
         scope: str,
         sources: list[str] | None = None,
         empty: list[str] | None = None,
+        other: list[str] | None = None,
     ) -> None:
-        """Record how a flights landed run chose what to build, and the tables it left out, for its page."""
+        """Record how a run that builds what landed chose what to build, and the tables it left out, for its page."""
         conn.execute(
-            "update runs set landed_scope = %s, landed_sources = %s, landed_empty = %s where id = %s",
-            (scope, sources, empty or None, run_id),
+            "update runs set landed_scope = %s, landed_sources = %s, landed_empty = %s, other_sources = %s"
+            " where id = %s",
+            (scope, sources or None, empty or None, other or None, run_id),
         )
 
     def _settle_steps(self, conn: Conn, run_id: int, status: str) -> None:
