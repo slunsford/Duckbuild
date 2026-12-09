@@ -28,6 +28,7 @@ from duckbuild.web import (
     routes_alerts,
     routes_auth,
     routes_dashboard,
+    routes_dives,
     routes_docs,
     routes_environments,
     routes_flights,
@@ -236,6 +237,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(routes_reconcile.scoped)
     app.include_router(routes_flights.scoped)
     app.include_router(routes_guides.scoped)
+    app.include_router(routes_dives.scoped)
     app.include_router(routes_environments.scoped)
     app.include_router(routes_runs.scoped)
     app.include_router(routes_alerts.scoped)

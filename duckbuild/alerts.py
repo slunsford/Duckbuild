@@ -141,7 +141,7 @@ def test_message(conn: Conn, base_url: str) -> mail.Message:
 def on_run_finished(conn: Conn, run_id: int, base_url: str) -> int | None:
     """Apply the state-change rule to a finished run. Returns the alert created, if any."""
     kind = conn.execute("select kind from runs where id = %s", (run_id,)).fetchone()
-    if kind and kind["kind"] in ("deploy", "publish"):
+    if kind and kind["kind"] in ("deploy", "publish", "dives_publish"):
         reminded = on_new_flights(conn, run_id, base_url) if kind["kind"] == "deploy" else None
         return on_deploy_finished(conn, run_id, base_url) or reminded
     run = conn.execute(
@@ -185,8 +185,8 @@ def on_run_finished(conn: Conn, run_id: int, base_url: str) -> int | None:
 
 
 def on_deploy_finished(conn: Conn, run_id: int, base_url: str) -> int | None:
-    """The state-change rule for a flights environment's deploys and a guides environment's publishes, mailed to
-    the environment's recipients and its project's."""
+    """The state-change rule for a flights environment's deploys and a guides or dives environment's publishes,
+    mailed to the environment's recipients and its project's."""
     run = conn.execute(
         "select r.id, r.kind, r.status::text as status, r.error, r.git_ref, r.git_sha, r.started_at, r.finished_at,"
         " r.environment_id, e.name as environment_name from runs r join environments e on e.id = r.environment_id"
@@ -213,10 +213,9 @@ def on_deploy_finished(conn: Conn, run_id: int, base_url: str) -> int | None:
     if changed is None:
         return None
     instance = _instance(conn)
-    guides = run["kind"] == "publish"
-    doing, things, attempt = (
-        ("Publishing", "guides", "publish") if guides else ("Deploying", "flights", "deploy")
-    )
+    publishing = run["kind"] in ("publish", "dives_publish")
+    things = {"publish": "guides", "dives_publish": "dives"}.get(run["kind"], "flights")
+    doing, attempt = ("Publishing", "publish") if publishing else ("Deploying", "deploy")
     where = f"{doing} {things} in {run['environment_name']}"
     link = f"{base_url}/runs/{run['id']}"
     if run["status"] == "success":
@@ -228,7 +227,7 @@ def on_deploy_finished(conn: Conn, run_id: int, base_url: str) -> int | None:
             accent=instance["accent_color"],
             subject=f"[{instance['name']}] Recovered: {where}",
             headline=f"{where} works again",
-            intro=f"Run #{run['id']} {'published' if guides else 'deployed'} them. It's the first {attempt} to"
+            intro=f"Run #{run['id']} {'published' if publishing else 'deployed'} them. It's the first {attempt} to"
             f" succeed since {since} failed{when}.",
             facts=_run_facts(run, link),
             link=link,
@@ -248,8 +247,8 @@ def on_deploy_finished(conn: Conn, run_id: int, base_url: str) -> int | None:
             headline=f"{where} failed",
             intro=f"Run #{run['id']} failed. It's the first {attempt} to fail since one last succeeded. "
             + (
-                "Guides it couldn't publish keep the version they had."
-                if guides
+                f"{things.capitalize()} it couldn't publish keep the version they had."
+                if publishing
                 else "Flights it couldn't push keep the version they had."
             ),
             facts=_run_facts(run, link),

@@ -25,6 +25,8 @@ STATES = {
     "cancelled": "error",
     "blocked": "error",
 }
+# What a run that isn't a job's is doing, as its deployment says.
+DOING = {"publish": "Publishing guides", "dives_publish": "Publishing dives"}
 
 
 def _run(conn: Conn, run_id: int) -> dict[str, Any] | None:
@@ -45,7 +47,7 @@ def reports(conn: Conn, run: dict[str, Any]) -> bool:
     """Whether a run is a deployment."""
     if not run["github_deployments"] or not run["git_sha"] or run["pr_number"] is not None:
         return False
-    if run["kind"] in ("deploy", "publish"):
+    if run["kind"] in ("deploy", "publish", "dives_publish"):
         return True
     if run["kind"] != "dbt" or run["job_id"] is None:
         return False
@@ -67,7 +69,7 @@ def environment_name(run: dict[str, Any]) -> str:
 
 
 def environment_url(run: dict[str, Any], base_url: str) -> str:
-    """Where GitHub's View deployment goes: a dbt environment's docs, or a flights or guides environment's page."""
+    """Where GitHub's View deployment goes: a dbt environment's docs, or another environment's page."""
     path = run["slug"] if run["projects"] == 1 else f"{run['project_slug']}/{run['slug']}"
     if run["environment_kind"] == "dbt":
         return f"{base_url}/docs/{path}/"
@@ -83,7 +85,7 @@ def started(conn: Conn, app: github.GitHubApp, run_id: int, base_url: str) -> st
     what = (
         f"{run['job_name']}, run #{run['id']}"
         if run["job_name"]
-        else f"{'Publishing guides' if run['kind'] == 'publish' else 'Deploying flights'}, run #{run['id']}"
+        else f"{DOING.get(run['kind'], 'Deploying flights')}, run #{run['id']}"
     )
     try:
         installation = app.repo_installation(repo)

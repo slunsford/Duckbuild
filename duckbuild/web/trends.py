@@ -117,8 +117,8 @@ def build(
 
     failed = sum(int(d["failed"]) for d in per_day)
     total = sum(int(d["success"]) for d in per_day) + failed
-    # The run time tile is about dbt: flight deploys and guide publishes take seconds and would pull it down. A
-    # flights or guides environment, picked on its own, has only those to show.
+    # The run time tile is about dbt: flight deploys and guide and dive publishes take seconds and would pull it
+    # down. A flights, guides or dives environment, picked on its own, has only those to show.
     all_seconds = sorted(d["seconds"] for d in durations if d["dbt"] or (env_kind and env_kind != "dbt"))
     return {
         "days": days,
@@ -176,7 +176,7 @@ def duration(seconds: float | None) -> str:
 
 
 def run_name(run) -> str:
-    """What to call a run: its job, a flights deploy or guides publish, else (its job was deleted) the dbt command
+    """What to call a run: its job, a flights deploy or guides or dives publish, else (its job was deleted) the dbt command
     it ran, passing over the `dbt deps` the worker puts first."""
     if run.get("kind") == "deploy":
         return "Deploy Flights"
@@ -184,6 +184,10 @@ def run_name(run) -> str:
         return "Publish Guides"
     if run.get("kind") == "guides_check":
         return "Check Guides"
+    if run.get("kind") == "dives_publish":
+        return "Publish Dives"
+    if run.get("kind") == "dives_check":
+        return "Check Dives"
     if run.get("kind") == "flights_check":
         return "Check Flights" if run.get("pr_number") is not None else "Preview Flights Deploy"
     if run.get("kind") == "diff_save":

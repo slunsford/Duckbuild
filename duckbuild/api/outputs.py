@@ -111,14 +111,14 @@ ENVIRONMENT = obj(
     name=field("string"),
     slug=field("string"),
     project=field("string", "The project's slug."),
-    kind=field("string", "dbt, flights, local or guides."),
+    kind=field("string", "dbt, flights, local, guides or dives."),
     follows=field(
         "string?", "The git ref it follows, e.g. latest release or branch main. Null for a local environment."
     ),
     database=field(
         "string?",
         "Where it builds, or where its flights write. Null for a local environment, whose targets each have their"
-        " own, and for a guides environment, which owns none.",
+        " own, and for a guides or dives environment, which owns none.",
     ),
     schema=field("string?", "The schema dbt builds into. Null for dbt's default, main."),
     production=field(
@@ -130,7 +130,8 @@ ENVIRONMENT = obj(
     ),
     github_deployments=field(
         "boolean",
-        "dbt, flights and guides environments: whether runs that ship code are reported to GitHub as deployments.",
+        "dbt, flights, guides and dives environments: whether runs that ship code are reported to GitHub as"
+        " deployments.",
     ),
     connection=obj(
         "The MotherDuck account it runs as. Not on a local environment, whose developers use their own.",
@@ -147,6 +148,7 @@ ENVIRONMENT = obj(
         "string", "Flights environments only: the name dbt sources use for its database."
     ),
     guides_dir=field("string", "Guides environments only: where its guides are in the repository."),
+    dives_dir=field("string", "Dives environments only: where its dives are in the repository."),
     flight_database_key=field(
         "string?",
         "Flights environments only: the config key every deploy sets to its database, or null if none.",
@@ -341,9 +343,9 @@ OUTPUTS: dict[str, dict[str, Any]] = {
             obj(
                 name=field("string"),
                 slug=field("string"),
-                kind=field("string", "dbt, flights, local or guides."),
+                kind=field("string", "dbt, flights, local, guides or dives."),
                 follows=field("string?"),
-                database=field("string?", "Null for a local or guides environment."),
+                database=field("string?", "Null for a local, guides or dives environment."),
                 schema=field("string?"),
                 connection=field("string?", "Null for a local environment."),
                 username=field("string?"),
@@ -711,6 +713,27 @@ OUTPUTS: dict[str, dict[str, Any]] = {
         total=TOTAL,
     ),
     "publish_guides": obj(
+        run_id=field("integer", "The publish's run; follow it with get_run."), result=RESULT, url=URL
+    ),
+    "list_dives": obj(
+        environment=field("string"),
+        dives_dir=field("string", "Where its dives are in the repository."),
+        dives=items(
+            obj(
+                title=field("string"),
+                path=field("string", "Its folder, relative to the dives directory."),
+                motherduck_id=field("string", "The dive's id in MotherDuck."),
+                status=field("string", "draft, ready, endorsed or archived."),
+                access=field("string", "organization or owner: who can open it."),
+                version=field("integer?", "The version published."),
+                published_sha=field("string?", "The commit that last changed it."),
+                published_at=field("date-time?"),
+                missing_since=field("date-time?", "When a publish stopped finding it in the repository."),
+            )
+        ),
+        total=TOTAL,
+    ),
+    "publish_dives": obj(
         run_id=field("integer", "The publish's run; follow it with get_run."), result=RESULT, url=URL
     ),
     "refresh_docs": obj(

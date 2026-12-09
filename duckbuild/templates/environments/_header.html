@@ -13,7 +13,7 @@
 <nav class="tabs" aria-label="Environment">
   <a href="{{ path }}" {% if tab == "overview" %}aria-current="page"{% endif %}>Overview</a>
   <a href="{{ path }}/settings" {% if tab == "settings" %}aria-current="page"{% endif %}>Settings</a>
-  {% if env.kind != "guides" %}<a href="{{ path }}/settings/databases" {% if tab == "databases" %}aria-current="page"{% endif %}>Databases</a>{% endif %}
+  {% if env.kind not in ("guides", "dives") %}<a href="{{ path }}/settings/databases" {% if tab == "databases" %}aria-current="page"{% endif %}>Databases</a>{% endif %}
   <a href="{{ path }}/settings/alerts" {% if tab == "alerts" %}aria-current="page"{% endif %}>Alerts</a>
   {% if env.kind == "dbt" %}<a href="{{ path }}/settings/webhooks" {% if tab == "webhooks" %}aria-current="page"{% endif %}>Webhooks</a>{% endif %}
 </nav>

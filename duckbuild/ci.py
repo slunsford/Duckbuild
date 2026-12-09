@@ -6,7 +6,8 @@ database). Closing the PR queues a cleanup task in the same environment's queue,
 anything under a build.
 
 Each guides environment also checks the pull request's guides, as a publish would, and lists what publishing them
-would change. That publishes nothing, so it runs for pull requests from forks too.
+would change, and each dives environment its dives. That publishes nothing, so it runs for pull requests from forks
+too.
 
 Each flights environment checks the pull request's flights the same way, listing what deploying them would change.
 For a branch in this repository it also runs each changed flight once, as a flight of the pull request's own that
@@ -30,11 +31,13 @@ BUILD_ACTIONS = {"opened", "reopened", "synchronize", "ready_for_review"}
 FAILING = ("error", "fail", "runtime error")
 # Models listed per job in the pull request comment; the run page has the rest.
 COMMENT_MODELS = 15
-# Guides listed per guides environment in the comment, and in a check run's summary.
+# Guides or dives listed per environment in the comment, and in a check run's summary.
 COMMENT_GUIDES = 15
 CHECK_GUIDES = 50
 # The kinds of run a pull request starts.
-PR_KINDS = ["dbt", "guides_check", "flights_check"]
+PR_KINDS = ["dbt", "guides_check", "flights_check", "dives_check"]
+# The check each kind of environment runs on a pull request.
+CHECK_KINDS = {"guides": "guides_check", "flights": "flights_check", "dives": "dives_check"}
 # Flights listed per flights environment in the comment, and in a check run's summary.
 COMMENT_FLIGHTS = 15
 CHECK_FLIGHTS = 50
@@ -168,14 +171,14 @@ class Dispatcher:
             (self.project_id,),
         ).fetchall()
         checks = self.conn.execute(
-            "select id, name, kind, target_database from environments where kind in ('guides', 'flights')"
+            "select id, name, kind, target_database from environments where kind in ('guides', 'flights', 'dives')"
             " and project_id = %s order by id",
             (self.project_id,),
         ).fetchall()
         if not jobs and not checks:
             return (
                 "ignored",
-                "No enabled job runs on pull requests, and there are no guides or flights to check.",
+                "No enabled job runs on pull requests, and there are no guides, flights or dives to check.",
             )
         sha = pr["head"]["sha"]
         head_repo = ((pr["head"].get("repo") or {}).get("full_name") or "").lower()
@@ -193,7 +196,7 @@ class Dispatcher:
             self._report(run_id, lambda reporter, run_id=run_id: reporter.queued(run_id))
             started += 1
         guides_note = (
-            f" Checking its guides or flights in {checked} environment{'s' if checked != 1 else ''}."
+            f" Checking its guides, flights or dives in {checked} environment{'s' if checked != 1 else ''}."
             if checked
             else ""
         )
@@ -212,11 +215,11 @@ class Dispatcher:
         environments: list[dict[str, Any]],
         from_fork: bool,
     ) -> int:
-        """Queue a check of the pull request's guides in each guides environment, and of its flights in each flights
-        environment, replacing an older one. A flights check from this repository runs changed flights against a
+        """Queue a check of the pull request's guides in each guides environment, its dives in each dives
+        environment, and its flights in each flights environment, replacing an older one. A flights check from this repository runs changed flights against a
         clone named in its database_override; a fork's only plans."""
         for env in environments:
-            kind = "guides_check" if env["kind"] == "guides" else "flights_check"
+            kind = CHECK_KINDS[env["kind"]]
             for old in self.conn.execute(
                 "select id from runs where project_id = %s and pr_number = %s and environment_id = %s"
                 " and kind = %s and status in ('queued', 'running')",
@@ -380,10 +383,10 @@ class Reporter:
         run = self.conn.execute(
             "select r.id, r.kind, r.status::text as status, r.pr_number, r.pr_sha, r.installation_id,"
             " r.check_run_id, r.error, r.started_at, r.finished_at, r.schema_override, r.database_override,"
-            " r.guides_report, r.flights_report, coalesce(j.name, e.name) as job_name,"
+            " r.guides_report, r.flights_report, r.dives_report, coalesce(j.name, e.name) as job_name,"
             " e.name as environment_name"
             " from runs r left join jobs j on j.id = r.job_id join environments e on e.id = r.environment_id"
-            " where r.id = %s and (r.kind in ('guides_check', 'flights_check')"
+            " where r.id = %s and (r.kind in ('guides_check', 'flights_check', 'dives_check')"
             " or r.kind = 'dbt' and r.job_id is not null)",
             (run_id,),
         ).fetchone()
@@ -464,8 +467,8 @@ class Reporter:
             self.comment(run["pr_number"], run["installation_id"])
 
     def summarize(self, run: dict[str, Any]) -> tuple[str, str, str]:
-        if run["kind"] == "guides_check":
-            return summarize_guides(self.base_url, run)
+        if run["kind"] in ("guides_check", "dives_check"):
+            return summarize_published(self.base_url, run)
         if run["kind"] == "flights_check":
             return summarize_flights(self.base_url, run)
         return summarize(self.conn, self.base_url, run)
@@ -503,12 +506,12 @@ class Reporter:
             " where r.project_id = %s and r.pr_number = %s and r.kind = 'dbt' order by r.job_id, r.id desc",
             (self.project_id, number),
         ).fetchall()
-        # Each guides environment's latest check, beside the jobs.
+        # Each guides, flights and dives environment's latest check, beside the jobs.
         checks = self.conn.execute(
             "select distinct on (r.environment_id) r.id, r.kind, r.status::text as status, r.pr_sha,"
-            " r.guides_report, r.flights_report, e.name as job_name"
+            " r.guides_report, r.flights_report, r.dives_report, e.name as job_name"
             " from runs r join environments e on e.id = r.environment_id"
-            " where r.project_id = %s and r.pr_number = %s and r.kind in ('guides_check', 'flights_check')"
+            " where r.project_id = %s and r.pr_number = %s and r.kind in ('guides_check', 'flights_check', 'dives_check')"
             " order by r.environment_id, r.id desc",
             (self.project_id, number),
         ).fetchall()
@@ -544,7 +547,7 @@ class Reporter:
             if r["kind"] == "flights_check":
                 lines += flights_section(self.base_url, r)
             else:
-                lines += guides_section(self.base_url, r)
+                lines += published_section(self.base_url, r)
         return "\n".join(lines)
 
 
@@ -602,11 +605,18 @@ def diff_section(conn: Conn, base_url: str, run: dict[str, Any]) -> list[str]:
     return out
 
 
-# Guides checks
+# Guides and dives checks: the same report of what publishing would change, each in its own words.
 
 
-def _guides_title(run: dict[str, Any]) -> str:
-    report = run["guides_report"]
+def _published(run: dict[str, Any]) -> tuple[dict[str, Any] | None, str, str]:
+    """A guides or dives check's report, what it's a check of (guide or dive), and its section's heading."""
+    if run["kind"] == "dives_check":
+        return run["dives_report"], "dive", "Dives"
+    return run["guides_report"], "guide", "Guides"
+
+
+def _published_title(run: dict[str, Any]) -> str:
+    report, noun, _ = _published(run)
     if report is None:
         return {"queued": "Queued", "running": "Running", "cancelled": "Cancelled"}.get(
             run["status"], "Couldn't finish"
@@ -614,16 +624,16 @@ def _guides_title(run: dict[str, Any]) -> str:
     problems, changes = len(report["problems"]), len(report["changes"])
     errors = sum(1 for c in report["changes"] if c["change"] == "error")
     if problems:
-        return f"{problems} problem{'s' if problems != 1 else ''} in guides"
+        return f"{problems} problem{'s' if problems != 1 else ''} in {noun}s"
     if errors:
-        return f"{errors} guide{'s' if errors != 1 else ''} can't be published"
+        return f"{errors} {noun}{'s' if errors != 1 else ''} can't be published"
     if changes:
-        return f"{changes} guide{'s' if changes != 1 else ''} would change"
-    return "No changes to guides"
+        return f"{changes} {noun}{'s' if changes != 1 else ''} would change"
+    return f"No changes to {noun}s"
 
 
-def _change_rows(changes: list[dict[str, Any]], limit: int, link: str) -> list[str]:
-    rows = ["| Guide | Change |", "| --- | --- |"]
+def _change_rows(changes: list[dict[str, Any]], limit: int, link: str, noun: str) -> list[str]:
+    rows = [f"| {noun.capitalize()} | Change |", "| --- | --- |"]
     rows += [
         f"| {_cell(c['title'])} `{_cell(c['path'])}` | {_cell(guides.change_words(c))} |"
         for c in changes[:limit]
@@ -633,9 +643,10 @@ def _change_rows(changes: list[dict[str, Any]], limit: int, link: str) -> list[s
     return rows
 
 
-def summarize_guides(base_url: str, run: dict[str, Any]) -> tuple[str, str, str]:
-    """A guides check's title, summary (what publishing would change) and text (its problems)."""
-    report = run["guides_report"]
+def summarize_published(base_url: str, run: dict[str, Any]) -> tuple[str, str, str]:
+    """A guides or dives check's title, summary (what publishing would change) and text (its problems, then what
+    it notes)."""
+    report, noun, _ = _published(run)
     link = f"{base_url}/runs/{run['id']}"
     lines = [f"**{LABELS.get(run['status'], run['status'])}**"]
     if run["error"]:
@@ -644,41 +655,43 @@ def summarize_guides(base_url: str, run: dict[str, Any]) -> tuple[str, str, str]
         lines.append(f"[View the run]({link}) · commit `{run['pr_sha'][:7]}`")
     text = ""
     if report is not None:
+        notes = report.get("notes") or []
         if report["problems"]:
             lines.append(
-                "A publish of this commit would publish nothing until every guide is right. See the problems below."
+                f"A publish of this commit would publish nothing until every {noun} is right. See the problems"
+                " below."
             )
-            text = "\n".join(f"- {_cell(p)}" for p in report["problems"])
+        text = "\n".join(f"- {_cell(p)}" for p in [*report["problems"], *notes])
         if report["changes"]:
             lines.append(
                 f"Compared with what {run['environment_name']} last published, publishing would change these."
-                " A guide it hasn't published yet is compared with MotherDuck; for the others, edits made in"
+                f" A {noun} it hasn't published yet is compared with MotherDuck; for the others, edits made in"
                 " MotherDuck by hand aren't seen here."
             )
-            lines.append("\n".join(_change_rows(report["changes"], CHECK_GUIDES, link)))
+            lines.append("\n".join(_change_rows(report["changes"], CHECK_GUIDES, link, noun)))
         elif not report["problems"]:
             lines.append(f"Publishing would change nothing {run['environment_name']} has published.")
-    return _guides_title(run), "\n\n".join(lines), text
+    return _published_title(run), "\n\n".join(lines), text
 
 
-def guides_section(base_url: str, run: dict[str, Any]) -> list[str]:
-    """The comment's section for one guides environment's check: its problems, then what would change."""
-    report = run["guides_report"]
+def published_section(base_url: str, run: dict[str, Any]) -> list[str]:
+    """The comment's section for one guides or dives environment's check: its problems, then what would change."""
+    report, noun, heading = _published(run)
     if report is None:
         return []
     link = f"{base_url}/runs/{run['id']}"
     out = [
         "",
-        f"#### Guides: {_cell(run['job_name'])}",
+        f"#### {heading}: {_cell(run['job_name'])}",
         "",
-        f"{_guides_title(run)} · [Run #{run['id']}]({link})",
+        f"{_published_title(run)} · [Run #{run['id']}]({link})",
     ]
     if report["problems"]:
         out += [""] + [f"- {_cell(p)}" for p in report["problems"][:COMMENT_GUIDES]]
         if len(report["problems"]) > COMMENT_GUIDES:
             out.append(f"- …and {len(report['problems']) - COMMENT_GUIDES} more on [the run]({link}).")
     if report["changes"]:
-        out += ["", *_change_rows(report["changes"], COMMENT_GUIDES, link)]
+        out += ["", *_change_rows(report["changes"], COMMENT_GUIDES, link, noun)]
     return out
 
 

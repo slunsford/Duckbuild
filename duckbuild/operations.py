@@ -382,6 +382,50 @@ def delete_guide(conn: Conn, guide: dict[str, Any], actor_id: int, via: dict[str
     return publish_guides(conn, guide["environment_id"], "manual", actor_id, via)[0]
 
 
+# Dives
+
+
+def publish_dives(
+    conn: Conn, environment_id: int, trigger: str, actor_id: int | None, via: dict[str, Any] | None = None
+) -> tuple[int, bool]:
+    """Queue a publish of a dives environment's dives. A publish still waiting already covers the newest commit,
+    so it's returned instead of queueing another. Returns the run and whether it's new."""
+    waiting = conn.execute(
+        "select id from runs where environment_id = %s and kind = 'dives_publish' and status = 'queued'"
+        " order by id limit 1",
+        (environment_id,),
+    ).fetchone()
+    if waiting:
+        return waiting["id"], False
+    run_id = runs.enqueue(
+        conn,
+        environment_id=environment_id,
+        steps=[],
+        trigger=trigger,
+        triggered_by=actor_id,
+        kind="dives_publish",
+    )
+    if actor_id is not None:
+        record(conn, actor_id, "dives.publish", "run", run_id, {"environment": environment_id}, via)
+    return run_id, True
+
+
+def delete_dive(conn: Conn, dive: dict[str, Any], actor_id: int, via: dict[str, Any] | None = None) -> int:
+    """Ask for a dive that's no longer in the repository to be deleted from MotherDuck. Only the worker holds the
+    token, so the deleting happens in a publish, which this queues. Returns that run."""
+    conn.execute("update dives set delete_requested_by = %s where id = %s", (actor_id, dive["id"]))
+    record(
+        conn,
+        actor_id,
+        "dives.delete",
+        "dive",
+        dive["path"],
+        {"environment": dive["environment_id"], "title": dive["title"], "dive_id": str(dive["dive_id"])},
+        via,
+    )
+    return publish_dives(conn, dive["environment_id"], "manual", actor_id, via)[0]
+
+
 def delete_flight(
     conn: Conn, flight: dict[str, Any], actor_id: int, via: dict[str, Any] | None = None
 ) -> None:

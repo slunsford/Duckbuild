@@ -37,13 +37,16 @@
 
 /* Each part of the form shows only for the kinds of environment it names: data-for="dbt local". */
 .environment-form {
+  /* Five types, narrower than a job's, so they fit on one row. */
+  .type-cards ul { grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); }
   /* The flights and guides notes read as part of the branch field's hint above them. */
   .field + .field-hint[data-for="flights"],
   .field + .field-hint[data-for="flights"] + .field-hint[data-for="guides"] { margin-top: -0.5rem; }
   &:is([data-kind="dbt"], :has([name="kind"][value="dbt"]:checked)) [data-for]:not([data-for~="dbt"]),
   &:is([data-kind="flights"], :has([name="kind"][value="flights"]:checked)) [data-for]:not([data-for~="flights"]),
   &:is([data-kind="local"], :has([name="kind"][value="local"]:checked)) [data-for]:not([data-for~="local"]),
-  &:is([data-kind="guides"], :has([name="kind"][value="guides"]:checked)) [data-for]:not([data-for~="guides"]) { display: none; }
+  &:is([data-kind="guides"], :has([name="kind"][value="guides"]:checked)) [data-for]:not([data-for~="guides"]),
+  &:is([data-kind="dives"], :has([name="kind"][value="dives"]:checked)) [data-for]:not([data-for~="dives"]) { display: none; }
 
   .profile-import {
     margin: 0 0 1rem;
@@ -348,7 +351,7 @@
   }
 }
 
-/* A guide's file, under its title in the environment's list of guides. Its folder is its topic. */
+/* A guide's file or a dive's folder, under its title in the environment's list. A guide's folder is its topic. */
 .data-table .guide-path {
   display: block;
   width: fit-content;

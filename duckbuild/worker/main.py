@@ -44,6 +44,7 @@ from duckbuild.settings import Settings
 from duckbuild.worker import (
     artifacts,
     dbt_install,
+    dive_api,
     flight_api,
     flight_live,
     git,
@@ -57,6 +58,7 @@ from duckbuild.worker import (
 )
 from duckbuild.worker import diff as data_diff
 from duckbuild.worker import diff_queries as diff_query_work
+from duckbuild.worker import dives as dive_work
 from duckbuild.worker import docs as docs_site
 from duckbuild.worker import flights as flight_work
 from duckbuild.worker import guides as guide_work
@@ -134,6 +136,7 @@ class Worker:
         self.send_push = push.web_push_send
         self.flight_api = flight_api.open_api
         self.guide_api = guide_api.open_api
+        self.dive_api = dive_api.open_api
         self.mint_read_token = semantic_work.mint_read_token
         self.sync_semantic_share = sync_semantic_share
         self.attach_semantic_share = attach_share
@@ -370,6 +373,12 @@ class Worker:
             return
         if run["kind"] == "guides_check":
             guide_work.check(self, conn, run)
+            return
+        if run["kind"] == "dives_publish":
+            dive_work.publish(self, conn, run)
+            return
+        if run["kind"] == "dives_check":
+            dive_work.check(self, conn, run)
             return
         if run["kind"] == "flights_check":
             flight_work.check(self, conn, run)

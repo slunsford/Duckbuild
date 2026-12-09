@@ -1,8 +1,8 @@
 """Environments: what each one builds or runs, from which ref, as which service account.
 
 A dbt environment builds with dbt. A flights environment deploys and runs flights, and owns the database they
-write to, which dbt environments read; see `ingest`. A guides environment publishes the repository's guides to
-MotherDuck, and owns no database.
+write to, which dbt environments read; see `ingest`. A guides or dives environment publishes the repository's guides
+or dives to MotherDuck, and owns no database.
 """
 
 import html
@@ -28,7 +28,7 @@ from duckbuild import (
     tasks,
 )
 from duckbuild.db import Conn
-from duckbuild.web import routes_flights, routes_guides, routes_tasks
+from duckbuild.web import routes_dives, routes_flights, routes_guides, routes_tasks
 from duckbuild.web.context import Admin, Ctx, NotFound, Operator
 from duckbuild.web.paths import RESERVED_SLUGS
 from duckbuild.web.routes_alerts import recipients_for
@@ -62,6 +62,7 @@ FIELDS = (
     "threads",
     "flights_dir",
     "guides_dir",
+    "dives_dir",
     "flight_database_key",
     "snapshot_keep_days",
     "pr_flight_minutes",
@@ -132,6 +133,7 @@ def validate(form: dict[str, str], kind: str) -> tuple[dict[str, Any], dict[str,
     if not values["name"]:
         errs["name"] = "Required."
     values["guides_dir"] = values["guides_dir"].strip("/") or "guides"
+    values["dives_dir"] = values["dives_dir"].strip("/") or "dives"
     values["deploy_without_snapshot"] = form.get("deploy_without_snapshot") in ("on", "true")
     if kind == "flights":
         _validate_flight_deploys(values, errs)
@@ -147,8 +149,8 @@ def validate(form: dict[str, str], kind: str) -> tuple[dict[str, Any], dict[str,
             errs["ref_name"] = "Enter a branch or tag name."
     else:
         values["ref_name"] = None
-    if kind == "guides":
-        # It publishes guides and builds nothing, so it has no database or dbt settings.
+    if kind in ingest.PUBLISHING:
+        # It publishes guides or dives and builds nothing, so it has no database or dbt settings.
         values.update(
             target_database=None,
             dbt_target=None,
@@ -158,10 +160,13 @@ def validate(form: dict[str, str], kind: str) -> tuple[dict[str, Any], dict[str,
             flights_dir="flights",
             threads=4,
         )
-        if not FLIGHTS_DIR.match(values["guides_dir"]):
-            errs["guides_dir"] = "A directory in the repository, such as guides."
+        values.update({"dives_dir": "dives"} if kind == "guides" else {"guides_dir": "guides"})
+        directory = f"{kind}_dir"
+        if not FLIGHTS_DIR.match(values[directory]):
+            errs[directory] = f"A directory in the repository, such as {kind}."
         return values, errs
     values["guides_dir"] = "guides"
+    values["dives_dir"] = "dives"
     if kind == "local":
         _validate_local(form, values, errs)
         return values, errs
@@ -592,7 +597,7 @@ def project_environments(ctx: Ctx, project_id: int) -> dict[str, Any]:
         " c.token_secret_id is not null as has_token, p.slug as project_slug"
         " from environments e left join connections c on c.id = e.connection_id"
         " join projects p on p.id = e.project_id"
-        " where e.project_id = %s order by e.production desc, e.kind = 'flights' desc, e.kind = 'guides', e.kind = 'local', e.name",
+        " where e.project_id = %s order by e.production desc, e.kind = 'flights' desc, e.kind = 'guides', e.kind = 'dives', e.kind = 'local', e.name",
         (project_id,),
     ).fetchall()
     for env in envs:
@@ -621,6 +626,7 @@ def new_environment(project: str, ctx: Admin) -> Response:
         "ref_name": "main",
         "flights_dir": "flights",
         "guides_dir": "guides",
+        "dives_dir": "dives",
         "threads": 4,
         "targets": local.new_targets(ctx.conn, ctx.project["id"]) if ctx.project else [],
         **FLIGHT_DEFAULTS,
@@ -769,6 +775,7 @@ def show_environment(project: str, slug: str, ctx: Operator, target: str | None 
         if env["kind"] == "flights"
         else [],
         env_guides=routes_guides.environment_guides(ctx.conn, env["id"]) if env["kind"] == "guides" else [],
+        env_dives=routes_dives.environment_dives(ctx.conn, env["id"]) if env["kind"] == "dives" else [],
     )
 
 
@@ -799,7 +806,7 @@ def edit_environment(project: str, slug: str, ctx: Admin) -> Response:
 @scoped.get("/{slug}/settings/databases")
 def edit_databases(project: str, slug: str, ctx: Admin) -> Response:
     env = _load(ctx.conn, project, slug)
-    if env["kind"] == "guides":
+    if env["kind"] in ingest.PUBLISHING:
         raise NotFound()
     return ctx.render(
         "environments/databases.html",
@@ -901,7 +908,9 @@ async def update_environment(project: str, slug: str, ctx: Admin) -> Response:
     if env["kind"] == "local":
         prompted = reads_changed
     else:
-        prompted = env["kind"] != "guides" and (any(k in changed for k in RECONCILED) or sources_changed)
+        prompted = env["kind"] not in ingest.PUBLISHING and (
+            any(k in changed for k in RECONCILED) or sources_changed
+        )
     prompt = "?reconcile=1" if prompted else ""
     return RedirectResponse(f"{ctx.env_path(project, values['slug'])}/settings{prompt}", status_code=303)
 

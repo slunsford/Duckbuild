@@ -20,7 +20,9 @@ from typing import Any
 from duckbuild import history
 from duckbuild.db import Conn
 
-KINDS = {"dbt": "dbt", "flights": "Flights", "guides": "Guides", "local": "Local"}
+KINDS = {"dbt": "dbt", "flights": "Flights", "guides": "Guides", "dives": "Dives", "local": "Local"}
+# Kinds that only publish to MotherDuck: they own no database, have no jobs, and aren't reconciled.
+PUBLISHING = ("guides", "dives")
 # The kinds that read a list of source databases of their own. A local environment's targets each have one.
 READING = ("dbt",)
 # What a source database row reads. Local files only on a developer's machine.

@@ -219,7 +219,8 @@ def list_projects(call: Call) -> dict[str, Any]:
     "read",
     "List Environments",
     "A project's environments: dbt environments that build with jobs, flights environments that hold raw data,"
-    " and local environments that describe developers' own setup.",
+    " guides and dives environments that publish the repository's guides and dives to MotherDuck, and local"
+    " environments that describe developers' own setup.",
     {"project": PROJECT},
     read_only=True,
 )
@@ -229,7 +230,7 @@ def list_environments(call: Call) -> dict[str, Any]:
         "select e.*, e.ref_kind::text as ref_kind, c.name as connection_name, c.username,"
         " c.token_secret_id is not null as token_set"
         " from environments e left join connections c on c.id = e.connection_id where e.project_id = %s"
-        " order by e.kind = 'flights' desc, e.kind = 'guides', e.kind = 'local', lower(e.name)",
+        " order by e.kind = 'flights' desc, e.kind = 'guides', e.kind = 'dives', e.kind = 'local', lower(e.name)",
         (project["id"],),
     ).fetchall()
     out = []
@@ -302,6 +303,9 @@ def get_environment(call: Call) -> dict[str, Any]:
         }
     if env["kind"] == "guides":
         out["guides_dir"] = env["guides_dir"]
+        out["github_deployments"] = env["github_deployments"]
+    if env["kind"] == "dives":
+        out["dives_dir"] = env["dives_dir"]
         out["github_deployments"] = env["github_deployments"]
     if env["kind"] == "local":
         out |= {
@@ -1785,6 +1789,7 @@ def update_environment(call: Call) -> dict[str, Any]:
         "source_name": env["source_name"] or "",
         "flights_dir": env["flights_dir"],
         "guides_dir": env["guides_dir"],
+        "dives_dir": env["dives_dir"],
         "threads": str(a.get("threads", env["threads"])),
         "profile_name": a.get("profile_name", env["profile_name"]) or "",
         "production": "on" if a.get("production", env["production"]) else "",
@@ -2351,6 +2356,68 @@ def list_guides(call: Call) -> dict[str, Any]:
 def publish_guides(call: Call) -> dict[str, Any]:
     env = _environment(call, ("guides",))
     run_id, new = operations.publish_guides(call.conn, env["id"], "manual", call.actor_id, call.via)
+    return {
+        "run_id": run_id,
+        "result": "Queued a publish."
+        if new
+        else "A publish was already waiting; it will publish the newest commit.",
+        "url": _url(call, f"/runs/{run_id}"),
+    }
+
+
+@tool(
+    "list_dives",
+    "read",
+    "List Dives",
+    "The dives a dives environment publishes to MotherDuck, each with the folder it comes from, its status, who"
+    " it's shared with and the version published. A dive that's no longer in the repository stays in MotherDuck"
+    " and shows missing_since.",
+    {"project": PROJECT, "environment": ENVIRONMENT},
+    ("environment",),
+    read_only=True,
+)
+def list_dives(call: Call) -> dict[str, Any]:
+    env = _environment(call, ("dives",))
+    rows = call.conn.execute(
+        "select * from dives where environment_id = %s order by lower(title), path", (env["id"],)
+    ).fetchall()
+    return {
+        "environment": env["slug"],
+        "dives_dir": env["dives_dir"],
+        "dives": [
+            {
+                "title": d["title"],
+                "path": d["path"],
+                "motherduck_id": str(d["dive_id"]),
+                "status": d["status"],
+                "access": d["access"],
+                "version": d["version"],
+                "published_sha": d["published_sha"],
+                "published_at": d["published_at"],
+                "missing_since": d["missing_since"],
+            }
+            for d in rows
+        ],
+        "total": len(rows),
+    }
+
+
+@tool(
+    "publish_dives",
+    "operate",
+    "Publish Dives",
+    "Queue a publish of a dives environment: it checks out what the environment follows, checks every dive, and"
+    " publishes each one that differs from MotherDuck, as the environment's MotherDuck account. A mistake in any"
+    " dive publishes none. A publish already waiting is returned instead of queueing another. Follow it with"
+    " get_run.",
+    {"project": PROJECT, "environment": ENVIRONMENT},
+    ("environment",),
+    read_only=False,
+    open_world=True,
+)
+def publish_dives(call: Call) -> dict[str, Any]:
+    env = _environment(call, ("dives",))
+    run_id, new = operations.publish_dives(call.conn, env["id"], "manual", call.actor_id, call.via)
     return {
         "run_id": run_id,
         "result": "Queued a publish."

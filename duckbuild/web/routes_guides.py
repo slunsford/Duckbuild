@@ -1,4 +1,5 @@
-"""A guides environment's guides: publishing them, and deleting from MotherDuck the ones the repository dropped."""
+"""A guides environment's guides: publishing them, and deleting from MotherDuck the ones the repository dropped.
+Publishing a dives environment goes through here too; its dives are in routes_dives."""
 
 from typing import Any
 
@@ -23,11 +24,13 @@ def environment_guides(conn: Conn, env_id: int) -> list[dict[str, Any]]:
     ).fetchall()
 
 
-def _guides_environment(conn: Conn, project: str, slug: str) -> dict[str, Any]:
+def publishing_environment(
+    conn: Conn, project: str, slug: str, kinds: tuple[str, ...] = ("guides",)
+) -> dict[str, Any]:
     env = conn.execute(
         "select e.*, p.slug as project_slug from environments e join projects p on p.id = e.project_id"
-        " where p.slug = %s and e.slug = %s and e.kind = 'guides'",
-        (project, slug),
+        " where p.slug = %s and e.slug = %s and e.kind = any(%s)",
+        (project, slug, list(kinds)),
     ).fetchone()
     if env is None:
         raise NotFound()
@@ -36,9 +39,10 @@ def _guides_environment(conn: Conn, project: str, slug: str) -> dict[str, Any]:
 
 @scoped.post("/{slug}/publish")
 def publish(project: str, slug: str, ctx: Operator) -> Response:
-    env = _guides_environment(ctx.conn, project, slug)
+    env = publishing_environment(ctx.conn, project, slug, ("guides", "dives"))
     assert ctx.user is not None
-    run_id, _ = operations.publish_guides(ctx.conn, env["id"], "manual", ctx.user["id"])
+    publish = operations.publish_dives if env["kind"] == "dives" else operations.publish_guides
+    run_id, _ = publish(ctx.conn, env["id"], "manual", ctx.user["id"])
     return RedirectResponse(f"/runs/{run_id}", status_code=303)
 
 
@@ -46,7 +50,7 @@ def publish(project: str, slug: str, ctx: Operator) -> Response:
 def delete_guide(project: str, slug: str, guide_id: int, ctx: Admin) -> Response:
     """Delete a guide the repository no longer has from MotherDuck. A guide still in the repository would only be
     published again, so it can't be deleted here."""
-    env = _guides_environment(ctx.conn, project, slug)
+    env = publishing_environment(ctx.conn, project, slug)
     guide = ctx.conn.execute(
         "select * from guides where id = %s and environment_id = %s and missing_since is not null",
         (guide_id, env["id"]),

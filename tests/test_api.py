@@ -683,6 +683,17 @@ def test_every_result_matches_its_output_schema(app, admin, sql, monkeypatch):
         " select id, 'revenue/nrr.md', gen_random_uuid(), 'Net revenue retention', 'revenue', 'organization', 1,"
         " now() from environments where slug = 'guides'"
     )
+    created = browser.post(
+        "/projects/main/environments",
+        data={"kind": "dives", "name": "Dives", "slug": "dives", "ref_kind": "release", "connection_id": "1"},
+        follow_redirects=False,
+    )
+    assert created.status_code == 303, created.text
+    sql.execute(
+        "insert into dives (environment_id, path, dive_id, title, access, status, version, published_at)"
+        " select id, 'sales/pipeline', gen_random_uuid(), 'Pipeline', 'organization', 'ready', 3, now()"
+        " from environments where slug = 'dives'"
+    )
     diffs.store(
         sql,
         run,
@@ -725,7 +736,10 @@ def test_every_result_matches_its_output_schema(app, admin, sql, monkeypatch):
         ("get_pages_guide", {}),
         ("get_flights_guide", {}),
         ("list_environments", {}),
-        *[("get_environment", {"environment": slug}) for slug in ("prod", "ingest", "local", "guides")],
+        *[
+            ("get_environment", {"environment": slug})
+            for slug in ("prod", "ingest", "local", "guides", "dives")
+        ],
         ("get_local_profile", {"environment": "local"}),
         ("list_connections", {}),
         ("list_jobs", {}),
@@ -770,6 +784,8 @@ def test_every_result_matches_its_output_schema(app, admin, sql, monkeypatch):
         ("cancel_flight_run", {"flight_run_id": flight_run}),
         ("list_guides", {"environment": "guides"}),
         ("publish_guides", {"environment": "guides"}),
+        ("list_dives", {"environment": "dives"}),
+        ("publish_dives", {"environment": "dives"}),
         ("refresh_docs", {"environment": "prod"}),
         ("update_environment", {"environment": "guides", "follows": "branch", "ref_name": "main"}),
         # Last, since they take things away.

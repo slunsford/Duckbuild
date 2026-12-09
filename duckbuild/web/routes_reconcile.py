@@ -11,7 +11,7 @@ from fastapi.responses import RedirectResponse, Response
 from psycopg import errors
 from psycopg.types.json import Jsonb
 
-from duckbuild import audit, reconcile
+from duckbuild import audit, ingest, reconcile
 from duckbuild.runs import NOTIFY_CHANNEL
 from duckbuild.web.context import Admin, Ctx, NotFound
 from duckbuild.web.routes_environments import _load as load_environment
@@ -198,9 +198,9 @@ def keep(project: str, plan_id: int, ctx: Admin, operation: Annotated[int, Form(
 
 def _owning(ctx: Ctx, project: str, slug: str) -> dict[str, Any]:
     """An environment that owns databases and shares in MotherDuck. A local one owns nothing there: each
-    developer's database is in their own account. Nor does a guides one, which only publishes guides."""
+    developer's database is in their own account. Nor does a guides or dives one, which only publishes."""
     env = load_environment(ctx.conn, project, slug)
-    if env["kind"] in ("local", "guides"):
+    if env["kind"] in ("local", *ingest.PUBLISHING):
         raise NotFound()
     return env
 

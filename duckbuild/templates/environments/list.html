@@ -34,7 +34,7 @@
     <tr>
       <td class="card-head"><a href="{{ env_url(env.project_slug, env.slug) }}">{{ env.name }}</a> {{ environment_type(env) }}</td>
       <td data-label="Follows">{% if env.kind == "local" %}<span class="muted">Whatever a developer has checked out</span>{% else %}{{ ref_kinds[env.ref_kind] }}{% if env.ref_name %} <code>{{ env.ref_name }}</code>{% endif %}{% endif %}</td>
-      <td data-label="Database">{% if env.kind == "guides" %}<span class="muted">Publishes <code>{{ env.guides_dir }}/</code></span>{% else %}{% for d in env.databases %}<code>{{ d }}</code>{{ ", " if not loop.last }}{% endfor %}{% endif %}{% for r in env.reads %}<br><span class="muted">reads <code>{{ r.source_name }}</code> from {{ r.name }}</span>{% endfor %}</td>
+      <td data-label="Database">{% if env.kind == "guides" %}<span class="muted">Publishes <code>{{ env.guides_dir }}/</code></span>{% elif env.kind == "dives" %}<span class="muted">Publishes <code>{{ env.dives_dir }}/</code></span>{% else %}{% for d in env.databases %}<code>{{ d }}</code>{{ ", " if not loop.last }}{% endfor %}{% endif %}{% for r in env.reads %}<br><span class="muted">reads <code>{{ r.source_name }}</code> from {{ r.name }}</span>{% endfor %}</td>
       {% if env.kind == "local" %}
       <td data-label="Connection"><span class="muted">Each developer's own</span></td>
       <td data-label="Token"><span class="muted">Each developer's own</span></td>
