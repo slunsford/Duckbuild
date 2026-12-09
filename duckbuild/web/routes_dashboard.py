@@ -1,15 +1,16 @@
 """The dashboard: what's running, what's failing, what's next, and what still needs setting up."""
 
+import hashlib
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter
 from fastapi.responses import Response
 
-from duckbuild import checks
+from duckbuild import checks, schedules
 from duckbuild.db import Conn
-from duckbuild.web import health, routes_flights, trends
+from duckbuild.web import health, trends
 from duckbuild.web.context import Viewer
-from duckbuild.web.routes_environments import REF_KINDS
 
 router = APIRouter()
 
@@ -71,6 +72,42 @@ def setup_steps(conn: Conn, project_id: int | None) -> list[dict[str, Any]]:
     return steps
 
 
+def step_keys(steps: list[dict[str, Any]]) -> list[str]:
+    """A short key for each step left to do, for the cookie that keeps the checklist folded."""
+    return [hashlib.sha256(s["label"].encode()).hexdigest()[:8] for s in steps if not s["done"]]
+
+
+def stale_environments(conn: Conn, project_id: int | None, now: datetime) -> list[dict[str, Any]]:
+    """dbt environments whose data hasn't been built for twice the time their schedules allow, which the Needs
+    Attention card shows beside failing jobs: a job paused or switched off, or runs cancelled, fails nothing but builds
+    nothing either. The schedules running now set the pace; with every one paused, the paused ones still do."""
+    rows = conn.execute(
+        "select e.id, e.name, e.slug, p.slug as project_slug, s.cron, s.timezone, s.created_at,"
+        " s.enabled and j.enabled and not j.schedules_paused as active,"
+        " (select max(finished_at) from runs r where r.environment_id = e.id and r.kind = 'dbt'"
+        "   and r.pr_number is null and r.status = 'success') as last_built"
+        " from job_schedules s join jobs j on j.id = s.job_id join environments e on e.id = j.environment_id"
+        " join projects p on p.id = e.project_id"
+        " where e.project_id = %s and e.kind = 'dbt' order by e.production desc, lower(e.name)",
+        (project_id,),
+    ).fetchall()
+    envs: dict[int, list[dict[str, Any]]] = {}
+    for r in rows:
+        envs.setdefault(r["id"], []).append(r)
+    stale = []
+    for found in envs.values():
+        pacing = [s for s in found if s["active"]] or found
+        gaps = [g for s in pacing if (g := schedules.longest_gap(s["cron"], s["timezone"], now))]
+        if not gaps:
+            continue
+        env = found[0]
+        # Never built: counted from its first schedule, so a new environment has its first runs to get going.
+        since = env["last_built"] or min(s["created_at"] for s in found)
+        if now - since > 2 * min(gaps):
+            stale.append({**env, "since": since})
+    return stale
+
+
 @router.get("/")
 def dashboard(ctx: Viewer, range: int = 30, environment: str | None = None) -> Response:
     conn = ctx.conn
@@ -113,42 +150,27 @@ def dashboard(ctx: Viewer, range: int = 30, environment: str | None = None) -> R
         " group by j.id, e.id order by min(s.next_run_at) limit 8",
         pid,
     ).fetchall()
-    environments = conn.execute(
-        "select e.slug, p.slug as project_slug, e.name, e.kind, e.production, e.ref_kind::text as ref_kind, e.ref_name,"
-        " last.id as last_id, last.status as last_status, last.finished_at as last_finished,"
-        " ok.finished_at as last_success"
-        " from environments e join projects p on p.id = e.project_id"
-        " left join lateral (select id, status::text as status, finished_at from runs"
-        "   where environment_id = e.id and status not in ('queued', 'running')"
-        "   order by id desc limit 1) last on true"
-        " left join lateral (select finished_at from runs where environment_id = e.id and status = 'success'"
-        "   order by id desc limit 1) ok on true"
-        # A local environment is never run, so it has no runs to show.
-        " where e.project_id = %(p)s and e.kind <> 'local' order by e.production desc, e.name",
-        pid,
-    ).fetchall()
     recent = conn.execute(
         "select r.id, r.kind, r.status::text as status, r.trigger, r.pr_number, r.finished_at, r.queued_at,"
-        " e.name as environment_name, e.ref_kind::text as ref_kind, e.ref_name, r.git_ref, j.name as job_name,"
-        " u.display_name as triggered_by_name,"
+        " e.name as environment_name, e.slug, p.slug as project_slug, e.ref_kind::text as ref_kind, e.ref_name,"
+        " r.git_ref, j.name as job_name, u.display_name as triggered_by_name,"
         " (select array_to_string(s.args, ' ') from run_steps s where s.run_id = r.id"
         " order by s.args[1] = 'deps', s.position limit 1)"
         " as first_step"
-        " from runs r join environments e on e.id = r.environment_id left join jobs j on j.id = r.job_id"
-        " left join users u on u.id = r.triggered_by"
-        " where r.status not in ('queued', 'running') and e.project_id = %(p)s order by r.id desc limit 10",
+        " from runs r join environments e on e.id = r.environment_id join projects p on p.id = e.project_id"
+        " left join jobs j on j.id = r.job_id left join users u on u.id = r.triggered_by"
+        " where r.status not in ('queued', 'running') and e.project_id = %(p)s order by r.id desc limit 5",
         pid,
     ).fetchall()
     setup = setup_steps(conn, ctx.project_id) if ctx.can("admin") else []
+    left = step_keys(setup)
     return ctx.render(
         "dashboard.html",
         active=active,
         failing=failing,
         upcoming=upcoming,
-        environments=environments,
-        flights=routes_flights.project_flights(conn, ctx.project_id),
+        stale=stale_environments(conn, ctx.project_id, datetime.now(UTC)),
         recent_runs=recent,
-        ref_kinds=REF_KINDS,
         trends=trends.build(conn, days, environment or None, ctx.project_id),
         trend_ranges=trends.RANGES,
         trend_environment=environment or "",
@@ -156,5 +178,9 @@ def dashboard(ctx: Viewer, range: int = 30, environment: str | None = None) -> R
             "select slug, name, kind, production from environments where project_id = %s and kind <> 'local' order by production desc, name",
             (ctx.project_id,),
         ).fetchall(),
-        setup=setup if any(not s["done"] for s in setup) else [],
+        setup=setup if left else [],
+        setup_key=".".join(left),
+        # Folded stays folded until a step it was folded without is left to do.
+        setup_folded=bool(left)
+        and set(left) <= set(ctx.request.cookies.get("duckbuild_setup", "").split(".")),
     )

@@ -271,7 +271,7 @@ def test_non_admins_see_environments_but_cannot_change_them(app, admin, sql):
         assert operator.get(path).status_code == 403, path
     page = operator.get("/environments").text
     assert "New Environment" not in page and "Reconcile" not in page
-    for path in ("/", "/jobs", f"/jobs/{job}"):
+    for path in ("/jobs", f"/jobs/{job}"):
         assert 'href="/prod"' in operator.get(path).text, path
 
     # Environment-wide recipients are edited from the job's alerts tab, and only return to a job's alerts page.

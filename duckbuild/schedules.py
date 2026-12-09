@@ -192,6 +192,23 @@ def next_run(expr: str, timezone: str, after: datetime) -> datetime | None:
         return None
 
 
+def longest_gap(expr: str, timezone: str, after: datetime) -> timedelta | None:
+    """The longest wait between two of the cron's runs in the week after `after`, so a weekdays schedule counts its
+    weekend, or between its next two runs when it runs less than weekly. None for a cron that never runs again."""
+    try:
+        times = CronSim(expr, after.astimezone(zone(timezone)))
+        last = next(times)
+        gap = None
+        for t in times:
+            gap = max(gap or t - last, t - last)
+            if t > after + timedelta(days=8):
+                break
+            last = t
+        return gap
+    except StopIteration, CronSimError:
+        return None
+
+
 FREQUENCIES = {
     "minutes": "Every Few Minutes",
     "hourly": "Hourly",

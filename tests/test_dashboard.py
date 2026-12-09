@@ -146,29 +146,72 @@ def test_setup_checklist_reopens_for_a_failed_check(app, admin, sql):
     assert "Fix Prod writer" not in page
 
 
-def test_dashboard_lists_flights_with_their_schedules(app, admin, sql):
+def test_dashboard_leaves_flights_to_failing_and_their_environment(app, admin, sql):
     import uuid
 
     from tests.test_flights import FLIGHTS
 
     browser, _ = admin
-    assert "<h2>Flights</h2>" not in browser.get("/").text
     browser.post(
         "/admin/connections", data={"name": "Flights", "username": "ingest_sa", "token": "md_flights_token_1"}
     )
     browser.post("/projects/main/environments", data=FLIGHTS)
     env = sql.execute("select id from environments where slug = 'ingest'").fetchone()["id"]
-    for name, missing in [("orders", False), ("events", False), ("old", True)]:
-        sql.execute(
-            "insert into flights (environment_id, name, path, flight_id, missing_since)"
-            " values (%s, %s, %s, %s, case when %s then now() end)",
-            (env, name, f"flights/{name}", str(uuid.uuid4()), missing),
-        )
-    browser.post(
-        "/main/ingest/flights/orders/schedules", data={"every": "daily", "at": "06:30", "timezone": "UTC"}
+    sql.execute(
+        "insert into flights (environment_id, name, path, flight_id) values (%s, 'orders', 'flights/orders', %s)",
+        (env, str(uuid.uuid4())),
     )
     page = browser.get("/").text
-    assert "<h2>Flights</h2>" in page and "No Schedule" in page
-    assert "Daily at 06:30" not in page  # The next run only; the environment's list shows the schedule.
-    assert "ingest/flights/events#schedules" in page
-    assert ">old<" not in page  # Only waiting to be deleted.
+    assert "<h2>Flights</h2>" not in page and ">orders<" not in page
+
+
+def test_setup_checklist_stays_folded_until_a_new_step_is_left(app, admin, sql):
+    import re
+
+    browser, _ = admin
+    page = browser.get("/").text
+    assert re.search(r'<details class="panel setup-checklist" data-key="[0-9a-f.]+" open>', page)
+    key = re.search(r'data-key="([0-9a-f.]+)"', page)[1]
+    browser.cookies.set("duckbuild_setup", key)
+    assert re.search(r'setup-checklist" data-key="[0-9a-f.]+" >', browser.get("/").text)  # Folded.
+    browser.post("/projects/main/environments", data=ENV)  # One fewer left: still folded.
+    assert re.search(r'setup-checklist" data-key="[0-9a-f.]+" >', browser.get("/").text)
+    sql.execute(
+        "update connections set check_requested_at = null, check_error = 'MotherDuck refused the token.'"
+    )
+    assert re.search(
+        r'setup-checklist" data-key="[0-9a-f.]+" open>', browser.get("/").text
+    )  # A new step opens it.
+
+
+def test_failing_lists_an_environment_its_schedules_left_stale(app, admin, sql):
+    browser, _ = admin
+    browser.post("/projects/main/environments", data=ENV)
+    browser.post("/main/prod/jobs", data={"name": "Nightly", "steps": ["build"], "enabled": "on"})
+    job_id = sql.execute("select id from jobs").fetchone()["id"]
+    browser.post(f"/jobs/{job_id}/schedules", data={"every": "daily", "at": "06:00", "timezone": "UTC"})
+    assert "Stale" not in browser.get("/").text  # A new schedule has its first runs to get going.
+
+    sql.execute("update job_schedules set created_at = now() - interval '3 days'")
+    page = " ".join(browser.get("/").text.split())
+    assert '<a href="/prod">Production</a> <span class="feed-meta">Never built</span>' in page
+
+    run_id = runs.enqueue_job(sql, job_id, "manual")
+    sql.execute(
+        "update runs set status = 'success', finished_at = now() - interval '30 hours' where id = %s",
+        (run_id,),
+    )
+    assert "Stale" not in browser.get("/").text  # Within twice a day.
+    sql.execute("update runs set finished_at = now() - interval '50 hours'")
+    assert "Last built" in browser.get("/").text
+
+    # Pausing the job doesn't hide it: with every schedule paused, the paused ones set the pace.
+    sql.execute("update jobs set schedules_paused = true")
+    assert "Stale" in browser.get("/").text
+    # A weekly schedule running beside it sets a slower pace, and the paused daily one no longer counts.
+    browser.post(
+        f"/jobs/{job_id}/schedules", data={"every": "weekly", "at": "06:00", "timezone": "UTC", "days": "1"}
+    )
+    sql.execute("update jobs set schedules_paused = false")
+    sql.execute("update job_schedules set enabled = false where cron like '% * * *'")
+    assert "Stale" not in browser.get("/").text

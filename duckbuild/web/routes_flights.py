@@ -44,19 +44,6 @@ def environment_flights(conn: Conn, env_id: int) -> list[dict[str, Any]]:
     )
 
 
-def project_flights(conn: Conn, project_id: int | None) -> list[dict[str, Any]]:
-    """The project's deployed flights, for the dashboard: production's first, then by environment and name. A
-    flight the repository no longer has is left out, since it's only waiting to be deleted."""
-    return _with_schedules(
-        conn,
-        conn.execute(
-            f"select {FLIGHT_COLUMNS} {FLIGHT_FROM} where e.project_id = %s and f.missing_since is null"
-            " order by e.production desc, lower(e.name), lower(f.name)",
-            (project_id,),
-        ).fetchall(),
-    )
-
-
 def _with_schedules(conn: Conn, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Give each flight its schedules' descriptions, its next scheduled run, and whether to remind people to
     schedule it."""

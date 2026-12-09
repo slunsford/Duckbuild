@@ -1,19 +1,20 @@
 {% extends "base.html" %}
 {% from "_macros.html" import datetime %}
-{% from "_status.html" import environment_icon, environment_type, flight_status, run_status, run_trigger %}
+{% from "_status.html" import environment_icon, run_status, run_trigger %}
 {% block title %}Dashboard{% endblock %}
 {% block content %}
 <header class="page-header"><h1>Dashboard</h1></header>
 
 {% if setup %}
-<section class="panel setup-checklist">
-  <h2>Setup Checklist</h2>
+{#- Folded, it stays folded until a step it didn't have joins the steps left (setup-checklist.js). #}
+<details class="panel setup-checklist" data-key="{{ setup_key }}" {% if not setup_folded %}open{% endif %}>
+  <summary><h2>Setup Checklist</h2> <span class="muted">{{ setup|selectattr("done")|list|length }} of {{ setup|length }} Done</span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></summary>
   <ol class="checklist">
     {% for step in setup %}
     <li class="{{ 'is-done' if step.done }}">{% if step.done %}{{ step.label }}{% else %}<a href="{{ step.href }}">{{ step.label }}</a>{% endif %}</li>
     {% endfor %}
   </ol>
-</section>
+</details>
 {% endif %}
 
 <div class="dashboard-grid">
@@ -33,8 +34,8 @@
   </section>
 
   <section class="panel">
-    <h2>Failing</h2>
-    {% if failing %}
+    <h2>Needs Attention</h2>
+    {% if failing or stale %}
     <ul class="plain-list run-feed">
       {% for j in failing %}
       {% if j.kind == "flight" %}{% set url = env_url(j.project_slug, j.slug) ~ "/flights/" ~ j.name|urlencode %}{% set run_url = url ~ "/runs/" ~ j.since_id %}
@@ -44,9 +45,13 @@
         <span class="muted">{% if j.kind != "flight" %}in {{ j.environment_name }}{% elif ctx.flights_environments > 1 %}flight in {{ j.environment_name }}{% else %}flight{% endif %}</span>
         {% if j.since_id %}<span class="feed-meta">Since <a href="{{ run_url }}">run #{{ j.since_number or j.since_id }}</a></span>{% endif %}</li>
       {% endfor %}
+      {% for e in stale %}
+      <li><span class="status status-warn"><i class="fa-solid fa-clock" aria-hidden="true"></i>Stale</span> <a href="{{ env_url(e.project_slug, e.slug) }}">{{ e.name }}</a>
+        <span class="feed-meta">{% if e.last_built %}Last built {{ datetime(e.last_built) }}{% else %}Never built{% endif %}</span></li>
+      {% endfor %}
     </ul>
     {% else %}
-    <p class="muted">Nothing is failing.</p>
+    <p class="muted">Nothing needs attention.</p>
     {% endif %}
   </section>
 
@@ -66,56 +71,17 @@
 </div>
 
 <section class="panel">
-  <header class="panel-header"><h2>Environments</h2><a href="/environments">All Environments</a></header>
-  {% if environments %}
-  <table class="data-table">
-    <thead><tr><th>Environment</th><th>Follows</th><th>Last Run</th><th>Last Success</th></tr></thead>
-    <tbody>
-      {% for e in environments %}
-      <tr>
-        <td class="card-head"><a href="{{ env_url(e.project_slug, e.slug) }}">{{ e.name }}</a> {{ environment_type(e) }}</td>
-        <td data-label="Follows">{{ ref_kinds[e.ref_kind] }}{% if e.ref_name %} <code>{{ e.ref_name }}</code>{% endif %}</td>
-        <td data-label="Last Run">{% if e.last_id %}<a href="/runs/{{ e.last_id }}">{{ run_status(e.last_status) }}</a>{% else %}<span class="muted">Never</span>{% endif %}</td>
-        <td data-label="Last Success">{{ datetime(e.last_success) }}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  {% else %}
-  <p class="muted">No environments yet.</p>
-  {% endif %}
-</section>
-
-{% if flights %}
-<section class="panel">
-  <header class="panel-header"><h2>Flights</h2></header>
-  <table class="data-table">
-    <thead><tr><th>Flight</th><th>Last Run</th><th>Next Run</th></tr></thead>
-    <tbody>
-      {% for f in flights %}
-      {% set url = env_url(f.project_slug, f.slug) ~ "/flights/" ~ f.name|urlencode %}
-      <tr>
-        <td class="card-head"><a href="{{ url }}">{{ f.name }}</a>{% if ctx.flights_environments > 1 %} <span class="muted">in <a href="{{ env_url(f.project_slug, f.slug) }}#flights">{{ f.environment_name }}</a></span>{% endif %}</td>
-        <td data-label="Last Run">{% if f.last_run_id %}<a href="{{ url }}/runs/{{ f.last_run_id }}">{{ flight_status(f.last_status) }}</a> <span class="muted">{{ datetime(f.last_run_at) }}</span>{% else %}<span class="muted">Never</span>{% endif %}</td>
-        <td data-label="Next Run">{% if f.next_at %}{{ datetime(f.next_at) }}{% elif not f.schedules %}<a class="status status-warn" href="{{ url }}#schedules">No Schedule</a>{% elif not f.schedules|selectattr("enabled")|list %}<span class="muted">Paused</span>{% else %}—{% endif %}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-</section>
-{% endif %}
-
-<section class="panel">
   <header class="panel-header"><h2>Recent Runs</h2><a href="/runs">All Runs</a></header>
   {% if recent_runs %}
   <table class="data-table">
+    <thead><tr><th>Run</th><th>Environment</th><th>Status</th><th>Finished</th></tr></thead>
     <tbody>
       {% for r in recent_runs %}
       <tr>
-        <td class="card-head"><a href="/runs/{{ r.id }}">#{{ r.id }}</a></td>
-        <td class="card-head">{{ run_status(r.status) }}</td>
-        <td>{{ r|run_name }} <span class="muted">· {{ r.environment_name }}</span></td>
-        <td class="muted">{{ run_trigger(r) }} {{ datetime(r.finished_at or r.queued_at) }}</td>
+        <td class="card-head"><a href="/runs/{{ r.id }}">#{{ r.id }}</a> {{ r|run_name }}</td>
+        <td data-label="Environment"><a href="{{ env_url(r.project_slug, r.slug) }}">{{ r.environment_name }}</a></td>
+        <td data-label="Status">{{ run_status(r.status) }}</td>
+        <td data-label="Finished">{{ run_trigger(r) }} {{ datetime(r.finished_at or r.queued_at) }}</td>
       </tr>
       {% endfor %}
     </tbody>
