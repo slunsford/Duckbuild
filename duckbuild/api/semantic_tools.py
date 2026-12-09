@@ -192,6 +192,51 @@ def get_dimension_values(call: Call) -> dict[str, Any]:
     return _logged(call, "get_dimension_values", rows="values")
 
 
+@tool(
+    "list_saved_queries",
+    "query",
+    "List Saved Queries",
+    "The saved queries the project defines, by name, with the metrics, group-bys, filters, order and limit each"
+    " runs. query_saved_query runs one.",
+    {"project": PROJECT, "environment": ENVIRONMENT, "search": SEARCH},
+    read_only=True,
+    open_world=True,
+    untrusted=("saved_queries",),
+)
+def list_saved_queries(call: Call) -> dict[str, Any]:
+    project, env, result = _ask(call, "list_saved_queries")
+    return _where(project, env) | result
+
+
+@tool(
+    "query_saved_query",
+    "query",
+    "Query a Saved Query",
+    "Run a saved query by name and return its rows, as query_metrics does, with the same timeout. A where is added"
+    " to the saved query's own filters; an order_by or limit replaces its own.",
+    {
+        "project": PROJECT,
+        "environment": ENVIRONMENT,
+        "name": {
+            "type": "string",
+            "description": "A saved query's name, from list_saved_queries.",
+            "examples": ["revenue_by_region"],
+        },
+        **{k: QUERY[k] for k in ("order_by", "where", "start_time", "end_time")},
+        "limit": {
+            "type": "integer",
+            "description": "At most this many rows, 1 to 5000. Default the saved query's own limit, or 100.",
+        },
+    },
+    ("name",),
+    read_only=True,
+    open_world=True,
+    untrusted=("columns", "rows"),
+)
+def query_saved_query(call: Call) -> dict[str, Any]:
+    return _logged(call, "query_saved_query")
+
+
 def _logged(call: Call, op: str, rows: str | None = None) -> dict[str, Any]:
     """Run an operation that reads data, and keep it in the query log whether it worked or not. `rows` is the
     result's list to count, for one that returns no row_count."""
@@ -206,7 +251,9 @@ def _logged(call: Call, op: str, rows: str | None = None) -> dict[str, Any]:
         raise
     finally:
         count = len(result[rows]) if rows and isinstance(result.get(rows), list) else result.get("row_count")
-        _log(call, project, env, count, error, started)
+        # A saved query names its own metrics, which only the service's answer says.
+        ran = result.get("metrics") if op == "query_saved_query" else None
+        _log(call, project, env, ran, count, error, started)
     return _where(project, env) | result
 
 
@@ -214,13 +261,15 @@ def _log(
     call: Call,
     project: dict[str, Any],
     env: dict[str, Any],
+    ran: list[str] | None,
     row_count: int | None,
     error: str | None,
     started: float,
 ) -> None:
     """Keep the query in the log, on a connection of its own so a failed call, which rolls back, is kept too. The
-    call gave its own back before asking the service, so this is the only one it holds."""
-    metrics = call.args.get("metrics")
+    call gave its own back before asking the service, so this is the only one it holds. `ran` is the metrics a saved
+    query ran, which the call doesn't name."""
+    metrics = ran if isinstance(ran, list) else call.args.get("metrics")
     with call.pool.connection() as conn:
         semantic.log_query(
             conn,
@@ -233,6 +282,7 @@ def _log(
             duration_ms=int((time.monotonic() - started) * 1000),
             error=error,
             dimension=call.text("dimension"),
+            saved_query=call.text("name") if call.tool.name == "query_saved_query" else None,
         )
 
 

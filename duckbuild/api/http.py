@@ -101,12 +101,16 @@ ROUTES = (
     Route("POST", "/projects/{project}/metrics/query", "query_metrics"),
     Route("POST", "/projects/{project}/metrics/sql", "get_metrics_compiled_sql"),
     Route("GET", "/projects/{project}/dimensions/{dimension}/values", "get_dimension_values"),
+    Route("GET", "/projects/{project}/saved-queries", "list_saved_queries"),
+    Route("POST", "/projects/{project}/saved-queries/{name}/query", "query_saved_query"),
 )
 BY_TOOL = {r.tool: r for r in ROUTES}
 assert set(BY_TOOL) == set(registry.REGISTRY), "every tool has a route, and every route a tool"
 # Reads are safe to repeat and to send as GET; everything else changes something. The exception is a read that
 # takes lists or objects, such as a metric query, which goes in a POST body since a query string can't hold one.
-POSTED_READS = frozenset({"get_dimensions", "get_entities", "query_metrics", "get_metrics_compiled_sql"})
+POSTED_READS = frozenset(
+    {"get_dimensions", "get_entities", "query_metrics", "get_metrics_compiled_sql", "query_saved_query"}
+)
 assert all(
     (r.method == "GET") == registry.REGISTRY[r.tool].read_only or r.tool in POSTED_READS for r in ROUTES
 )

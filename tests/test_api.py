@@ -582,6 +582,29 @@ SEMANTIC_ANSWERS = {
         "truncated": False,
         "duration_ms": 3,
     },
+    "list_saved_queries": {
+        "saved_queries": [
+            {
+                "name": "revenue_by_region",
+                "label": "Revenue by region",
+                "description": None,
+                "metrics": ["revenue"],
+                "group_by": ["Dimension('customer__region')"],
+                "where": [],
+                "order_by": [],
+                "limit": None,
+            }
+        ]
+    },
+    "query_saved_query": {
+        "saved_query": "revenue_by_region",
+        "metrics": ["revenue"],
+        "columns": [{"name": "customer__region", "type": "VARCHAR"}, {"name": "revenue", "type": "DOUBLE"}],
+        "rows": [["US", 120.0]],
+        "row_count": 1,
+        "truncated": False,
+        "duration_ms": 5,
+    },
 }
 
 
@@ -732,6 +755,8 @@ def test_every_result_matches_its_output_schema(app, admin, sql, monkeypatch):
         ("query_metrics", {"metrics": ["revenue"]}),
         ("get_metrics_compiled_sql", {"metrics": ["revenue"]}),
         ("get_dimension_values", {"dimension": "customer__region"}),
+        ("list_saved_queries", {}),
+        ("query_saved_query", {"name": "revenue_by_region"}),
         ("list_projects", {}),
         ("get_pages_guide", {}),
         ("get_flights_guide", {}),

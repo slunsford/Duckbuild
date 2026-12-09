@@ -841,6 +841,35 @@ OUTPUTS |= {
         truncated=field("boolean", "Whether there were more values than the limit."),
         duration_ms=field("integer", "How long MotherDuck took."),
     ),
+    "list_saved_queries": obj(
+        project=SERVED_PROJECT,
+        environment=SERVED_ENVIRONMENT,
+        saved_queries=items(
+            obj(
+                name=field("string"),
+                label=LABEL,
+                description=field("string?"),
+                metrics=items(field("string")),
+                group_by=items(
+                    field("string"), "As the project writes them, e.g. Dimension('customer__region')."
+                ),
+                where=items(field("string"), "Its filters, in MetricFlow's syntax."),
+                order_by=items(field("string")),
+                limit=field("integer?"),
+            )
+        ),
+    ),
+    "query_saved_query": obj(
+        project=SERVED_PROJECT,
+        environment=SERVED_ENVIRONMENT,
+        saved_query=field("string"),
+        metrics=items(field("string"), "The metrics the saved query ran."),
+        columns=items(obj(name=field("string"), type=field("string", "Its DuckDB type."))),
+        rows=items({"type": "array"}, "Each row's values, in the order of columns."),
+        row_count=field("integer"),
+        truncated=field("boolean", "Whether there were more rows than the limit."),
+        duration_ms=field("integer", "How long MotherDuck took."),
+    ),
 }
 
 UNTRUSTED = obj(
