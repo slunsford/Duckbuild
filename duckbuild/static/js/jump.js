@@ -109,8 +109,9 @@
     const item = e.target.closest(".jump-item");
     if (item && item !== active) highlight(item, false);
   });
-  // A tap on the dimmed backdrop (the dialog itself, outside its content) closes it.
+  // A tap on the dimmed backdrop (the dialog itself, outside its content) closes it, as does following a link, which
+  // may only open a form on the page showing (/admin/users#invite).
   dialog.addEventListener("click", (e) => {
-    if (e.target === dialog || e.target.closest("[data-jump-close]")) dialog.close();
+    if (e.target === dialog || e.target.closest("[data-jump-close], a.jump-item")) dialog.close();
   });
 })();

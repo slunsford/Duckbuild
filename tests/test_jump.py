@@ -53,3 +53,34 @@ def test_the_theme_is_kept_in_a_cookie_and_offered_in_the_menu(admin):
     # All three, since the page leaves out whichever is in use.
     menu = browser.get("/jump").text
     assert all(f'data-set-theme="{name}"' in menu for name in ("system", "light", "dark"))
+
+
+def test_admins_get_actions_for_the_project_showing(app, admin):
+    browser, _ = admin
+    menu = browser.get("/jump").text
+    # No environment yet: nothing to make a job in or reconcile.
+    assert 'href="/projects/main/environments/new"' in menu and 'href="/admin/connections/new"' in menu
+    assert 'href="/jobs/new"' not in menu and "/environments/reconcile" not in menu
+
+    browser.post("/projects/main/environments", data=ENV)
+    menu = browser.get("/jump").text
+    assert 'href="/jobs/new"' in menu and 'href="/projects/main/environments/reconcile"' in menu
+
+    assert (
+        'href="/admin/users#invite"' in menu and 'href="/admin/service-accounts#new-service-account"' in menu
+    )
+    assert 'href="/account#new-api-token"' in menu
+
+    # Anyone can make a token; the rest are for admins.
+    viewer = make_viewer(app, browser)
+    menu = viewer.get("/jump").text
+    assert 'href="/account#new-api-token"' in menu and "New Job" not in menu and "#invite" not in menu
+
+
+def test_operators_can_run_a_job_from_the_menu(app, admin, sql):
+    browser, _ = admin
+    browser.post("/projects/main/environments", data=ENV)
+    browser.post("/prod/jobs", data={"name": "Nightly build", "steps": ["build"], "enabled": "on"})
+    job_id = sql.execute("select id from jobs").fetchone()["id"]
+    assert f'action="/jobs/{job_id}/run"' in browser.get("/jump").text
+    assert f'action="/jobs/{job_id}/run"' not in make_viewer(app, browser).get("/jump").text

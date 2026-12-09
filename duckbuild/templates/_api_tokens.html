@@ -53,7 +53,7 @@ a token's scope is narrowed) and token_placeholder. #}
   </table>
   {% endif %}
 
-  <details class="add-item"{% if token_errors %} open{% endif %}>
+  <details class="add-item" id="new-api-token"{% if token_errors %} open{% endif %}>
   <summary class="button"><i class="fa-solid fa-plus" aria-hidden="true"></i>Make a Token</summary>
   <form class="token-form" method="post" action="{{ token_action }}#api-tokens">
     <div class="field {% if token_errors.get('label') %}has-error{% endif %}">

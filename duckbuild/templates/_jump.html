@@ -18,6 +18,14 @@
       {% for href, label, glyph, terms in pages %}{{ entry(href, label, glyph, terms=terms) }}{% endfor %}
     </ul>
   </section>
+  {% if actions %}
+  <section class="jump-group" aria-label="Actions">
+    <h2>Actions</h2>
+    <ul>
+      {% for href, label, glyph, hint, terms in actions %}{{ entry(href, label, glyph, hint, terms) }}{% endfor %}
+    </ul>
+  </section>
+  {% endif %}
   {% if several %}
   {#- Every project but the one showing. #}
   <section class="jump-group" aria-label="Switch Project">
@@ -37,6 +45,17 @@
     <h2>Jobs</h2>
     <ul>
       {% for j in jobs %}{{ entry("/jobs/" ~ j.id, j.name, "fa-solid fa-list-check", (j.project_name ~ " · " if several else "") ~ j.environment_name, "job") }}{% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+  {% if jobs and ctx.can("operator") %}
+  {#- Starts the run at once, as the job's Run Now button does, and opens it. -#}
+  <section class="jump-group" aria-label="Run Job">
+    <h2>Run Job</h2>
+    <ul>
+      {% for j in jobs %}
+      <li><form method="post" action="/jobs/{{ j.id }}/run"><button class="jump-item" data-terms="run {{ j.name }} {{ j.environment_name }} {{ j.project_name if several }} now start trigger"><i class="fa-solid fa-play" aria-hidden="true"></i><span class="jump-label">{{ j.name }}</span><span class="jump-hint">{{ (j.project_name ~ " · " if several else "") ~ j.environment_name }}</span></button></form></li>
+      {% endfor %}
     </ul>
   </section>
   {% endif %}

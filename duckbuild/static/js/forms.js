@@ -131,6 +131,26 @@ document.addEventListener("keydown", (event) => {
   });
 })();
 
+// A link to a <details> or a popover by its id (/admin/users#invite, from the jump menu) opens it, with its first field
+// focused: when the page loads, and when a link on the page changes the hash or names the one already in it.
+(() => {
+  const reveal = () => {
+    const target = location.hash.length > 1 ? document.getElementById(decodeURIComponent(location.hash.slice(1))) : null;
+    if (target instanceof HTMLDetailsElement) target.open = true;
+    else if (target?.popover && !target.matches(":popover-open")) target.showPopover();
+    else return;
+    target.querySelector("input:not([type=hidden]), select, textarea")?.focus();
+  };
+  // After load, since focus given while the page is still loading doesn't stay.
+  if (document.readyState === "complete") reveal();
+  else window.addEventListener("load", reveal, { once: true });
+  window.addEventListener("hashchange", reveal);
+  document.addEventListener("click", (event) => {
+    const link = event.target.closest("a[href*='#']");
+    if (link && link.hash === location.hash && link.pathname === location.pathname) setTimeout(reveal);
+  });
+})();
+
 // Repeating rows of fields, e.g. an environment's databases and shares: <div data-rows> holds <ol data-row-list>
 // of rows, a [data-add-row] button, and a [data-remove-row] button in each row. With a <template data-row-template>
 // the list can be empty, and adding copies the template; without one, adding copies the last row, emptied, and

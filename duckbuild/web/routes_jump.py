@@ -50,6 +50,57 @@ def _docs_pages(ctx: Ctx) -> list[tuple[str, str, str, str]]:
     ]
 
 
+TOKEN = ("/account#new-api-token", "New API Token", "fa-solid fa-key", "", "add create make mcp agents")
+
+
+def _actions(ctx: Ctx, environments: list) -> list[tuple[str, str, str, str, str]]:
+    """Each entry: path, label, icon, hint and terms. Everyone can make an API token; admins also get the create forms
+    and the reconcile check, the project ones in the project showing, which the hint names once there are several."""
+    if not ctx.can("admin"):
+        return [TOKEN]
+    project = ctx.project
+    mine = [e for e in environments if project and e["project_slug"] == project["slug"]]
+    hint = project["name"] if project and len(ctx.projects) > 1 else ""
+    actions = []
+    if project:
+        if any(e["kind"] == "dbt" for e in mine):
+            actions.append(("/jobs/new", "New Job", "fa-solid fa-plus", hint, "add create schedule"))
+        actions.append(
+            (f"{ctx.environments_path()}/new", "New Environment", "fa-solid fa-plus", hint, "add create")
+        )
+        if mine:
+            actions.append(
+                (
+                    f"{ctx.environments_path()}/reconcile",
+                    "Reconcile",
+                    "fa-solid fa-scale-balanced",
+                    hint,
+                    "check plan motherduck databases shares drift",
+                )
+            )
+    return [
+        *actions,
+        ("/admin/projects/new", "New Project", "fa-solid fa-plus", "", "add create repository"),
+        ("/admin/projects/import", "Import Project", "fa-solid fa-file-import", "", "upload export"),
+        ("/admin/connections/new", "New Connection", "fa-solid fa-plus", "", "add create motherduck token"),
+        (
+            "/admin/users#invite",
+            "Invite Person",
+            "fa-solid fa-user-plus",
+            "",
+            "add new people user account email",
+        ),
+        (
+            "/admin/service-accounts#new-service-account",
+            "New Service Account",
+            "fa-solid fa-robot",
+            "",
+            "add create bot automation",
+        ),
+        TOKEN,
+    ]
+
+
 @router.get("/jump")
 def jump(ctx: Viewer, docs: str = "") -> Response:
     """The menu's entries, as a fragment the dialog loads the first time it opens. On a docs page, `docs` is the
@@ -63,13 +114,14 @@ def jump(ctx: Viewer, docs: str = "") -> Response:
             "_jump.html",
             pages=[PAGES[0], *_docs_pages(ctx), *[p for p in PAGES if p[0] == "/account"]],
             settings=[],
+            actions=_actions(ctx, []),
             environments=[],
             jobs=[],
             several=several,
             docs=docs_group,
         )
     environments = ctx.conn.execute(
-        "select e.name, e.slug, p.slug as project_slug, p.name as project_name"
+        "select e.name, e.slug, e.kind, p.slug as project_slug, p.name as project_name"
         " from environments e join projects p on p.id = e.project_id order by p.name, e.name"
     ).fetchall()
     jobs = ctx.conn.execute(
@@ -86,6 +138,7 @@ def jump(ctx: Viewer, docs: str = "") -> Response:
             *[p for p in PAGES[1:] if p[0] != "/runs/flights" or any(t[0] == p[0] for t in ctx.deploy_tabs)],
         ],
         settings=SETTINGS_SECTIONS if admin else [],
+        actions=_actions(ctx, environments),
         environments=environments,
         jobs=jobs,
         several=several,
