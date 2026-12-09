@@ -912,14 +912,18 @@ def delete_environment(project: str, slug: str, ctx: Admin, confirm: Annotated[s
     if confirm != slug:
         return RedirectResponse(f"{ctx.env_path(project, slug)}/settings", status_code=303)
     assert ctx.user is not None
-    # Removes Duckbuild's record only. Databases and shares in MotherDuck are left alone.
-    # The connection stays: other environments may use it.
-    ctx.conn.execute("delete from environments where id = %s", (env["id"],))
-    # A reader of run history fewer may leave its kept share unneeded.
-    for pid in history.ensure_shares(ctx.conn, env["project_id"]):
-        reconcile.supersede(ctx.conn, pid)
-    audit.record(ctx.conn, ctx.user["id"], "environment.delete", "environment", slug)
+    remove(ctx.conn, env, ctx.user["id"])
     return RedirectResponse(ctx.environments_path(project), status_code=303)
+
+
+def remove(conn: Conn, env: dict[str, Any], actor_id: int, via: dict[str, Any] | None = None) -> None:
+    """Delete an environment, from the UI or the API. Removes Duckbuild's record only: databases, shares, flights,
+    guides and dives in MotherDuck are left alone. The connection stays: other environments may use it."""
+    conn.execute("delete from environments where id = %s", (env["id"],))
+    # A reader of run history fewer may leave its kept share unneeded.
+    for pid in history.ensure_shares(conn, env["project_id"]):
+        reconcile.supersede(conn, pid)
+    operations.record(conn, actor_id, "environment.delete", "environment", env["slug"], {}, via)
 
 
 # A local environment: the profile developers download, and the MotherDuck users and roles they have.

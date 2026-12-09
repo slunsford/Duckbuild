@@ -7,7 +7,8 @@ from fastapi import APIRouter, Form
 from fastapi.responses import RedirectResponse, Response
 from psycopg import errors
 
-from duckbuild import audit, checks, connections, history, reconcile, semantic
+from duckbuild import audit, checks, connections, history, operations, reconcile, semantic
+from duckbuild.db import Conn
 from duckbuild.web.context import PROJECT_COOKIE, Admin, Ctx, NotFound, Viewer
 from duckbuild.web.paths import RESERVED_SLUGS
 from duckbuild.web.routes_alerts import recipients_for
@@ -211,15 +212,27 @@ def delete_project(slug: str, ctx: Admin, confirm: Annotated[str, Form()] = "") 
     project = _project(ctx, slug)
     if confirm != slug:
         return RedirectResponse(f"/admin/projects/{slug}/edit", status_code=303)
-    if project["environment_count"]:
-        return _form(
-            ctx, project, project, {"delete": "Delete or move this project's environments first."}, 422
-        )
+    if problem := project_delete_problem(project):
+        return _form(ctx, project, project, {"delete": problem}, 422)
     assert ctx.user is not None
-    # Duckbuild's record only; the repository and MotherDuck are left alone.
-    ctx.conn.execute("delete from projects where id = %s", (project["id"],))
-    audit.record(ctx.conn, ctx.user["id"], "project.delete", "project", slug)
+    remove_project(ctx.conn, project, ctx.user["id"])
     return RedirectResponse("/admin/projects", status_code=303)
+
+
+def project_delete_problem(project: dict[str, Any]) -> str | None:
+    """Why a project can't be deleted yet, or None. It needs environment_count."""
+    if project["environment_count"]:
+        return "Delete or move this project's environments first."
+    return None
+
+
+def remove_project(
+    conn: Conn, project: dict[str, Any], actor_id: int, via: dict[str, Any] | None = None
+) -> None:
+    """Delete a project with no environments, from the UI or the API. Duckbuild's record only; the repository and
+    MotherDuck are left alone."""
+    conn.execute("delete from projects where id = %s", (project["id"],))
+    operations.record(conn, actor_id, "project.delete", "project", project["slug"], {}, via)
 
 
 # Connections
@@ -337,39 +350,44 @@ def delete_connection(connection_id: int, ctx: Admin, confirm: Annotated[str, Fo
     connection = _connection(ctx, connection_id)
     if confirm != connection["name"]:
         return RedirectResponse(f"/admin/connections/{connection_id}", status_code=303)
-    if connection["environment_count"]:
+    if problem := connection_delete_problem(ctx.conn, connection):
         return ctx.render(
             "admin/connection_form.html",
             connection=connection,
             values=connection,
-            errors={"delete": "Environments still use this connection. Point them at another first."},
-            status_code=422,
-        )
-    semantic_users = ctx.conn.execute(
-        "select name from projects where semantic_connection_id = %s order by lower(name)", (connection_id,)
-    ).fetchall()
-    if semantic_users:
-        return ctx.render(
-            "admin/connection_form.html",
-            connection=connection,
-            values=connection,
-            errors={
-                "delete": "The semantic layer of "
-                + ", ".join(p["name"] for p in semantic_users)
-                + " runs as this connection. Choose another in the project's settings first."
-            },
+            errors={"delete": problem},
             status_code=422,
         )
     assert ctx.user is not None
-    ctx.conn.execute("delete from connections where id = %s", (connection_id,))
-    if connection["token_secret_id"]:
-        ctx.conn.execute("delete from secrets where id = %s", (connection["token_secret_id"],))
-    audit.record(
-        ctx.conn,
-        ctx.user["id"],
-        "connection.delete",
-        "connection",
-        connection_id,
-        {"name": connection["name"]},
-    )
+    remove_connection(ctx.conn, connection, ctx.user["id"])
     return RedirectResponse("/admin/connections", status_code=303)
+
+
+def connection_delete_problem(conn: Conn, connection: dict[str, Any]) -> str | None:
+    """Why a connection can't be deleted yet, or None. It needs environment_count."""
+    if connection["environment_count"]:
+        return "Environments still use this connection. Point them at another first."
+    semantic_users = conn.execute(
+        "select name from projects where semantic_connection_id = %s order by lower(name)",
+        (connection["id"],),
+    ).fetchall()
+    if semantic_users:
+        return (
+            "The semantic layer of "
+            + ", ".join(p["name"] for p in semantic_users)
+            + " runs as this connection. Choose another in the project's settings first."
+        )
+    return None
+
+
+def remove_connection(
+    conn: Conn, connection: dict[str, Any], actor_id: int, via: dict[str, Any] | None = None
+) -> None:
+    """Delete a connection nothing uses, with its sealed token, from the UI or the API. The MotherDuck account and
+    its tokens there are left alone."""
+    conn.execute("delete from connections where id = %s", (connection["id"],))
+    if connection["token_secret_id"]:
+        conn.execute("delete from secrets where id = %s", (connection["token_secret_id"],))
+    operations.record(
+        conn, actor_id, "connection.delete", "connection", connection["id"], {"name": connection["name"]}, via
+    )

@@ -728,6 +728,23 @@ OUTPUTS: dict[str, dict[str, Any]] = {
     "create_job": JOB | {"properties": {"changed": CHANGED, **JOB["properties"]}},
     "update_job": JOB | {"properties": {"changed": CHANGED, **JOB["properties"]}},
     "update_environment": ENVIRONMENT | {"properties": {"changed": CHANGED, **ENVIRONMENT["properties"]}},
+    "import_project": obj(
+        project=field("string", "The new project's slug."),
+        name=field("string"),
+        environments=items(field("string"), "Its environments' slugs."),
+        jobs=field("integer", "How many jobs it has."),
+        connections_added=items(
+            field("string"), "Connections the file named that didn't exist, added without a token."
+        ),
+        warnings=items(
+            field("string"), "What was left out, such as a flights environment of another project."
+        ),
+        result=RESULT,
+        url=URL,
+    ),
+    "delete_environment": obj(project=field("string"), environment=field("string"), result=RESULT),
+    "delete_project": obj(project=field("string"), result=RESULT),
+    "delete_connection": obj(connection=field("string"), result=RESULT),
 }
 
 SERVED_PROJECT = field("string")

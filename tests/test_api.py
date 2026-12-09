@@ -307,6 +307,78 @@ def test_an_admin_token_changes_jobs_and_environments(app, admin, sql):
     ]
 
 
+def test_an_admin_token_imports_projects_and_deletes_what_nothing_uses(app, admin, sql):
+    from tests.test_portable import export
+
+    browser, _ = admin
+    setup(browser, sql)
+    client = agent(app, make_token(browser, scope="admin"))
+    doc = export(browser)
+    doc["connections"][0]["name"] = "Elsewhere"
+    doc["environments"][0]["connection"] = "Elsewhere"
+
+    # An import is checked as the form checks it, and a problem imports nothing.
+    taken = call(client, "import_project", file=doc)
+    assert taken.status_code == 400 and "main" in taken.json()["error"]["message"]
+    assert call(client, "import_project", file={"project": {}}).status_code == 400
+    made = call(client, "import_project", file=doc, slug="copy", name="Copy")
+    assert made.status_code == 200, made.text
+    copy = made.json()
+    assert copy["project"] == "copy" and copy["environments"] == ["prod"] and copy["jobs"] == 1
+    assert copy["connections_added"] == ["Elsewhere"] and "Set a token for Elsewhere" in copy["result"]
+    assert [e["slug"] for e in call(client, "list_environments", project="copy").json()["environments"]] == [
+        "prod"
+    ]
+
+    # Deletes are named twice, and refused while something still uses what they'd delete.
+    assert call(client, "delete_project", project="copy", confirm="main").status_code == 400
+    in_use = call(client, "delete_project", project="copy", confirm="copy")
+    assert in_use.status_code == 409 and "environments first" in in_use.json()["error"]["message"]
+    used = call(client, "delete_connection", connection="Elsewhere", confirm="Elsewhere")
+    assert used.status_code == 409 and "Environments still use" in used.json()["error"]["message"]
+    assert (
+        call(client, "delete_environment", project="copy", environment="prod", confirm="dev").status_code
+        == 400
+    )
+    gone = call(client, "delete_environment", project="copy", environment="prod", confirm="prod")
+    assert gone.status_code == 200, gone.text
+    assert "Nothing in MotherDuck changed" in gone.json()["result"]
+    assert call(client, "delete_connection", connection="Elsewhere", confirm="Elsewhere").status_code == 200
+    assert call(client, "delete_connection", connection="Elsewhere", confirm="Elsewhere").status_code == 404
+    assert call(client, "delete_project", project="copy", confirm="copy").status_code == 200
+    assert [p["slug"] for p in call(client, "list_projects").json()["projects"]] == ["main"]
+    # The main project was left as it was.
+    assert [e["slug"] for e in call(client, "list_environments").json()["environments"]] == ["prod"]
+
+    actions = sql.execute("select action from audit_log where detail->>'via' = 'api' order by id").fetchall()
+    assert [a["action"] for a in actions] == [
+        "project.import",
+        "environment.delete",
+        "connection.delete",
+        "project.delete",
+    ]
+
+    # Below admin, none of them is offered.
+    operator = agent(app, make_token(browser, label="Operator", scope="operate"))
+    assert call(operator, "delete_environment", environment="prod", confirm="prod").status_code == 403
+    # A token limited to some projects can't make another, or delete a connection, which projects share.
+    main = sql.execute("select id from projects where slug = 'main'").fetchone()["id"]
+    page = browser.post(
+        "/account/tokens",
+        data={
+            "label": "Main",
+            "control_scope": "admin",
+            "expires": "30",
+            "reach": "some",
+            "projects": [main],
+        },
+    )
+    limited = agent(app, re.search(r'value="(duckbuild_[^"]+)"', page.text).group(1))
+    assert call(limited, "import_project", file=doc, slug="mine").status_code == 403
+    browser.post("/admin/connections", data={"name": "Spare", "username": "spare_sa"})
+    assert call(limited, "delete_connection", connection="Spare", confirm="Spare").status_code == 403
+
+
 def test_a_developers_profile_for_agents(app, admin, sql):
     browser, _ = admin
     with_raw_data(browser, sql)
@@ -638,6 +710,7 @@ def test_every_result_matches_its_output_schema(app, admin, sql, monkeypatch):
             }
         ],
     )
+    browser.post("/admin/connections", data={"name": "Spare", "username": "spare_sa"})
     client = agent(app, make_token(browser, scope="admin", query=True))
     fake_semantic(monkeypatch)
     serve_semantic(sql, run)
@@ -699,6 +772,23 @@ def test_every_result_matches_its_output_schema(app, admin, sql, monkeypatch):
         ("publish_guides", {"environment": "guides"}),
         ("refresh_docs", {"environment": "prod"}),
         ("update_environment", {"environment": "guides", "follows": "branch", "ref_name": "main"}),
+        # Last, since they take things away.
+        (
+            "import_project",
+            {
+                "file": {
+                    "duckbuild": 1,
+                    "project": {
+                        "slug": "empty",
+                        "name": "Empty",
+                        "repo_url": "https://github.com/acme/empty.git",
+                    },
+                }
+            },
+        ),
+        ("delete_project", {"project": "empty", "confirm": "empty"}),
+        ("delete_environment", {"environment": "guides", "confirm": "guides"}),
+        ("delete_connection", {"connection": "Spare", "confirm": "Spare"}),
     ]
     assert {name for name, _ in calls} == set(registry.REGISTRY), "every tool is checked"
     sql.execute(
@@ -775,10 +865,10 @@ def test_the_json_api_names_resources_by_path(app, admin, sql):
     assert client.get("/api/v1/projects/main/runs", params={"limit": "five"}).status_code == 400
     assert client.get(f"/api/v1/runs/{run}/log", params={"tail": 10}).status_code == 200
 
-    wrong = client.post("/api/v1/projects")
+    wrong = client.put("/api/v1/projects")
     assert (
         wrong.status_code == 405
-        and wrong.headers["allow"] == "GET"
+        and wrong.headers["allow"] == "GET, POST"
         and wrong.json()["error"]["kind"] == "method"
     )
     missing = client.get("/api/v1/nothing/here")

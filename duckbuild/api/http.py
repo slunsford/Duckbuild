@@ -1,9 +1,9 @@
 """The JSON API, under /api/v1, for apps and scripts: resources at paths, e.g. GET /api/v1/projects/analytics/runs.
 
 Each route runs one of the tools the MCP server offers, so the two can't drift apart; only how a call is named
-differs. Reads are GET, with their filters in the query string; changes are POST or PATCH, with a JSON body. What a
-path names (a project, a job, a run) comes from the path, never the body. GET /api/v1 lists the routes this token may
-call, with their input and output schemas.
+differs. Reads are GET, with their filters in the query string; changes are POST, PATCH or DELETE, with a JSON
+body. What a path names (a project, a job, a run) comes from the path, never the body. GET /api/v1 lists the routes
+this token may call, with their input and output schemas.
 
 Every call takes an API token as `Authorization: Bearer <token>`, never a session cookie, so a page on another site
 can't make a signed-in browser call it. Errors are {"error": {"kind", "message"}} with a fitting status.
@@ -79,6 +79,10 @@ ROUTES = (
     Route("POST", "/projects/{project}/environments/{environment}/jobs", "create_job"),
     Route("PATCH", "/jobs/{job_id}", "update_job"),
     Route("PATCH", "/projects/{project}/environments/{environment}", "update_environment"),
+    Route("POST", "/projects", "import_project"),
+    Route("DELETE", "/projects/{project}", "delete_project"),
+    Route("DELETE", "/projects/{project}/environments/{environment}", "delete_environment"),
+    Route("DELETE", "/connections/{connection}", "delete_connection"),
     Route("GET", "/projects/{project}/environments/{environment}/flights", "list_flights"),
     Route("GET", "/projects/{project}/environments/{environment}/flights/{flight}/runs", "list_flight_runs"),
     Route("GET", "/flight-runs/{flight_run_id}", "get_flight_run"),

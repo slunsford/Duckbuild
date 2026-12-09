@@ -607,8 +607,11 @@ def _flights_elsewhere(conn: Conn, project: str, slug: str) -> dict[str, Any] | 
     ).fetchone()
 
 
-def apply_import(conn: Conn, settings, user_id: int, plan: dict[str, Any]) -> dict[str, Any]:
-    """Make what `plan_import` worked out, in one transaction. Returns the project and what needs a person."""
+def apply_import(
+    conn: Conn, settings, user_id: int, plan: dict[str, Any], via: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Make what `plan_import` worked out, in one transaction. Returns the project and what needs a person. `via`
+    says how it arrived for the audit log, when that wasn't the UI."""
     with conn.transaction():
         values = plan["project"]
         project = conn.execute(
@@ -714,6 +717,7 @@ def apply_import(conn: Conn, settings, user_id: int, plan: dict[str, Any]) -> di
                 "jobs": sum(len(e["jobs"]) for e in plan["environments"]),
                 "connections_added": [c["name"] for c in added],
                 "connections_reused": [c["name"] for c in plan["connections"] if c["existing"]],
+                **(via or {}),
             },
         )
     return {"project": project, "added": added, "warnings": warnings}

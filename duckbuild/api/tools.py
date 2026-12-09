@@ -7,6 +7,7 @@ own validation), and are recorded in the audit log with the token that made them
 The semantic layer's query tools (list_metrics, query_metrics, …) are in semantic_tools, registered with these.
 """
 
+import json
 import time
 from typing import Any
 
@@ -34,7 +35,7 @@ from duckbuild import flights as flights_module
 from duckbuild.api.registry import Call, ToolError, tool
 from duckbuild.docs import content as docs_content
 from duckbuild.schedules import ScheduleError
-from duckbuild.web import ansi, results
+from duckbuild.web import ansi, portable, results, routes_projects
 from duckbuild.web import routes_environments as environments
 from duckbuild.web.routes_runs import check_job, check_schedules_allowed, validate_job
 from duckbuild.web.routes_webhooks import job_webhook_names, webhooks_for
@@ -1889,6 +1890,175 @@ def update_environment(call: Call) -> dict[str, Any]:
         call.conn.execute("update environments set updated_at = now() where id = %s", (env["id"],))
     call.args = {"project": env["project_slug"], "environment": env["slug"]}
     return {"changed": changes or ["Nothing: it already was that way."], **get_environment(call)}
+
+
+# Projects, environments and connections: importing and deleting. Deleting removes Duckbuild's records only; nothing
+# in MotherDuck is dropped, so reconcile's rule that a drop waits for a person still holds.
+
+
+def _confirm(call: Call, expected: str, what: str) -> None:
+    """A delete names what it deletes twice, as the UI's confirm box does, so a slip can't delete the wrong thing."""
+    if call.text("confirm") != expected:
+        raise ToolError("invalid", f"confirm must be {what}, {expected}, to delete it.")
+
+
+def _unlimited(call: Call, action: str) -> None:
+    if call.identity.projects is not None:
+        raise ToolError(
+            "forbidden", f"A token limited to some projects can't {action}: that reaches beyond its projects."
+        )
+
+
+@tool(
+    "import_project",
+    "admin",
+    "Import a Project",
+    "Make a new project from a project export, the JSON a project's Export button downloads: its environments with"
+    " their source databases, databases, shares and grants, jobs and schedules, alert recipients, and the"
+    " connections they use, matched by name. A connection that doesn't exist is added without a token, which only"
+    " the UI can set. The file is checked as strictly as the import form, and any problem imports nothing. It"
+    " changes nothing in MotherDuck. A token limited to some projects can't import one.",
+    {
+        "file": {"type": "object", "description": "The export, as a JSON object."},
+        "slug": {"type": "string", "description": "The new project's slug, instead of the file's."},
+        "name": {"type": "string", "description": "The new project's name, instead of the file's."},
+    },
+    ("file",),
+    read_only=False,
+)
+def import_project(call: Call) -> dict[str, Any]:
+    _unlimited(call, "make a project")
+    file = call.args.get("file")
+    try:
+        if not isinstance(file, dict):
+            raise portable.NotImportable(["file should be the export, as a JSON object."])
+        doc = portable.parse(json.dumps(file).encode())
+        plan = portable.plan_import(call.conn, doc, call.text("slug") or "", call.text("name") or "")
+        made = portable.apply_import(call.conn, call.settings, call.actor_id, plan, call.via)
+    except portable.NotImportable as e:
+        raise ToolError("invalid", " ".join(e.problems)) from None
+    except errors.UniqueViolation:
+        raise ToolError(
+            "conflict", "Another project took this slug while the file was being imported. Try again."
+        ) from None
+    project = made["project"]
+    added = [c["name"] for c in made["added"]]
+    result = f"Imported {project['name']}."
+    if added:
+        result += (
+            f" Set a token for {', '.join(added)} on the Connections page before its environments can run."
+        )
+    return {
+        "project": project["slug"],
+        "name": project["name"],
+        "environments": [e["values"]["slug"] for e in plan["environments"]],
+        "jobs": sum(len(e["jobs"]) for e in plan["environments"]),
+        "connections_added": added,
+        "warnings": made["warnings"],
+        "result": result,
+        "url": _url(call, f"/admin/projects/{project['slug']}"),
+    }
+
+
+@tool(
+    "delete_environment",
+    "admin",
+    "Delete an Environment",
+    "Delete an environment from Duckbuild, with its jobs, runs and history there. Only Duckbuild's record goes: its"
+    " databases, shares, flights, guides and dives in MotherDuck are left alone, and its connection stays."
+    " confirm must be the environment's slug.",
+    {
+        "project": PROJECT,
+        "environment": ENVIRONMENT,
+        "confirm": {"type": "string", "description": "The environment's slug again.", "examples": ["prod"]},
+    },
+    ("environment", "confirm"),
+    read_only=False,
+    destructive=True,
+)
+def delete_environment(call: Call) -> dict[str, Any]:
+    env = _environment(call)
+    _confirm(call, env["slug"], "the environment's slug")
+    environments.remove(call.conn, env, call.actor_id, call.via)
+    return {
+        "project": env["project_slug"],
+        "environment": env["slug"],
+        "result": f"Deleted {env['name']} from {env['project_name']}. Nothing in MotherDuck changed.",
+    }
+
+
+@tool(
+    "delete_project",
+    "admin",
+    "Delete a Project",
+    "Delete a project from Duckbuild once it has no environments (delete_environment removes them). Only"
+    " Duckbuild's record goes: the repository and MotherDuck are left alone. confirm must be the project's slug.",
+    {
+        "project": PROJECT | {"description": "The project's slug."},
+        "confirm": {"type": "string", "description": "The project's slug again.", "examples": ["analytics"]},
+    },
+    ("project", "confirm"),
+    read_only=False,
+    destructive=True,
+)
+def delete_project(call: Call) -> dict[str, Any]:
+    project = _project(call, call.text("project"))
+    _confirm(call, project["slug"], "the project's slug")
+    project = call.conn.execute(
+        "select p.*, (select count(*) from environments e where e.project_id = p.id) as environment_count"
+        " from projects p where p.id = %s",
+        (project["id"],),
+    ).fetchone()
+    if problem := routes_projects.project_delete_problem(project):
+        raise ToolError("conflict", f"{problem} list_environments shows them.")
+    routes_projects.remove_project(call.conn, project, call.actor_id, call.via)
+    return {
+        "project": project["slug"],
+        "result": f"Deleted {project['name']}. Nothing in MotherDuck changed.",
+    }
+
+
+@tool(
+    "delete_connection",
+    "admin",
+    "Delete a Connection",
+    "Delete a connection that no environment and no project's semantic layer uses, with the token Duckbuild keeps"
+    " for it. The MotherDuck account and its tokens there are left alone. confirm must be the connection's name."
+    " A token limited to some projects can't delete one, since connections are shared across projects.",
+    {
+        "connection": {
+            "type": "string",
+            "description": "The connection's name, as list_connections gives it.",
+            "examples": ["Analytics prod"],
+        },
+        "confirm": {
+            "type": "string",
+            "description": "The connection's name again.",
+            "examples": ["Analytics prod"],
+        },
+    },
+    ("connection", "confirm"),
+    read_only=False,
+    destructive=True,
+)
+def delete_connection(call: Call) -> dict[str, Any]:
+    _unlimited(call, "delete a connection")
+    name = call.text("connection")
+    connection = call.conn.execute(
+        "select c.*, (select count(*) from environments e where e.connection_id = c.id) as environment_count"
+        " from connections c where c.name = %s",
+        (name,),
+    ).fetchone()
+    if connection is None:
+        raise ToolError("not_found", f"There's no connection {name}. list_connections shows them.")
+    _confirm(call, connection["name"], "the connection's name")
+    if problem := routes_projects.connection_delete_problem(call.conn, connection):
+        raise ToolError("conflict", problem)
+    routes_projects.remove_connection(call.conn, connection, call.actor_id, call.via)
+    return {
+        "connection": connection["name"],
+        "result": f"Deleted {connection['name']}. Nothing in MotherDuck changed.",
+    }
 
 
 # Flights

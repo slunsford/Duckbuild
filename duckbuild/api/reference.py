@@ -3,7 +3,7 @@
 import json
 import shlex
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from markupsafe import Markup, escape
 
@@ -119,7 +119,7 @@ def curl(t: Tool, route: Route, base_url: str) -> str:
     """A sample call to the JSON API, one flag and its value per line, with the token read from the shell."""
     path = route.path
     for name in route.params:
-        path = path.replace("{" + name + "}", str(_example(t, name)))
+        path = path.replace("{" + name + "}", quote(str(_example(t, name)), safe=""))
     rest = {name: _example(t, name) for name in t.required if name not in route.params}
     if route.method == "PATCH" and not rest:
         # A change with nothing in it shows nothing: show one field that has an example.
@@ -225,7 +225,7 @@ def markdown(data: dict[str, Any], mcp_url: str, api_url: str) -> str:
         "## The JSON API",
         "",
         "- Resources live at paths, e.g. `GET /api/v1/projects/analytics/runs`.",
-        "- Reads are `GET`, with filters in the query string. Changes are `POST` or `PATCH`, with a JSON body."
+        "- Reads are `GET`, with filters in the query string. Changes are `POST`, `PATCH` or `DELETE`, with a JSON body."
         " Metric queries are reads that take lists, so they're `POST` with a JSON body too.",
         "- What a path names, such as a project, job or run, comes from the path, never the body.",
         "- `GET /api/v1` lists the routes your token may call, with their input and output schemas.",
