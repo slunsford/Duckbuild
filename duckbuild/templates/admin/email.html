@@ -33,12 +33,12 @@
     <button class="button">Save Key</button>
   </form>
   {% endif %}
-  <form class="save-form" method="post" action="/admin/email/sender" data-save-bar="/admin/email" autocomplete="off">
+  <form class="save-form" method="post" action="/admin/email/sender">
     <div class="field {% if sender_error %}has-error{% endif %}">
       <label for="sender_address">Sender Address</label>
       <div class="save-row">
         <input id="sender_address" name="sender_address" type="email" value="{{ sender_value if sender_value is not none else (instance.sender_address or '') }}" placeholder="alerts@example.com" aria-describedby="sender-help">
-        <noscript><button class="button">Save Sender</button></noscript>
+        <button class="button">Save Sender</button>
       </div>
       {% if sender_error %}<p class="field-error" id="sender-help">{{ sender_error }}</p>
       {% else %}<p class="field-hint" id="sender-help">Its domain must be verified in Resend.</p>{% endif %}

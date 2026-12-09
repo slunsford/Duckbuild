@@ -54,6 +54,7 @@ body:has(#environment_id option[data-reads-flights="no"]:checked) .landed-option
     padding: 0;
     background: none;
     border: 0;
+    box-shadow: none;
 
     legend { padding: 0; margin-bottom: 0.4rem; font-weight: 500; }
 

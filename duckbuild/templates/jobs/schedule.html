@@ -24,7 +24,7 @@
       {#- The schedule being edited becomes its form, in its place in the list. #}
       <tr class="editing-row">
         <td colspan="3">
-          <form class="form schedule-form" id="schedule-form" method="post" action="/schedules/{{ s.id }}" data-save-bar="/jobs/{{ job.id }}/settings/schedule?edit={{ s.id }}" autocomplete="off">
+          <form class="form schedule-form" id="schedule-form" method="post" action="/schedules/{{ s.id }}">
             <h3>Edit Schedule</h3>
             {% include "jobs/_schedule_fields.html" %}
             {% if errors.schedule %}<p class="form-error" role="alert">{{ errors.schedule }}</p>{% endif %}

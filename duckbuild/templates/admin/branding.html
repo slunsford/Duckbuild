@@ -4,12 +4,12 @@
 {% include "admin/_settings_header.html" %}
 {% if request.query_params.get("saved") %}<p class="flash" role="status">Saved.</p>{% endif %}
 
-<form class="save-form" method="post" action="/admin/branding" data-save-bar="/admin/branding" autocomplete="off">
+<form class="save-form" method="post" action="/admin/branding">
   <div class="field {% if errors.get('name') %}has-error{% endif %}">
     <label for="name">App Name</label>
     <div class="save-row">
       <input id="name" name="name" value="{{ values.name or '' }}" required aria-describedby="name-help">
-      <noscript><button class="button">Save</button></noscript>
+      <button class="button">Save</button>
     </div>
     {% if errors.get('name') %}<p class="field-error" id="name-help">{{ errors.name }}</p>
     {% else %}<p class="field-hint" id="name-help">Shown in the header, page titles and email.</p>{% endif %}
