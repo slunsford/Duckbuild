@@ -109,6 +109,7 @@
     <legend>Pull Requests</legend>
     <input type="hidden" name="on_pull_request" value="on">
     <p class="field-hint" id="pr-help">Pull requests from forks don't run.</p>
+    <div class="pr-options">
     <div class="field">
       <label for="pr_isolation">Pull Request Builds</label>
       <select id="pr_isolation" name="pr_isolation" aria-describedby="isolation-help">
@@ -118,6 +119,7 @@
       <p class="field-hint" id="isolation-help">Dropped when the pull request closes.</p>
     </div>
     {{ field("diff_samples", "Diff Sample Rows", values, errors, type="number", hint="Kept in Duckbuild's database. Use 0 for data that shouldn't leave MotherDuck.", attrs='min="0" max="100"') }}
+    </div>
     <div class="field">
       <label class="check"><input type="checkbox" name="diff_skip_time_columns" aria-describedby="time-columns-help" {% if values.get('diff_skip_time_columns') %}checked{% endif %}> Skip time-based columns in the diff</label>
       <p class="field-hint" id="time-columns-help">e.g. <code>days_since_order</code> or <code>synced_at</code></p>

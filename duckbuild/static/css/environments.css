@@ -1,11 +1,14 @@
 .attachments .data-table { margin-bottom: 0.5rem; }
 
 .danger-zone {
-  max-width: 40rem;
   margin-top: 3rem;
   border-color: color-mix(in oklab, var(--danger), transparent 60%);
   h2 { color: var(--danger); }
 }
+/* As wide as the form straight above it (a hidden form may sit between): 40rem under a settings form, and full width
+   under the job or environment form or a panel. */
+.form:not(.environment-form, :has(.steps-editor)) + .danger-zone,
+.form:not(.environment-form, :has(.steps-editor)) + form:empty + .danger-zone { max-width: 40rem; }
 
 /* The new-connection fields show only while "New connection…" is the chosen connection. */
 .new-connection { display: none; }
@@ -22,7 +25,7 @@
   > fieldset > .field:last-child { margin-bottom: 1rem; }
   @media (width < 48rem) { > fieldset { padding-bottom: 0; } }
   > :is(.type-cards, .form-actions) { grid-column: 1 / -1; }
-  > .type-cards { max-width: none; margin: 0; }
+  > .type-cards { margin: 0; }
 }
 @supports not (display: grid-lanes) {
   .form.environment-form {

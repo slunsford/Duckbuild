@@ -392,7 +392,7 @@ input[type="radio"] { width: 1rem; height: 1rem; margin: 0; accent-color: var(--
   &.button-small { min-width: 2rem; }
 }
 
-.form:has(.steps-editor) { max-width: 60rem; }
+.form:has(.steps-editor) { max-width: none; } /* the job form, as wide as its page's other tabs */
 
 .steps-editor {
   .step-rows { margin: 0.75rem 0; padding: 0; list-style: none; display: grid; gap: 0.5rem; }
@@ -587,7 +587,6 @@ details.rotate {
 /* A type to start from on the New Job and New Environment forms: one card each, the chosen one outlined. A job's are
    links that fill in the form, and an environment's are radios, which keep what's been typed. */
 .type-cards {
-  max-width: 60rem; /* as wide as the job form below it */
   margin-bottom: 1.5rem;
 
   .type-cards-title { margin: 0 0 0.5rem; font-size: 0.9rem; color: var(--text-muted); font-weight: 600; }

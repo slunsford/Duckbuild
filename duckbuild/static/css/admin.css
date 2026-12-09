@@ -196,3 +196,7 @@
   text-align: start;
   overflow-wrap: anywhere;
 }
+
+/* A service account's name and role on one row, with the edit page's Save button at its end. */
+.service-account-fields { margin: 0 0 1rem; }
+.service-account-form { margin-bottom: 1.5rem; }

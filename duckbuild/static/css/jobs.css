@@ -94,16 +94,18 @@ body:has(#environment_id option[data-reads-flights="no"]:checked) .landed-option
   &:has(#every option[value="weekly"]:checked) .day-picker.when-weekly { display: flex; }
 }
 
-/* Where a job runs and what it defers to, side by side where there's room. */
-.job-targets {
+/* Where a job runs and what it defers to, and how a CI job builds and diffs pull requests, side by side where
+   there's room. */
+.job-targets, .pr-options {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
   gap: 1.1rem;
   align-items: start;
-  margin-top: 1.1rem;
 
   .field { margin: 0; }
 }
+.job-targets { margin-top: 1.1rem; }
+.pr-options { margin: 1rem 0; }
 
 /* A webhook's When and URL stay on one line; the name and job list wrap instead. */
 .webhooks-table :is(.webhook-when, .webhook-url) { white-space: nowrap; }
@@ -140,3 +142,6 @@ body:has(#environment_id option[data-reads-flights="no"]:checked) .landed-option
     }
   }
 }
+
+/* The New Job form's environment, above the type cards, as wide as its longest name. */
+.job-environment select { justify-self: start; width: auto; }
