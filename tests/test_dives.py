@@ -716,3 +716,92 @@ def test_publishes_alert_when_they_start_failing_and_recover(worker, sql, keys, 
     account.refuse_status = None
     publish(worker, sql, env_id)
     assert sql.execute("select kind from alerts order by id desc").fetchone()["kind"] == "recovery"
+
+
+# Sharing a database a dive reads
+
+READS_DATABASE = PIPELINE.replace(
+    f"{{ type: 'share', path: '{SHARE}', alias: 'analytics' }}",
+    "{ type: 'database', path: 'md:analytics_prod', alias: 'analytics' }",
+)
+
+
+def test_an_admin_shares_a_database_a_dive_reads_in_one_step(app, admin, sql, worker, repo):
+    from tests.test_environments import ENV
+    from tests.test_runs_web import make_viewer
+
+    browser, _ = admin
+    assert browser.post("/projects/main/environments", data=ENV).status_code in (200, 303)
+    browser.post(
+        "/projects/main/environments",
+        data={
+            "kind": "dives",
+            "name": "Dives",
+            "slug": "dives",
+            "ref_kind": "branch",
+            "ref_name": "main",
+            "connection_id": "1",
+        },
+    )
+    env = env_row(sql, "dives")
+    account = FakeAccount(me="prod_sa", new_access="organization")
+    worker.dive_api = account.open
+    commit(repo, "pipeline", READS_DATABASE)
+    run_id = publish(worker, sql, env["id"])
+    row = sql.execute("select unshared from dives where path = 'pipeline'").fetchone()
+    assert row["unshared"] == [
+        {"url": "md:analytics_prod", "database": "analytics_prod", "alias": "analytics"}
+    ]
+
+    # The Dives tab and the run offer admins the share; operators only see that an admin can.
+    for page in (browser.get("/dives").text, browser.get(f"/runs/{run_id}").text):
+        assert "Databases to Share" in page and "Share analytics_prod" in page
+    operator = make_viewer(app, browser, "operator")
+    assert "An admin can share it." in operator.get("/dives").text
+    action = "/main/dives/dives/share"
+    assert operator.post(action, data={"database": "analytics_prod"}).status_code == 403
+    assert browser.post(action, data={"database": "nowhere"}).status_code == 404
+
+    shared = browser.post(
+        action, data={"database": "analytics_prod", "back": f"/runs/{run_id}"}, follow_redirects=False
+    )
+    assert shared.status_code == 303 and shared.headers["location"] == f"/runs/{run_id}"
+    share = sql.execute(
+        "select s.*, e.slug from environment_shares s join environments e on e.id = s.environment_id"
+    ).fetchone()
+    assert (share["slug"], share["name"], share["database_name"], share["access"], share["visibility"]) == (
+        "prod",
+        "analytics_prod",
+        "analytics_prod",
+        "organization",
+        "discoverable",
+    )
+    plan = sql.execute("select kind, share_id, status from reconcile_plans").fetchone()
+    assert plan == {"kind": "share", "share_id": share["id"], "status": "requested"}
+    assert "Sharing it as <code>analytics_prod</code>" in browser.get("/dives").text
+
+    # Read, then only the share's create applied straight away, and its URL read from its owner.
+    url = "md:_share/analytics_prod/0c0c0c0c-0000-4000-8000-000000000000"
+    worker.read_account = lambda token, work_dir, username=None: {
+        "databases": ["analytics_prod", "stray"],
+        "shares": [],
+    }
+    ran: list[list[str]] = []
+    worker.run_statements = lambda token, statements, work_dir: ran.append(statements)
+    worker.share_url = lambda token, name, work_dir: url
+    worker.process_reconcile()
+    assert len(ran) == 1 and ran[0][0].startswith(
+        'create share if not exists "analytics_prod" from "analytics_prod"'
+    )
+    plan = sql.execute("select status, operations from reconcile_plans").fetchone()
+    assert plan["status"] == "applied"
+    assert [o["action"] for o in plan["operations"] if o.get("selected")] == ["create_share"]
+    assert sql.execute("select url from environment_shares").fetchone()["url"] == url
+
+    page = browser.get("/dives").text
+    assert f"{{ type: &#39;share&#39;, path: &#39;{url}&#39;, alias: &#39;analytics&#39; }}" in page
+    assert "Share analytics_prod" not in page
+
+    # A second dive reading it reuses the share, rather than making another.
+    browser.post(action, data={"database": "analytics_prod"})
+    assert sql.execute("select count(*) as n from environment_shares").fetchone()["n"] == 1

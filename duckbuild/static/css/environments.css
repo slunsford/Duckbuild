@@ -378,3 +378,12 @@
   p { display: flex; align-items: center; gap: 0.6rem; margin: 0; font-weight: 500; }
   i { color: var(--accent-mark); }
 }
+
+/* Databases dives read directly, each with its Share button or the line that reads its share. */
+.dive-shares {
+  ul { display: grid; gap: 1.1rem; margin: 0; padding: 0; list-style: none; }
+  li > * { margin: 0 0 0.5rem; }
+  li > :last-child { margin-bottom: 0; }
+  .copy-row { max-width: 46rem; }
+  .copy-field { font-family: var(--font-mono); font-size: 0.85rem; }
+}

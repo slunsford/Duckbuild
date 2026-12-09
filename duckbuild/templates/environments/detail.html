@@ -108,6 +108,7 @@
   <p class="muted">Nothing published yet. Publishing reads each folder in <code>{{ env.dives_dir }}/</code> with an <code>index.tsx</code> and a <code>dive.metadata.json</code>. A publish also starts on its own whenever what this environment follows moves.</p>
   {% endif %}
 </section>
+{% if dive_shares %}{% include "environments/_dive_shares.html" %}{% endif %}
 {% elif env.kind == "local" %}
 {% include "environments/_profile.html" %}
 {% else %}

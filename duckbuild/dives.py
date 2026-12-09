@@ -169,14 +169,30 @@ def read(directory: Path, path: str) -> Dive:
     unknown = sorted(str(k) for k in meta.keys() - KNOWN)
     if unknown:
         dive.notes.append(f"Ignored {', '.join(unknown)} in {METADATA}.")
-    if dive.access != "owner":
-        dive.notes += [
-            f"It reads {r['url']} as a database, which only the account publishing it can query. People who open"
-            " it need a share of it instead."
-            for r in dive.resources
-            if r["type"] == "database"
-        ]
+    dive.notes += [
+        f"It reads {r['url']} as a database, which only the account publishing it can query. People who open"
+        " it need a share of it instead."
+        for r in unshared(dive)
+    ]
     return dive
+
+
+def unshared(dive: Dive) -> list[dict[str, str]]:
+    """The databases a dive shared beyond its owner reads directly, each as {url, database, alias}: only the account
+    that publishes it can query them, so they want a share."""
+    if dive.access == "owner":
+        return []
+    return [
+        {"url": r["url"], "database": r["url"].removeprefix("md:"), "alias": r["alias"]}
+        for r in dive.resources
+        if r["type"] == "database"
+    ]
+
+
+def resource_line(share_url: str, alias: str) -> str:
+    """The REQUIRED_DATABASES entry that reads a share in place of a database, kept under the same alias so the
+    dive's SQL needn't change."""
+    return f"{{ type: 'share', path: '{share_url}', alias: '{alias}' }}"
 
 
 # Reading the source without running it

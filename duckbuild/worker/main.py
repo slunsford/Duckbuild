@@ -1110,6 +1110,27 @@ class Worker:
             ops, findings, forget = reconcile.plan(envs, observed, reconcile.claims(conn, connection_ids))
             reconcile.forget_removed(conn, forget)
             reconcile.store_plan(conn, plan["id"], observed, adopted, ops, findings)
+            if plan["kind"] == "share":
+                self._share_now(conn, plan, ops)
+
+    def _share_now(self, conn: Conn, plan: dict[str, Any], ops: list[dict[str, Any]]) -> None:
+        """For a plan asked for to share one database, apply that share's create and grants straight away, and
+        nothing else: they only add. The rest waits for a person, as in any plan."""
+        share = conn.execute(
+            "select environment_id, name from environment_shares where id = %s", (plan["share_id"],)
+        ).fetchone()
+        for o in ops:
+            o["selected"] = (
+                share is not None
+                and o["action"] in ("create_share", "grant")
+                and o["environment_id"] == share["environment_id"]
+                and o.get("share") == share["name"]
+            )
+        conn.execute(
+            "update reconcile_plans set status = 'apply_requested', applied_by = requested_by, applied_at = now(),"
+            " operations = %s where id = %s",
+            (Jsonb(ops), plan["id"]),
+        )
 
     def _read_leftovers(
         self, conn: Conn, envs: list[dict[str, Any]], observed: dict[str, Any]
@@ -1206,12 +1227,38 @@ class Worker:
             )
             # Progress as it goes, so the page shows each operation finish.
             conn.execute("update reconcile_plans set operations = %s where id = %s", (Jsonb(ops), plan["id"]))
+        error = None
+        if plan.get("share_id") and not failed:
+            error = self._record_share_url(conn, tokens, plan["share_id"])
+            failed = error is not None
         conn.execute(
-            "update reconcile_plans set status = %s, operations = %s, finished_at = now() where id = %s",
-            ("failed" if failed else "applied", Jsonb(ops), plan["id"]),
+            "update reconcile_plans set status = %s, operations = %s, error = coalesce(%s, error),"
+            " finished_at = now() where id = %s",
+            ("failed" if failed else "applied", Jsonb(ops), error, plan["id"]),
         )
         if not failed:
             self._rerun_after_fix(conn, plan)
+
+    def _record_share_url(self, conn: Conn, tokens: dict[int, str], share_id: int) -> str | None:
+        """Read a share's URL from its owner once it exists, for the page that asked for it. Returns why it
+        couldn't, if it couldn't."""
+        row = conn.execute(
+            "select s.name, e.connection_id from environment_shares s join environments e on e.id = s.environment_id"
+            " where s.id = %s",
+            (share_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        try:
+            if row["connection_id"] not in tokens:
+                tokens[row["connection_id"]] = self._connection_token(conn, row["connection_id"])
+            url = self.share_url(tokens[row["connection_id"]], row["name"], self.settings.work_dir)
+        except RunError as e:
+            return str(e)
+        if url is None:
+            return f"Share {row['name']} doesn't exist in MotherDuck."
+        conn.execute("update environment_shares set url = %s where id = %s", (url, share_id))
+        return None
 
     def _planned_attach(self, conn: Conn, tokens: dict[int, str], o: dict[str, Any]) -> str:
         """The attach for a share the same plan created: its URL is read from its owner now that it exists."""

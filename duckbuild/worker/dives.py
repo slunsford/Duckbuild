@@ -52,6 +52,11 @@ def publish(worker: Worker, conn: Conn, run: dict[str, Any]) -> None:
             )
         else:
             log_writer.write(f"There are no dives in {env['dives_dir']}/ at {sha[:12]}.")
+        # What wants a share, for the run's page, where an admin can share it.
+        conn.execute(
+            "update runs set dives_report = %s where id = %s",
+            (Jsonb({"unshared": _unshared(found)}), run["id"]),
+        )
         with worker.dive_api(token, worker.settings.work_dir) as api:
             tag = ref.removeprefix("tags/") if env["ref_kind"] in ("release", "prerelease", "tag") else None
             ok = _push(conn, api, env, run, sha, guides.change_comment(sha, tag), found, log_writer)
@@ -99,6 +104,7 @@ def check(worker: Worker, conn: Conn, run: dict[str, Any]) -> None:
         report: dict[str, Any] = {
             "problems": problems,
             "notes": notes,
+            "unshared": _unshared(found),
             **dives.compare(found, published, looked_up),
         }
         conn.execute("update runs set dives_report = %s where id = %s", (Jsonb(report), run["id"]))
@@ -361,10 +367,11 @@ def _record(
 ) -> None:
     conn.execute(
         "insert into dives (environment_id, path, dive_id, title, access, status, version, stated,"
-        " published_sha, published_at, published_run_id)"
+        " published_sha, published_at, published_run_id, unshared)"
         " values (%(env)s, %(path)s, %(id)s, %(title)s, %(access)s, %(status)s, %(version)s, %(stated)s,"
-        " %(sha)s, now(), %(run)s)"
+        " %(sha)s, now(), %(run)s, %(unshared)s)"
         " on conflict (environment_id, path) do update set title = excluded.title, access = excluded.access,"
+        " unshared = excluded.unshared,"
         " status = excluded.status, version = excluded.version, stated = excluded.stated, missing_since = null,"
         " delete_requested_by = null, dive_id = excluded.dive_id,"
         " published_sha = case when %(changed)s or dives.dive_id <> excluded.dive_id"
@@ -385,8 +392,14 @@ def _record(
             "sha": sha,
             "run": run["id"],
             "changed": changed,
+            # The access published, which may be MotherDuck's when the repository doesn't say.
+            "unshared": Jsonb(dives.unshared(dive) if access != "owner" else []),
         },
     )
+
+
+def _unshared(found: list[dives.Dive]) -> list[dict[str, str]]:
+    return [{"path": d.path, **u} for d in found for u in dives.unshared(d)]
 
 
 def _who(access: str) -> str:

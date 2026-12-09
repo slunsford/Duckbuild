@@ -662,6 +662,12 @@ def summarize_published(base_url: str, run: dict[str, Any]) -> tuple[str, str, s
                 " below."
             )
         text = "\n".join(f"- {_cell(p)}" for p in [*report["problems"], *notes])
+        unshared = sorted({u["database"] for u in report.get("unshared") or []})
+        if unshared:
+            text += (
+                f"\n\nAn admin can share {', '.join(f'`{_cell(d)}`' for d in unshared)} from [the run]({link}),"
+                " which then gives the line that reads the share."
+            )
         if report["changes"]:
             lines.append(
                 f"Compared with what {run['environment_name']} last published, publishing would change these."

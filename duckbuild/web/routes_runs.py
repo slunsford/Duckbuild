@@ -29,7 +29,7 @@ from duckbuild import (
     steps,
 )
 from duckbuild.db import Conn
-from duckbuild.web import ansi, health, results
+from duckbuild.web import ansi, health, results, routes_dives
 from duckbuild.web.context import Admin, Ctx, NotFound, Operator, Viewer
 
 router = APIRouter()
@@ -465,6 +465,25 @@ def _run(conn: Conn, run_id: int) -> dict[str, Any]:
     return run
 
 
+def _dive_shares(ctx: Ctx, run: dict[str, Any]) -> dict[str, Any]:
+    """For a dives publish or check, the databases its dives read as databases, and sharing them."""
+    if run["kind"] not in ("dives_publish", "dives_check"):
+        return {}
+    row = ctx.conn.execute(
+        "select r.dives_report, e.*, p.slug as project_slug from runs r join environments e on e.id = r.environment_id"
+        " join projects p on p.id = e.project_id where r.id = %s",
+        (run["id"],),
+    ).fetchone()
+    unshared = ((row or {}).get("dives_report") or {}).get("unshared") or []
+    if not unshared:
+        return {}
+    return {
+        "dive_shares": routes_dives.share_states(ctx.conn, run["project_id"], unshared),
+        "share_env": row,
+        "here": f"/runs/{run['id']}",
+    }
+
+
 def _diff_save(conn: Conn, run_id: int) -> dict[str, Any] | None:
     """Whether the run's diff can be saved to MotherDuck, and the latest save's run and where it went."""
     row = conn.execute(
@@ -623,6 +642,7 @@ def show_run(run_id: int, ctx: Viewer) -> Response:
         finished=run["status"] in runs.FINISHED,
         can_rerun=reruns.blocker(ctx.conn, run_id) is None,
         blocked=_blocked(ctx.conn, run) if run["status"] == "blocked" else None,
+        **_dive_shares(ctx, run),
     )
 
 

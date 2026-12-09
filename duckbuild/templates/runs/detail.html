@@ -78,6 +78,8 @@
 {% include "runs/_diff.html" %}
 {% endif %}
 
+{% if dive_shares %}{% include "environments/_dive_shares.html" %}{% endif %}
+
 <section class="panel">
   <h2>Log</h2>
   <div class="code-block" data-copy-scope>

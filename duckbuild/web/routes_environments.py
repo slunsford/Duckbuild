@@ -759,6 +759,7 @@ def show_environment(project: str, slug: str, ctx: Operator, target: str | None 
     ).fetchall()
     assert ctx.user is not None
     profile = local.build(ctx.conn, env, target) if env["kind"] == "local" else None
+    dives_here = routes_dives.environment_dives(ctx.conn, env["id"]) if env["kind"] == "dives" else []
     return ctx.render(
         "environments/detail.html",
         tab="overview",
@@ -775,7 +776,12 @@ def show_environment(project: str, slug: str, ctx: Operator, target: str | None 
         if env["kind"] == "flights"
         else [],
         env_guides=routes_guides.environment_guides(ctx.conn, env["id"]) if env["kind"] == "guides" else [],
-        env_dives=routes_dives.environment_dives(ctx.conn, env["id"]) if env["kind"] == "dives" else [],
+        env_dives=dives_here,
+        dive_shares=routes_dives.share_states(
+            ctx.conn, env["project_id"], [{"path": d["path"], **u} for d in dives_here for u in d["unshared"]]
+        ),
+        share_env=env,
+        here=ctx.request.url.path,
     )
 
 
