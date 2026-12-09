@@ -80,6 +80,12 @@ code { overflow-wrap: anywhere; }
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--tone), transparent 80%);
 
   i { font-size: 0.85em; }
+  /* A leading icon sits in a 1.25em column centred on the chip's round end, half the chip's height (its 1.5 line and
+     0.12em padding each side) in from the edge, so icon and end are concentric. The column's slack after a 1em icon
+     comes off the gap, so the label sits as close to every icon. */
+  &:not(.status-icon):has(> i:first-child) { padding-left: calc(0.87em - 1.25em * 0.85 / 2); }
+  &:not(.status-icon) > i:first-child:not(.spinner) { width: 1.25em; text-align: center; margin-inline-end: -0.125em; }
+  &:not(.status-icon) > .spinner:first-child { margin-inline-end: calc((1em - var(--size)) / 2); }
   &.status-ok { --tone: var(--ok); }
   &.status-warn { --tone: var(--warn); }
   &.status-muted { --tone: var(--text-muted); }
@@ -89,23 +95,29 @@ code { overflow-wrap: anywhere; }
   &.status-icon { gap: 0; &::after { content: "\200b"; } }
 }
 
-/* Something in progress: an arc that fades toward its tail, painted through a mask. A font glyph this small
-   snaps to the pixel grid off its centre, so fa-spin swings it in a little circle; this ring turns about its own
-   centre. Its margins fill out the 1.25em an icon takes, so it lines up with the icons beside it. */
+/* Something in progress: an arc that fades toward its tail round a faint ring, painted through a mask. A font glyph
+   this small snaps to the pixel grid off its centre, so fa-spin swings it in a little circle; this ring turns about
+   its own centre. The ring is 1em across in a box a little larger, so turning doesn't clip its edge flat against the box.
+   The box is a whole number of pixels: a fractional one is rounded to the pixel grid on each axis apart, which can
+   make it a pixel wider than tall and the ring oblong. Its margins fill out the 1.25em an icon takes, so it lines up
+   with the icons beside it. */
 .spinner {
+  --size: round(1.125em, 1px);
   display: inline-block;
   flex: none;
-  width: 1em;
-  height: 1em;
-  margin-inline: 0.125em;
-  vertical-align: -0.125em;
+  width: var(--size);
+  height: var(--size);
+  margin-inline: calc((1.25em - var(--size)) / 2);
+  vertical-align: calc(0.375em - var(--size) / 2);
   background: currentColor;
-  /* The arc runs clockwise from 40deg for 0.86turn. The gradient fades it in from its tail to its head, and stops
-     just past the head's round cap so the tail's cap doesn't show. */
+  /* A faint full ring, so the whole circle always shows, under an arc that runs clockwise from 40deg for 0.86turn.
+     The gradient fades the arc in from its tail to its head, and stops just past the head's round cap so the tail's
+     cap doesn't show. */
   mask:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7.1' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' pathLength='100' stroke-dasharray='86 14' transform='rotate(-50 8 8)'/%3E%3C/svg%3E") center / 100% 100% no-repeat,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-1 -1 18 18'%3E%3Ccircle cx='8' cy='8' r='7.1' fill='none' stroke='%23000' stroke-opacity='0.25' stroke-width='1.8'/%3E%3C/svg%3E") center / 100% 100% no-repeat,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-1 -1 18 18'%3E%3Ccircle cx='8' cy='8' r='7.1' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' pathLength='100' stroke-dasharray='86 14' transform='rotate(-50 8 8)'/%3E%3C/svg%3E") center / 100% 100% no-repeat,
     conic-gradient(from 40deg, transparent, #000 0.86turn 0.91turn, transparent 0);
-  mask-composite: intersect;
+  mask-composite: add, intersect;
   animation: spin 2s linear infinite;
 }
 @keyframes spin { to { transform: rotate(1turn); } }
