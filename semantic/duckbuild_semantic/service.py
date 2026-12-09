@@ -1,8 +1,8 @@
 """The semantic layer: MetricFlow over an environment's semantic manifest, run read-only in MotherDuck.
 
 The web app checks the API token and its scope, then asks this service for one operation on one run's semantic
-manifest, the run that last built the environment. Listing metrics, dimensions and entities and compiling a query
-need only the manifest. Running a query also needs the sealed read-scaling token the worker minted from the
+manifest, the run that last built the environment. Listing metrics, dimensions, entities and saved queries and
+compiling a query need only the manifest. Running a query also needs the sealed read-scaling token the worker minted from the
 environment's connection, which only this service can open: it is short-lived and can only read.
 
 A query's SQL is checked before it runs (see guard), and runs in a session with external access turned off and its
@@ -323,6 +323,68 @@ class Service:
             out[e.name] = {"name": e.name, "description": e.description, "type": e.type.value}
         return {"metrics": metrics, "entities": sorted(out.values(), key=lambda e: e["name"])}
 
+    # Saved queries
+
+    def _saved(self, loaded: Loaded) -> list[dict[str, Any]]:
+        out = []
+        for q in loaded.engine.list_saved_queries():
+            params = q.query_params
+            where = params.where.where_filters if params.where else []
+            out.append(
+                {
+                    "name": q.name,
+                    "label": q.label,
+                    "description": q.description,
+                    "metrics": list(params.metrics),
+                    "group_by": list(params.group_by),
+                    "where": [f.where_sql_template for f in where],
+                    "order_by": list(params.order_by),
+                    "limit": params.limit,
+                }
+            )
+        return out
+
+    def list_saved_queries(self, run_id: int, args: dict[str, Any]) -> dict[str, Any]:
+        """The saved queries the project defines, by name, with the metrics, group-bys and filters each runs."""
+        loaded = self.load(run_id)
+        search = args.get("search")
+        if search is not None and not isinstance(search, str):
+            raise ServiceError("invalid", "search should be text.")
+        found = [q for q in self._saved(loaded) if _matches(search, q["name"], q["label"], q["description"])]
+        return {"saved_queries": found}
+
+    def query_saved_query(
+        self, run_id: int, args: dict[str, Any], sealed_token: str | None
+    ) -> dict[str, Any]:
+        """Run a saved query by name. A where is added to its own filters; an order_by or limit replaces its own."""
+        loaded = self.load(run_id)
+        name = args.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise ServiceError("invalid", "Name a saved query. list_saved_queries shows them.")
+        found = next((q for q in self._saved(loaded) if q["name"] == name.strip()), None)
+        if found is None:
+            raise ServiceError(
+                "not_found", f"There's no saved query {name.strip()}. list_saved_queries shows them."
+            )
+        # Its own limit holds unless one is asked for, within the row cap, since the rows come back here.
+        own = found["limit"]
+        order_by, where, limit, times = self._shaping(
+            args, min(own, MAX_ROWS) if isinstance(own, int) and own > 0 else DEFAULT_ROWS
+        )
+        request = MetricFlowQueryRequest.create(
+            saved_query_name=found["name"],
+            # MetricFlow keeps the saved query's order unless it's given one.
+            order_by_names=order_by or None,
+            where_constraints=[where] if where else None,
+            time_constraint_start=times["start_time"],
+            time_constraint_end=times["end_time"],
+            # One row more than the limit, to tell whether there were more.
+            limit=limit + 1,
+            output_column_order_mode=OutputColumnOrderMode.INPUT_ORDER,
+        )
+        result = self._query(loaded, request, limit, sealed_token)
+        return {"saved_query": found["name"], "metrics": found["metrics"]} | result
+
     # Queries
 
     def _request(self, args: dict[str, Any], spare: int = 0) -> tuple[MetricFlowQueryRequest, int]:
@@ -330,6 +392,22 @@ class Service:
         metrics = _strings(args.get("metrics"), "metrics")
         if not metrics:
             raise ServiceError("invalid", "Name at least one metric. list_metrics shows them.")
+        group_by = self._group_by(args)
+        order_by, where, limit, times = self._shaping(args, DEFAULT_ROWS)
+        request = MetricFlowQueryRequest.create(
+            metric_names=metrics,
+            group_by_names=group_by or None,
+            order_by_names=order_by or None,
+            where_constraints=[where] if where else None,
+            time_constraint_start=times["start_time"],
+            time_constraint_end=times["end_time"],
+            limit=limit + spare,
+            # Group-bys in the order asked for, then the metrics.
+            output_column_order_mode=OutputColumnOrderMode.INPUT_ORDER,
+        )
+        return request, limit
+
+    def _group_by(self, args: dict[str, Any]) -> list[str]:
         group_by: list[str] = []
         for item in args.get("group_by") or []:
             if isinstance(item, str) and item.strip():
@@ -345,6 +423,12 @@ class Service:
                 raise ServiceError(
                     "invalid", "group_by should be a list of names, or of {name, grain} objects."
                 )
+        return group_by
+
+    def _shaping(
+        self, args: dict[str, Any], default_limit: int
+    ) -> tuple[list[str], str | None, int, dict[str, dt.datetime | None]]:
+        """A query's order, filter, row limit and time window, as asked for."""
         order_by: list[str] = []
         for item in args.get("order_by") or []:
             if isinstance(item, str) and item.strip():
@@ -358,7 +442,7 @@ class Service:
         where = args.get("where")
         if where is not None and not isinstance(where, str):
             raise ServiceError("invalid", "where should be a filter, as a string.")
-        limit = args.get("limit", DEFAULT_ROWS)
+        limit = args.get("limit", default_limit)
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_ROWS:
             raise ServiceError("invalid", f"limit should be a whole number from 1 to {MAX_ROWS}.")
         times: dict[str, dt.datetime | None] = {}
@@ -371,18 +455,7 @@ class Service:
                 times[key] = dt.datetime.fromisoformat(value)
             except TypeError, ValueError:
                 raise ServiceError("invalid", f"{key} should be a date or time, e.g. 2026-01-01.") from None
-        request = MetricFlowQueryRequest.create(
-            metric_names=metrics,
-            group_by_names=group_by or None,
-            order_by_names=order_by or None,
-            where_constraints=[where] if where and where.strip() else None,
-            time_constraint_start=times["start_time"],
-            time_constraint_end=times["end_time"],
-            limit=limit + spare,
-            # Group-bys in the order asked for, then the metrics.
-            output_column_order_mode=OutputColumnOrderMode.INPUT_ORDER,
-        )
-        return request, limit
+        return order_by, where.strip() if where and where.strip() else None, limit, times
 
     def _compile(self, loaded: Loaded, request: MetricFlowQueryRequest) -> str:
         with self._plan_lock:
@@ -402,6 +475,12 @@ class Service:
         loaded = self.load(run_id)
         # One row more than the limit, to tell whether there were more.
         request, limit = self._request(args, spare=1)
+        return self._query(loaded, request, limit, sealed_token)
+
+    def _query(
+        self, loaded: Loaded, request: MetricFlowQueryRequest, limit: int, sealed_token: str | None
+    ) -> dict[str, Any]:
+        """Run a request made with one spare row, and return at most `limit` rows."""
         sql = self._compile(loaded, request)
         try:
             guard.check(sql, loaded.allowed)
@@ -540,4 +619,8 @@ class Service:
                 return self.query_metrics(run_id, args, token)
             case "get_dimension_values":
                 return self.get_dimension_values(run_id, args, token)
+            case "list_saved_queries":
+                return self.list_saved_queries(run_id, args)
+            case "query_saved_query":
+                return self.query_saved_query(run_id, args, token)
         raise ServiceError("not_found", f"There's no operation {op}.")

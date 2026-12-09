@@ -356,6 +356,26 @@ def test_the_query_tools(app, admin, sql, monkeypatch):
         query.get(f"/api/v1/projects/main/dimensions/customer__region/values?{given}")
         assert sent[-1]["args"] == {"dimension": "customer__region", "metrics": ["revenue", "orders"]}
 
+    # A saved query runs by name, and is logged with the metrics it ran, which the call didn't name.
+    saved = call(query, "list_saved_queries")
+    assert saved.status_code == 200 and saved.json()["saved_queries"][0]["name"] == "revenue_by_region"
+    assert saved.json()["untrusted"]["fields"] == ["saved_queries"] and "token" not in sent[-1]
+    ran = query.post("/api/v1/projects/main/saved-queries/revenue_by_region/query", json={"limit": 10})
+    assert ran.status_code == 200, ran.text
+    assert ran.json()["rows"] == [["US", 120.0]] and ran.json()["saved_query"] == "revenue_by_region"
+    assert sent[-1]["op"] == "query_saved_query" and sent[-1]["token"]
+    assert sent[-1]["args"] == {"name": "revenue_by_region", "limit": 10}
+    logged = sql.execute(
+        "select tool, metrics, saved_query, row_count from semantic_queries order by id desc limit 1"
+    ).fetchone()
+    assert logged == {
+        "tool": "query_saved_query",
+        "metrics": ["revenue"],
+        "saved_query": "revenue_by_region",
+        "row_count": 1,
+    }
+    assert "<code>revenue_by_region</code>" in browser.get("/admin/projects/main").text
+
     # A viewer queries only an environment marked for viewers.
     fake_semantic(monkeypatch)
     viewer = make_viewer(app, browser)

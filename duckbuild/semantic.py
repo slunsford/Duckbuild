@@ -322,12 +322,23 @@ def log_query(
     duration_ms: int,
     error: str | None,
     dimension: str | None = None,
+    saved_query: str | None = None,
 ) -> None:
     conn.execute(
-        "insert into semantic_queries"
-        " (token_id, project_id, environment_id, tool, metrics, dimension, row_count, duration_ms, error)"
-        " values (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
-        (token_id, project_id, environment_id, tool, metrics, dimension, row_count, duration_ms, error),
+        "insert into semantic_queries (token_id, project_id, environment_id, tool, metrics, dimension, saved_query,"
+        " row_count, duration_ms, error) values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        (
+            token_id,
+            project_id,
+            environment_id,
+            tool,
+            metrics,
+            dimension,
+            saved_query,
+            row_count,
+            duration_ms,
+            error,
+        ),
     )
 
 

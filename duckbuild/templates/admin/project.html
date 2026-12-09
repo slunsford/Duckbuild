@@ -79,7 +79,7 @@
     <tbody>
       {% for q in semantic_queries %}
       <tr>
-        <td class="card-head">{% if q.dimension %}Values of <code>{{ q.dimension }}</code>{% if q.metrics %} <span class="muted">for {{ q.metrics|join(", ") }}</span>{% endif %}{% else %}{{ q.metrics|join(", ") or "—" }}{% endif %}{% if q.error %} <span class="status status-danger" title="{{ q.error }}">Failed</span>{% endif %}</td>
+        <td class="card-head">{% if q.saved_query %}<code>{{ q.saved_query }}</code>{% if q.metrics %} <span class="muted">{{ q.metrics|join(", ") }}</span>{% endif %}{% elif q.dimension %}Values of <code>{{ q.dimension }}</code>{% if q.metrics %} <span class="muted">for {{ q.metrics|join(", ") }}</span>{% endif %}{% else %}{{ q.metrics|join(", ") or "—" }}{% endif %}{% if q.error %} <span class="status status-danger" title="{{ q.error }}">Failed</span>{% endif %}</td>
         <td data-label="Token">{{ q.token_label or "Revoked token" }}{% if q.owner %} <span class="muted">{{ q.owner }}</span>{% endif %}</td>
         <td data-label="Rows">{{ q.row_count if q.row_count is not none else "—" }}</td>
         <td data-label="Took">{{ q.duration_ms }} ms</td>

@@ -160,6 +160,53 @@ def test_a_query_runs_read_only_and_caps_its_rows(service, key):
     assert windowed["rows"] == [[65.0]]
 
 
+def test_saved_queries_are_listed_and_run_by_name(service, key):
+    listed = service.call("list_saved_queries", RUN, {}, None)["saved_queries"]
+    assert listed == [
+        {
+            "name": "revenue_by_region",
+            "label": "Revenue by region",
+            "description": "Revenue and orders for each customer region.",
+            "metrics": ["revenue", "order_count"],
+            "group_by": ["Dimension('customer__region')"],
+            "where": ["{{ Dimension('customer__region') }} is not null"],
+            "order_by": [],
+            "limit": None,
+        }
+    ]
+    assert service.call("list_saved_queries", RUN, {"search": "churn"}, None)["saved_queries"] == []
+    assert not service.tokens  # Listing never connects.
+
+    ran = service.call(
+        "query_saved_query", RUN, {"name": "revenue_by_region", "order_by": ["customer__region"]}, sealed(key)
+    )
+    assert ran["saved_query"] == "revenue_by_region" and ran["metrics"] == ["revenue", "order_count"]
+    assert [c["name"] for c in ran["columns"]] == ["customer__region", "revenue", "order_count"]
+    assert ran["rows"] == [["CA", 35.0, 1], ["US", 85.0, 3]] and ran["truncated"] is False
+    # A where narrows its own filter, and a limit caps it.
+    us = service.call(
+        "query_saved_query",
+        RUN,
+        {"name": "revenue_by_region", "where": "{{ Dimension('customer__region') }} = 'US'"},
+        sealed(key),
+    )
+    assert us["rows"] == [["US", 85.0, 3]]
+    capped = service.call("query_saved_query", RUN, {"name": "revenue_by_region", "limit": 1}, sealed(key))
+    assert capped["row_count"] == 1 and capped["truncated"] is True
+
+    with pytest.raises(ServiceError) as missing:
+        service.call("query_saved_query", RUN, {"name": "churn"}, sealed(key))
+    assert missing.value.kind == "not_found" and "no saved query churn" in missing.value.message
+    with pytest.raises(ServiceError) as refused:
+        service.call(
+            "query_saved_query",
+            RUN,
+            {"name": "revenue_by_region", "where": "length(read_text('/etc/hosts')) > 0"},
+            sealed(key),
+        )
+    assert refused.value.kind == "forbidden"
+
+
 def test_a_dimensions_values_with_or_without_metrics(service, key):
     found = service.call("get_dimension_values", RUN, {"dimension": "customer__region"}, sealed(key))
     assert found["values"] == ["CA", "MX", "US"] and found["truncated"] is False and found["metrics"] == []

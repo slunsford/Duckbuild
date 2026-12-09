@@ -67,3 +67,16 @@ models:
         input_metrics:
           - name: revenue
           - name: order_count
+
+saved_queries:
+  - name: revenue_by_region
+    label: Revenue by region
+    description: Revenue and orders for each customer region.
+    query_params:
+      metrics:
+        - revenue
+        - order_count
+      group_by:
+        - "Dimension('customer__region')"
+      where:
+        - "{{ Dimension('customer__region') }} is not null"
