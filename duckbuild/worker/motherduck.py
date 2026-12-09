@@ -283,6 +283,18 @@ def run_statements(token: str, statements: list[str], work_dir: Path) -> None:
             raise RunError(str(e)) from e
 
 
+def share_url(token: str, name: str, work_dir: Path) -> str | None:
+    """The URL of a share the token's account owns, or None when it has none by that name."""
+    with connect(token, work_dir) as conn:
+        try:
+            row = conn.execute(
+                "select url from md_information_schema.owned_shares where name = ?", [name]
+            ).fetchone()
+        except duckdb.Error as e:
+            raise RunError(f"Couldn't read the URL of share {name}: {e}") from e
+    return row[0] if row else None
+
+
 def drop_pr_database(token: str, name: str, work_dir: Path) -> bool:
     """Drop a pull request's database. Returns whether it existed. The caller has checked Duckbuild made it."""
     with connect(token, work_dir) as conn:

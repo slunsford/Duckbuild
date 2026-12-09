@@ -75,6 +75,7 @@ from duckbuild.worker.motherduck import (
     read_account,
     read_relations,
     run_statements,
+    share_url,
     sync_semantic_share,
 )
 
@@ -129,6 +130,7 @@ class Worker:
         self.check_account = check_account
         self.read_relations = read_relations
         self.run_statements = run_statements
+        self.share_url = share_url
         self.run_diff = data_diff.run_diff
         self.run_save = data_diff.run_save
         self.read_diff_page = diff_query_work.read_page
@@ -1181,6 +1183,8 @@ class Worker:
             try:
                 if o["connection_id"] not in tokens:
                     tokens[o["connection_id"]] = self._connection_token(conn, o["connection_id"])
+                if o.get("url_from"):
+                    o["statements"] = [self._planned_attach(conn, tokens, o)]
                 self.run_statements(tokens[o["connection_id"]], o["statements"], self.settings.work_dir)
                 o["outcome"] = "done"
                 if o.get("record_table"):
@@ -1208,6 +1212,16 @@ class Worker:
         )
         if not failed:
             self._rerun_after_fix(conn, plan)
+
+    def _planned_attach(self, conn: Conn, tokens: dict[int, str], o: dict[str, Any]) -> str:
+        """The attach for a share the same plan created: its URL is read from its owner now that it exists."""
+        owner, name = o["url_from"]["connection_id"], o["url_from"]["share"]
+        if owner not in tokens:
+            tokens[owner] = self._connection_token(conn, owner)
+        url = self.share_url(tokens[owner], name, self.settings.work_dir)
+        if url is None:
+            raise RunError(f"Share {name} doesn't exist, so there's nothing to attach. Did creating it fail?")
+        return reconcile.attach_sql(url, name)
 
     def _deployment_started(self, conn: Conn, run_id: int, log_writer: process.RunLog) -> None:
         """Report a run that ships code to GitHub as a deployment. Never allowed to fail the run."""

@@ -759,6 +759,53 @@ def test_a_share_granted_in_the_same_plan_is_attached_after_the_grant():
     assert ops[1]["connection_id"] == 2
 
 
+def test_a_share_created_in_the_same_plan_is_attached_once_it_exists():
+    owner = env(
+        id=1,
+        connection_id=1,
+        target="ingest",
+        shares=[("ingest", "ingest", "restricted", [["user", "dev_sa"]])],
+    )
+    e = reader([("ingest", "md:ingest")])
+    ops, findings, _ = plan_for(
+        [owner, e],
+        {
+            "1": {"databases": [], "shares": []},
+            "2": {
+                "databases": ["analytics_dev"],
+                "shares": [],
+                "attached": ["analytics_dev"],
+                "shared_with_me": {},
+            },
+        },
+    )
+    # Its URL comes from the owner when the plan is applied, after the share and its grant are made.
+    assert [o["action"] for o in ops] == ["create_database", "create_share", "grant", "attach"]
+    attach = ops[-1]
+    assert attach["connection_id"] == 2 and attach["url_from"] == {"connection_id": 1, "share": "ingest"}
+    assert attach["statements"] == ["attach '<URL of share ingest, once it''s created>' as \"ingest\""]
+    assert not [f for f in findings if f["kind"] == "not_attachable"]
+
+
+def test_a_database_created_in_the_same_plan_on_the_same_account_needs_no_attach():
+    """Flights and the environments reading them on one account: the database is read by name, not attached."""
+    owner = env(id=1, connection_id=2, target="ingest", shares=[("ingest", "ingest", "restricted", [])])
+    e = reader([("ingest", "md:ingest")])
+    ops, findings, _ = plan_for(
+        [e, owner],
+        {
+            "2": {
+                "databases": [],
+                "shares": [],
+                "attached": [],
+                "shared_with_me": {},
+            }
+        },
+    )
+    assert [o["action"] for o in ops] == ["create_database", "create_database", "create_share"]
+    assert not [f for f in findings if f["kind"] == "not_attachable"]
+
+
 def test_a_share_nobody_shared_is_reported():
     e = reader([("ingest", "md:ingest")])
     ops, findings, _ = plan_for(
@@ -810,11 +857,12 @@ def test_the_fix_is_what_adds_to_the_environment_or_the_shares_it_reads():
         "Create share ingest from ingest (restricted, hidden, automatic updates)",
         "Grant read on ingest to role analysts",
         "Grant read on ingest to user dev_sa",
+        "Attach share ingest, which Env 2's runs read as ingest",
     ]
-    # Never a drop, and nothing for an environment that isn't blocked. The share has no URL until it's created, so
-    # it can't be attached in this plan; the run attaches it itself once it's granted, so that isn't a problem.
+    # Never a drop, and nothing for an environment that isn't blocked. The share is attached once the plan has
+    # created it, so nothing stands in the way.
     assert "Drop database old_db" in [o["summary"] for o in ops]
-    assert [f["kind"] for f in findings] == ["not_attachable"] and fix["findings"] == []
+    assert findings == [] and fix["findings"] == []
 
 
 def test_a_share_nobody_can_grant_here_is_shown_as_the_reason():
@@ -938,3 +986,46 @@ def test_operators_can_fix_a_blocked_run_but_only_what_adds(admin, app, sql, wor
     operator.post(f"{run_path}/fix")
     worker.process_reconcile()
     assert ran == [["attach 'md:_share/ingest/x' as \"ingest\""]]  # The drop wasn't applied.
+
+
+def test_applying_attaches_a_share_by_the_url_its_owner_has_once_it_exists(admin, sql, worker):
+    browser, _ = admin
+    setup_environment(browser)
+    worker.read_account = lambda token, work_dir, username=None: {"databases": [], "shares": []}
+    browser.post("/projects/main/environments/reconcile")
+    worker.process_reconcile()
+    plan = sql.execute("select * from reconcile_plans order by id desc limit 1").fetchone()
+    connection_id = sql.execute("select id from connections").fetchone()["id"]
+    env_id = sql.execute("select id from environments where slug = 'prod'").fetchone()["id"]
+    attach = {
+        "id": 1,
+        "action": "attach",
+        "environment_id": env_id,
+        "environment": "Prod",
+        "connection_id": connection_id,
+        "connection": "Prod writer",
+        "summary": "Attach share ingest, which Prod's runs read as ingest",
+        "statements": ["attach '<URL of share ingest, once it''s created>' as \"ingest\""],
+        "url_from": {"connection_id": connection_id, "share": "ingest"},
+        "share": "ingest",
+        "selected": True,
+    }
+    url = "md:_share/ingest/0b8a3c9e-6f0f-4d4e-9a52-3f1d0c2b7a11"
+    ran: list[list[str]] = []
+    asked: list[str] = []
+    worker.run_statements = lambda token, statements, work_dir: ran.append(statements)
+    worker.share_url = lambda token, name, work_dir: asked.append(name) or url
+    worker.apply_plan(sql, {**plan, "operations": [dict(attach)], "applied_by": None})
+    assert asked == ["ingest"] and ran == [[f"attach '{url}' as \"ingest\""]]
+    audit = sql.execute(
+        "select detail from audit_log where action = 'reconcile.attach' order by id desc limit 1"
+    ).fetchone()
+    assert audit["detail"]["sql"] == [f"attach '{url}' as \"ingest\""]
+
+    # A share that wasn't made, say because creating it failed, fails the attach with the reason.
+    worker.share_url = lambda token, name, work_dir: None
+    worker.apply_plan(sql, {**plan, "operations": [dict(attach)], "applied_by": None})
+    done = sql.execute(
+        "select operations, status from reconcile_plans where id = %s", (plan["id"],)
+    ).fetchone()
+    assert done["status"] == "failed" and "Did creating it fail?" in done["operations"][0]["error"]

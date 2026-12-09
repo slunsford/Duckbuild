@@ -391,12 +391,17 @@ def plan(
     forget: list[dict[str, Any]] = []
 
     planned: set[tuple[int, tuple[str, ...]]] = set()
+    # The databases this plan creates, by connection: an environment on that account reads one by name once the
+    # plan has made it, with nothing to attach.
+    creating: set[tuple[int, str]] = set()
 
     def op(env: dict[str, Any], action: str, summary: str, statements: list[str], **record: Any) -> None:
         key = (env["connection_id"], tuple(statements))
         if key in planned:
             return
         planned.add(key)
+        if action == "create_database":
+            creating.add((env["connection_id"], record["database"]))
         ops.append(
             {
                 "action": action,
@@ -434,6 +439,7 @@ def plan(
                     "create_database",
                     f"Create database {name}",
                     [f"create database if not exists {quote(name)}"],
+                    database=name,
                 )
         for d in env["databases"]:
             if d["removed"]:
@@ -522,36 +528,6 @@ def plan(
                     [f"revoke read on share {quote(name)} from {kind} {quote(grantee)}"],
                 )
 
-        # Shares its runs read by name, attached to its account. A read from before attachments were read has no
-        # "attached", and isn't judged.
-        if "attached" in seen:
-            have_names = have_databases | set(seen["attached"])
-            for a in env.get("attachments", []):
-                by_name = ATTACH_BY_NAME.match(a["source"])
-                if by_name is None or by_name[1] in have_names:
-                    continue
-                name = by_name[1]
-                url = seen["shared_with_me"].get(name) or _planned_share_url(name, env, envs, observed)
-                if url:
-                    op(
-                        env,
-                        "attach",
-                        f"Attach share {name}, which {env['name']}'s runs read as {a['alias']}",
-                        [f"attach {sql_string(url)} as {quote(name)}"],
-                        share=name,
-                    )
-                else:
-                    findings.append(
-                        {
-                            "kind": "not_attachable",
-                            "environment": env["name"],
-                            "environment_id": env["id"],
-                            "share": name,
-                            "detail": f"Its runs read {a['source']} as {a['alias']}, but {env['username']}"
-                            f" has no database or share named {name}, and none is shared with it.",
-                        }
-                    )
-
         checked = (observed.get("relations") or {}).get(str(env["id"]))
         if checked and "unchecked" in checked:
             findings.append(
@@ -578,6 +554,51 @@ def plan(
                     [f"drop {what} if exists {quote(database)}.{quote(schema)}.{quote(rel)}"],
                     relation={"database": database, "schema": schema, "name": rel, "kind": what},
                     run_id=checked["run_id"],
+                )
+
+    # Shares its runs read by name, attached to its account. A read from before attachments were read has no
+    # "attached", and isn't judged. This comes after every environment's creates and grants are planned, since an
+    # attachment can depend on another environment's.
+    for env in envs:
+        seen = observed.get(str(env["connection_id"]))
+        if not seen or "error" in seen or "attached" not in seen:
+            continue
+        have_names = (
+            set(seen["databases"])
+            | set(seen["attached"])
+            | {name for cid, name in creating if cid == env["connection_id"]}
+        )
+        for a in env.get("attachments", []):
+            by_name = ATTACH_BY_NAME.match(a["source"])
+            if by_name is None or by_name[1] in have_names:
+                continue
+            name = by_name[1]
+            summary = f"Attach share {name}, which {env['name']}'s runs read as {a['alias']}"
+            url = seen["shared_with_me"].get(name) or _planned_share_url(name, env, envs, observed)
+            later = None if url else _share_planned_for(name, env, envs, observed)
+            if url:
+                op(env, "attach", summary, [attach_sql(url, name)], share=name)
+            elif later is not None:
+                # The share doesn't exist yet, so neither does its URL: applying reads it from the owner's
+                # account once the share is made, which runs first.
+                op(
+                    env,
+                    "attach",
+                    summary,
+                    [attach_sql(f"<URL of share {name}, once it's created>", name)],
+                    share=name,
+                    url_from={"connection_id": later, "share": name},
+                )
+            else:
+                findings.append(
+                    {
+                        "kind": "not_attachable",
+                        "environment": env["name"],
+                        "environment_id": env["id"],
+                        "share": name,
+                        "detail": f"Its runs read {a['source']} as {a['alias']}, but {env['username']}"
+                        f" has no database or share named {name}, and none is shared with it.",
+                    }
                 )
 
     # What a connection has that no environment records. Reported once per connection, with the environments
@@ -662,6 +683,35 @@ def fix(plan: dict[str, Any], env: dict[str, Any]) -> dict[str, Any]:
 
 def sql_string(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
+
+
+def attach_sql(url: str, name: str) -> str:
+    return f"attach {sql_string(url)} as {quote(name)}"
+
+
+def _reaches(share: dict[str, Any], env: dict[str, Any]) -> bool:
+    """Whether a recorded share is open to the environment's account: by a grant, or by its access."""
+    if share["access"] != "restricted":
+        return True
+    grantees = {g for _, g in share["grants"]} | {d.get("grantee") for d in share.get("derived", [])}
+    return env["username"] in grantees
+
+
+def _share_planned_for(
+    name: str, env: dict[str, Any], envs: list[dict[str, Any]], observed: dict[str, Any]
+) -> int | None:
+    """The connection that will own a share this plan creates and opens to the environment's account, or None.
+    Only a share this project's environments keep, on another account: the owner reads its own database."""
+    for owner in envs:
+        seen = observed.get(str(owner["connection_id"])) or {}
+        if "error" in seen or owner["connection_id"] == env["connection_id"]:
+            continue
+        if any(have["name"] == name for have in seen.get("shares", [])):
+            continue
+        for share in owner["shares"]:
+            if share["name"] == name and not share["removed"] and _reaches(share, env):
+                return owner["connection_id"]
+    return None
 
 
 def _planned_share_url(
