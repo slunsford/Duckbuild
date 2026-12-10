@@ -205,6 +205,32 @@ SCHEDULE = obj(
     next_run_at=field("date-time?", "Null while it, or all the job's schedules, are paused."),
 )
 
+FLIGHT_SCHEDULE = obj(
+    id=field("integer"),
+    description=field("string", "The schedule in words, e.g. Every hour, 05:15–18:15."),
+    cron=field("string"),
+    timezone=field("string", "Always UTC for one in MotherDuck."),
+    in_motherduck=field(
+        "boolean", "Whether MotherDuck runs it as the flight's cron there, rather than Duckbuild's scheduler."
+    ),
+    paused=field("boolean"),
+    next_run_at=field("date-time?", "Null while it's paused."),
+    converted_from=obj(
+        "For one in MotherDuck: the schedule it was converted to UTC from, which moving it off MotherDuck gives"
+        " back. Null otherwise.",
+        null=True,
+        cron=field("string"),
+        timezone=field("string"),
+    ),
+)
+FLIGHT_SCHEDULE_CHANGE = obj(
+    flight=field("string"),
+    result=RESULT,
+    note=field("string?", "What daylight saving does to a schedule converted between UTC and a zone."),
+    schedule=FLIGHT_SCHEDULE,
+    url=field("string", "The flight's schedules in Duckbuild."),
+)
+
 JOB = obj(
     id=field("integer"),
     name=field("string"),
@@ -670,10 +696,21 @@ OUTPUTS: dict[str, dict[str, Any]] = {
                     status=FLIGHT_RUN_STATUS,
                     started_at=field("date-time"),
                 ),
+                schedules=items(FLIGHT_SCHEDULE),
                 url=URL,
             )
         ),
     ),
+    "list_flight_schedules": obj(
+        flight=field("string"),
+        schedules=items(FLIGHT_SCHEDULE),
+        url=field("string", "The flight's schedules in Duckbuild."),
+    ),
+    "add_flight_schedule": FLIGHT_SCHEDULE_CHANGE,
+    "update_flight_schedule": FLIGHT_SCHEDULE_CHANGE,
+    "pause_flight_schedule": obj(flight_schedule_id=field("integer"), result=RESULT),
+    "resume_flight_schedule": obj(flight_schedule_id=field("integer"), result=RESULT),
+    "delete_flight_schedule": obj(flight_schedule_id=field("integer"), flight=field("string"), result=RESULT),
     "list_flight_runs": obj(flight=field("string"), runs=items(FLIGHT_RUN)),
     "get_flight_run": FLIGHT_RUN
     | {

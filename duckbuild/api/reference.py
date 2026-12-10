@@ -19,7 +19,11 @@ SCOPES = (
         " Nothing about Duckbuild itself.",
     ),
     ("read", "Read", "See settings, jobs, runs, logs and results."),
-    ("operate", "Operate", "Read, see data diffs, and start, cancel and pause runs, jobs and schedules."),
+    (
+        "operate",
+        "Operate",
+        "Read, see data diffs, start, cancel and pause runs, jobs and schedules, and change flights' schedules.",
+    ),
     ("admin", "Admin", "Operate, and change jobs and environments."),
 )
 

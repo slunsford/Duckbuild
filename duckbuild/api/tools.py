@@ -9,6 +9,7 @@ The semantic layer's query tools (list_metrics, query_metrics, …) are in seman
 
 import json
 import time
+from datetime import UTC, datetime
 from typing import Any
 
 from psycopg import errors
@@ -36,7 +37,7 @@ from duckbuild.api.registry import Call, ToolError, tool
 from duckbuild.docs import content as docs_content
 from duckbuild.schedules import ScheduleError
 from duckbuild.steps import normalize as normalize_step
-from duckbuild.web import ansi, portable, results, routes_projects
+from duckbuild.web import ansi, portable, results, routes_flights, routes_projects
 from duckbuild.web import routes_environments as environments
 from duckbuild.web.routes_runs import check_job, check_schedules_allowed, validate_job
 from duckbuild.web.routes_webhooks import job_webhook_names, webhooks_for
@@ -2199,8 +2200,8 @@ def _pr_flight_run_summary(call: Call, r: dict[str, Any]) -> dict[str, Any]:
     "list_flights",
     "read",
     "List Flights",
-    "The flights a flights environment deploys, with each one's version and latest run. A flight that's no longer"
-    " in the repository stays deployed in MotherDuck and shows missing_since.",
+    "The flights a flights environment deploys, with each one's version, latest run and schedules. A flight that's"
+    " no longer in the repository stays deployed in MotherDuck and shows missing_since.",
     {"project": PROJECT, "environment": ENVIRONMENT},
     ("environment",),
     read_only=True,
@@ -2215,6 +2216,12 @@ def list_flights(call: Call) -> dict[str, Any]:
         " where f.environment_id = %s order by lower(f.name)",
         (env["id"],),
     ).fetchall()
+    found: dict[int, list[dict[str, Any]]] = {}
+    for sch in call.conn.execute(
+        "select * from flight_schedules where flight_id = any(%s) order by id", ([f["id"] for f in rows],)
+    ):
+        found.setdefault(sch["flight_id"], []).append(sch)
+    now = datetime.now(UTC)
     return {
         "environment": env["slug"],
         "flights_dir": env["flights_dir"],
@@ -2231,6 +2238,7 @@ def list_flights(call: Call) -> dict[str, Any]:
                 "last_run": {"id": f["run_id"], "status": f["last_status"], "started_at": f["last_run_at"]}
                 if f["run_id"]
                 else None,
+                "schedules": [_flight_schedule_summary(sch, now) for sch in found.get(f["id"], [])],
                 "url": _flight_url(call, env, f["name"]),
             }
             for f in rows
@@ -2553,6 +2561,284 @@ def cancel_flight_run(call: Call) -> dict[str, Any]:
             if outcome
             else f"Nothing to do: it had already finished ({run['status']}).",
         ),
+    }
+
+
+# Flight schedules
+
+FLIGHT_SCHEDULE_ID = {
+    "type": "integer",
+    "description": "The schedule's id, from list_flight_schedules.",
+    "examples": [5],
+}
+FLIGHT_SCHEDULE_PROPERTIES = {
+    "cron": {
+        "type": "string",
+        "description": "A five-field cron expression.",
+        "examples": ["15 5-18 * * *"],
+    },
+    "timezone": {"type": "string", "description": "An IANA zone.", "examples": ["America/New_York"]},
+    "in_motherduck": {
+        "type": "boolean",
+        "description": "Whether MotherDuck runs it as the flight's cron there, which reads only UTC and holds one"
+        " schedule per flight, rather than Duckbuild's scheduler.",
+    },
+}
+
+
+def _flight_schedule_summary(s: dict[str, Any], now: datetime) -> dict[str, Any]:
+    return {
+        "id": s["id"],
+        "description": schedules.describe(s["cron"]),
+        "cron": s["cron"],
+        "timezone": s["timezone"],
+        "in_motherduck": s["in_motherduck"],
+        "paused": not s["enabled"],
+        "next_run_at": routes_flights.next_at(s, now),
+        "converted_from": {"cron": s["from_cron"], "timezone": s["from_timezone"]}
+        if s["in_motherduck"] and s["from_cron"]
+        else None,
+    }
+
+
+def _flight_schedule(call: Call) -> tuple[dict[str, Any], dict[str, Any]]:
+    """A flight's schedule by id, and its flight with what its page's address needs."""
+    schedule_id = call.required_number("flight_schedule_id")
+    s = call.conn.execute(
+        "select s.*, f.name as flight_name, e.project_id, e.slug, p.slug as project_slug from flight_schedules s"
+        " join flights f on f.id = s.flight_id join environments e on e.id = f.environment_id"
+        " join projects p on p.id = e.project_id where s.id = %s",
+        (schedule_id,),
+    ).fetchone()
+    if s is None or not call.identity.sees(s["project_id"]):
+        raise ToolError(
+            "not_found", f"There's no flight schedule {schedule_id}. list_flight_schedules shows a flight's."
+        )
+    return s, {"project_slug": s["project_slug"], "slug": s["slug"]}
+
+
+def _placed_schedule(
+    call: Call, current: dict[str, Any] | None
+) -> tuple[str, str, bool, tuple[str, str] | None, str | None]:
+    """Where a schedule runs and its cron and zone there, from the call's arguments over the current schedule's:
+    one for MotherDuck given in another zone is converted to UTC, and one moved off MotherDuck goes back to the zone
+    it was converted from, or is converted from UTC to the zone given. Also what it was converted from, to keep, and
+    any note on daylight saving. Raises ScheduleError."""
+    cron_arg, zone_arg = call.text("cron") or None, call.text("timezone") or None
+    in_motherduck = call.args.get("in_motherduck")
+    if current is None:
+        cron, timezone, in_motherduck = cron_arg or "", zone_arg or "UTC", bool(in_motherduck)
+    else:
+        in_motherduck = current["in_motherduck"] if in_motherduck is None else in_motherduck
+        if current["in_motherduck"] and not in_motherduck and cron_arg is None:
+            # Off MotherDuck with its times as they are: back where it came from, or into the zone given.
+            back = (current["from_cron"], current["from_timezone"]) if current["from_cron"] else None
+            if back and zone_arg in (None, back[1]):
+                return *back, False, None, None
+            if zone_arg and zone_arg != "UTC":
+                local, note = schedules.from_utc(current["cron"], zone_arg)
+                return local, zone_arg, False, None, note
+            return current["cron"], "UTC", False, None, None
+        if current["in_motherduck"] and cron_arg is None and zone_arg not in (None, "UTC"):
+            raise ScheduleError(
+                "Its times are in UTC while it's in MotherDuck. Give cron in that zone too, or move it to"
+                " Duckbuild's clock with in_motherduck false."
+            )
+        cron, timezone = cron_arg or current["cron"], zone_arg or current["timezone"]
+    cron = schedules.validate_cron(cron)
+    if not in_motherduck:
+        schedules.zone(timezone)
+        return cron, timezone, False, None, None
+    if timezone != "UTC":
+        utc, note = schedules.to_utc(cron, timezone)
+        return utc, "UTC", True, (cron, timezone), note
+    kept = (
+        (current["from_cron"], current["from_timezone"])
+        if current and current["in_motherduck"] and current["from_cron"] and cron == current["cron"]
+        else None
+    )
+    return cron, timezone, True, kept, None
+
+
+def _flight_schedule_result(
+    call: Call, env: dict[str, Any], flight_name: str, schedule_id: int, result: str, note: str | None
+) -> dict[str, Any]:
+    s = call.conn.execute("select * from flight_schedules where id = %s", (schedule_id,)).fetchone()
+    assert s is not None
+    return {
+        "flight": flight_name,
+        "result": result,
+        "note": note,
+        "schedule": _flight_schedule_summary(s, datetime.now(UTC)),
+        "url": f"{_flight_url(call, env, flight_name)}#schedules",
+    }
+
+
+def _where(cron: str, timezone: str, in_motherduck: bool) -> str:
+    when = f"{schedules.describe(cron)} {schedules.zone_label(timezone)}"
+    return f"{when}, as its cron in MotherDuck" if in_motherduck else f"{when}, on Duckbuild's clock"
+
+
+@tool(
+    "list_flight_schedules",
+    "read",
+    "List a Flight's Schedules",
+    "A flight's schedules: each one's cron and time zone, whether MotherDuck runs it as the flight's cron there"
+    " (in UTC) or Duckbuild's scheduler does, whether it's paused, its next time, and, for one in MotherDuck, the"
+    " schedule it was converted from.",
+    {"project": PROJECT, "environment": ENVIRONMENT, "flight": FLIGHT},
+    ("environment", "flight"),
+    read_only=True,
+)
+def list_flight_schedules(call: Call) -> dict[str, Any]:
+    env, flight = _flight(call)
+    now = datetime.now(UTC)
+    rows = call.conn.execute(
+        "select * from flight_schedules where flight_id = %s order by id", (flight["id"],)
+    ).fetchall()
+    return {
+        "flight": flight["name"],
+        "schedules": [_flight_schedule_summary(s, now) for s in rows],
+        "url": f"{_flight_url(call, env, flight['name'])}#schedules",
+    }
+
+
+@tool(
+    "add_flight_schedule",
+    "operate",
+    "Add a Flight Schedule",
+    "Give a flight a schedule: on Duckbuild's clock in any time zone (UTC if none is given), or with in_motherduck"
+    " as its cron in MotherDuck, which reads only UTC and holds one per flight. One for MotherDuck given in another"
+    " zone is converted to UTC at the zone's offset now, and note says what daylight saving does to it. Returns the"
+    " schedule.",
+    {"project": PROJECT, "environment": ENVIRONMENT, "flight": FLIGHT, **FLIGHT_SCHEDULE_PROPERTIES},
+    ("environment", "flight", "cron"),
+    read_only=False,
+    open_world=True,
+)
+def add_flight_schedule(call: Call) -> dict[str, Any]:
+    env, flight = _flight(call)
+    try:
+        cron, timezone, in_motherduck, came_from, note = _placed_schedule(call, None)
+        schedule_id = operations.add_flight_schedule(
+            call.conn,
+            flight,
+            cron,
+            timezone,
+            call.actor_id,
+            call.via,
+            in_motherduck=in_motherduck,
+            came_from=came_from,
+        )
+    except ScheduleError as e:
+        raise ToolError("invalid", str(e)) from None
+    return _flight_schedule_result(
+        call, env, flight["name"], schedule_id, f"Added: {_where(cron, timezone, in_motherduck)}.", note
+    )
+
+
+@tool(
+    "update_flight_schedule",
+    "operate",
+    "Change a Flight Schedule",
+    "Change one of a flight's schedules in place, or move it between MotherDuck and Duckbuild's clock. Only what's"
+    " given changes, and it stays paused if it was. Moving one to MotherDuck converts it to UTC. Moving one off"
+    " MotherDuck without a cron gives back the schedule it was converted from, or, with a timezone, converts its"
+    " UTC times to that zone at its offset now; note says what daylight saving does to a converted one. Returns the"
+    " schedule.",
+    {"flight_schedule_id": FLIGHT_SCHEDULE_ID, **FLIGHT_SCHEDULE_PROPERTIES},
+    ("flight_schedule_id",),
+    read_only=False,
+    idempotent=True,
+    open_world=True,
+)
+def update_flight_schedule(call: Call) -> dict[str, Any]:
+    s, env = _flight_schedule(call)
+    try:
+        cron, timezone, in_motherduck, came_from, note = _placed_schedule(call, s)
+        operations.update_flight_schedule(
+            call.conn,
+            s,
+            cron,
+            timezone,
+            call.actor_id,
+            call.via,
+            in_motherduck=in_motherduck,
+            came_from=came_from,
+        )
+    except ScheduleError as e:
+        raise ToolError("invalid", str(e)) from None
+    return _flight_schedule_result(
+        call, env, s["flight_name"], s["id"], f"Now {_where(cron, timezone, in_motherduck)}.", note
+    )
+
+
+def _motherduck_too(s: dict[str, Any], what: str) -> str:
+    return f" Its cron in MotherDuck is {what}." if s["in_motherduck"] else ""
+
+
+@tool(
+    "pause_flight_schedule",
+    "operate",
+    "Pause a Flight Schedule",
+    "Pause one of a flight's schedules, keeping it. Pausing the one in MotherDuck clears the flight's cron there.",
+    {"flight_schedule_id": FLIGHT_SCHEDULE_ID},
+    ("flight_schedule_id",),
+    read_only=False,
+    destructive=True,
+    idempotent=True,
+    open_world=True,
+)
+def pause_flight_schedule(call: Call) -> dict[str, Any]:
+    s, _ = _flight_schedule(call)
+    done = operations.set_flight_schedule_enabled(call.conn, s, False, call.actor_id, call.via)
+    return {
+        "flight_schedule_id": s["id"],
+        **_toggle(call, done, "Paused." + _motherduck_too(s, "cleared"), "It was already paused."),
+    }
+
+
+@tool(
+    "resume_flight_schedule",
+    "operate",
+    "Resume a Flight Schedule",
+    "Resume one of a flight's schedules, from its next time after now. Resuming the one in MotherDuck sets the"
+    " flight's cron there again.",
+    {"flight_schedule_id": FLIGHT_SCHEDULE_ID},
+    ("flight_schedule_id",),
+    read_only=False,
+    destructive=True,
+    idempotent=True,
+    open_world=True,
+)
+def resume_flight_schedule(call: Call) -> dict[str, Any]:
+    s, _ = _flight_schedule(call)
+    done = operations.set_flight_schedule_enabled(call.conn, s, True, call.actor_id, call.via)
+    return {
+        "flight_schedule_id": s["id"],
+        **_toggle(call, done, "Runs again." + _motherduck_too(s, "set again"), "It wasn't paused."),
+    }
+
+
+@tool(
+    "delete_flight_schedule",
+    "operate",
+    "Delete a Flight Schedule",
+    "Delete one of a flight's schedules. Deleting the one in MotherDuck clears the flight's cron there.",
+    {"flight_schedule_id": FLIGHT_SCHEDULE_ID},
+    ("flight_schedule_id",),
+    read_only=False,
+    destructive=True,
+    open_world=True,
+)
+def delete_flight_schedule(call: Call) -> dict[str, Any]:
+    s, _ = _flight_schedule(call)
+    operations.delete_flight_schedule(call.conn, s, call.actor_id, call.via)
+    return {
+        "flight_schedule_id": s["id"],
+        "flight": s["flight_name"],
+        "result": f"Deleted {schedules.describe(s['cron'])} {schedules.zone_label(s['timezone'])}."
+        + _motherduck_too(s, "cleared"),
     }
 
 

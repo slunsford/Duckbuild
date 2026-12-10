@@ -61,12 +61,7 @@ def _with_schedules(conn: Conn, rows: list[dict[str, Any]]) -> list[dict[str, An
             {"description": schedules.describe(s["cron"]), "timezone": s["timezone"], "enabled": s["enabled"]}
             for s in mine
         ]
-        # Duckbuild's scheduler keeps its next time; MotherDuck's is worked out the same way, in UTC.
-        times = [
-            schedules.next_run(s["cron"], "UTC", now) if s["in_motherduck"] else s["next_run_at"]
-            for s in mine
-            if s["enabled"]
-        ]
+        times = [next_at(s, now) for s in mine]
         f["next_at"] = min((t for t in times if t is not None), default=None)
         f["remind"] = f["remind_to_schedule"] and not mine and f["missing_since"] is None
     return rows
@@ -215,17 +210,21 @@ def delete_flight(project: str, slug: str, name: str, ctx: Admin) -> Response:
     )
 
 
-def _flight_schedules(conn: Conn, flight_id: int) -> list[dict[str, Any]]:
+def next_at(schedule: dict[str, Any], now: datetime) -> datetime | None:
+    """When a flight's schedule next starts it, or None while it's paused. Duckbuild's scheduler keeps its next time;
+    MotherDuck's is worked out the same way, in UTC."""
+    if not schedule["enabled"]:
+        return None
+    if schedule["in_motherduck"]:
+        return schedules.next_run(schedule["cron"], "UTC", now)
+    return schedule["next_run_at"]
+
+
+def flight_schedules(conn: Conn, flight_id: int) -> list[dict[str, Any]]:
+    """A flight's schedules, oldest first, each with its description and next time."""
     now = datetime.now(UTC)
     return [
-        {
-            **s,
-            "description": schedules.describe(s["cron"]),
-            # Duckbuild's scheduler keeps its next time; MotherDuck's is worked out the same way, in UTC.
-            "next_at": (schedules.next_run(s["cron"], "UTC", now) if s["in_motherduck"] else s["next_run_at"])
-            if s["enabled"]
-            else None,
-        }
+        {**s, "description": schedules.describe(s["cron"]), "next_at": next_at(s, now)}
         for s in conn.execute("select * from flight_schedules where flight_id = %s order by id", (flight_id,))
     ]
 
@@ -270,7 +269,7 @@ def _flight_page(
         "select * from flight_runs where flight_id = %s order by run_number desc nulls first, id desc limit 50",
         (flight["id"],),
     ).fetchall()
-    rows = _flight_schedules(ctx.conn, flight["id"])
+    rows = flight_schedules(ctx.conn, flight["id"])
     return ctx.render(
         "flights/detail.html",
         flight=flight,
@@ -363,7 +362,7 @@ async def convert_flight_schedule(project: str, slug: str, name: str, ctx: Opera
         error = str(e)
         form = {**form, "in_motherduck": ""}
     form.setdefault("days", days)
-    rows = _flight_schedules(ctx.conn, flight["id"])
+    rows = flight_schedules(ctx.conn, flight["id"])
     return ctx.render(
         "flights/_schedule_picker.html",
         url=flight_url(flight, ctx.env_path(flight["project_slug"], flight["slug"])),

@@ -410,6 +410,11 @@ def _place(timezone: str) -> str:
     return zone_label(timezone).rsplit("/", 1)[-1]
 
 
+def _offset_now(timezone: str, now: datetime) -> int:
+    """The zone's offset from UTC at that moment, in minutes."""
+    return int((now.astimezone(zone(timezone)).utcoffset() or timedelta()).total_seconds()) // 60
+
+
 def to_utc(cron: str, timezone: str, now: datetime | None = None) -> tuple[str, str | None]:
     """The same schedule written for UTC, at the zone's offset now, and a note when that offset changes in the year.
 
@@ -417,35 +422,56 @@ def to_utc(cron: str, timezone: str, now: datetime | None = None) -> tuple[str, 
     """
     cron = validate_cron(cron)
     now = now or datetime.now(UTC)
-    place = zone(timezone)
-    offset = int((now.astimezone(place).utcoffset() or timedelta()).total_seconds()) // 60
+    zone(timezone)
     if timezone == "UTC":
         return cron, None
-    minute, hour, dom, month, dow = cron.split()
-    cannot = "This schedule can't be moved to UTC exactly: "
+    offset = _offset_now(timezone, now)
+    utc, shifted = _shifted(cron, -offset, timezone, "UTC", "set it in UTC")
+    return utc, _season_note(timezone, now, offset) if shifted else None
 
-    # UTC is the local time less the offset: minutes first, carrying into the hour.
-    shift = -offset
+
+def from_utc(cron: str, timezone: str, now: datetime | None = None) -> tuple[str, str | None]:
+    """A UTC schedule written for a zone, at its offset now, and a note when that offset changes in the year: the way
+    back from MotherDuck's cron to Duckbuild's clock, which keeps the zone's times through daylight saving.
+
+    Raises ScheduleError when the zone can't say it exactly.
+    """
+    cron = validate_cron(cron)
+    now = now or datetime.now(UTC)
+    zone(timezone)
+    if timezone == "UTC":
+        return cron, None
+    offset = _offset_now(timezone, now)
+    local, shifted = _shifted(cron, offset, timezone, _place(timezone), "keep it in UTC")
+    return local, _season_note(timezone, now, offset, back=True) if shifted else None
+
+
+def _shifted(cron: str, shift: int, timezone: str, to: str, keep: str) -> tuple[str, bool]:
+    """A valid cron moved by `shift` minutes, into the clock named `to`, and whether that changed when it runs:
+    every so many minutes all day, all week, is the same in any zone. `keep` says how to leave it as it is."""
+    minute, hour, dom, month, dow = cron.split()
+    cannot = f"This schedule can't be moved to {to} exactly: "
+    at_midnight = "midnight UTC" if to == "UTC" else f"midnight in {to}"
+
+    # Minutes first, carrying into the hour.
     minutes = None
     hour_shift = shift // 60
     every_hour = hour == "*" and dom == "*" and month == "*" and dow == "*"
     if every_hour and {(m + shift) % 60 for m in _field_values(minute, 0, 59)} == set(
         _field_values(minute, 0, 59)
     ):
-        # Every so many minutes all day, all week, is the same times in any zone.
-        return cron, None
+        return cron, False
     if shift % 60:
         if not minute.replace(",", "").isdigit():
             raise ScheduleError(
                 cannot
                 + f"{_place(timezone)} is a half hour off UTC, so its times would fall in different hours."
-                " Give it a fixed minute, or set it in UTC."
+                f" Give it a fixed minute, or {keep}."
             )
         moved = [m + shift % 60 for m in _field_values(minute, 0, 59)]
         if len({m // 60 for m in moved}) > 1:
             raise ScheduleError(
-                cannot
-                + "its minutes would fall in different hours in UTC. Give it one minute, or set it in UTC."
+                cannot + f"its minutes would fall in different hours in {to}. Give it one minute, or {keep}."
             )
         hour_shift += moved[0] // 60
         minutes = ",".join(str(m % 60) for m in sorted(moved, key=lambda m: m % 60))
@@ -455,8 +481,9 @@ def to_utc(cron: str, timezone: str, now: datetime | None = None) -> tuple[str, 
     every_day = dom == "*" and dow == "*" and month == "*"
     if len(days) > 1 and not every_day:
         raise ScheduleError(
-            cannot + "its hours cross midnight in UTC partway through, so its days would differ by the hour."
-            " Split it into two schedules at midnight UTC, or set it in UTC."
+            cannot
+            + f"its hours cross midnight in {to} partway through, so its days would differ by the hour."
+            f" Split it into two schedules at {at_midnight}, or {keep}."
         )
     day_shift = days.pop() if len(days) == 1 else 0
     new_hour = _field_text(sorted({h % 24 for h in hours}), 0, 23)
@@ -471,17 +498,17 @@ def to_utc(cron: str, timezone: str, now: datetime | None = None) -> tuple[str, 
             if any(not 1 <= d <= 28 for d in [*moved_days, *_field_values(dom, 1, 31)]):
                 raise ScheduleError(
                     cannot + "its day of the month would move to a day not every month has."
-                    f" Choose a day from {1 if day_shift > 0 else 2} to {27 if day_shift > 0 else 28}, or set it in UTC."
+                    f" Choose a day from {1 if day_shift > 0 else 2} to {27 if day_shift > 0 else 28}, or {keep}."
                 )
             new_dom = _field_text(moved_days, 1, 31)
         if dow != "*":
             new_dow = _field_text(sorted({(d + day_shift) % 7 for d in _field_values(dow, 0, 7)}), 0, 6)
-    utc = validate_cron(f"{minutes or minute} {new_hour} {new_dom} {month} {new_dow}")
-    return utc, _season_note(timezone, now, offset)
+    return validate_cron(f"{minutes or minute} {new_hour} {new_dom} {month} {new_dow}"), True
 
 
-def _season_note(timezone: str, now: datetime, offset: int) -> str | None:
-    """What daylight saving does to a schedule fixed at the zone's offset now, if the zone has it."""
+def _season_note(timezone: str, now: datetime, offset: int, back: bool = False) -> str | None:
+    """What daylight saving does to a schedule fixed at the zone's offset now, if the zone has it: by the zone's clocks
+    for one moved to MotherDuck, or against MotherDuck's UTC times for one moved back to Duckbuild's clock."""
     place = zone(timezone)
     offsets = {
         int((now.replace(month=m, day=15).astimezone(place).utcoffset() or timedelta()).total_seconds()) // 60
@@ -493,8 +520,15 @@ def _season_note(timezone: str, now: datetime, offset: int) -> str | None:
     gap = abs(other - offset)
     amount = "an hour" if gap == 60 else "half an hour" if gap == 30 else f"{gap} minutes"
     direction = "later" if other > offset else "earlier"
-    return (
+    converted = (
         f"Converted at {_place(timezone)}'s offset now, UTC{_offset_label(timedelta(minutes=offset))}."
-        f" MotherDuck doesn't follow daylight saving, so for part of the year it runs {amount} {direction}"
+    )
+    if back:
+        return (
+            f"{converted} Duckbuild follows daylight saving, so for part of the year it runs"
+            f" {amount} {'earlier' if other > offset else 'later'} in UTC than MotherDuck ran it."
+        )
+    return (
+        f"{converted} MotherDuck doesn't follow daylight saving, so for part of the year it runs {amount} {direction}"
         f" by {_place(timezone)}'s clocks."
     )

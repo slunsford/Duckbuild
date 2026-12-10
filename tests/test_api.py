@@ -8,7 +8,7 @@ import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
-from duckbuild import diffs, runs
+from duckbuild import diffs, runs, schedules
 from duckbuild.api import http, registry
 from tests.conftest import ORIGIN
 from tests.test_environments import ENV
@@ -241,6 +241,138 @@ def test_operating_jobs_and_schedules(app, admin, sql):
     run_id = call(client, "run_job", job_id=job).json()["run_id"]
     assert call(client, "cancel_run", run_id=run_id).json()["result"] == "Cancelled before it started."
     assert "already finished" in call(client, "cancel_run", run_id=run_id).json()["result"]
+
+
+def test_operating_flight_schedules(app, admin, sql):
+    """An agent moves a flight off its MotherDuck cron onto Duckbuild's clock in a zone, and back, as its page does."""
+    browser, _ = admin
+    with_raw_data(browser, sql)
+    flight = sql.execute(
+        "insert into flights (environment_id, name, path, flight_id) select id, 'orders', 'flights/orders',"
+        " gen_random_uuid() from environments where slug = 'ingest' returning id"
+    ).fetchone()["id"]
+    taken = sql.execute(
+        "insert into flight_schedules (flight_id, cron, in_motherduck) values (%s, '15 10-23 * * *', true)"
+        " returning id",
+        (flight,),
+    ).fetchone()["id"]
+    paused = sql.execute(
+        "insert into flight_schedules (flight_id, cron, enabled) values (%s, '15 10 * * *', false) returning id",
+        (flight,),
+    ).fetchone()["id"]
+    client = agent(app, make_token(browser, scope="operate"))
+    stored = lambda: sql.execute(  # noqa: E731
+        "select cron, timezone, in_motherduck, enabled, from_cron, from_timezone, next_run_at"
+        " from flight_schedules where id = %s",
+        (taken,),
+    ).fetchone()
+
+    listed = call(client, "list_flight_schedules", environment="ingest", flight="orders").json()
+    assert [(s["cron"], s["in_motherduck"], s["paused"]) for s in listed["schedules"]] == [
+        ("15 10-23 * * *", True, False),
+        ("15 10 * * *", False, True),
+    ]
+    assert listed["schedules"][0]["next_run_at"] and listed["schedules"][1]["next_run_at"] is None
+    flights = call(client, "list_flights", environment="ingest").json()["flights"]
+    assert [s["id"] for s in flights[0]["schedules"]] == [taken, paused]
+
+    # Off MotherDuck into a zone without daylight saving: its UTC times at Tokyo's offset, and nothing to note.
+    moved = call(
+        client, "update_flight_schedule", flight_schedule_id=taken, in_motherduck=False, timezone="Asia/Tokyo"
+    )
+    assert moved.status_code == 200, moved.text
+    assert (moved.json()["schedule"]["cron"], moved.json()["note"]) == ("15 0-8,19-23 * * *", None)
+    assert moved.json()["result"].endswith("Asia/Tokyo, on Duckbuild's clock.")
+    assert stored()["in_motherduck"] is False and stored()["next_run_at"] is not None
+
+    # Into New York, which has daylight saving, so the note says what it does.
+    in_ny = call(
+        client,
+        "update_flight_schedule",
+        flight_schedule_id=paused,
+        timezone="America/New_York",
+        cron="15 5 * * *",
+    )
+    assert in_ny.json()["schedule"]["paused"] is True, "a paused schedule stays paused"
+    call(
+        client,
+        "update_flight_schedule",
+        flight_schedule_id=taken,
+        in_motherduck=True,
+        cron="15 10-23 * * *",
+        timezone="UTC",
+    )
+    off = call(
+        client,
+        "update_flight_schedule",
+        flight_schedule_id=taken,
+        in_motherduck=False,
+        timezone="America/New_York",
+    )
+    assert off.json()["schedule"]["cron"] == schedules.from_utc("15 10-23 * * *", "America/New_York")[0]
+    assert "Duckbuild follows daylight saving" in off.json()["note"]
+
+    # To MotherDuck it's converted to UTC and remembers where from; moved off unchanged, it goes back as it was.
+    to_md = call(client, "update_flight_schedule", flight_schedule_id=taken, in_motherduck=True).json()
+    assert to_md["schedule"]["timezone"] == "UTC" and to_md["schedule"]["converted_from"] == {
+        "cron": off.json()["schedule"]["cron"],
+        "timezone": "America/New_York",
+    }
+    assert "MotherDuck doesn't follow daylight saving" in to_md["note"]
+    back = call(client, "update_flight_schedule", flight_schedule_id=taken, in_motherduck=False).json()
+    assert (back["schedule"]["cron"], back["schedule"]["timezone"]) == (
+        off.json()["schedule"]["cron"],
+        "America/New_York",
+    )
+
+    # One schedule in MotherDuck at most, in UTC.
+    call(client, "update_flight_schedule", flight_schedule_id=taken, in_motherduck=True)
+    second = call(
+        client,
+        "add_flight_schedule",
+        environment="ingest",
+        flight="orders",
+        cron="0 6 * * *",
+        in_motherduck=True,
+    )
+    assert (
+        second.status_code == 400
+        and "Only one schedule can be in MotherDuck" in second.json()["error"]["message"]
+    )
+    mixed = call(client, "update_flight_schedule", flight_schedule_id=taken, timezone="Europe/Paris")
+    assert mixed.status_code == 400 and "Give cron in that zone too" in mixed.json()["error"]["message"]
+    added = call(
+        client,
+        "add_flight_schedule",
+        environment="ingest",
+        flight="orders",
+        cron="0 6 * * 1-5",
+        timezone="Europe/Paris",
+    )
+    assert added.status_code == 200, added.text
+    new_id = added.json()["schedule"]["id"]
+
+    assert call(client, "pause_flight_schedule", flight_schedule_id=taken).json()["result"] == (
+        "Paused. Its cron in MotherDuck is cleared."
+    )
+    assert (
+        call(client, "pause_flight_schedule", flight_schedule_id=taken).json()["result"]
+        == "It was already paused."
+    )
+    assert stored()["enabled"] is False
+    assert call(client, "resume_flight_schedule", flight_schedule_id=taken).json()["result"] == (
+        "Runs again. Its cron in MotherDuck is set again."
+    )
+    deleted = call(client, "delete_flight_schedule", flight_schedule_id=new_id).json()
+    assert deleted["flight"] == "orders" and deleted["result"].startswith("Deleted")
+    assert call(client, "delete_flight_schedule", flight_schedule_id=new_id).status_code == 404
+    actions = [r["action"] for r in sql.execute("select action from audit_log order by id").fetchall()]
+    assert {
+        "flight.schedule.update",
+        "flight.schedule.add",
+        "flight.schedule.pause",
+        "flight.schedule.delete",
+    } <= set(actions)
 
 
 def test_an_admin_token_changes_jobs_and_environments(app, admin, sql):
@@ -689,6 +821,11 @@ def test_every_result_matches_its_output_schema(app, admin, sql, monkeypatch):
         " values (%s, 1, 'failed', 1, now(), now(), 'boom') returning id",
         (flight,),
     ).fetchone()["id"]
+    flight_schedule = sql.execute(
+        "insert into flight_schedules (flight_id, cron, in_motherduck, from_cron, from_timezone)"
+        " values (%s, '0 11 * * *', true, '0 6 * * *', 'America/New_York') returning id",
+        (flight,),
+    ).fetchone()["id"]
     created = browser.post(
         "/projects/main/environments",
         data={
@@ -803,6 +940,16 @@ def test_every_result_matches_its_output_schema(app, admin, sql, monkeypatch):
         ("update_environment", {"environment": "prod", "schema": "prod"}),
         ("list_flights", {"environment": "ingest"}),
         ("list_flight_runs", {"environment": "ingest", "flight": "orders"}),
+        ("list_flight_schedules", {"environment": "ingest", "flight": "orders"}),
+        (
+            "add_flight_schedule",
+            {"environment": "ingest", "flight": "orders", "cron": "0 6 * * *", "timezone": "Europe/Paris"},
+        ),
+        ("update_flight_schedule", {"flight_schedule_id": flight_schedule, "in_motherduck": False}),
+        ("update_flight_schedule", {"flight_schedule_id": flight_schedule, "in_motherduck": True}),
+        ("pause_flight_schedule", {"flight_schedule_id": flight_schedule}),
+        ("resume_flight_schedule", {"flight_schedule_id": flight_schedule}),
+        ("delete_flight_schedule", {"flight_schedule_id": flight_schedule}),
         ("get_flight_run", {"flight_run_id": flight_run}),
         ("deploy_flights", {"environment": "ingest"}),
         ("preview_flights_deploy", {"environment": "ingest"}),
