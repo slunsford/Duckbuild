@@ -137,7 +137,7 @@ def waiting(conn: Conn, project_id: int, connection_id: int) -> dict[str, list[d
     ).fetchall()
     metric_queries = conn.execute(
         "select q.id as query_id, p.slug as project, e.slug as environment, q.tool, q.metrics, q.dimension,"
-        " q.saved_query, t.label as token, u.display_name as run_by, q.row_count,"
+        " q.saved_query, t.label as token, u.display_name as run_by, u.kind as run_by_kind, q.row_count,"
         " q.duration_ms / 1000.0::double precision as seconds, q.error, q.created_at as queried_at"
         " from semantic_queries q join projects p on p.id = q.project_id"
         " left join environments e on e.id = q.environment_id left join api_tokens t on t.id = q.token_id"

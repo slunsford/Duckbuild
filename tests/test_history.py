@@ -346,8 +346,8 @@ def test_metric_queries_are_copied_too(worker, sql, keys, duck):
 
     assert history_work.copy_pending(worker) == 1
     assert duck.execute(
-        "select project, environment, tool, metrics, saved_query, token, run_by, row_count, seconds, error"
-        " from duckbuild.metric_queries"
+        "select project, environment, tool, metrics, saved_query, token, run_by, run_by_kind, row_count, seconds,"
+        " error from duckbuild.metric_queries"
     ).fetchall() == [
         (
             "main",
@@ -357,6 +357,7 @@ def test_metric_queries_are_copied_too(worker, sql, keys, duck):
             "weekly_revenue",
             "Claude",
             "Bo",
+            "person",
             12,
             1.5,
             None,
@@ -369,3 +370,18 @@ def test_metric_queries_are_copied_too(worker, sql, keys, duck):
     sql.execute("update semantic_queries set history_copied_to = null")
     assert history_work.copy_pending(worker) == 1
     assert duck.execute("select count(*) from duckbuild.metric_queries").fetchone() == (1,)
+
+
+def test_a_column_added_since_is_added_to_a_table_already_there(worker, sql, keys, duck):
+    columns = [c for c in history_work.TABLES["metric_queries"] if c[0] != "run_by_kind"]
+    duck.execute(
+        "create table duckbuild.metric_queries (" + ", ".join(f'"{c}" {t}' for c, t in columns) + ")"
+    )
+    duck.execute("insert into duckbuild.metric_queries (query_id, run_by) values (1, 'Bo')")
+    batch = {t: [] for t in history_work.TABLES}
+    batch["metric_queries"] = [{"query_id": 1, "run_by": "Bo", "run_by_kind": "service", "tool": "query"}]
+
+    history_work.write(duck, batch, "duckbuild")
+    assert duck.execute(
+        "select query_id, run_by, run_by_kind, tool from duckbuild.metric_queries"
+    ).fetchall() == [(1, "Bo", "service", "query")]

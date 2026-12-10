@@ -3,7 +3,8 @@ environment.
 
 Each batch replaces its runs' rows (delete, then insert, in one transaction), so copying a run again, after a retry
 or a change of connection and back, never doubles it. The rows go through local temporary tables and in with one
-INSERT … SELECT per table, rather than a round trip per row.
+INSERT … SELECT per table, rather than a round trip per row. A column added here is added to a table that's already
+there; a migration that clears history_copied_to copies the rows again to fill it in.
 """
 
 import logging
@@ -86,6 +87,7 @@ TABLES: dict[str, list[tuple[str, str]]] = {
         ("saved_query", "VARCHAR"),
         ("token", "VARCHAR"),
         ("run_by", "VARCHAR"),
+        ("run_by_kind", "VARCHAR"),
         ("row_count", "INTEGER"),
         ("seconds", "DOUBLE"),
         ("error", "VARCHAR"),
@@ -112,9 +114,20 @@ def write(conn: duckdb.DuckDBPyConnection, batch: dict[str, list[dict[str, Any]]
         "flight_run_id": [r["flight_run_id"] for r in batch.get("flight_runs", [])],
         "query_id": [r["query_id"] for r in batch.get("metric_queries", [])],
     }
+    existing: dict[str, set[str]] = {}
+    for table, column in conn.execute(
+        "select table_name, column_name from duckdb_columns() where database_name = ? and schema_name = 'main'",
+        [database],
+    ).fetchall():
+        existing.setdefault(table, set()).add(column)
     for table, columns in TABLES.items():
         spec = ", ".join(f'"{c}" {t}' for c, t in columns)
-        conn.execute(f'create table if not exists "{database}".main."{table}" ({spec})')
+        if table not in existing:
+            conn.execute(f'create table if not exists "{database}".main."{table}" ({spec})')
+        # A column added since the table was made goes on its end; rows go in by name, so its place doesn't matter.
+        for c, t in columns:
+            if table in existing and c not in existing[table]:
+                conn.execute(f'alter table "{database}".main."{table}" add column if not exists "{c}" {t}')
         conn.execute(f'create or replace temp table "staged_{table}" ({spec})')
         rows = [tuple(row.get(c) for c, _ in columns) for row in batch.get(table, [])]
         if rows:
@@ -127,7 +140,7 @@ def write(conn: duckdb.DuckDBPyConnection, batch: dict[str, list[dict[str, Any]]
                 f'delete from "{database}".main."{table}" where "{KEYS[table]}" in (select unnest(?::bigint[]))',
                 [ids[KEYS[table]]],
             )
-            conn.execute(f'insert into "{database}".main."{table}" select * from "staged_{table}"')
+            conn.execute(f'insert into "{database}".main."{table}" by name select * from "staged_{table}"')
         conn.execute("commit")
     except BaseException:
         conn.execute("rollback")
