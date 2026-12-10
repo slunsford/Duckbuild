@@ -1,7 +1,7 @@
 """Run history in MotherDuck: a project's runs, steps and node results, copied to a duckbuild database.
 
 Runs of jobs, deploys and checks go to runs, run_steps and run_nodes; finished flight runs, as MotherDuck ran
-them, to flight_runs. Postgres stays where history is kept and served from; the copy is for analysis, in SQL or Dives, next to the data
+them, to flight_runs; and the semantic layer's query log to metric_queries. Postgres stays where history is kept and served from; the copy is for analysis, in SQL or Dives, next to the data
 it describes. A project chooses one of its environments, and it's off until one is chosen. The copy goes to that
 environment's account, as its connection, and the environment owns duckbuild there: its Databases tab lists it and
 can share it, though it's never dropped. The worker copies each run once it finishes (worker/history.py), the whole
@@ -14,7 +14,7 @@ from duckbuild import audit, flights
 from duckbuild.db import Conn
 
 DATABASE = "duckbuild"
-# Runs copied per batch, so a first copy of a long history doesn't hold up the worker's other work for long.
+# Runs, flight runs and metric queries copied per batch, so a first copy of a long history doesn't hold up the worker's other work for long.
 BATCH = 200
 # A flight run is copied once it has finished.
 FINISHED_FLIGHT_RUNS = "(" + ", ".join(f"'{s}'" for s in flights.FINISHED) + ")"
@@ -69,7 +69,8 @@ def save(conn: Conn, project: dict[str, Any], values: dict[str, Any], actor_id: 
 
 
 def status(conn: Conn, project_id: int) -> dict[str, Any]:
-    """Where a project's history goes, how many finished runs wait to be copied, and the latest error."""
+    """Where a project's history goes, how many finished runs and metric queries wait to be copied, and the latest
+    error."""
     row = conn.execute(
         "select p.history_environment_id as environment_id, e.slug as environment_slug, e.name as environment_name,"
         " e.connection_id, c.name as connection_name, c.username,"
@@ -79,7 +80,9 @@ def status(conn: Conn, project_id: int) -> dict[str, Any]:
         " + (select count(*) from flight_runs fr join flights f on f.id = fr.flight_id"
         "    join environments fe on fe.id = f.environment_id where fe.project_id = p.id"
         f"    and fr.status in {FINISHED_FLIGHT_RUNS} and fr.history_copied_to is distinct from e.connection_id)"
-        " as waiting"
+        " as waiting,"
+        " (select count(*) from semantic_queries q where q.project_id = p.id"
+        "    and q.history_copied_to is distinct from e.connection_id) as waiting_queries"
         " from projects p left join environments e on e.id = p.history_environment_id"
         " left join connections c on c.id = e.connection_id where p.id = %s",
         (project_id,),
@@ -96,7 +99,8 @@ def is_history_environment(conn: Conn, env_id: int) -> bool:
 
 
 def waiting(conn: Conn, project_id: int, connection_id: int) -> dict[str, list[dict[str, Any]]]:
-    """The next batch of finished runs not yet in this connection's duckbuild, with their steps and results."""
+    """The next batch of finished runs, flight runs and metric queries not yet in this connection's duckbuild, with
+    the runs' steps and results."""
     runs = conn.execute(
         "select r.id as run_id, p.slug as project, e.slug as environment, r.job_id, j.name as job, r.kind,"
         " r.trigger::text as trigger, r.status::text as status, r.git_ref, r.git_sha, r.pr_number, r.dbt_version,"
@@ -131,7 +135,23 @@ def waiting(conn: Conn, project_id: int, connection_id: int) -> dict[str, list[d
         " and fr.history_copied_to is distinct from %s order by fr.id limit %s",
         (project_id, connection_id, BATCH),
     ).fetchall()
-    return {"runs": runs, "run_steps": steps, "run_nodes": nodes, "flight_runs": flight_runs}
+    metric_queries = conn.execute(
+        "select q.id as query_id, p.slug as project, e.slug as environment, q.tool, q.metrics, q.dimension,"
+        " q.saved_query, t.label as token, u.display_name as run_by, q.row_count,"
+        " q.duration_ms / 1000.0::double precision as seconds, q.error, q.created_at as queried_at"
+        " from semantic_queries q join projects p on p.id = q.project_id"
+        " left join environments e on e.id = q.environment_id left join api_tokens t on t.id = q.token_id"
+        " left join users u on u.id = t.user_id"
+        " where q.project_id = %s and q.history_copied_to is distinct from %s order by q.id limit %s",
+        (project_id, connection_id, BATCH),
+    ).fetchall()
+    return {
+        "runs": runs,
+        "run_steps": steps,
+        "run_nodes": nodes,
+        "flight_runs": flight_runs,
+        "metric_queries": metric_queries,
+    }
 
 
 def mark_copied(
@@ -142,6 +162,10 @@ def mark_copied(
     conn.execute("update runs set history_copied_to = %s where id = any(%s)", (connection_id, run_ids))
     conn.execute(
         "update flight_runs set history_copied_to = %s where id = any(%s)", (connection_id, flight_run_ids)
+    )
+    conn.execute(
+        "update semantic_queries set history_copied_to = %s where id = any(%s)",
+        (connection_id, [q["query_id"] for q in batch["metric_queries"]]),
     )
     conn.execute(
         "update projects set history_copied_at = now(), history_error = null, history_error_at = null"
