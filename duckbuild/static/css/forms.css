@@ -218,6 +218,9 @@ input[type="radio"] { width: 1rem; height: 1rem; margin: 0; accent-color: var(--
 /* A message the page adds as a field is changed wraps within the field rather than widening it in a row. */
 .field-error[data-field-check] { width: 0; min-width: 100%; }
 
+/* A Save button with nothing yet to save (js/save-on-change.js) keeps its place, so the row doesn't shift when it shows. */
+[data-save-on-change].is-waiting { visibility: hidden; }
+
 .form-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; }
 
 /* Unsaved changes, floating over the foot of the page (js/save-bar.js, which lines it up with the page's content).
