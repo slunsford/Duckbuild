@@ -1,4 +1,4 @@
-"""Copying finished runs to the duckbuild database in MotherDuck, as the connection of the project's chosen
+"""Copying finished runs, flight runs and metric queries to the duckbuild database in MotherDuck, as the connection of the project's chosen
 environment.
 
 Each batch replaces its runs' rows (delete, then insert, in one transaction), so copying a run again, after a retry
@@ -76,9 +76,30 @@ TABLES: dict[str, list[tuple[str, str]]] = {
         ("exit_code", "INTEGER"),
         ("error", "VARCHAR"),
     ],
+    "metric_queries": [
+        ("query_id", "BIGINT"),
+        ("project", "VARCHAR"),
+        ("environment", "VARCHAR"),
+        ("tool", "VARCHAR"),
+        ("metrics", "VARCHAR[]"),
+        ("dimension", "VARCHAR"),
+        ("saved_query", "VARCHAR"),
+        ("token", "VARCHAR"),
+        ("run_by", "VARCHAR"),
+        ("row_count", "INTEGER"),
+        ("seconds", "DOUBLE"),
+        ("error", "VARCHAR"),
+        ("queried_at", "TIMESTAMPTZ"),
+    ],
 }
-# The column each table's rows are replaced by: a batch's runs, or its flight runs.
-KEYS = {"runs": "run_id", "run_steps": "run_id", "run_nodes": "run_id", "flight_runs": "flight_run_id"}
+# The column each table's rows are replaced by: a batch's runs, its flight runs or its metric queries.
+KEYS = {
+    "runs": "run_id",
+    "run_steps": "run_id",
+    "run_nodes": "run_id",
+    "flight_runs": "flight_run_id",
+    "metric_queries": "query_id",
+}
 
 
 def write(conn: duckdb.DuckDBPyConnection, batch: dict[str, list[dict[str, Any]]], database: str) -> None:
@@ -89,6 +110,7 @@ def write(conn: duckdb.DuckDBPyConnection, batch: dict[str, list[dict[str, Any]]
     ids = {
         "run_id": [r["run_id"] for r in batch["runs"]],
         "flight_run_id": [r["flight_run_id"] for r in batch.get("flight_runs", [])],
+        "query_id": [r["query_id"] for r in batch.get("metric_queries", [])],
     }
     for table, columns in TABLES.items():
         spec = ", ".join(f'"{c}" {t}' for c, t in columns)
@@ -123,8 +145,8 @@ def copy_batch(token: str, batch: dict[str, list[dict[str, Any]]], work_dir: Any
 
 
 def copy_pending(worker: Any) -> int:
-    """Copy a batch of each project's finished runs and flight runs that aren't in its duckbuild yet. Returns how
-    many."""
+    """Copy a batch of each project's finished runs, flight runs and metric queries that aren't in its duckbuild
+    yet. Returns how many."""
     copied = 0
     with worker.connect() as conn:
         projects = conn.execute(
@@ -136,12 +158,14 @@ def copy_pending(worker: Any) -> int:
             "  or exists (select 1 from flight_runs fr join flights f on f.id = fr.flight_id"
             "             join environments fe on fe.id = f.environment_id where fe.project_id = p.id"
             f"            and fr.status in {history.FINISHED_FLIGHT_RUNS}"
-            "             and fr.history_copied_to is distinct from e.connection_id))"
+            "             and fr.history_copied_to is distinct from e.connection_id)"
+            "  or exists (select 1 from semantic_queries q where q.project_id = p.id"
+            "             and q.history_copied_to is distinct from e.connection_id))"
             " order by p.id"
         ).fetchall()
         for project in projects:
             batch = history.waiting(conn, project["id"], project["history_connection_id"])
-            if not batch["runs"] and not batch["flight_runs"]:
+            if not any(batch[t] for t in ("runs", "flight_runs", "metric_queries")):
                 continue
             try:
                 token = worker._connection_token(conn, project["history_connection_id"])
@@ -154,5 +178,5 @@ def copy_pending(worker: Any) -> int:
                 history.mark_failed(conn, project["id"], f"Internal error: {type(e).__name__}")
                 continue
             history.mark_copied(conn, project["id"], project["history_connection_id"], batch)
-            copied += len(batch["runs"]) + len(batch["flight_runs"])
+            copied += len(batch["runs"]) + len(batch["flight_runs"]) + len(batch["metric_queries"])
     return copied

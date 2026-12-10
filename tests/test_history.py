@@ -3,7 +3,7 @@
 import duckdb
 import pytest
 
-from duckbuild import ingest, reconcile, runs
+from duckbuild import history, ingest, reconcile, runs, semantic
 from duckbuild.worker import history as history_work
 from duckbuild.worker.errors import RunError
 from tests.test_environments import ENV, reads
@@ -312,3 +312,60 @@ def test_a_local_environment_reads_run_history_through_the_kept_share(admin, sql
     filled = browser.post("/projects/main/environments/profile", data={"profile": profile})
     assert filled.status_code == 200, filled.text
     assert '<option value="history" selected>Run History</option>' in filled.text
+
+
+def test_metric_queries_are_copied_too(worker, sql, keys, duck):
+    env_id = make_env(sql, keys)
+    user = sql.execute(
+        "insert into users (email, display_name, role, webauthn_id) values ('bo@example.com', 'Bo', 'viewer', '\\x01')"
+        " returning id"
+    ).fetchone()["id"]
+    token = sql.execute(
+        "insert into api_tokens (user_id, label, token_hash, hint, query) values (%s, 'Claude', '\\x02', 'abcd', true)"
+        " returning id",
+        (user,),
+    ).fetchone()["id"]
+    project_id = sql.execute("select project_id from environments where id = %s", (env_id,)).fetchone()[
+        "project_id"
+    ]
+    semantic.log_query(
+        sql,
+        token_id=token,
+        project_id=project_id,
+        environment_id=env_id,
+        tool="query_saved_query",
+        metrics=["revenue", "orders"],
+        row_count=12,
+        duration_ms=1500,
+        error=None,
+        saved_query="weekly_revenue",
+    )
+    sql.execute("update projects set history_environment_id = %s", (env_id,))
+    assert history.status(sql, project_id)["waiting_queries"] == 1
+    worker.copy_history = lambda token, batch, work_dir: history_work.write(duck, batch, "duckbuild")
+
+    assert history_work.copy_pending(worker) == 1
+    assert duck.execute(
+        "select project, environment, tool, metrics, saved_query, token, run_by, row_count, seconds, error"
+        " from duckbuild.metric_queries"
+    ).fetchall() == [
+        (
+            "main",
+            "prod",
+            "query_saved_query",
+            ["revenue", "orders"],
+            "weekly_revenue",
+            "Claude",
+            "Bo",
+            12,
+            1.5,
+            None,
+        )
+    ]
+    assert history_work.copy_pending(worker) == 0
+    assert history.status(sql, project_id)["waiting_queries"] == 0
+
+    # Copying again replaces rather than doubles.
+    sql.execute("update semantic_queries set history_copied_to = null")
+    assert history_work.copy_pending(worker) == 1
+    assert duck.execute("select count(*) from duckbuild.metric_queries").fetchone() == (1,)

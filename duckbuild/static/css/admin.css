@@ -198,5 +198,9 @@
 }
 
 /* A service account's name and role on one row, with the edit page's Save button at its end. */
-.service-account-fields { margin: 0 0 1rem; }
+.service-account-fields {
+  margin: 0 0 1rem;
+  /* The Save button is as tall as the fields beside it, so their boxes and it share a top and a bottom. */
+  > .button { min-height: 2.5rem; }
+}
 .service-account-form { margin-bottom: 1.5rem; }
