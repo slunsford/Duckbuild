@@ -3,7 +3,7 @@ fixed.
 
 A pull request's run builds the pull request's newest commit into its own database or schemas and reports to the pull
 request, as a push would, so nobody has to push an empty commit. A job's run uses the job's steps as they are now, so
-a fixed job can be tried again.
+a fixed job can be tried again. A custom run runs its command again, deferring where it did.
 """
 
 from duckbuild import ci, runs
@@ -16,7 +16,7 @@ def blocker(conn: Conn, run_id: int) -> str | None:
     Only a pull request's latest run of each job or check can be: a newer one has replaced the others.
     """
     run = conn.execute(
-        "select r.kind, r.job_id, r.pr_number, r.status::text as status, pr.state,"
+        "select r.kind, r.job_id, r.custom, r.pr_number, r.status::text as status, pr.state,"
         " exists (select 1 from runs x where x.project_id = r.project_id and x.pr_number = r.pr_number"
         "   and x.environment_id = r.environment_id and x.kind = r.kind"
         "   and x.job_id is not distinct from r.job_id and x.id > r.id) as replaced"
@@ -26,7 +26,7 @@ def blocker(conn: Conn, run_id: int) -> str | None:
     ).fetchone()
     if run is None or run["kind"] not in ci.PR_KINDS:
         return "Only a job's run or a pull request's check can be rerun."
-    if run["kind"] == "dbt" and run["job_id"] is None:
+    if run["kind"] == "dbt" and run["job_id"] is None and not run["custom"]:
         return "The run's job has been deleted."
     if run["status"] not in runs.FINISHED:
         return "The run hasn't finished yet."
@@ -68,4 +68,6 @@ def start(conn: Conn, run_id: int, triggered_by: int | None) -> int:
         schema_override=run["schema_override"],
         database_override=run["database_override"],
         installation_id=run["installation_id"],
+        custom=run["custom"],
+        defer_environment_id=run["defer_environment_id"],
     )

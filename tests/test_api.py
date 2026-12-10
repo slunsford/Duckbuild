@@ -787,6 +787,7 @@ def test_every_result_matches_its_output_schema(app, admin, sql, monkeypatch):
         ("pause_schedule", {"schedule_id": schedule}),
         ("resume_schedule", {"schedule_id": schedule}),
         ("run_job", {"job_id": job}),
+        ("run_command", {"environment": "prod", "command": "build --select orders+", "defer_to": "prod"}),
         ("cancel_run", {"run_id": run}),
         ("rerun_run", {"run_id": run}),
         (

@@ -54,14 +54,20 @@ TOKEN = ("/account#new-api-token", "New API Token", "fa-solid fa-key", "", "add 
 
 
 def _actions(ctx: Ctx, environments: list) -> list[tuple[str, str, str, str, str]]:
-    """Each entry: path, label, icon, hint and terms. Everyone can make an API token; admins also get the create forms
+    """Each entry: path, label, icon, hint and terms. Everyone can make an API token; operators can run a command in
+    the project showing, which opens the Run Command sheet on the page they're on; admins also get the create forms
     and the reconcile check, the project ones in the project showing, which the hint names once there are several."""
-    if not ctx.can("admin"):
-        return [TOKEN]
     project = ctx.project
-    mine = [e for e in environments if project and e["project_slug"] == project["slug"]]
     hint = project["name"] if project and len(ctx.projects) > 1 else ""
-    actions = []
+    command = (
+        [("#run-command", "Run Command", "fa-solid fa-terminal", hint, "dbt custom ad-hoc one-off job start")]
+        if ctx.command_environments
+        else []
+    )
+    if not ctx.can("admin"):
+        return [*command, TOKEN]
+    mine = [e for e in environments if project and e["project_slug"] == project["slug"]]
+    actions = [*command]
     if project:
         if any(e["kind"] == "dbt" for e in mine):
             actions.append(("/jobs/new", "New Job", "fa-solid fa-plus", hint, "add create schedule"))

@@ -35,6 +35,7 @@ from duckbuild import flights as flights_module
 from duckbuild.api.registry import Call, ToolError, tool
 from duckbuild.docs import content as docs_content
 from duckbuild.schedules import ScheduleError
+from duckbuild.steps import normalize as normalize_step
 from duckbuild.web import ansi, portable, results, routes_projects
 from duckbuild.web import routes_environments as environments
 from duckbuild.web.routes_runs import check_job, check_schedules_allowed, validate_job
@@ -1162,6 +1163,57 @@ def run_job(call: Call) -> dict[str, Any]:
 
 
 @tool(
+    "run_command",
+    "operate",
+    "Run a dbt Command",
+    "Queue one dbt command, typed as it would be after `dbt` (e.g. `build --select my_model+`), to run once in a dbt"
+    " environment without a job. It builds what the environment follows, waits in its queue like any other run and"
+    " writes to MotherDuck as the environment's MotherDuck account. Duckbuild sets the project, profile and target,"
+    " and --state and --defer from defer_to. Returns the run's id; follow it with get_run.",
+    {
+        "project": PROJECT,
+        "environment": ENVIRONMENT,
+        "command": {
+            "type": "string",
+            "description": "The dbt command after `dbt`.",
+            "examples": ["build --select my_model+"],
+        },
+        "defer_to": {
+            "type": "string",
+            "description": "The slug of a dbt environment of the same project to defer to, e.g. prod. Left out,"
+            " it doesn't defer.",
+        },
+    },
+    ("environment", "command"),
+    read_only=False,
+    open_world=True,
+)
+def run_command(call: Call) -> dict[str, Any]:
+    env = _environment(call, ("dbt",))
+    defer_id = None
+    if defer_slug := call.text("defer_to"):
+        row = call.conn.execute(
+            "select id from environments where project_id = %s and slug = %s and kind = 'dbt'",
+            (env["project_id"], defer_slug),
+        ).fetchone()
+        if row is None:
+            raise ToolError("invalid", f"defer_to should be a dbt environment of {env['project_name']}.")
+        defer_id = row["id"]
+    try:
+        run_id = operations.run_command(
+            call.conn, env["id"], call.text("command") or "", defer_id, call.actor_id, call.via
+        )
+    except operations.CantRunCommand as e:
+        raise ToolError("invalid", str(e)) from None
+    return {
+        "run_id": run_id,
+        "status": "queued",
+        "command": "dbt " + normalize_step(call.text("command") or ""),
+        "url": _url(call, f"/runs/{run_id}"),
+    }
+
+
+@tool(
     "cancel_run",
     "operate",
     "Cancel a Run",
@@ -1189,8 +1241,8 @@ def cancel_run(call: Call) -> dict[str, Any]:
     "Rerun a Run",
     "Run a finished run again, with its job's steps as they are now. A pull request's run builds the pull request's"
     " newest commit and reports to it, so CI can be tried again without a push; only the latest run of each job or"
-    " check for an open pull request can be rerun. Any other run builds what its environment follows, as run_job"
-    " does. It waits in the environment's queue. Returns the new run's id; follow it with get_run.",
+    " check for an open pull request can be rerun. A run_command run runs its command again. Any other run builds"
+    " what its environment follows, as run_job does. It waits in the environment's queue. Returns the new run's id; follow it with get_run.",
     {"run_id": RUN_ID},
     ("run_id",),
     read_only=False,

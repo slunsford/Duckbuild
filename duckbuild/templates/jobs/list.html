@@ -3,8 +3,8 @@
 {% from "_status.html" import environment_icon, run_status, job_type %}
 {% block title %}Jobs{% endblock %}
 {% block content %}
-{% if ctx.can("admin") and environments %}
-{% call deploy_header("/jobs") %}<a class="button button-primary" href="/jobs/new{% if environment %}?environment={{ environment }}{% endif %}"><i class="fa-solid fa-plus" aria-hidden="true"></i>New Job</a>{% endcall %}
+{% if ctx.command_environments %}
+{% call deploy_header("/jobs") %}<button class="button" type="button" popovertarget="run-command"><i class="fa-solid fa-terminal" aria-hidden="true"></i>Run Command</button>{% if ctx.can("admin") %}<a class="button button-primary" href="/jobs/new{% if environment %}?environment={{ environment }}{% endif %}"><i class="fa-solid fa-plus" aria-hidden="true"></i>New Job</a>{% endif %}{% endcall %}
 {% else %}{{ deploy_header("/jobs") }}{% endif %}
 
 {% if environments|length > 1 %}

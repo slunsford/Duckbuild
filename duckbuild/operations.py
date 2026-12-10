@@ -7,7 +7,7 @@ e.g. {"via": "api", "token": "Claude Code", "tool": "run_job"}, so an agent's ch
 from datetime import UTC, datetime
 from typing import Any
 
-from duckbuild import audit, diffs, job_types, reruns, runs, schedules
+from duckbuild import audit, diffs, job_types, reruns, runs, schedules, steps
 from duckbuild.db import Conn
 
 
@@ -28,6 +28,53 @@ def start_job(conn: Conn, job_id: int, actor_id: int, via: dict[str, Any] | None
     """Queue a run of a job as it's defined. It waits in its environment's queue like any other run."""
     run_id = runs.enqueue_job(conn, job_id, "manual", actor_id)
     record(conn, actor_id, "run.start", "run", run_id, {"job": job_id}, via)
+    return run_id
+
+
+class CantRunCommand(ValueError):
+    """Why a custom run can't start, by the field at fault: command, environment or defer_to."""
+
+    def __init__(self, field: str, message: str) -> None:
+        super().__init__(message)
+        self.field = field
+
+
+def run_command(
+    conn: Conn,
+    environment_id: int,
+    command: str,
+    defer_environment_id: int | None,
+    actor_id: int,
+    via: dict[str, Any] | None = None,
+) -> int:
+    """Queue a custom run: one dbt command, typed as it would be after `dbt`, run once in a dbt environment without
+    a job. It defers to another dbt environment of the same project when one is given. Raises CantRunCommand."""
+    env = conn.execute(
+        "select project_id, kind from environments where id = %s", (environment_id,)
+    ).fetchone()
+    if env is None or env["kind"] != "dbt":
+        raise CantRunCommand("environment", "Choose a dbt environment.")
+    if defer_environment_id is not None:
+        defer = conn.execute(
+            "select 1 from environments where id = %s and project_id = %s and kind = 'dbt'",
+            (defer_environment_id, env["project_id"]),
+        ).fetchone()
+        if defer is None:
+            raise CantRunCommand("defer_to", "Choose a dbt environment of the same project, or don't defer.")
+    try:
+        args = steps.parse(command)
+    except steps.StepError as e:
+        raise CantRunCommand("command", str(e)) from None
+    run_id = runs.enqueue(
+        conn,
+        environment_id=environment_id,
+        steps=[args],
+        trigger="manual",
+        triggered_by=actor_id,
+        custom=True,
+        defer_environment_id=defer_environment_id,
+    )
+    record(conn, actor_id, "run.start", "run", run_id, {"command": steps.normalize(command)}, via)
     return run_id
 
 

@@ -86,6 +86,17 @@ class Ctx:
         ).fetchone()["n"]
 
     @cached_property
+    def command_environments(self) -> list[dict[str, Any]]:
+        """The project's dbt environments, production first: where the Run Command sheet can run, and defer to."""
+        if self.project is None or not self.can("operator"):
+            return []
+        return self.conn.execute(
+            "select id, slug, name from environments where project_id = %s and kind = 'dbt'"
+            " order by production desc, name",
+            (self.project["id"],),
+        ).fetchall()
+
+    @cached_property
     def deploy_tabs(self) -> list[tuple[str, str, str]]:
         """The Deploy page's tabs, as (path, label, icon). Flights is there only while the project has a flights
         environment."""

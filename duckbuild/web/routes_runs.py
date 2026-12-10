@@ -378,6 +378,39 @@ def run_job(job_id: int, ctx: Operator) -> Response:
     return RedirectResponse(f"/runs/{run_id}", status_code=303)
 
 
+@router.post("/runs/command")
+async def run_command(ctx: Operator) -> Response:
+    """Run Command: queue one dbt command in a dbt environment of the project showing, without a job, and go to
+    the run. With something wrong, the form again with what to fix."""
+    form = await ctx.request.form()
+    sent = {k: str(form.get(k, "")).strip() for k in ("command", "environment", "defer_to")}
+    allowed = {e["id"] for e in ctx.command_environments}
+    environment_id = int(sent["environment"]) if sent["environment"].isdigit() else None
+    defer_to = int(sent["defer_to"]) if sent["defer_to"].isdigit() else None
+    error: tuple[str, str] | None = None
+    if environment_id not in allowed:
+        error = ("environment", "Choose a dbt environment.")
+    elif sent["defer_to"] and defer_to not in allowed:
+        error = ("defer_to", "Choose a dbt environment of this project, or don't defer.")
+    else:
+        assert ctx.user is not None and environment_id is not None
+        try:
+            run_id = operations.run_command(
+                ctx.conn, environment_id, sent["command"], defer_to, ctx.user["id"]
+            )
+        except operations.CantRunCommand as e:
+            error = (e.field, str(e))
+    if error is not None:
+        if ctx.request.headers.get("hx-request"):
+            return ctx.render("runs/_command_form.html", 422, command=sent, command_errors=dict([error]))
+        return ctx.render(
+            "runs/command.html", 422, command=sent, command_errors=dict([error]), command_page=True
+        )
+    if ctx.request.headers.get("hx-request"):
+        return HTMLResponse("", headers={"HX-Redirect": f"/runs/{run_id}"})
+    return RedirectResponse(f"/runs/{run_id}", status_code=303)
+
+
 # Runs
 
 RUN_COLUMNS = (

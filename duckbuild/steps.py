@@ -42,10 +42,10 @@ RESERVED = {
     "-t": "The environment sets the target.",
     "--target-path": "Duckbuild keeps each run's artifacts.",
     "--log-path": "Duckbuild keeps each run's log.",
-    "--state": "Use the job's Defer To setting.",
-    "--defer-state": "Use the job's Defer To setting.",
-    "--defer": "Use the job's Defer To setting.",
-    "--no-defer": "Use the job's Defer To setting.",
+    "--state": "Use the Defer To setting.",
+    "--defer-state": "Use the Defer To setting.",
+    "--defer": "Use the Defer To setting.",
+    "--no-defer": "Use the Defer To setting.",
 }
 MAX_STEPS = 20
 MAX_LENGTH = 2000

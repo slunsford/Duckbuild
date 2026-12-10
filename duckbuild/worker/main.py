@@ -1372,12 +1372,13 @@ class Worker:
         owned database). Only once there's state to defer to, so a database not built yet isn't asked for.
         """
         attachments = ingest.run_attachments(conn, env)
-        if run["job_id"] is None:
+        defer_to = self._defer_environment(conn, run)
+        if defer_to is None:
             return attachments
         row = conn.execute(
-            "select e.target_database from jobs j join environments e on e.id = j.defer_environment_id"
-            " join environment_state s on s.environment_id = e.id where j.id = %s",
-            (run["job_id"],),
+            "select e.target_database from environments e"
+            " join environment_state s on s.environment_id = e.id where e.id = %s",
+            (defer_to,),
         ).fetchone()
         database = row["target_database"] if row else None
         if not database or database == env["target_database"]:
@@ -1388,16 +1389,23 @@ class Worker:
             [*attachments, {"alias": database, "source": f"md:{database}"}], key=lambda a: a["alias"]
         )
 
-    def _state_args(self, conn: Conn, run: dict[str, Any], log_writer: process.RunLog) -> list[str]:
+    def _defer_environment(self, conn: Conn, run: dict[str, Any]) -> int | None:
+        """The environment a run defers to: its job's, or a custom run's own."""
         if run["job_id"] is None:
+            return run.get("defer_environment_id") if run.get("custom") else None
+        row = conn.execute("select defer_environment_id from jobs where id = %s", (run["job_id"],)).fetchone()
+        return row["defer_environment_id"] if row else None
+
+    def _state_args(self, conn: Conn, run: dict[str, Any], log_writer: process.RunLog) -> list[str]:
+        defer_to = self._defer_environment(conn, run)
+        if defer_to is None:
             return []
         row = conn.execute(
-            "select j.defer_environment_id, s.run_id, e.name from jobs j"
-            " left join environment_state s on s.environment_id = j.defer_environment_id"
-            " left join environments e on e.id = j.defer_environment_id where j.id = %s",
-            (run["job_id"],),
+            "select s.run_id, e.name from environments e"
+            " left join environment_state s on s.environment_id = e.id where e.id = %s",
+            (defer_to,),
         ).fetchone()
-        if row is None or row["defer_environment_id"] is None:
+        if row is None:
             return []
         state_dir = artifacts.run_artifacts_dir(self.settings.artifacts_dir, row["run_id"] or 0)
         if row["run_id"] is None or not (state_dir / "manifest.json").is_file():

@@ -1,0 +1,37 @@
+{#- Run Command: one dbt command, run once in a dbt environment without a job. `command` holds what was sent (its
+    environment as an id or a slug) and `command_errors` what's wrong with it. htmx swaps the form back in with its
+    errors, and the server sends the browser on to the run once it's queued. -#}
+{%- set command = command or {} -%}
+{%- set command_errors = command_errors or {} -%}
+{%- set chosen = command.get('environment')|string -%}
+{%- set defer = command.get('defer_to')|string -%}
+<form class="command-form" method="post" action="/runs/command" hx-post="/runs/command" hx-target="this" hx-swap="outerHTML">
+  <div class="field {% if command_errors.get('command') %}has-error{% endif %}">
+    <label for="command">Command</label>
+    <div class="command-input">
+      <span class="step-prefix" aria-hidden="true">dbt</span>
+      <input id="command" name="command" required autofocus autocomplete="off" autocapitalize="off" spellcheck="false"
+             placeholder="build --select my_model+" value="{{ command.get('command', '') }}">
+    </div>
+    {% if command_errors.get('command') %}<p class="field-error">{{ command_errors.command }}</p>{% endif %}
+  </div>
+  <div class="field {% if command_errors.get('environment') %}has-error{% endif %}">
+    <label for="command-environment">Environment</label>
+    <select id="command-environment" name="environment">
+      {% for e in ctx.command_environments %}<option value="{{ e.id }}" {% if chosen in (e.id|string, e.slug) %}selected{% endif %}>{{ e.name }}</option>{% endfor %}
+    </select>
+    {% if command_errors.get('environment') %}<p class="field-error">{{ command_errors.environment }}</p>{% endif %}
+  </div>
+  <div class="field {% if command_errors.get('defer_to') %}has-error{% endif %}">
+    <label for="command-defer">Defer To</label>
+    <select id="command-defer" name="defer_to">
+      <option value="">Don't Defer</option>
+      {% for e in ctx.command_environments %}<option value="{{ e.id }}" {% if defer == e.id|string %}selected{% endif %}>{{ e.name }}</option>{% endfor %}
+    </select>
+    {% if command_errors.get('defer_to') %}<p class="field-error">{{ command_errors.defer_to }}</p>{% endif %}
+  </div>
+  <div class="form-actions">
+    <button class="button button-primary"><i class="fa-solid fa-play" aria-hidden="true"></i>Run</button>
+    {% if not command_page %}<button class="button" type="button" popovertarget="run-command" popovertargetaction="hide">Cancel</button>{% endif %}
+  </div>
+</form>

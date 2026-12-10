@@ -627,6 +627,12 @@ OUTPUTS: dict[str, dict[str, Any]] = {
         job=field("string"),
         url=URL,
     ),
+    "run_command": obj(
+        run_id=field("integer", "Follow it with get_run."),
+        status=RUN_STATUS,
+        command=field("string", "The command as it runs, without what Duckbuild adds."),
+        url=URL,
+    ),
     "cancel_run": obj(run_id=field("integer"), result=RESULT),
     "rerun_run": obj(
         run_id=field("integer", "The new run; follow it with get_run."),

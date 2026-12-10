@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{#- Run Command with errors, when the sheet's form was sent without htmx. #}
+{% block title %}Run Command{% endblock %}
+{% block content %}
+<header class="page-header"><div><h1>Run Command</h1></div></header>
+<div class="form">{% include "runs/_command_form.html" %}</div>
+{% endblock %}

@@ -188,6 +188,15 @@
     {#- On a docs page, the menu also lists that site's models, metrics and pages. #}
     <div class="jump-results" id="jump-results" data-src="/jump{% if docs_base is defined %}?docs={{ docs_base|urlencode }}{% endif %}"></div>
   </dialog>
+  {% if ctx.command_environments and not command_page %}
+  {#- Run Command, from a dbt environment's page, the Jobs page or the jump menu (#run-command): a popover, so it opens
+      without script and closes on Escape or a tap outside. It starts on the environment the page is about. -#}
+  <div class="sheet" id="run-command" popover>
+    <h2>Run Command</h2>
+    {% set command = {"environment": (env.id if env is defined and env and env.kind == "dbt" else job.environment_id if job is defined and job else run.environment_id if run is defined and run and run.environment_id is defined else environment if environment is defined and environment is string else "")} %}
+    {% include "runs/_command_form.html" %}
+  </div>
+  {% endif %}
   {% else %}
   <header class="site-header">
     {{ brand_link() }}
