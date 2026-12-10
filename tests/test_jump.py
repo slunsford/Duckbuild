@@ -84,3 +84,13 @@ def test_operators_can_run_a_job_from_the_menu(app, admin, sql):
     job_id = sql.execute("select id from jobs").fetchone()["id"]
     assert f'action="/jobs/{job_id}/run"' in browser.get("/jump").text
     assert f'action="/jobs/{job_id}/run"' not in make_viewer(app, browser).get("/jump").text
+
+
+def test_admins_can_check_for_updates_from_the_menu(app, admin, sql):
+    browser, _ = admin
+    assert 'action="/admin/updates/check-all"' in browser.get("/jump").text
+    assert 'action="/admin/updates/check-all"' not in make_viewer(app, browser).get("/jump").text
+    response = browser.post("/admin/updates/check-all", follow_redirects=False)
+    assert response.headers["location"] == "/admin/updates"
+    i = sql.execute("select update_check_requested_at, dbt_check_requested_at from instance").fetchone()
+    assert i["update_check_requested_at"] is not None and i["dbt_check_requested_at"] is not None

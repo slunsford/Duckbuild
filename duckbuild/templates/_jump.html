@@ -23,6 +23,10 @@
     <h2>Actions</h2>
     <ul>
       {% for href, label, glyph, hint, terms in actions %}{{ entry(href, label, glyph, hint, terms) }}{% endfor %}
+      {% if ctx.can("admin") %}
+      {#- Asks for both checks, Duckbuild's and dbt's, and opens Settings → Updates to follow them. -#}
+      <li><form method="post" action="/admin/updates/check-all"><button class="jump-item" data-terms="Check for Updates update upgrade version release dbt install"><i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i><span class="jump-label">Check for Updates</span></button></form></li>
+      {% endif %}
     </ul>
   </section>
   {% endif %}

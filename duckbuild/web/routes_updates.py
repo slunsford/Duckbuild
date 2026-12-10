@@ -97,6 +97,14 @@ def check_now(ctx: Admin) -> Response:
     return RedirectResponse("/admin/updates", status_code=303)
 
 
+@router.post("/check-all")
+def check_all(ctx: Admin) -> Response:
+    """Check for Duckbuild and dbt updates at once: the jump menu's Check for Updates."""
+    updates.request_check(ctx.conn)
+    ctx.conn.execute("update instance set dbt_check_requested_at = now()")
+    return RedirectResponse("/admin/updates", status_code=303)
+
+
 @router.post("/install")
 def install_now(ctx: Admin) -> Response:
     assert ctx.user is not None
