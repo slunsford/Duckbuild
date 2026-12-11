@@ -639,8 +639,8 @@ def test_spellings_come_from_the_projects_prose():
     assert "cost" not in found  # Written in lowercase more often than in capitals
 
 
-def test_the_jump_menu_lists_the_sites_marts_and_metrics_first(served):
-    menu = served.get("/jump", params={"docs": "/docs/prod/models/orders/"}).text
+def test_the_command_palette_lists_the_sites_marts_and_metrics_first(served):
+    menu = served.get("/palette", params={"docs": "/docs/prod/models/orders/"}).text
     docs = menu[menu.index("Main Docs") : menu.index("</section>")]
     assert (
         docs.index("/docs/prod/models/")
@@ -648,10 +648,10 @@ def test_the_jump_menu_lists_the_sites_marts_and_metrics_first(served):
         < docs.index("/docs/prod/sources/")
     )
     assert "/docs/prod/pages/guides/" in docs
-    everywhere = served.get("/jump").text
+    everywhere = served.get("/palette").text
     assert 'aria-label="Main Docs"' not in everywhere  # Only the site's overview, under Pages.
     assert 'href="/docs/prod/"' in everywhere and "/docs/prod/models/" not in everywhere
-    assert 'data-src="/jump?docs=/docs/prod/"' in served.get("/docs/prod/").text
+    assert 'data-src="/palette?docs=/docs/prod/"' in served.get("/docs/prod/").text
 
 
 def test_paths_outside_a_site_are_not_found(served):

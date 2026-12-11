@@ -28,7 +28,7 @@ TITLES = {
     "snapshot": "Snapshots",
     "macro": "Macros",
 }
-# Each kind of page's icon, in the tabs and the jump menu.
+# Each kind of page's icon, in the tabs and the command palette.
 GLYPHS = {
     "mart": "fa-solid fa-table",
     "intermediate": "fa-solid fa-cubes",

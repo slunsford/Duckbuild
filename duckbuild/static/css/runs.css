@@ -488,3 +488,7 @@
 
   .warning { display: flex; align-items: baseline; gap: 0.4rem; }
 }
+
+/* A run named by its dbt command (a custom run, or one whose job was deleted), in monospace like the fields it's
+   typed in. */
+.run-command { font-family: var(--font-mono); font-size: 0.9em; }

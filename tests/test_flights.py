@@ -675,7 +675,7 @@ def test_the_flights_tab_lists_every_flight_run(admin, sql, keys):
     make_env(sql, keys)
     # A project without a flights environment has no Flights tab.
     assert 'href="/runs/flights"' not in browser.get("/runs").text
-    assert 'href="/runs/flights"' not in browser.get("/jump").text
+    assert 'href="/runs/flights"' not in browser.get("/palette").text
     assert browser.get("/runs/flights", follow_redirects=False).headers["location"] == "/runs"
     ingest_id = flights_env(sql, keys)
     # With one flights environment, runs don't say which.
@@ -719,7 +719,7 @@ def test_the_flights_tab_lists_every_flight_run(admin, sql, keys):
     assert listed("q=events+orders") == set()
     assert listed("status=nope") == {orders, clicks}
     assert "No flight runs match." in browser.get("/runs/flights?q=nothing").text
-    assert 'href="/runs/flights"' in browser.get("/jump").text
+    assert 'href="/runs/flights"' in browser.get("/palette").text
     # With two, the dashboard says which environment each flight is in.
     sql.execute(
         "update flights set alert_state = 'failing', failing_since_id = %s where id = %s",

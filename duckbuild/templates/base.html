@@ -39,7 +39,7 @@
     (section-nav.css). #}
 {#- Arriving at or leaving Settings or a docs site, their column comes or goes (web/section_motion.py). -#}
 {%- set motion = section_motion(request, section_nav, user) -%}
-{#- The theme chosen in the sidebar or the jump menu, kept in a cookie so the page arrives in it. #}
+{#- The theme chosen in the sidebar or the command palette, kept in a cookie so the page arrives in it. #}
 {%- set theme = THEMES|selectattr("name", "equalto", request.cookies.get("duckbuild_theme"))|first|default(THEMES[0]) %}
 <html lang="en" data-theme="{{ theme.name }}" class="is-loading{% if section_nav or request.cookies.get("duckbuild_rail") == "1" %} rail{% endif %}{% if request.cookies.get("duckbuild_section") == "0" %} section-folded{% endif %}{% if motion %} {{ motion }}{% endif %}"{% if section_nav %} data-section-nav="{{ section_nav }}"{% endif %}>
 <head>
@@ -102,7 +102,7 @@
   <script src="{{ asset('js/dropzone.js') }}" defer></script>
   <script src="{{ asset('js/nav.js') }}" defer></script>
   <script src="{{ asset('js/theme.js') }}" defer></script>
-  <script src="{{ asset('js/jump.js') }}" defer></script>
+  <script src="{{ asset('js/palette.js') }}" defer></script>
   <script src="{{ asset('js/docs.js') }}" defer></script>
   <script src="{{ asset('js/relative-time.js') }}" defer></script>
   <script src="{{ asset('js/run-live.js') }}" defer></script>
@@ -116,13 +116,13 @@
   <header class="topbar">
     {{ brand_link() }}
     {{ project_picker('topbar-picker') }}
-    <button class="jump-button" type="button" data-jump-open aria-label="Go To…"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i></button>
+    <button class="palette-button" type="button" data-palette-open aria-label="Go To…"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i></button>
   </header>
   <aside class="sidebar" id="sidebar" aria-label="Main Menu">
     <div class="sidebar-head">
       {{ brand_link() }}
     </div>
-    <button class="jump-field" type="button" data-jump-open data-tip="Go To…"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><span>Go To…</span><kbd class="jump-shortcut"></kbd></button>
+    <button class="palette-field" type="button" data-palette-open data-tip="Go To…"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><span>Go To…</span><kbd class="palette-shortcut"></kbd></button>
     {{ project_picker('sidebar-picker') }}
     {#- Between the pinned top (brand, Go to, project) and foot (theme, collapse, account), the rest scrolls. #}
     <div class="sidebar-middle">
@@ -178,22 +178,40 @@
     {% endif %}
     <a href="/account" title="Account" {% if path.startswith('/account') %}aria-current="page"{% endif %}>{% if user.photo_version %}{{ avatar(user, "tab-avatar") }}{% else %}<i class="fa-regular fa-circle-user" aria-hidden="true"></i>{% endif %}<span>Account</span></a>
   </nav>
-  {#- The jump menu (⌘K or Ctrl+K): its entries load from /jump the first time it opens. #}
-  <dialog class="jump" id="jump" aria-label="Go To">
-    <div class="jump-search">
+  {#- Run Command starts on the dbt environment the page is about, in the palette and the sheet. #}
+  {%- set command_environment = (env.id if env is defined and env and env.kind == "dbt" else job.environment_id if job is defined and job else run.environment_id if run is defined and run and run.environment_id is defined else environment if environment is defined and environment is string else "")|string %}
+  {#- The command palette (⌘K or Ctrl+K): its entries load from /palette the first time it opens. For an operator, `!`
+      at the start of the field turns it into a dbt command to run, with the environment picked beside it. #}
+  <dialog class="palette" id="palette" aria-label="Command Palette">
+    <div class="palette-search">
       <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
-      <input type="search" placeholder="Go to a page, job or project…" aria-label="Go To" autocomplete="off" spellcheck="false" aria-controls="jump-results">
-      <button class="jump-close" type="button" data-jump-close aria-label="Close"><kbd>esc</kbd><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+      {%- if ctx.command_environments %}
+      <span class="palette-chip" aria-hidden="true">!</span>
+      {%- endif %}
+      <input type="search" placeholder="Go to a page, job or project…" aria-label="Go To" autocomplete="off" autocapitalize="off" spellcheck="false" aria-controls="palette-results">
+      {%- if ctx.command_environments %}
+      <select class="palette-environment" aria-label="Environment">
+        {% for e in ctx.command_environments %}<option value="{{ e.id }}" {% if command_environment in (e.id|string, e.slug) %}selected{% endif %}>{{ e.name }}</option>{% endfor %}
+      </select>
+      {%- endif %}
+      <button class="palette-close" type="button" data-palette-close aria-label="Close"><kbd>esc</kbd><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
     </div>
     {#- On a docs page, the menu also lists that site's models, metrics and pages. #}
-    <div class="jump-results" id="jump-results" data-src="/jump{% if docs_base is defined %}?docs={{ docs_base|urlencode }}{% endif %}"></div>
+    <div class="palette-results" id="palette-results" data-src="/palette{% if docs_base is defined %}?docs={{ docs_base|urlencode }}{% endif %}"></div>
+    {%- if ctx.command_environments %}
+    {#- In command mode, in place of the entries: the run Enter queues, or what's wrong with it. #}
+    <div class="palette-command" hidden>
+      <button class="palette-item is-active" type="button" data-palette-run><i class="fa-solid fa-terminal" aria-hidden="true"></i><span class="palette-label"></span><span class="palette-hint"><kbd>↵</kbd></span></button>
+      <p class="palette-command-error" role="alert" hidden></p>
+    </div>
+    {%- endif %}
   </dialog>
   {% if ctx.command_environments and not command_page %}
-  {#- Run Command, from a dbt environment's page, the Jobs page or the jump menu (#run-command): a popover, so it opens
-      without script and closes on Escape or a tap outside. It starts on the environment the page is about. -#}
+  {#- Run Command, from a dbt environment's page, the Jobs page or the command palette (#run-command): a popover, so it
+      opens without script and closes on Escape or a tap outside. -#}
   <div class="sheet" id="run-command" popover>
     <h2>Run Command</h2>
-    {% set command = {"environment": (env.id if env is defined and env and env.kind == "dbt" else job.environment_id if job is defined and job else run.environment_id if run is defined and run and run.environment_id is defined else environment if environment is defined and environment is string else "")} %}
+    {% set command = {"environment": command_environment} %}
     {% include "runs/_command_form.html" %}
   </div>
   {% endif %}

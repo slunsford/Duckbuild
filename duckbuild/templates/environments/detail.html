@@ -159,7 +159,7 @@
       <tr>
         <td class="card-head"><a href="/runs/{{ r.id }}">#{{ r.id }}</a></td>
         <td class="card-head">{{ run_status(r.status) }}</td>
-        <td>{{ r|run_name }}</td>
+        <td>{{ r|run_label }}</td>
         <td data-label="Commit">{% if r.git_sha %}{{ commit(r) }}{% endif %}</td>
         <td data-label="Queued">{{ datetime(r.queued_at) }}</td>
         <td data-label="Duration">{% if r.started_at and r.finished_at %}{{ (r.finished_at - r.started_at).total_seconds()|duration }}{% endif %}</td>

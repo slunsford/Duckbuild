@@ -33,8 +33,14 @@ def test_an_operator_runs_a_command_and_lands_on_its_run(app, admin, sql):
     }
     steps = sql.execute("select args from run_steps where run_id = %s", (run["id"],)).fetchall()
     assert steps == [{"args": ["build", "--select", "tag:daily", "+orders"]}]
-    # It names itself after its command.
-    assert "dbt build --select tag:daily +orders" in operator.get(f"/runs/{run['id']}").text
+    # It names itself after its command, in monospace.
+    assert (
+        '<span class="run-command">dbt build --select tag:daily +orders</span>'
+        in operator.get(f"/runs/{run['id']}").text
+    )
+    assert (
+        '<span class="run-command">dbt build --select tag:daily +orders</span>' in operator.get("/runs").text
+    )
     entry = sql.execute("select detail from audit_log where action = 'run.start'").fetchone()["detail"]
     assert entry == {"command": "build --select tag:daily +orders"}
 
@@ -72,15 +78,21 @@ def test_viewers_cant_run_a_command_or_see_it_offered(app, admin, sql):
     viewer = make_viewer(app, browser)
     assert viewer.post("/runs/command", data={"command": "build", "environment": env_id}).status_code == 403
     assert 'id="run-command"' not in viewer.get("/").text
-    assert "#run-command" not in viewer.get("/jump").text
+    assert "#run-command" not in viewer.get("/palette").text
 
     operator = make_viewer(app, browser, "operator")
     for path in ("/jobs", "/prod"):
         page = operator.get(path).text
         assert 'popovertarget="run-command"' in page and 'id="run-command"' in page
-    assert 'href="#run-command"' in operator.get("/jump").text
-    # The sheet starts on the environment the page is about.
-    assert f'<option value="{env_id}" selected>' in operator.get("/prod").text
+    assert 'href="#run-command"' in operator.get("/palette").text
+    # The sheet starts on the environment the page is about, and so does the palette's `!` command mode.
+    page = operator.get("/prod").text
+    assert page.count(f'<option value="{env_id}" selected>') == 2
+    assert 'class="palette-environment"' in page and 'class="palette-chip"' in page
+    # Its key cap in the menu says `!` runs one in the palette.
+    assert "<kbd>!</kbd>" in operator.get("/palette").text
+    # A viewer's palette has no command mode.
+    assert "palette-environment" not in viewer.get("/").text
 
 
 def test_a_custom_run_defers_where_it_was_told_and_reruns_the_same(worker, sql, keys, admin):

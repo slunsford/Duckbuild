@@ -1,7 +1,7 @@
-/* The jump menu (⌘K): a field in the sidebar and a button in the phone top bar open a dialog that filters every
+/* The command palette (⌘K): a field in the sidebar and a button in the phone top bar open a dialog that filters every
    page, job, environment and project as you type. */
 
-.jump-field {
+.palette-field {
   display: flex;
   align-items: center;
   gap: 0.75rem;
@@ -51,9 +51,9 @@ kbd {
   border-bottom-width: 2px;
   border-radius: 5px;
 }
-.jump-shortcut:empty { display: none; }
+.palette-shortcut:empty { display: none; }
 
-.jump-button {
+.palette-button {
   display: grid;
   place-items: center;
   flex: none;
@@ -69,7 +69,7 @@ kbd {
 }
 /* On a phone it's a bordered square the size of the project picker beside it (its 1.6rem tile, 0.2rem padding and
    border), like it in every way. */
-.topbar .jump-button {
+.topbar .palette-button {
   width: calc(2rem + 2px);
   height: calc(2rem + 2px);
   margin-left: auto;
@@ -78,9 +78,9 @@ kbd {
   border: 1px solid var(--border);
   i { font-size: 0.95rem; }
 }
-.topbar .topbar-picker ~ .jump-button { margin-left: 0; }
+.topbar .topbar-picker ~ .palette-button { margin-left: 0; }
 
-.jump {
+.palette {
   width: min(36rem, calc(100vw - 2rem));
   max-height: min(32rem, calc(100dvh - 6rem));
   margin: 12vh auto auto;
@@ -96,7 +96,7 @@ kbd {
   &::backdrop { background: rgb(0 0 0 / 0.35); backdrop-filter: blur(2px); }
 }
 
-.jump-search {
+.palette-search {
   display: flex;
   align-items: center;
   gap: 0.65rem;
@@ -124,9 +124,48 @@ kbd {
     }
     &::-webkit-search-cancel-button { display: none; }
   }
+
+  /* Command mode's parts, shown only in it. */
+  .palette-chip {
+    display: none;
+    place-items: center;
+    flex: none;
+    width: 1.6rem;
+    height: 1.6rem;
+    font: 700 0.9rem/1 var(--font-mono);
+    color: var(--accent-strong);
+    background: var(--accent-soft);
+    border-radius: 6px;
+  }
+  .palette-environment {
+    &, &:focus-visible {
+      display: none;
+      flex: none;
+      width: auto;
+      max-width: 40%;
+      height: 2rem;
+      font-size: 0.85rem;
+    }
+  }
 }
 
-.jump-results {
+/* `!` turns the field into a dbt command: a `!` chip in place of the magnifier, the command in monospace, and the
+   environment it runs in beside it. */
+.palette.is-command .palette-search {
+  > i { display: none; }
+  .palette-chip { display: grid; }
+  input[type="search"] { &, &:focus, &:focus-visible { font-family: var(--font-mono); font-size: 0.95rem; } }
+  .palette-environment { &, &:focus-visible { display: block; } }
+}
+
+.palette-command {
+  padding: 0.35rem;
+  .palette-label { font-family: var(--font-mono); font-size: 0.9rem; }
+  .palette-item:disabled { cursor: default; background: none; .palette-label { color: var(--text-faint); } i { color: var(--text-faint); } }
+}
+.palette-command-error { margin: 0.25rem 0.65rem 0.5rem; color: var(--danger); font-size: 0.875rem; }
+
+.palette-results {
   flex: 1;
   min-height: 4rem;
   padding: 0.35rem;
@@ -134,10 +173,10 @@ kbd {
   overscroll-behavior: contain;
 }
 
-.jump-groups { display: flex; flex-direction: column; gap: 0.35rem; }
-.jump-empty { order: 10; }
+.palette-groups { display: flex; flex-direction: column; gap: 0.35rem; }
+.palette-empty { order: 10; }
 
-.jump-group {
+.palette-group {
 
   h2 {
     margin: 0;
@@ -152,7 +191,7 @@ kbd {
   form { margin: 0; }
 }
 
-.jump-item {
+.palette-item {
   display: flex;
   align-items: center;
   gap: 0.7rem;
@@ -168,14 +207,23 @@ kbd {
   cursor: pointer;
 
   i { width: 1.1rem; text-align: center; font-size: 0.85em; color: var(--text-faint); }
-  .jump-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .jump-hint { flex: none; margin-left: auto; font-size: 0.8rem; color: var(--text-faint); }
+  .palette-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .palette-hint {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex: none;
+    margin-left: auto;
+    font-size: 0.8rem;
+    color: var(--text-faint);
+    kbd { font-family: var(--font-mono); }
+  }
   &:hover { text-decoration: none; }
   &.is-active { background: var(--accent-soft); i { color: var(--accent-strong); } }
 }
 
 /* Esc where there's a keyboard; on a touch screen, an × to tap. */
-.jump-close {
+.palette-close {
   display: grid;
   place-items: center;
   padding: 0;
@@ -186,7 +234,7 @@ kbd {
   > i { display: none; }
 }
 @media (hover: none) and (pointer: coarse) {
-  .jump-close {
+  .palette-close {
     width: 2rem;
     height: 2rem;
     margin: -0.4rem -0.5rem -0.4rem 0;
@@ -197,9 +245,9 @@ kbd {
   }
 }
 
-.jump-empty { margin: 0; padding: 1.5rem 1rem; text-align: center; color: var(--text-muted); }
+.palette-empty { margin: 0; padding: 1.5rem 1rem; text-align: center; color: var(--text-muted); }
 
 @media (width < 48rem) {
-  .jump { margin-top: calc(0.75rem + env(safe-area-inset-top)); max-height: calc(100dvh - 1.5rem - env(safe-area-inset-top)); }
-  .jump-search input[type="search"] { &, &:focus, &:focus-visible { font-size: 16px; } }
+  .palette { margin-top: calc(0.75rem + env(safe-area-inset-top)); max-height: calc(100dvh - 1.5rem - env(safe-area-inset-top)); }
+  .palette-search input[type="search"] { &, &:focus, &:focus-visible { font-size: 16px; } }
 }

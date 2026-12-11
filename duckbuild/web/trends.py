@@ -11,6 +11,8 @@ the eighth, entities fold into "Other".
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
+from markupsafe import Markup, escape
+
 from duckbuild.db import Conn
 
 RANGES = (7, 30, 90)
@@ -195,3 +197,12 @@ def run_name(run) -> str:
     if run["job_name"]:
         return run["job_name"]
     return f"dbt {run['first_step']}" if run["first_step"] else "dbt"
+
+
+def run_label(run) -> Markup:
+    """A run's name for a page: run_name, with a dbt command (a custom run, or one whose job was deleted) in
+    monospace."""
+    name = run_name(run)
+    if not run["job_name"] and name.startswith("dbt"):
+        return Markup('<span class="run-command">{}</span>').format(name)
+    return escape(name)

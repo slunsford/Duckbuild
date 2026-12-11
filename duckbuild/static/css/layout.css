@@ -642,7 +642,7 @@
   .rail-animating {
     .sidebar { transition: width 220ms cubic-bezier(0.3, 0.7, 0.3, 1); }
     .has-sidebar .page { transition: margin 220ms cubic-bezier(0.3, 0.7, 0.3, 1), padding 220ms cubic-bezier(0.3, 0.7, 0.3, 1); }
-    .sidebar :is(.brand-name, .jump-field > span, .jump-field kbd, .project-picker-name, .site-nav a > span,
+    .sidebar :is(.brand-name, .palette-field > span, .palette-field kbd, .project-picker-name, .site-nav a > span,
         .sidebar-tools span, .account-name) {
       transition: opacity 160ms, padding 220ms;
     }
@@ -655,7 +655,7 @@
   }
 
   .rail .sidebar {
-    :is(.brand-name, .jump-field > span, .jump-field kbd, .project-picker-name, .site-nav a > span,
+    :is(.brand-name, .palette-field > span, .palette-field kbd, .project-picker-name, .site-nav a > span,
         .sidebar-tools span, .account-name) {
       opacity: 0;
       pointer-events: none;
@@ -687,7 +687,7 @@
   .sidebar-tools .rail-toggle { display: none; }
 
   .sidebar {
-    :is(.brand-name, .jump-field > span, .jump-field kbd, .project-picker-name, .site-nav a > span,
+    :is(.brand-name, .palette-field > span, .palette-field kbd, .project-picker-name, .site-nav a > span,
         .sidebar-tools span, .account-name) {
       opacity: 0;
       pointer-events: none;

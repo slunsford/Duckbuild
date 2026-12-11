@@ -1,4 +1,4 @@
-"""The Settings page's sections, in order: the Settings header links to each, and the jump menu offers each to admins,
+"""The Settings page's sections, in order: the Settings header links to each, and the command palette offers each to admins,
 found by its title or the words after it, which name the settings it holds."""
 
 SETTINGS_SECTIONS = [

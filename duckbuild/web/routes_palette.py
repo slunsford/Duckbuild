@@ -1,10 +1,10 @@
-"""The ⌘K jump menu: every place a person can go, listed once and filtered in the browser as they type."""
+"""The ⌘K command palette: every place a person can go, listed once and filtered in the browser as they type."""
 
 from fastapi import APIRouter
 from fastapi.responses import Response
 
 from duckbuild.web.context import Ctx, Viewer
-from duckbuild.web.routes_docs import docs_title, jump_entries, readable_sites, site_url
+from duckbuild.web.routes_docs import docs_title, palette_entries, readable_sites, site_url
 from duckbuild.web.settings_sections import SETTINGS_SECTIONS
 
 router = APIRouter()
@@ -107,17 +107,17 @@ def _actions(ctx: Ctx, environments: list) -> list[tuple[str, str, str, str, str
     ]
 
 
-@router.get("/jump")
-def jump(ctx: Viewer, docs: str = "") -> Response:
+@router.get("/palette")
+def palette(ctx: Viewer, docs: str = "") -> Response:
     """The menu's entries, as a fragment the dialog loads the first time it opens. On a docs page, `docs` is the
     site's path, and its entries come first."""
     admin = ctx.can("admin")
-    docs_group = jump_entries(ctx, docs) if docs.startswith("/docs/") else None
+    docs_group = palette_entries(ctx, docs) if docs.startswith("/docs/") else None
     several = len(ctx.projects) > 1
     if not ctx.can("operator"):
         # Viewers have the dashboard, docs and their account; jobs, runs and environments are for operators.
         return ctx.render(
-            "_jump.html",
+            "_palette.html",
             pages=[PAGES[0], *_docs_pages(ctx), *[p for p in PAGES if p[0] == "/account"]],
             settings=[],
             actions=_actions(ctx, []),
@@ -136,7 +136,7 @@ def jump(ctx: Viewer, docs: str = "") -> Response:
         " order by p.name, j.name"
     ).fetchall()
     return ctx.render(
-        "_jump.html",
+        "_palette.html",
         # Flights only while the project has a flights environment, as on the Deploy page.
         pages=[
             PAGES[0],

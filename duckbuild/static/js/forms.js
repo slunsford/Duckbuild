@@ -131,7 +131,7 @@ document.addEventListener("keydown", (event) => {
   });
 })();
 
-// A link to a <details> or a popover by its id (/admin/users#invite, from the jump menu) opens it, with its first field
+// A link to a <details> or a popover by its id (/admin/users#invite, from the command palette) opens it, with its first field
 // focused: when the page loads, and when a link on the page changes the hash or names the one already in it.
 (() => {
   const reveal = () => {

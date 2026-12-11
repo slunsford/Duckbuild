@@ -1,4 +1,4 @@
-// The theme: the system's, light or dark. The sidebar's toggle goes through them and the jump menu offers each. A cookie
+// The theme: the system's, light or dark. The sidebar's toggle goes through them and the command palette offers each. A cookie
 // keeps the choice, so the server renders the next page in it; the colors follow the data-theme attribute (tokens.css).
 (() => {
   const root = document.documentElement;

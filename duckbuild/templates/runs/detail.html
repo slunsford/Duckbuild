@@ -8,7 +8,7 @@
 <header class="page-header">
   <div>
     <h1>Run #{{ run.id }} {{ run_status(run.status) }}</h1>
-    <p class="page-subtitle">{% if not run.job_name %}{{ run|run_name }} · {% endif %}{{ run_started(run) }}</p>
+    <p class="page-subtitle">{% if not run.job_name %}{{ run|run_label }} · {% endif %}{{ run_started(run) }}</p>
   </div>
   {% if not finished and ctx.can("operator") %}
   <form method="post" action="/runs/{{ run.id }}/cancel">

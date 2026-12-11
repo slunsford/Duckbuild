@@ -224,7 +224,7 @@ def pages_guide() -> str:
 HEADINGS = re.compile(r"<h([1-6])((?:\s[^>]*)?)>(.*?)</h\1>", re.S | re.I)
 ID = re.compile(r"""\sid=["']([^"']*)["']""")
 # The app's own element ids, which a heading's mustn't take.
-RESERVED_IDS = {"sidebar", "jump", "jump-results", "main", "content", "docs-contents-title"}
+RESERVED_IDS = {"sidebar", "palette", "palette-results", "main", "content", "docs-contents-title"}
 
 
 def slug(text: str) -> str:

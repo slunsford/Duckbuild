@@ -34,7 +34,7 @@ from duckbuild.web import (
     routes_flights,
     routes_github,
     routes_guides,
-    routes_jump,
+    routes_palette,
     routes_portable,
     routes_projects,
     routes_push,
@@ -162,6 +162,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.templates.env.filters["zone"] = schedules.zone_label
     app.state.templates.env.filters["log_line"] = ansi.log_line
     app.state.templates.env.filters["run_name"] = trends.run_name
+    app.state.templates.env.filters["run_label"] = trends.run_label
     app.state.templates.env.filters["task_name"] = lambda task: tasks.NAMES[task["kind"]]
     app.state.templates.env.filters["prose"] = api_reference.prose
     app.state.templates.env.filters["diff_headline"] = diffs.headline
@@ -232,7 +233,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(routes_updates.router)
     app.include_router(routes_admin.public)
     app.include_router(routes_github.router)
-    app.include_router(routes_jump.router)
+    app.include_router(routes_palette.router)
     # Last: /<project>/<environment>/… would otherwise shadow fixed paths such as /runs/{id}.
     app.include_router(routes_reconcile.scoped)
     app.include_router(routes_flights.scoped)

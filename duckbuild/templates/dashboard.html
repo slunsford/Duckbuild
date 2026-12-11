@@ -27,7 +27,7 @@
     {% if active %}
     <ul class="plain-list run-feed">
       {% for r in active %}
-      <li>{{ run_status(r.status) }} <a href="/runs/{{ r.id }}">{{ r|run_name }}</a>
+      <li>{{ run_status(r.status) }} <a href="/runs/{{ r.id }}">{{ r|run_label }}</a>
         <span class="muted">in {{ r.environment_name }}</span>
         <span class="feed-meta">{% if r.started_at %}Started {{ datetime(r.started_at) }}{% else %}Waiting since {{ datetime(r.queued_at) }}{% endif %}</span></li>
       {% endfor %}
@@ -82,7 +82,7 @@
     <tbody>
       {% for r in recent_runs %}
       <tr>
-        <td class="card-head"><a href="/runs/{{ r.id }}">#{{ r.id }}</a> {{ r|run_name }}</td>
+        <td class="card-head"><a href="/runs/{{ r.id }}">#{{ r.id }}</a> {{ r|run_label }}</td>
         <td data-label="Environment"><a href="{{ env_url(r.project_slug, r.slug) }}">{{ r.environment_name }}</a></td>
         <td data-label="Status">{{ run_status(r.status) }}</td>
         <td data-label="Finished">{{ run_trigger(r) }} {{ datetime(r.finished_at or r.queued_at) }}</td>

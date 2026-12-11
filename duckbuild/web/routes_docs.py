@@ -277,8 +277,8 @@ def docs_home(ctx: Viewer) -> Response:
     )
 
 
-def jump_entries(ctx: Ctx, docs_path: str) -> dict[str, Any] | None:
-    """The jump menu's entries for the docs site a page is in: marts and metrics first."""
+def palette_entries(ctx: Ctx, docs_path: str) -> dict[str, Any] | None:
+    """The command palette's entries for the docs site a page is in: marts and metrics first."""
     try:
         row, env, _, base = _site(ctx, docs_path.removeprefix("/docs/"))
         site = _load(ctx, row)
