@@ -155,9 +155,11 @@ class FlightAPI:
     def drop_database(self, name: str) -> None:
         self._rows(f"drop database if exists {ident(name)}")
 
-    def runs(self, flight_id: Any, limit: int = 20) -> list[dict[str, Any]]:
+    def runs(self, flight_id: Any, limit: int = 20, offset: int = 0) -> list[dict[str, Any]]:
+        """The flight's runs, newest first, skipping the newest `offset`."""
         return self._rows(
-            f'select * from MD_LIST_FLIGHT_RUNS(flight_id := {_uuid(flight_id)}, "LIMIT" := {int(limit)})'
+            f"select * from MD_LIST_FLIGHT_RUNS(flight_id := {_uuid(flight_id)},"
+            f' "LIMIT" := {int(limit)}, "OFFSET" := {int(offset)})'
         )
 
     def run(self, flight_id: Any) -> dict[str, Any]:

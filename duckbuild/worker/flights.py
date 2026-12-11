@@ -28,6 +28,8 @@ BUSY_SECONDS = 5.0
 IDLE_SECONDS = 60.0
 # How many of a flight's newest runs each check reads.
 RUNS_READ = 20
+# How many of a flight's older runs each check reads, until it has them all.
+OLDER_RUNS_READ = 200
 # The cron a flight's schedules want in MotherDuck: its MotherDuck schedule's, unless that's paused.
 WANTED_CRON = (
     "select s.cron from flight_schedules s where s.flight_id = f.id and s.in_motherduck and s.enabled"
@@ -1114,6 +1116,11 @@ def follow_environment(worker: Worker, conn: Conn, env: dict[str, Any]) -> None:
                 read_runs(worker, conn, api, flight, token)
             except RunError as e:
                 log.warning("Couldn't read the runs of flight %s: %s", flight["name"], e)
+                continue
+            try:
+                read_older_runs(conn, api, flight)
+            except RunError as e:
+                log.warning("Couldn't read the older runs of flight %s: %s", flight["name"], e)
 
 
 def sync_schedules(conn: Conn, api: Any, env: dict[str, Any]) -> None:
@@ -1264,6 +1271,34 @@ def read_runs(worker: Worker, conn: Conn, api: Any, flight: dict[str, Any], toke
         if values["status"] == "succeeded" and not first and landings.watched(conn, flight["environment_id"]):
             land(conn, api, flight, row["id"], values, text, truncated)
     conn.execute("update flights set checked_at = now() where id = %s", (flight["id"],))
+
+
+def read_older_runs(conn: Conn, api: Any, flight: dict[str, Any]) -> None:
+    """Bring in a page of the flight's older runs, a page each check, until its history here goes back as far as
+    MotherDuck's. Only finished runs come in, without logs, alerts or landings, and a run already known is left as
+    it is. Runs that start in the meantime push older ones down, so a page may overlap the one before, but never
+    skips a run."""
+    offset = flight["older_runs_offset"]
+    if offset is None:
+        return
+    page = api.runs(flight["flight_id"], OLDER_RUNS_READ, offset)
+    for found in page:
+        values = run_values(found)
+        if values["status"] not in flights.FINISHED:
+            continue
+        conn.execute(
+            "insert into flight_runs (flight_id, run_number, run_uuid, status, is_scheduled, flight_version,"
+            " started_by, created_at, started_at, ended_at, exit_code)"
+            " values (%(flight)s, %(run_number)s, %(run_uuid)s, %(status)s, %(is_scheduled)s, %(flight_version)s,"
+            " %(started_by)s, coalesce(%(created_at)s, now()), %(started_at)s, %(ended_at)s, %(exit_code)s)"
+            " on conflict (flight_id, run_number) do nothing",
+            {**values, "flight": flight["id"]},
+        )
+    more = len(page) == OLDER_RUNS_READ
+    conn.execute(
+        "update flights set older_runs_offset = %s where id = %s",
+        (offset + len(page) if more else None, flight["id"]),
+    )
 
 
 def _read_log(api: Any, flight_id: Any, run_number: int, secrets: list[str]) -> tuple[str, bool]:

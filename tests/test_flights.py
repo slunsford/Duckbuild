@@ -148,8 +148,8 @@ class FakeAccount:
         else:
             rows.append(row)
 
-    def runs(self, flight_id, limit=20):
-        return list(reversed(self.run_data[str(flight_id)]))[:limit]
+    def runs(self, flight_id, limit=20, offset=0):
+        return list(reversed(self.run_data[str(flight_id)]))[offset : offset + limit]
 
     def run(self, flight_id):
         name = next(n for n, fid in self.flights.items() if fid == str(flight_id))
@@ -530,6 +530,60 @@ def test_runs_are_followed_and_alert_on_changes(worker, sql, keys, repo):
     assert "failed with exit code 1" in alert["body"] and "oops" in alert["body"]
     to = sql.execute("select email from alert_deliveries order by id desc").fetchone()
     assert to["email"] == "ops@example.com"
+
+
+def test_older_runs_are_read_a_page_at_a_time(worker, sql, keys, repo, monkeypatch):
+    monkeypatch.setattr(flight_work, "RUNS_READ", 2)
+    monkeypatch.setattr(flight_work, "OLDER_RUNS_READ", 3)
+    account = FakeAccount()
+    worker.flight_api = account.open
+    env_id = flights_env(sql, keys)
+    sql.execute(
+        "insert into alert_recipients (environment_id, email) values (%s, 'ops@example.com')", (env_id,)
+    )
+    write_flight(repo, "orders")
+    deploy(worker, sql, env_id)
+    # As if the flight had been taken over from MotherDuck with a history of its own.
+    sql.execute("delete from flight_runs")
+    sql.execute("update flights set checked_at = null")
+    for _ in range(6):
+        account.add_run("orders", "FAILED", exit_code=1)
+
+    def numbers():
+        return [
+            r["run_number"] for r in sql.execute("select run_number from flight_runs order by run_number")
+        ]
+
+    def offset():
+        return sql.execute("select older_runs_offset from flights").fetchone()["older_runs_offset"]
+
+    # The newest runs come in as ever, with logs; then the first page of older ones, without.
+    follow(worker)
+    assert numbers() == [4, 5, 6] and offset() == 3
+    logs = {r["run_number"]: r["log"] for r in sql.execute("select run_number, log from flight_runs")}
+    assert logs == {4: None, 5: "hello", 6: "hello"}
+
+    # A run started meanwhile pushes the older ones down: the next page overlaps, and nothing is skipped. A
+    # running one waits for the newest runs' reading.
+    account.add_run("orders", "RUNNING")
+    follow(worker)
+    assert numbers() == [2, 3, 4, 5, 6, 7] and offset() == 6
+
+    # A short page is the last.
+    follow(worker)
+    assert numbers() == [1, 2, 3, 4, 5, 6, 7]
+    assert offset() is None
+    assert sql.execute("select log from flight_runs where run_number = 1").fetchone()["log"] is None
+    assert sql.execute("select count(*) as n from alerts where kind <> 'reminder'").fetchone()["n"] == 0
+
+    # Once it has them all, only the newest are read.
+    calls = []
+    runs = account.runs
+    account.runs = lambda flight_id, limit=20, offset=0: (
+        calls.append(offset) or runs(flight_id, limit, offset)
+    )
+    follow(worker)
+    assert calls == [0]
 
 
 def test_runs_started_and_cancelled_from_duckbuild(worker, sql, keys, repo, admin):
