@@ -124,7 +124,7 @@ def test_only_so_many_run_at_once():
 
     account.runs = poll
     results = flight_work._run_and_wait(
-        SimpleNamespace(flight_poll_seconds=0),
+        SimpleNamespace(flight_poll_seconds=0, check_stopping=lambda: None),
         account,
         [(n, fid, 60) for n, fid in account.flights.items()],
         SimpleNamespace(cancel_requested=threading.Event()),

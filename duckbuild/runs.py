@@ -85,7 +85,7 @@ def _step(step: list[str] | dict[str, Any]) -> tuple[str, list[str]]:
     """A step's kind and dbt arguments."""
     if isinstance(step, list):
         return job_steps.DBT, step
-    return step["kind"], job_steps.parse(step["command"]) if step["kind"] == job_steps.DBT else []
+    return step["kind"], job_steps.run_args(step)
 
 
 def request_cancel(conn: Conn, run_id: int) -> str | None:
@@ -102,3 +102,13 @@ def request_cancel(conn: Conn, run_id: int) -> str | None:
             "update run_steps set status = 'cancelled' where run_id = %s and status = 'pending'", (run_id,)
         )
     return row["status"] if row else None
+
+
+def waiting_for(conn: Conn, run_id: int) -> dict[str, Any] | None:
+    """What a running run is waiting behind: {run_id} (None for a maintenance task), or None if it isn't waiting."""
+    return conn.execute(
+        "select a.run_id from queue_places p join queue_places a on a.environment_id = p.environment_id"
+        " and a.queue = p.queue and a.id <> p.id and (a.holding or a.id < p.id)"
+        " where p.run_id = %s and not p.holding order by a.holding desc, a.id limit 1",
+        (run_id,),
+    ).fetchone()

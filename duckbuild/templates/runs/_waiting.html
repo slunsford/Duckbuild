@@ -1,0 +1,4 @@
+{# What a running run is waiting behind, before its next step can write. Filled in live. #}
+<p class="run-waiting muted" id="run-waiting"{% if oob %} hx-swap-oob="true"{% endif %}>
+  {%- if waiting %}<i class="fa-regular fa-hourglass-half" aria-hidden="true"></i> Waiting for {% if waiting.run_id %}<a href="/runs/{{ waiting.run_id }}">run #{{ waiting.run_id }}</a>{% else %}a maintenance task{% endif %}{% endif -%}
+</p>

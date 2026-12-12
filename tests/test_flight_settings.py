@@ -1,12 +1,10 @@
 import uuid
-from datetime import timedelta
 
 from duckbuild import runs
-from duckbuild.scheduler import Scheduler
 from duckbuild.worker import flights as flight_work
 from tests.test_flights import FakeAccount, deploy, flights_env, write_flight
 from tests.test_ingest import FLIGHTS, add_connection
-from tests.test_worker import log_text, run_row, shipping_job
+from tests.test_worker import log_text, make_job, run_row, shipping_job
 
 
 def test_deploys_alert_when_they_start_failing_and_recover(worker, sql, keys, repo):
@@ -91,52 +89,57 @@ def test_the_form_sets_flight_config_and_redeploys(app, admin, sql):
     ).fetchall() == [{"kind": "deploy_flights", "trigger": "manual"}]
 
 
-def test_flight_schedules_start_runs(app, admin, sql, settings):
+def test_what_runs_a_flight(app, admin, sql):
     browser, _ = admin
-    add_connection(browser)
-    browser.post("/projects/main/environments", data=FLIGHTS)
-    env = sql.execute("select id from environments where slug = 'ingest'").fetchone()
-    flight_id = sql.execute(
-        "insert into flights (environment_id, name, path, flight_id) values (%s, 'orders', 'flights/orders', %s)"
-        " returning id",
-        (env["id"], str(uuid.uuid4())),
-    ).fetchone()["id"]
-    page = browser.get("/main/ingest/flights/orders").text
-    assert "No schedules yet." in page and "Add a Schedule" in page
+    _flight_page_setup(browser, sql)
+    path = "/main/ingest/flights/orders"
+    page = browser.get(path).text
+    assert "No schedule yet." in page and "Add a Schedule" in page
+
+    # Its own schedule is its cron in MotherDuck, which is in UTC whatever the form says.
     added = browser.post(
-        "/main/ingest/flights/orders/schedules",
+        f"{path}/schedule",
         data={"every": "daily", "at": "06:30", "timezone": "Europe/Paris"},
         follow_redirects=False,
     )
-    assert added.status_code == 303, added.text
-    schedule = sql.execute("select * from flight_schedules").fetchone()
-    assert (schedule["cron"], schedule["timezone"]) == ("30 6 * * *", "Europe/Paris")
-    assert "Europe/Paris" in browser.get("/main/ingest/flights/orders").text
+    assert added.status_code == 303 and added.headers["location"].endswith("#schedule")
+    assert sql.execute("select cron, enabled from flight_schedules").fetchall() == [
+        {"cron": "30 6 * * *", "enabled": True}
+    ]
+    page = browser.get(path).text
+    assert "Daily at 06:30" in page and "Not Scheduled" not in page and "Add a Schedule" not in page
+    # A flight has one, so setting it again replaces it, and one that's paused stays paused.
+    browser.post(f"{path}/schedule/pause")
+    edit = browser.get(f"{path}?edit=1").text
+    assert "Edit Schedule" in edit and 'value="06:30"' in edit
+    bad = browser.post(f"{path}/schedule", data={"every": "cron", "cron": "nope"})
+    assert bad.status_code == 422 and "Edit Schedule" in bad.text and 'value="nope"' in bad.text
+    browser.post(f"{path}/schedule", data={"every": "daily", "at": "07:00"})
+    assert sql.execute("select cron, enabled from flight_schedules").fetchall() == [
+        {"cron": "0 7 * * *", "enabled": False}
+    ]
+    browser.post(f"{path}/schedule/resume")
+    assert sql.execute("select enabled from flight_schedules").fetchone()["enabled"]
+    browser.post(f"{path}/schedule/delete")
+    assert sql.execute("select 1 from flight_schedules").fetchone() is None
 
-    scheduler = Scheduler(settings)
-    later = schedule["next_run_at"] + timedelta(minutes=1)
-    scheduler.fire_flights(sql, later)
-    run = sql.execute("select status, trigger, started_by from flight_runs").fetchone()
-    assert run == {"status": "requested", "trigger": "schedule", "started_by": "Schedule"}
-    # A time is skipped while that run is still going.
-    sql.execute("update flight_schedules set next_run_at = %s", (later,))
-    scheduler.fire_flights(sql, later + timedelta(minutes=1))
-    assert sql.execute("select count(*) as n from flight_runs").fetchone()["n"] == 1
-    page = browser.get("/main/ingest/flights/orders").text
-    assert "Scheduled" in page
-
-    browser.post(f"/main/ingest/flights/orders/schedules/{schedule['id']}/toggle")
-    assert sql.execute("select enabled, next_run_at from flight_schedules").fetchone() == {
-        "enabled": False,
-        "next_run_at": None,
-    }
-    browser.post(f"/main/ingest/flights/orders/schedules/{schedule['id']}/delete")
-    assert (
-        sql.execute(
-            "select count(*) as n from flight_schedules where flight_id = %s", (flight_id,)
-        ).fetchone()["n"]
-        == 0
+    # Each job with a step that runs it is listed with its schedules. One that runs changed flights isn't.
+    env = sql.execute("select id from environments where slug = 'ingest'").fetchone()["id"]
+    hourly = make_job(sql, env, name="Hourly", steps=["run flights --only orders"])
+    make_job(sql, env, name="Others", steps=["run flights --only events"])
+    make_job(sql, env, name="Ship It", steps=["deploy flights", "run flights --changed"])
+    page = browser.get(path).text
+    assert f'<a href="/jobs/{hourly}">Hourly</a>' in page and "Others" not in page and "Ship It" not in page
+    assert "Not Scheduled" in page, "a job without schedules runs only when started"
+    sql.execute(
+        "insert into job_schedules (job_id, cron, timezone, next_run_at)"
+        " values (%s, '0 * * * *', 'Europe/Paris', now())",
+        (hourly,),
     )
+    page = browser.get(path).text
+    assert "Not Scheduled" not in page and "Europe/Paris" in page
+    listed = browser.get("/main/ingest").text
+    assert f'<a href="/jobs/{hourly}">Hourly</a>' in listed and "Not Scheduled" not in listed
 
 
 def test_a_flights_own_recipients(app, admin, sql):
@@ -163,46 +166,6 @@ def test_a_flights_own_recipients(app, admin, sql):
     assert removed.headers["location"].endswith("/flights/orders#alerts")
 
 
-def test_flight_blackouts_skip_scheduled_times(app, admin, sql, settings):
-    browser, _ = admin
-    add_connection(browser)
-    browser.post("/projects/main/environments", data=FLIGHTS)
-    env = sql.execute("select id from environments where slug = 'ingest'").fetchone()
-    sql.execute(
-        "insert into flights (environment_id, name, path, flight_id) values (%s, 'orders', 'flights/orders', %s)",
-        (env["id"], str(uuid.uuid4())),
-    )
-    browser.post(
-        "/main/ingest/flights/orders/schedules", data={"every": "daily", "at": "06:30", "timezone": "UTC"}
-    )
-    bad = browser.post(
-        "/main/ingest/flights/orders/blackouts",
-        data={"starts_at": "06:00", "ends_at": "06:00", "timezone": "UTC", "days": "every_day"},
-    )
-    assert bad.status_code == 422 and "different start and end times" in bad.text
-    added = browser.post(
-        "/main/ingest/flights/orders/blackouts",
-        data={"starts_at": "06:00", "ends_at": "07:00", "timezone": "UTC", "days": "every_day"},
-        follow_redirects=False,
-    )
-    assert added.status_code == 303, added.text
-    assert "Every Day 06:00–07:00 UTC" in browser.get("/main/ingest/flights/orders").text
-
-    schedule = sql.execute("select * from flight_schedules").fetchone()
-    scheduler = Scheduler(settings)
-    scheduler.fire_flights(sql, schedule["next_run_at"] + timedelta(minutes=1))
-    assert sql.execute("select count(*) as n from flight_runs").fetchone()["n"] == 0
-    # The time is used up, so the schedule moves on to tomorrow instead of firing when the window ends.
-    assert (
-        sql.execute("select next_run_at from flight_schedules").fetchone()["next_run_at"]
-        > schedule["next_run_at"]
-    )
-
-    blackout = sql.execute("select id from flight_blackouts").fetchone()
-    browser.post(f"/main/ingest/flights/orders/blackouts/{blackout['id']}/delete")
-    assert sql.execute("select count(*) as n from flight_blackouts").fetchone()["n"] == 0
-
-
 def _flight_page_setup(browser, sql):
     add_connection(browser)
     browser.post("/projects/main/environments", data=FLIGHTS)
@@ -213,88 +176,6 @@ def _flight_page_setup(browser, sql):
         (env["id"], fid),
     )
     return fid
-
-
-def test_a_schedule_moves_to_motherduck_and_back(app, admin, sql, settings):
-    browser, _ = admin
-    fid = _flight_page_setup(browser, sql)
-    page = browser.get("/main/ingest/flights/orders").text
-    assert f"https://app.motherduck.com/flights/flight-{fid}" in page and "Schedule in MotherDuck" in page
-
-    # Checking the box converts the picker to UTC, and remembers where it came from.
-    picker = browser.post(
-        "/main/ingest/flights/orders/schedules/convert",
-        data={"every": "weekdays", "at": "20:00", "timezone": "America/New_York", "in_motherduck": "1"},
-    ).text
-    assert 'value="01:00"' in picker and 'name="timezone" value="UTC"' in picker
-    assert 'name="from_cron" value="0 20 * * 1-5"' in picker and "an hour" in picker
-    # Unchecking it gives the zone and times back.
-    back = browser.post(
-        "/main/ingest/flights/orders/schedules/convert",
-        data={
-            "every": "cron",
-            "cron": "0 1 * * 2-6",
-            "timezone": "UTC",
-            "from_cron": "0 20 * * 1-5",
-            "from_timezone": "America/New_York",
-        },
-    )
-    assert 'value="20:00"' in back.text and "America/New_York" in back.text and "from_cron" not in back.text
-    refused = browser.post(
-        "/main/ingest/flights/orders/schedules/convert",
-        data={
-            "every": "monthly",
-            "day_of_month": "1",
-            "at": "00:30",
-            "timezone": "Europe/Berlin",
-            "in_motherduck": "1",
-        },
-    ).text
-    assert (
-        "a day not every month has" in refused
-        and "checked" not in refused.split("Schedule in MotherDuck")[0][-200:]
-    )
-
-    # Saved without the page's script, the server converts it itself.
-    browser.post(
-        "/main/ingest/flights/orders/schedules",
-        data={"every": "weekdays", "at": "20:00", "timezone": "America/New_York", "in_motherduck": "1"},
-    )
-    md = sql.execute("select * from flight_schedules").fetchone()
-    assert (md["cron"], md["timezone"], md["in_motherduck"], md["next_run_at"]) == (
-        "0 1 * * 2-6",
-        "UTC",
-        True,
-        None,
-    )
-    assert (md["from_cron"], md["from_timezone"]) == ("0 20 * * 1-5", "America/New_York")
-    # The scheduler leaves it to MotherDuck.
-    Scheduler(settings).fire_flights(sql, md["created_at"] + timedelta(days=8))
-    assert sql.execute("select count(*) as n from flight_runs").fetchone()["n"] == 0
-
-    # Only one can run there: the box is off on another, and the server refuses it too.
-    page = browser.get("/main/ingest/flights/orders").text
-    assert "already is" in page and "MotherDuck" in page
-    second = browser.post(
-        "/main/ingest/flights/orders/schedules",
-        data={"every": "daily", "at": "06:00", "timezone": "UTC", "in_motherduck": "1"},
-    )
-    assert second.status_code == 422 and "Only one schedule can be in MotherDuck" in second.text
-
-    # Its edit form holds it in UTC with the box checked; saved unchecked and unchanged, it gets its zone back.
-    edit = browser.get(f"/main/ingest/flights/orders?edit={md['id']}").text
-    assert "Edit Schedule" in edit and 'name="from_timezone" value="America/New_York"' in edit
-    browser.post(
-        f"/main/ingest/flights/orders/schedules/{md['id']}",
-        data={"every": "cron", "cron": "0 1 * * 2-6", "timezone": "UTC"},
-    )
-    moved = sql.execute("select * from flight_schedules").fetchone()
-    assert (moved["cron"], moved["timezone"], moved["in_motherduck"]) == (
-        "0 20 * * 1-5",
-        "America/New_York",
-        False,
-    )
-    assert moved["next_run_at"] is not None
 
 
 def test_the_worker_keeps_motherduck_in_step(worker, sql, keys, repo):
@@ -311,7 +192,7 @@ def test_the_worker_keeps_motherduck_in_step(worker, sql, keys, repo):
             flight_work.sync_schedules(sql, api, {"id": env_id})
 
     sql.execute(
-        "insert into flight_schedules (flight_id, cron, in_motherduck) values (%s, '0 6 * * *', true)",
+        "insert into flight_schedules (flight_id, cron) values (%s, '0 6 * * *')",
         (flight["id"],),
     )
     sync()
@@ -355,14 +236,14 @@ def test_the_worker_keeps_motherduck_in_step(worker, sql, keys, repo):
         (fid, "0 7 * * *"),
     ]
 
-    # A cron set in MotherDuck on a flight with none here becomes its MotherDuck schedule.
+    # A cron set in MotherDuck on a flight with none here becomes its schedule.
     sql.execute("delete from flight_schedules")
     sync()
     assert fid not in account.crons
     account.crons[fid] = ("15 3 * * *", "ACTIVE")
     sync()
-    taken = sql.execute("select cron, timezone, in_motherduck, enabled from flight_schedules").fetchone()
-    assert taken == {"cron": "15 3 * * *", "timezone": "UTC", "in_motherduck": True, "enabled": True}
+    taken = sql.execute("select cron, enabled from flight_schedules").fetchone()
+    assert taken == {"cron": "15 3 * * *", "enabled": True}
 
     # Deployed again under a new id, the flight gets its cron back.
     account.delete(fid)

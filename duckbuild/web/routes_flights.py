@@ -1,18 +1,17 @@
 """An environment's flights: deploying them, their pages, and their runs in MotherDuck."""
 
-from datetime import UTC, datetime
-from typing import Annotated, Any
+from typing import Any, Literal
 from urllib.parse import quote
 
-from fastapi import APIRouter, Form
+from fastapi import APIRouter
 from fastapi.responses import RedirectResponse, Response
 
-from duckbuild import audit, flight_charts, flights, moves, operations, schedules
+from duckbuild import flight_charts, flight_starts, flights, moves, operations, schedules
 from duckbuild.db import Conn
 from duckbuild.schedules import ScheduleError
 from duckbuild.web.context import Admin, Ctx, NotFound, Operator
 from duckbuild.web.routes_alerts import recipients_for
-from duckbuild.web.routes_schedules import _posted_schedule, blackouts_for, posted_blackout
+from duckbuild.web.routes_schedules import _posted_schedule
 
 # The Deploy page's Flights tab, at /runs/flights.
 router = APIRouter()
@@ -33,37 +32,15 @@ FLIGHT_FROM = (
 
 
 def environment_flights(conn: Conn, env_id: int) -> list[dict[str, Any]]:
-    """The environment's flights, each with its schedules (see _with_schedules)."""
-    return _with_schedules(
-        conn,
-        conn.execute(
-            f"select {FLIGHT_COLUMNS} {FLIGHT_FROM} where f.environment_id = %s order by f.missing_since nulls first,"
-            " lower(f.name)",
-            (env_id,),
-        ).fetchall(),
-    )
-
-
-def _with_schedules(conn: Conn, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Give each flight its schedules' descriptions, its next scheduled run, and whether to remind people to
-    schedule it."""
-    found: dict[int, list[dict[str, Any]]] = {}
-    for s in conn.execute(
-        "select flight_id, cron, timezone, enabled, in_motherduck, next_run_at from flight_schedules"
-        " where flight_id = any(%s) order by id",
-        ([f["id"] for f in rows],),
-    ):
-        found.setdefault(s["flight_id"], []).append(s)
-    now = datetime.now(UTC)
-    for f in rows:
-        mine = found.get(f["id"], [])
-        f["schedules"] = [
-            {"description": schedules.describe(s["cron"]), "timezone": s["timezone"], "enabled": s["enabled"]}
-            for s in mine
-        ]
-        times = [next_at(s, now) for s in mine]
-        f["next_at"] = min((t for t in times if t is not None), default=None)
-        f["remind"] = f["remind_to_schedule"] and not mine and f["missing_since"] is None
+    """The environment's flights, each with what runs it (see flight_starts.add_to) and whether to remind people that
+    nothing does."""
+    rows = conn.execute(
+        f"select {FLIGHT_COLUMNS} {FLIGHT_FROM} where f.environment_id = %s order by f.missing_since nulls first,"
+        " lower(f.name)",
+        (env_id,),
+    ).fetchall()
+    for f in flight_starts.add_to(conn, env_id, rows):
+        f["remind"] = f["remind_to_schedule"] and f["unscheduled"] and f["missing_since"] is None
     return rows
 
 
@@ -283,47 +260,17 @@ def delete_left_behind(project: str, slug: str, left_id: int, ctx: Admin) -> Res
     return RedirectResponse(f"{ctx.env_path(project, slug)}#moved-flights", status_code=303)
 
 
-def next_at(schedule: dict[str, Any], now: datetime) -> datetime | None:
-    """When a flight's schedule next starts it, or None while it's paused. Duckbuild's scheduler keeps its next time;
-    MotherDuck's is worked out the same way, in UTC."""
-    if not schedule["enabled"]:
-        return None
-    if schedule["in_motherduck"]:
-        return schedules.next_run(schedule["cron"], "UTC", now)
-    return schedule["next_run_at"]
-
-
-def flight_schedules(conn: Conn, flight_id: int) -> list[dict[str, Any]]:
-    """A flight's schedules, oldest first, each with its description and next time."""
-    now = datetime.now(UTC)
-    return [
-        {**s, "description": schedules.describe(s["cron"]), "next_at": next_at(s, now)}
-        for s in conn.execute("select * from flight_schedules where flight_id = %s order by id", (flight_id,))
-    ]
-
-
-def _in_motherduck(rows: list[dict[str, Any]], editing: int | None) -> dict[str, Any] | None:
-    """The schedule in MotherDuck, unless it's the one being edited, so the box is off on the others."""
-    return next((s for s in rows if s["in_motherduck"] and s["id"] != editing), None)
-
-
 @scoped.get("/{slug}/flights/{name}")
-def show_flight(project: str, slug: str, name: str, ctx: Operator, edit: int | None = None) -> Response:
-    """The flight's page. With edit, that schedule becomes its form, to change it in place."""
-    if edit is None:
+def show_flight(project: str, slug: str, name: str, ctx: Operator, edit: bool = False) -> Response:
+    """The flight's page. With edit, its schedule becomes its form, to change it in place."""
+    if not edit:
         return _flight_page(ctx, project, slug, name)
-    _, schedule = _flight_schedule(ctx, project, slug, name, edit)
-    return _flight_page(ctx, project, slug, name, editing=edit, form=_schedule_form(schedule))
-
-
-def _schedule_form(schedule: dict[str, Any]) -> dict[str, Any]:
-    """A stored schedule as the picker's choices, with where it runs and what it was converted from."""
-    form = schedules.form_for(schedule["cron"], schedule["timezone"])
-    if schedule["in_motherduck"]:
-        form["in_motherduck"] = "1"
-        if schedule["from_cron"]:
-            form |= {"from_cron": schedule["from_cron"], "from_timezone": schedule["from_timezone"]}
-    return form
+    schedule = flight_starts.schedule_of(ctx.conn, _flight(ctx.conn, project, slug, name)["id"])
+    if schedule is None:
+        raise NotFound()
+    return _flight_page(
+        ctx, project, slug, name, editing=True, form=schedules.form_for(schedule["cron"], "UTC")
+    )
 
 
 def _flight_page(
@@ -332,7 +279,7 @@ def _flight_page(
     slug: str,
     name: str,
     *,
-    editing: int | None = None,
+    editing: bool = False,
     form=None,
     errors=None,
     status: int = 200,
@@ -346,7 +293,7 @@ def _flight_page(
     moved = ctx.conn.execute(
         "select * from flight_moves where flight_id = %s order by moved_at desc", (flight["id"],)
     ).fetchall()
-    rows = flight_schedules(ctx.conn, flight["id"])
+    flight_starts.add_to(ctx.conn, flight["environment_id"], [flight])
     return ctx.render(
         "flights/detail.html",
         flight=flight,
@@ -357,11 +304,13 @@ def _flight_page(
         recipients=recipients_for(ctx.conn, flight_id=flight["id"]),
         inherited_recipients=recipients_for(ctx.conn, environment_id=flight["environment_id"]),
         project_recipients=recipients_for(ctx.conn, project_id=flight["project_id"]),
-        schedules=rows,
         editing=editing,
-        motherduck_taken=_in_motherduck(rows, editing),
-        blackouts=blackouts_for(ctx.conn, "flight_blackouts", "flight_id", flight["id"]),
-        **_picker_choices(),
+        # MotherDuck's cron is in UTC, the only zone it reads.
+        utc_only=True,
+        weekdays=schedules.WEEKDAYS,
+        frequencies=schedules.FREQUENCIES,
+        hour_steps=schedules.HOUR_STEPS,
+        minute_steps=schedules.MINUTE_STEPS,
         form=form or {},
         errors=errors or {},
         status_code=status,
@@ -383,171 +332,47 @@ def _with_moves(recent: list[dict[str, Any]], moved: list[dict[str, Any]]) -> li
     return rows
 
 
-def _picker_choices() -> dict[str, Any]:
-    return {
-        "day_sets": schedules.DAY_SETS,
-        "weekdays": schedules.WEEKDAYS,
-        "frequencies": schedules.FREQUENCIES,
-        "hour_steps": schedules.HOUR_STEPS,
-        "minute_steps": schedules.MINUTE_STEPS,
-        "timezones": schedules.timezones(),
-    }
-
-
-def _came_from(form: dict[str, Any], cron: str) -> tuple[str, str] | None:
-    """The schedule a UTC one was converted from, if the form carries one and the times weren't changed since."""
-    from_cron, from_timezone = form.get("from_cron", ""), form.get("from_timezone", "")
-    if not (from_cron and from_timezone):
-        return None
-    try:
-        return (from_cron, from_timezone) if schedules.to_utc(from_cron, from_timezone)[0] == cron else None
-    except ScheduleError:
-        return None
-
-
-def _placed(
-    form: dict[str, Any], cron: str, timezone: str, schedule: dict[str, Any] | None = None
-) -> tuple[str, str, bool, tuple[str, str] | None]:
-    """Where a submitted schedule runs, and its cron and zone there: one for MotherDuck is converted to UTC if the
-    page's script didn't already, and one moved back to Duckbuild unchanged gets its own zone and times again."""
-    if form.get("in_motherduck"):
-        if timezone != "UTC":
-            utc, _ = schedules.to_utc(cron, timezone)
-            return utc, "UTC", True, (cron, timezone)
-        return cron, timezone, True, _came_from(form, cron)
-    if (
-        schedule
-        and schedule["in_motherduck"]
-        and schedule["from_cron"]
-        and (cron, timezone) == (schedule["cron"], schedule["timezone"])
-    ):
-        return schedule["from_cron"], schedule["from_timezone"], False, None
-    return cron, timezone, False, None
-
-
-@scoped.post("/{slug}/flights/{name}/schedules/convert")
-async def convert_flight_schedule(project: str, slug: str, name: str, ctx: Operator) -> Response:
-    """The picker again after Schedule in MotherDuck is checked or unchecked: in UTC once checked, and back in the zone
-    it was converted from once unchecked, if the times weren't changed in between."""
-    flight = _flight(ctx.conn, project, slug, name)
-    data = await ctx.request.form()
-    form: dict[str, Any] = {k: str(v) for k, v in data.items() if k != "days"}
-    days = [str(d) for d in data.getlist("days")]
-    editing = int(form["editing"]) if form.get("editing", "").isdigit() else None
-    note = error = None
-    try:
-        cron = schedules.build_cron(form, days)
-        timezone = form.get("timezone", "UTC").strip() or "UTC"
-        if form.get("in_motherduck"):
-            if timezone != "UTC":
-                utc, note = schedules.to_utc(cron, timezone)
-                form = schedules.form_for(utc, "UTC") | {
-                    "in_motherduck": "1",
-                    "from_cron": cron,
-                    "from_timezone": timezone,
-                }
-        elif came_from := _came_from(form, cron):
-            form = schedules.form_for(*came_from)
-        else:
-            form = {k: v for k, v in form.items() if k not in ("from_cron", "from_timezone")}
-    except ScheduleError as e:
-        error = str(e)
-        form = {**form, "in_motherduck": ""}
-    form.setdefault("days", days)
-    rows = flight_schedules(ctx.conn, flight["id"])
-    return ctx.render(
-        "flights/_schedule_picker.html",
-        url=flight_url(flight, ctx.env_path(flight["project_slug"], flight["slug"])),
-        form=form,
-        editing=editing,
-        motherduck_taken=_in_motherduck(rows, editing),
-        conversion_note=note,
-        conversion_error=error,
-        **_picker_choices(),
-    )
-
-
-@scoped.post("/{slug}/flights/{name}/schedules")
-async def add_flight_schedule(project: str, slug: str, name: str, ctx: Operator) -> Response:
-    flight = _flight(ctx.conn, project, slug, name)
-    form_state, result = await _posted_schedule(ctx)
+def _schedule_page(flight: dict[str, Any], ctx: Ctx) -> Response:
     url = flight_url(flight, ctx.env_path(flight["project_slug"], flight["slug"]))
+    return RedirectResponse(f"{url}#schedule", status_code=303)
+
+
+@scoped.post("/{slug}/flights/{name}/schedule")
+async def set_flight_schedule(project: str, slug: str, name: str, ctx: Operator) -> Response:
+    """Set the flight's schedule in MotherDuck, whether or not it has one."""
+    flight = _flight(ctx.conn, project, slug, name)
+    form_state, result = await _posted_schedule(ctx, timezone="UTC")
+    assert ctx.user is not None
     try:
         if isinstance(result, ScheduleError):
             raise result
-        cron, timezone, in_motherduck, came_from = _placed(form_state, result[0], result[1])
-        assert ctx.user is not None
-        operations.add_flight_schedule(
-            ctx.conn, flight, cron, timezone, ctx.user["id"], in_motherduck=in_motherduck, came_from=came_from
-        )
+        operations.set_flight_schedule(ctx.conn, flight, result[0], ctx.user["id"])
     except ScheduleError as e:
-        return _flight_page(
-            ctx, project, slug, name, form=form_state, errors={"schedule": str(e)}, status=422
-        )
-    return RedirectResponse(f"{url}#schedules", status_code=303)
-
-
-@scoped.post("/{slug}/flights/{name}/schedules/{schedule_id}")
-async def update_flight_schedule(
-    project: str, slug: str, name: str, schedule_id: int, ctx: Operator
-) -> Response:
-    flight, schedule = _flight_schedule(ctx, project, slug, name, schedule_id)
-    form_state, result = await _posted_schedule(ctx)
-    url = flight_url(flight, ctx.env_path(flight["project_slug"], flight["slug"]))
-    try:
-        if isinstance(result, ScheduleError):
-            raise result
-        cron, timezone, in_motherduck, came_from = _placed(form_state, result[0], result[1], schedule)
-        assert ctx.user is not None
-        operations.update_flight_schedule(
-            ctx.conn,
-            schedule,
-            cron,
-            timezone,
-            ctx.user["id"],
-            in_motherduck=in_motherduck,
-            came_from=came_from,
-        )
-    except ScheduleError as e:
+        has_one = flight_starts.schedule_of(ctx.conn, flight["id"]) is not None
         return _flight_page(
             ctx,
             project,
             slug,
             name,
-            editing=schedule_id,
+            editing=has_one,
             form=form_state,
             errors={"schedule": str(e)},
             status=422,
         )
-    return RedirectResponse(f"{url}#schedules", status_code=303)
+    return _schedule_page(flight, ctx)
 
 
-def _flight_schedule(ctx: Ctx, project: str, slug: str, name: str, schedule_id: int):
+@scoped.post("/{slug}/flights/{name}/schedule/{action}")
+def change_flight_schedule(
+    project: str, slug: str, name: str, action: Literal["pause", "resume", "delete"], ctx: Operator
+) -> Response:
     flight = _flight(ctx.conn, project, slug, name)
-    schedule = ctx.conn.execute(
-        "select * from flight_schedules where id = %s and flight_id = %s", (schedule_id, flight["id"])
-    ).fetchone()
-    if schedule is None:
-        raise NotFound()
-    return flight, schedule
-
-
-@scoped.post("/{slug}/flights/{name}/schedules/{schedule_id}/toggle")
-def toggle_flight_schedule(project: str, slug: str, name: str, schedule_id: int, ctx: Operator) -> Response:
-    flight, schedule = _flight_schedule(ctx, project, slug, name, schedule_id)
     assert ctx.user is not None
-    operations.set_flight_schedule_enabled(ctx.conn, schedule, not schedule["enabled"], ctx.user["id"])
-    url = flight_url(flight, ctx.env_path(flight["project_slug"], flight["slug"]))
-    return RedirectResponse(f"{url}#schedules", status_code=303)
-
-
-@scoped.post("/{slug}/flights/{name}/schedules/{schedule_id}/delete")
-def delete_flight_schedule(project: str, slug: str, name: str, schedule_id: int, ctx: Operator) -> Response:
-    flight, schedule = _flight_schedule(ctx, project, slug, name, schedule_id)
-    assert ctx.user is not None
-    operations.delete_flight_schedule(ctx.conn, schedule, ctx.user["id"])
-    url = flight_url(flight, ctx.env_path(flight["project_slug"], flight["slug"]))
-    return RedirectResponse(f"{url}#schedules", status_code=303)
+    if action == "delete":
+        operations.delete_flight_schedule(ctx.conn, flight, ctx.user["id"])
+    else:
+        operations.set_flight_schedule_enabled(ctx.conn, flight, action == "resume", ctx.user["id"])
+    return _schedule_page(flight, ctx)
 
 
 @scoped.post("/{slug}/flights/{name}/run")
@@ -588,46 +413,3 @@ def cancel_flight_run(project: str, slug: str, name: str, run_id: int, ctx: Oper
     operations.cancel_flight_run(ctx.conn, run["id"], ctx.user["id"])
     url = flight_url(flight, ctx.env_path(flight["project_slug"], flight["slug"]))
     return RedirectResponse(f"{url}/runs/{run_id}", status_code=303)
-
-
-@scoped.post("/{slug}/flights/{name}/blackouts")
-def add_flight_blackout(
-    project: str,
-    slug: str,
-    name: str,
-    ctx: Operator,
-    starts_at: Annotated[str, Form()],
-    ends_at: Annotated[str, Form()],
-    timezone: Annotated[str, Form()],
-    days: Annotated[str, Form()],
-) -> Response:
-    flight = _flight(ctx.conn, project, slug, name)
-    form, window = posted_blackout(starts_at, ends_at, timezone, days)
-    if isinstance(window, str):
-        return _flight_page(ctx, project, slug, name, form=form, errors={"blackout": window}, status=422)
-    start, end, timezone, days = window
-    ctx.conn.execute(
-        "insert into flight_blackouts (flight_id, timezone, days, starts_at, ends_at) values (%s, %s, %s, %s, %s)",
-        (flight["id"], timezone, days, start, end),
-    )
-    assert ctx.user is not None
-    audit.record(ctx.conn, ctx.user["id"], "flight.blackout.create", "flight", flight["id"], form)
-    url = flight_url(flight, ctx.env_path(flight["project_slug"], flight["slug"]))
-    return RedirectResponse(f"{url}#blackouts", status_code=303)
-
-
-@scoped.post("/{slug}/flights/{name}/blackouts/{blackout_id}/delete")
-def delete_flight_blackout(project: str, slug: str, name: str, blackout_id: int, ctx: Operator) -> Response:
-    flight = _flight(ctx.conn, project, slug, name)
-    row = ctx.conn.execute(
-        "delete from flight_blackouts where id = %s and flight_id = %s returning id",
-        (blackout_id, flight["id"]),
-    ).fetchone()
-    if row is None:
-        raise NotFound()
-    assert ctx.user is not None
-    audit.record(
-        ctx.conn, ctx.user["id"], "flight.blackout.delete", "flight", flight["id"], {"blackout": blackout_id}
-    )
-    url = flight_url(flight, ctx.env_path(flight["project_slug"], flight["slug"]))
-    return RedirectResponse(f"{url}#blackouts", status_code=303)

@@ -71,6 +71,11 @@
   .log-stopped { color: var(--ansi-red); font-weight: 700; }
 }
 
+.run-waiting {
+  margin: 0.75rem 0 0;
+  &:empty { display: none; }
+}
+
 .step-list {
   margin: 0;
   padding-left: 1.5rem;

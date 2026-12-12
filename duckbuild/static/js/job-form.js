@@ -29,3 +29,94 @@
   init();
   document.addEventListener("htmx:load", init);
 })();
+
+// Run Flights steps. Each row's settings are written into its hidden line, which is what the form sends: e.g.
+// run flights --only orders customers --at-once 2. A step that runs only the flights that changed stops the run when
+// one fails unless told otherwise, and any other goes on, as duckbuild/steps.py has it.
+(() => {
+  const quote = (name) => (/^[\w@%+=:,./-]+$/.test(name) ? name : `'${name.replaceAll("'", `'"'"'`)}'`);
+  const usual = (which) => (which === "changed" ? "stop" : "build");
+
+  const drawChoices = (row) => {
+    const box = row.querySelector("[data-flight-choices]");
+    if (!box) return;
+    const environment = document.querySelector("[data-job-environment]")?.value;
+    const names = JSON.parse(document.querySelector("[data-flight-names]").textContent)[environment] || [];
+    const chosen = JSON.parse(box.dataset.chosen);
+    for (const old of box.querySelectorAll("label, p")) old.remove();
+    for (const name of [...new Set([...names, ...chosen])]) {
+      const label = document.createElement("label");
+      label.className = "check";
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.value = name;
+      input.checked = chosen.includes(name);
+      label.append(input, ` ${name}`);
+      box.append(label);
+    }
+    if (!box.querySelector("label")) {
+      const none = document.createElement("p");
+      none.className = "muted";
+      none.textContent = "No flights deployed yet.";
+      box.append(none);
+    }
+  };
+
+  const write = (row) => {
+    const which = row.querySelector("[data-which]")?.value ?? "changed";
+    const box = row.querySelector("[data-flight-choices]");
+    const atOnce = row.querySelector("[data-at-once]").value.trim();
+    const ifOneFails = row.querySelector("[data-if-one-fails]").value;
+    const words = ["run flights"];
+    if (which === "changed") words.push("--changed");
+    if (which === "chosen") words.push("--only", ...JSON.parse(box.dataset.chosen).map(quote));
+    if (atOnce) words.push("--at-once", quote(atOnce));
+    if (ifOneFails !== usual(which)) words.push("--if-one-fails", ifOneFails);
+    if (box) box.hidden = which !== "chosen";
+    row.querySelector('input[name="steps"]').value = words.join(" ");
+  };
+
+  const init = () => {
+    for (const row of document.querySelectorAll("[data-step-rows] [data-run-flights]")) {
+      if (!row.querySelector("[data-flight-choices] :is(label, p)")) drawChoices(row);
+    }
+  };
+  init();
+  document.addEventListener("htmx:load", init);
+
+  // Before the form hears of the change, so what it compares or sends is the new line.
+  document.addEventListener(
+    "input",
+    (event) => {
+      const row = event.target.closest?.("[data-run-flights]");
+      if (!row) return;
+      if (event.target.matches("[data-which]")) {
+        row.querySelector("[data-if-one-fails]").value = usual(event.target.value);
+      }
+      if (event.target.matches('[data-flight-choices] input[type="checkbox"]')) {
+        const box = row.querySelector("[data-flight-choices]");
+        box.dataset.chosen = JSON.stringify([...box.querySelectorAll("input:checked")].map((i) => i.value));
+      }
+      write(row);
+    },
+    true,
+  );
+  document.addEventListener("change", (event) => {
+    if (event.target.matches?.("[data-job-environment]")) {
+      for (const row of document.querySelectorAll("[data-step-rows] [data-run-flights]")) drawChoices(row);
+    }
+  });
+  document.addEventListener("click", (event) => {
+    if (!event.target.closest('[data-add-step="run_flights"]')) return;
+    // forms.js has added the row by now: its listener is on the document too, and was there first.
+    setTimeout(() => {
+      init();
+      // A scheduled job that runs flights builds what they loaded, unless it's told not to.
+      const landed = document.querySelector('input[name="landed_only"]');
+      if (landed && !landed.checked) {
+        landed.checked = true;
+        landed.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    });
+  });
+})();

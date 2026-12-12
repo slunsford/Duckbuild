@@ -9,11 +9,11 @@ import logging
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from typing import Any, LiteralString
+from typing import Any
 
 from psycopg.rows import dict_row
 
-from duckbuild import db, landings, reconcile, runs, schedules
+from duckbuild import db, landings, reconcile, runs, schedules, steps
 from duckbuild.db import Conn
 from duckbuild.settings import Settings
 
@@ -39,14 +39,14 @@ class Scheduler:
         return Conn.connect(self.settings.database_url, autocommit=True, row_factory=dict_row)
 
     def tick(self, conn: Conn) -> int:
-        """Fire every due job and flight schedule. Returns how many were handled."""
+        """Fire every due job schedule. Returns how many were handled."""
         now = self.now()
         self.fill_next_times(conn, now)
         handled = 0
         with conn.transaction():
             due = conn.execute(
                 "select s.*, j.enabled as job_enabled, j.name as job_name, j.environment_id, j.landed_only,"
-                " j.other_sources"
+                " j.other_sources, j.steps"
                 " from job_schedules s join jobs j on j.id = s.job_id"
                 " where s.enabled and not j.schedules_paused and s.next_run_at <= %s"
                 " order by s.next_run_at for update of s skip locked",
@@ -54,52 +54,6 @@ class Scheduler:
             ).fetchall()
             for schedule in due:
                 self.fire(conn, schedule, now)
-                handled += 1
-        return handled + self.fire_flights(conn, now)
-
-    def fire_flights(self, conn: Conn, now: datetime) -> int:
-        """Start flights whose schedules are due. Like a job, a flight isn't started again while a run of it is
-        still starting or going, and after downtime a missed time runs once."""
-        handled = 0
-        with conn.transaction():
-            due = conn.execute(
-                "select s.*, f.name, f.missing_since from flight_schedules s join flights f on f.id = s.flight_id"
-                " where s.enabled and f.flight_id is not null and not s.in_motherduck and s.next_run_at <= %s order by s.next_run_at for update of s skip locked",
-                (now,),
-            ).fetchall()
-            for schedule in due:
-                busy = conn.execute(
-                    "select run_number from flight_runs where flight_id = %s"
-                    " and status in ('requested', 'pending', 'running') limit 1",
-                    (schedule["flight_id"],),
-                ).fetchone()
-                if blackout := self._blackout(
-                    conn, "flight_blackouts", "flight_id", schedule["flight_id"], now
-                ):
-                    log.info(
-                        "Flight schedule %s for %s: skipped, inside the blackout window %s",
-                        schedule["id"],
-                        schedule["name"],
-                        blackout.label(),
-                    )
-                elif busy:
-                    log.info(
-                        "Flight schedule %s for %s: skipped, a run is still going",
-                        schedule["id"],
-                        schedule["name"],
-                    )
-                else:
-                    conn.execute(
-                        "insert into flight_runs (flight_id, trigger, schedule_id, started_by)"
-                        " values (%s, 'schedule', %s, 'Schedule')",
-                        (schedule["flight_id"], schedule["id"]),
-                    )
-                    conn.execute(f"notify {runs.NOTIFY_CHANNEL}")
-                    log.info("Flight schedule %s for %s: started", schedule["id"], schedule["name"])
-                conn.execute(
-                    "update flight_schedules set next_run_at = %s, last_fired_at = %s where id = %s",
-                    (schedules.next_run(schedule["cron"], schedule["timezone"], now), now, schedule["id"]),
-                )
                 handled += 1
         return handled
 
@@ -141,7 +95,7 @@ class Scheduler:
         outcome, reason, run_id = "queued", None, None
         if not schedule["job_enabled"]:
             outcome, reason = "skipped", "The job is disabled."
-        elif blackout := self._blackout(conn, "job_blackouts", "job_id", schedule["job_id"], now):
+        elif blackout := self._blackout(conn, schedule["job_id"], now):
             outcome, reason = "skipped", f"Inside the blackout window {blackout.label()}."
         elif active := conn.execute(
             "select id, status::text as status from runs"
@@ -153,6 +107,7 @@ class Scheduler:
         elif (
             schedule["landed_only"]
             and not schedule["other_sources"]
+            and not any(s["kind"] in (steps.DEPLOY_FLIGHTS, steps.RUN_FLIGHTS) for s in schedule["steps"])
             and not landings.anything_landed(
                 conn, {"id": schedule["job_id"], "environment_id": schedule["environment_id"]}, now
             )
@@ -183,13 +138,11 @@ class Scheduler:
             f" ({reason})" if reason else "",
         )
 
-    def _blackout(
-        self, conn: Conn, table: LiteralString, column: LiteralString, owner_id: int, moment: datetime
-    ) -> schedules.Blackout | None:
-        """The first of a job's or a flight's blackout windows that covers the moment, if any does."""
+    def _blackout(self, conn: Conn, job_id: int, moment: datetime) -> schedules.Blackout | None:
+        """The first of a job's blackout windows that covers the moment, if any does."""
         for row in conn.execute(
-            f"select timezone, days::text as days, starts_at, ends_at from {table} where {column} = %s",
-            (owner_id,),
+            "select timezone, days::text as days, starts_at, ends_at from job_blackouts where job_id = %s",
+            (job_id,),
         ).fetchall():
             blackout = schedules.Blackout(**row)
             if blackout.covers(moment):

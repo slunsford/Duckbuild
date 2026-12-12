@@ -506,8 +506,8 @@ def _check_job(check: _Checker, j: dict[str, Any], env_where: str) -> dict[str, 
     }
     if values["on_pull_request"] and values["on_merges_and_releases"]:
         check.problem(where, "it starts more than one way; a job runs on pull requests or on merges.")
-    if values["on_pull_request"] and any(steps.kind_of(line) for line in job_steps):
-        check.problem(where, "a CI job runs dbt only.")
+    if values["on_pull_request"] and not step_errors and (why := steps.pull_request_problem(job_steps)):
+        check.problem(where, why)
     if values["landed_only"] and (values["on_pull_request"] or values["on_merges_and_releases"]):
         check.problem(where, "only a scheduled job can build only what landed.")
     found = []

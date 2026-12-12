@@ -52,10 +52,7 @@ def test_flights_move_to_another_account_with_their_history(worker, sql, keys, r
     old.crons[first_id] = ("0 6 * * *", "ACTIVE")
     follow(worker)
     flight = sql.execute("select * from flights").fetchone()
-    sql.execute(
-        "insert into flight_schedules (flight_id, cron, timezone, next_run_at) values (%s, '0 7 * * *', 'UTC', now())",
-        (flight["id"],),
-    )
+    assert sql.execute("select enabled from flight_schedules").fetchone()["enabled"]
 
     page = browser.get("/main/ingest/move/flights").text
     assert "Production" in page and "orders" in page

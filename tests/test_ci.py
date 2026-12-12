@@ -11,6 +11,7 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from duckbuild import ci, github, runs, sealing, steps, tasks
 from duckbuild.worker import git as worker_git
+from duckbuild.worker import places
 from duckbuild.worker.motherduck import CREATED
 from tests.conftest import git
 from tests.test_worker import log_text, make_env, make_job, run_row, task_log, task_row
@@ -596,11 +597,15 @@ def test_a_cleanup_waits_for_a_running_build_in_its_environment(sql, keys, worke
         " select id, project_id, 'ci', 'running' from environments where id = %s",
         (env_id,),
     )
+    sql.execute(
+        "insert into queue_places (environment_id, queue, run_id, holding) values (%s, 'build', 1, true)",
+        (env_id,),
+    )
     tasks.enqueue(sql, environment_id=env_id, kind="cleanup", trigger="ci", pr_number=7)
     assert worker.claim(sql) is None
     # And a run waits for a running task the same way.
-    sql.execute("update runs set status = 'success'")
-    sql.execute("update tasks set status = 'running'")
+    places.leave(sql, "runs", 1)
+    assert worker.claim(sql)[0] == "tasks"
     runs.enqueue(sql, environment_id=env_id, steps=[["build"]], trigger="manual")
     assert worker.claim(sql) is None
 

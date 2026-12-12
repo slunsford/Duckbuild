@@ -2,8 +2,8 @@
 
 A docs refresh parses an environment's project so its docs match the commit it follows. A cleanup drops what a
 closed pull request's runs made. A removal deletes the guides and dives an admin said to, once they've left the
-repository. Tasks go through the same worker as runs, one at a time per environment across
-both, but they're numbered on their own and listed on their environment's page, not with the runs.
+repository. Tasks go through the same worker as runs and wait in the same queues, so nothing is dropped
+under a build, but they're numbered on their own and listed on their environment's page, not with the runs.
 """
 
 from duckbuild import runs, steps

@@ -19,7 +19,11 @@ from duckbuild.db import Conn
 FLIGHTS, GUIDES, DIVES = "flights", "guides", "dives"
 KINDS = (FLIGHTS, GUIDES, DIVES)
 # The step that writes each kind, so a move never happens under a run that is about to.
-STEPS = {FLIGHTS: "deploy_flights", GUIDES: "publish_guides", DIVES: "publish_dives"}
+STEPS = {
+    FLIGHTS: ["deploy_flights", "run_flights"],
+    GUIDES: ["publish_guides"],
+    DIVES: ["publish_dives"],
+}
 
 
 class CantMove(Exception):
@@ -73,7 +77,7 @@ def move(
     )
     busy = conn.execute(
         "select r.id from runs r where r.environment_id = any(%s) and r.status in ('queued', 'running')"
-        " and exists (select 1 from run_steps s where s.run_id = r.id and s.kind = %s) order by r.id limit 1",
+        " and exists (select 1 from run_steps s where s.run_id = r.id and s.kind = any(%s)) order by r.id limit 1",
         ([env["id"], to["id"]], STEPS[what]),
     ).fetchone()
     if busy:
@@ -170,7 +174,7 @@ def _move_flights(
                 (to["id"], flight["id"]),
             )
             conn.execute(
-                "update flight_schedules set enabled = false, next_run_at = null where flight_id = %s",
+                "update flight_schedules set enabled = false where flight_id = %s",
                 (flight["id"],),
             )
         conn.execute(
@@ -184,7 +188,7 @@ def _move_flights(
 
 def _join(conn: Conn, flight: dict[str, Any], other: dict[str, Any]) -> None:
     """Give one flight's runs, moves and recipients to the flight of the same name it meets. That one keeps its own
-    schedules and settings."""
+    schedule and settings."""
     # Runs that loaded the old environment's raw database must not count as landings in this one's.
     conn.execute(
         "update flight_runs set landed_at = null where flight_id = %s and landed_at is not null",

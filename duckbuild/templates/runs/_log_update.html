@@ -2,4 +2,5 @@
 {% endfor %}</span>{% endif %}
 {% if buckets %}{% with oob = true %}{% include "runs/_results.html" %}{% endwith %}{% endif %}
 {% if flight_runs %}{% with oob = true %}{% include "runs/_flight_runs.html" %}{% endwith %}{% endif %}
+{% with oob = true %}{% include "runs/_waiting.html" %}{% endwith %}
 {% include "runs/_log_poller.html" %}

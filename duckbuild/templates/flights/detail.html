@@ -34,54 +34,64 @@
   </dl>
 </section>
 
-<section class="panel" id="schedules">
-  <h2>Schedules</h2>
-  {% if schedules %}
+{#- What runs it: its own schedule, then each job with a step that does. #}
+{% set own = flight.schedule %}
+<section class="panel" id="schedule">
+  <h2>Schedule{% if flight.unscheduled and flight.jobs %} <span class="status status-warn">Not Scheduled</span>{% endif %}</h2>
+  {% if own or flight.jobs %}
   <table class="data-table">
-    <thead><tr><th>When</th><th>Scheduled By</th><th>Next Run</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+    <thead><tr><th>Started By</th><th>When</th><th>Next Run</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
     <tbody>
-      {% for s in schedules %}
-      {% if s.id == editing %}
+      {% if own and editing %}
       {#- The schedule being edited becomes its form, in its place in the list. #}
       <tr class="editing-row">
         <td colspan="4">
-          <form class="form schedule-form" id="schedule-form" method="post" action="{{ url }}/schedules/{{ s.id }}">
+          <form class="form schedule-form" id="schedule-form" method="post" action="{{ url }}/schedule">
             <h3>Edit Schedule</h3>
-            {% include "flights/_schedule_picker.html" %}
+            {% include "jobs/_schedule_fields.html" %}
             {% if errors.schedule %}<p class="form-error" role="alert">{{ errors.schedule }}</p>{% endif %}
             <div class="form-actions">
-              <button class="button button-primary">Save Schedule</button><a class="button" href="{{ url }}#schedules">Cancel</a>
+              <button class="button button-primary">Save Schedule</button><a class="button" href="{{ url }}#schedule">Cancel</a>
             </div>
           </form>
         </td>
       </tr>
-      {% else %}
-      <tr {% if not s.enabled %}class="is-disabled"{% endif %}>
-        <td class="card-head">{{ s.description }} <span class="muted">({{ s.timezone|zone }})</span><br><code class="muted">{{ s.cron }}</code></td>
-        <td data-label="Scheduled By">{% if s.in_motherduck %}MotherDuck{% else %}Duckbuild{% endif %}</td>
-        <td data-label="Next Run">{% if s.next_at %}{{ datetime(s.next_at) }}{% else %}Paused{% endif %}</td>
+      {% elif own %}
+      <tr {% if own.paused %}class="is-disabled"{% endif %}>
+        <td class="card-head">MotherDuck</td>
+        <td data-label="When">{{ own.description }} <span class="muted">({{ "UTC"|zone }})</span><br><code class="muted">{{ own.cron }}</code></td>
+        <td data-label="Next Run">{% if own.next_at %}{{ datetime(own.next_at) }}{% else %}Paused{% endif %}</td>
         <td class="row-actions">
           {% if ctx.can("operator") %}
-          <a class="button button-small button-icon" href="{{ url }}?edit={{ s.id }}#schedule-form" aria-label="Edit" title="Edit"><i class="fa-regular fa-pen-to-square" aria-hidden="true"></i></a>
-          {#- -#}<form method="post" action="{{ url }}/schedules/{{ s.id }}/toggle">{% if s.enabled %}<button class="button button-small button-icon" aria-label="Pause" title="Pause"><i class="fa-solid fa-pause" aria-hidden="true"></i></button>{% else %}<button class="button button-small button-icon" aria-label="Resume" title="Resume"><i class="fa-solid fa-play" aria-hidden="true"></i></button>{% endif %}</form>
-          {#- -#}{{ confirm_button(url ~ "/schedules/" ~ s.id ~ "/delete", "Delete") }}
+          <a class="button button-small button-icon" href="{{ url }}?edit=1#schedule-form" aria-label="Edit" title="Edit"><i class="fa-regular fa-pen-to-square" aria-hidden="true"></i></a>
+          {#- -#}<form method="post" action="{{ url }}/schedule/{{ 'resume' if own.paused else 'pause' }}">{% if not own.paused %}<button class="button button-small button-icon" aria-label="Pause" title="Pause"><i class="fa-solid fa-pause" aria-hidden="true"></i></button>{% else %}<button class="button button-small button-icon" aria-label="Resume" title="Resume"><i class="fa-solid fa-play" aria-hidden="true"></i></button>{% endif %}</form>
+          {#- -#}{{ confirm_button(url ~ "/schedule/delete", "Delete") }}
           {% endif %}
         </td>
       </tr>
       {% endif %}
+      {% for j in flight.jobs %}
+      <tr {% if not j.enabled %}class="is-disabled"{% endif %}>
+        <td class="card-head"><a href="/jobs/{{ j.id }}">{{ j.name }}</a></td>
+        <td data-label="When">{% for s in j.schedules %}<span class="flight-schedule{{ ' is-paused' if s.paused }}">{{ s.description }} <span class="muted">({{ s.timezone|zone }})</span>{% if s.paused %} <span class="status status-muted">Paused</span>{% endif %}</span>{% else %}<span class="muted">No schedule</span>{% endfor %}</td>
+        {% set times = j.schedules|map(attribute="next_at")|select|list %}
+        <td data-label="Next Run">{% if times %}{{ datetime(times|min) }}{% else %}—{% endif %}</td>
+        <td></td>
+      </tr>
       {% endfor %}
     </tbody>
   </table>
   {% else %}
-  <p class="muted">No schedules yet.</p>
+  <p class="muted">No schedule yet.</p>
   {% endif %}
-  {% if ctx.can("operator") and not editing %}
+  {% if ctx.can("operator") and not own %}
   {#- Closed until asked for, so its fields aren't mistaken for a schedule that already exists. #}
   <details class="add-item add-schedule"{% if errors.schedule %} open{% endif %}>
     <summary class="button"><i class="fa-solid fa-plus" aria-hidden="true"></i>Add a Schedule</summary>
-    <form class="form schedule-form" id="schedule-form" method="post" action="{{ url }}/schedules">
+    <form class="form schedule-form" id="schedule-form" method="post" action="{{ url }}/schedule">
       <h3>Add a Schedule</h3>
-      {% include "flights/_schedule_picker.html" %}
+      {% include "jobs/_schedule_fields.html" %}
+      <p class="field-hint">MotherDuck runs it in UTC. For another time zone, blackout windows or a build afterwards, run it from {% if ctx.can("admin") %}<a href="{{ env_url(flight.project_slug, flight.slug) }}/jobs/new">a job</a>{% else %}a job{% endif %}.</p>
       {% if errors.schedule %}<p class="form-error" role="alert">{{ errors.schedule }}</p>{% endif %}
       <div class="form-actions">
         <button class="button button-primary">Add Schedule</button>
@@ -91,10 +101,6 @@
   </details>
   {% endif %}
 </section>
-
-{% set blackouts_url = url ~ "/blackouts" %}
-{% set blackout_delete_url = url ~ "/blackouts" %}
-{% include "_blackouts.html" %}
 
 {% set back = url %}
 {% set alerts_heading = "Alert Recipients" %}

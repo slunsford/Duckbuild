@@ -1,4 +1,4 @@
-"""The worker: claims queued runs one environment at a time and runs them."""
+"""The worker: claims queued runs and tasks and carries them out, one thing at a time (see `places`)."""
 
 import json
 import logging
@@ -10,7 +10,7 @@ import threading
 import time
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import psycopg
 from psycopg import errors, sql
@@ -49,6 +49,7 @@ from duckbuild.worker import (
     flight_live,
     git,
     guide_api,
+    places,
     process,
     profiles,
     versions,
@@ -64,7 +65,7 @@ from duckbuild.worker import flights as flight_work
 from duckbuild.worker import guides as guide_work
 from duckbuild.worker import history as history_work
 from duckbuild.worker import semantic as semantic_work
-from duckbuild.worker.errors import Blocked, RunError
+from duckbuild.worker.errors import Blocked, Cancelled, RunError
 from duckbuild.worker.motherduck import (
     CREATED,
     attach_share,
@@ -82,6 +83,10 @@ from duckbuild.worker.motherduck import (
 log = logging.getLogger(__name__)
 
 STALE_AFTER = "2 minutes"
+# How many runs one worker follows at once while they wait on flights.
+MOST_BESIDE = 10
+# How long a stopping worker gives those to record that they stopped.
+STOP_SECONDS = 10.0
 # A reconcile read or apply that hasn't finished in this long was left by a worker that stopped.
 RECONCILE_STALE_AFTER = "15 minutes"
 # A run's environment with its project and the connection it runs as: the sealed token, never opened here.
@@ -113,6 +118,14 @@ def kept_summary(kept: list[str]) -> str:
     others = len(kept) - len(named)
     parts = named + ([f"{others} metadata files"] if others else [])
     return f"Kept {len(kept)} artifacts: {', '.join(parts)}"
+
+
+class Checkout(NamedTuple):
+    """The commit a run works from, and where it's checked out."""
+
+    ref: str
+    sha: str
+    path: Path
 
 
 class DbtSteps:
@@ -202,6 +215,31 @@ class DbtSteps:
         # Developers' downloaded profiles are named to match.
         local.record_profile(self.conn, self.env["project_id"], self.profile)
 
+    def move_to(self, checkout: Path) -> None:
+        """Carry on from another commit's checkout. Packages are installed again unless a step is still to do it."""
+        self.open_project(checkout)
+        if not self.started:
+            return
+        self.base[1] = str(self.project_dir)
+        self.state_args = self.worker._state_args(self.conn, self.run, self.log)
+        if not any((self.project_dir / name).is_file() for name in steps.PACKAGE_FILES):
+            return
+        self.log.write("Installing the project's packages again.")
+        exit_code, cancelled = process.run(
+            [str(self.binary), "deps", *self.base],
+            cwd=self.project_dir,
+            env=self.child_env,
+            log=self.log,
+            should_cancel=self.should_cancel,
+        )
+        if cancelled:
+            raise Cancelled()
+        if exit_code != 0:
+            raise RunError("dbt deps failed.")
+
+    def should_cancel(self) -> bool:
+        return self.heartbeat.cancel_requested.is_set() or self.worker.stopping.is_set()
+
     def start(self, online: bool) -> None:
         """Write the profile and settle what the steps defer to, just before the first of them."""
         self.started = True
@@ -249,7 +287,7 @@ class DbtSteps:
                 "DBT_LOG_FILE_MAX_BYTES": "0",
             },
             log=self.log,
-            should_cancel=self.heartbeat.cancel_requested.is_set,
+            should_cancel=self.should_cancel,
             on_tick=feed.poll,
         )
         feed.poll(final=True)
@@ -305,6 +343,13 @@ class Worker:
         # connection's flights that moved away were.
         self.flights_checked: dict[int, float] = {}
         self.left_behind_checked: dict[int, float] = {}
+        # The worker does one thing at a time, except that a run waiting on flights lets others go ahead: such runs
+        # each have a thread.
+        self.turn = places.Turn()
+        self.stopping = threading.Event()
+        self.beside: list[threading.Thread] = []
+        # The runs that aren't having the worker's turn.
+        self.paused: set[int] = set()
         self.github_transport = github.urllib_transport
         self._github_app: tuple[tuple[str, bytes], github.GitHubApp] | None = None
 
@@ -321,6 +366,7 @@ class Worker:
             f" where status = 'running' and heartbeat_at < now() - interval '{STALE_AFTER}' returning id"
         ).fetchall():
             log.warning("Run %s marked as errored: its worker stopped responding", row["id"])
+            places.leave(conn, "runs", row["id"])
             self._settle_steps(conn, row["id"], "error")
             self._alert(conn, row["id"])
         for row in conn.execute(
@@ -329,6 +375,13 @@ class Worker:
             f" where status = 'running' and heartbeat_at < now() - interval '{STALE_AFTER}' returning id"
         ).fetchall():
             log.warning("Task %s marked as errored: its worker stopped responding", row["id"])
+            places.leave(conn, "tasks", row["id"])
+        # Any place kept by something that has finished, so it can't hold up the queue.
+        conn.execute(
+            "delete from queue_places p where"
+            " exists (select 1 from runs r where r.id = p.run_id and r.status not in ('queued', 'running'))"
+            " or exists (select 1 from tasks t where t.id = p.task_id and t.status not in ('queued', 'running'))"
+        )
         # A flights check that was cancelled or stopped leaves the flight runs it was waiting on unrecorded.
         conn.execute(
             "update pull_request_flight_runs x set status = 'cancelled', ended_at = now() from runs r"
@@ -336,28 +389,27 @@ class Worker:
         )
 
     def claim(self, conn: Conn) -> tuple[str, dict[str, Any]] | None:
-        """Mark the longest-waiting run or task running, as ("runs" or "tasks", its row), if one can start.
-
-        Runs and tasks share each environment's queue, one at a time across both, so a cleanup never drops what a
-        run is building. No index can keep two tables apart, so claims take turns under one lock."""
+        """Mark the longest-waiting run or task running, as ("runs" or "tasks", its row), if one can start: nothing is
+        in the queues its first step writes to (see `places`), which it then holds. Runs of one job take turns, so
+        what a newer commit ships never goes first."""
         try:
             with conn.transaction():
-                conn.execute("select pg_advisory_xact_lock(hashtext('duckbuild.claim'))")
-                busy = (
-                    "exists (select 1 from runs x where x.environment_id = {0}.environment_id"
-                    " and x.status = 'running')"
-                    " or exists (select 1 from tasks x where x.environment_id = {0}.environment_id"
-                    " and x.status = 'running')"
+                places.lock(conn)
+                free = (
+                    "not exists (select 1 from queue_places p where p.environment_id = q.environment_id"
+                    " and p.queue = any({0}))"
                 )
                 next_up = conn.execute(
                     # An update is waiting for running runs to finish.
                     "select * from ("
-                    "  select 'runs' as source, r.id, r.queued_at from runs r where r.status = 'queued'"
-                    f"  and not ({busy.format('r')})"
+                    f"  select 'runs' as source, q.id, q.queued_at, {places.RUN_QUEUES} as queues from runs q"
+                    f"  where q.status = 'queued' and {free.format('(' + places.RUN_QUEUES + ')')}"
+                    "   and not exists (select 1 from runs x where x.job_id = q.job_id and x.status = 'running'"
+                    "     and x.pr_number is not distinct from q.pr_number)"
                     "  union all"
-                    "  select 'tasks', t.id, t.queued_at from tasks t where t.status = 'queued'"
-                    f"  and not ({busy.format('t')})"
-                    ") q where (select runs_paused_at from instance) is null"
+                    f"  select 'tasks', q.id, q.queued_at, {places.TASK_QUEUES} from tasks q"
+                    f"  where q.status = 'queued' and {free.format('(' + places.TASK_QUEUES + ')')}"
+                    ") n where (select runs_paused_at from instance) is null"
                     " order by queued_at, source, id limit 1"
                 ).fetchone()
                 if next_up is None:
@@ -368,28 +420,96 @@ class Worker:
                     " where id = %s and status = 'queued' returning *",
                     (self.name, next_up["id"]),
                 ).fetchone()
-                return (source, row) if row else None
+                if row is None:
+                    return None
+                places.hold(conn, source, row, next_up["queues"])
+                return source, row
         except errors.UniqueViolation:
-            # Another worker started a run in the same environment first.
+            # Another worker took a place in the same queue first.
             return None
 
-    def run_once(self) -> bool:
-        """Claim and execute one run or task. Returns False if nothing could be claimed."""
-        with self.connect() as conn:
-            self.reap_stale(conn)
-            claimed = self.claim(conn)
-            if claimed is None:
-                return False
-            source, row = claimed
-            if source == "tasks":
-                log.info("Task %s in environment %s", row["id"], row["environment_id"])
-                self.execute_task(conn, row)
-            else:
+    def run_once(self, beside: bool = False) -> bool:
+        """Claim and execute one run or task. Returns False if nothing could be claimed. With `beside`, a run that
+        waits on flights goes on a thread of its own, so this returns once it's started."""
+        if not self.turn.try_take():
+            return False
+        handed_on = False
+        try:
+            with self.connect() as conn:
+                self.reap_stale(conn)
+                claimed = self.claim(conn)
+                if claimed is None:
+                    return False
+                source, row = claimed
+                if source == "tasks":
+                    log.info("Task %s in environment %s", row["id"], row["environment_id"])
+                    try:
+                        self.execute_task(conn, row)
+                    finally:
+                        places.leave(conn, "tasks", row["id"])
+                    return True
                 log.info("Run %s in environment %s", row["id"], row["environment_id"])
-                self.execute(conn, row)
-            return True
+                if (
+                    beside
+                    and conn.execute(
+                        "select 1 from run_steps where run_id = %s and kind = 'run_flights' limit 1",
+                        (row["id"],),
+                    ).fetchone()
+                ):
+                    thread = threading.Thread(
+                        target=self._execute_beside, args=(row,), name=f"run-{row['id']}", daemon=True
+                    )
+                    self.beside.append(thread)
+                    handed_on = True
+                    thread.start()
+                    return True
+                handed_on = True
+                self._execute_run(conn, row)
+                return True
+        finally:
+            if not handed_on:
+                self.turn.give_up()
+
+    def _execute_run(self, conn: Conn, run: dict[str, Any]) -> None:
+        """Execute a run and give up whatever it still holds, the worker's turn included."""
+        try:
+            self.execute(conn, run)
+        finally:
+            places.leave(conn, "runs", run["id"])
+            if run["id"] not in self.paused:
+                self.turn.give_up()
+            self.paused.discard(run["id"])
+
+    def _execute_beside(self, run: dict[str, Any]) -> None:
+        try:
+            with self.connect() as conn:
+                self._execute_run(conn, run)
+                # Something else may have been waiting for this worker.
+                conn.execute(f"notify {runs.NOTIFY_CHANNEL}")
+        except KeyboardInterrupt:
+            pass  # The worker is stopping, and the run says so.
+        except Exception:
+            log.exception("Run %s's thread stopped", run["id"])
+
+    def stop_beside(self) -> None:
+        """The worker is stopping: have the runs waiting on flights record that they stopped."""
+        self.stopping.set()
+        until = time.monotonic() + STOP_SECONDS
+        for thread in self.beside:
+            thread.join(max(0.0, until - time.monotonic()))
+
+    def check_stopping(self) -> None:
+        """Stop a run on a thread of its own as the worker stops, the way a signal stops one that isn't."""
+        if self.stopping.is_set():
+            raise KeyboardInterrupt()
 
     def run_forever(self) -> None:
+        try:
+            self._serve()
+        finally:
+            self.stop_beside()
+
+    def _serve(self) -> None:
         log.info("Worker %s waiting for runs", self.name)
         # Pages of saved data diffs only read a table, so they're answered beside the runs, never behind one.
         threading.Thread(target=diff_query_work.serve, args=(self,), name="diff-queries", daemon=True).start()
@@ -409,8 +529,10 @@ class Worker:
                 except Exception:
                     log.exception("Handling GitHub webhooks failed; retrying shortly")
                 try:
-                    while self.run_once():
-                        pass
+                    while True:
+                        self.beside = [t for t in self.beside if t.is_alive()]
+                        if len(self.beside) >= MOST_BESIDE or not self.run_once(beside=True):
+                            break
                 except Exception:
                     log.exception("Running queued runs failed; retrying shortly")
                     time.sleep(5)
@@ -574,6 +696,7 @@ class Worker:
             dbt_steps = [step for step in run_steps if step["kind"] == steps.DBT]
             online = any(step["args"][0] not in steps.OFFLINE for step in dbt_steps)
             builder = DbtSteps(self, conn, run, env, project, run_dir, log_writer, heartbeat)
+            place = places.Places(self, conn, run, heartbeat, log_writer)
             if dbt_steps:
                 # First of all, so a dbt that can't run stops the run before it ships anything.
                 builder.choose(online)
@@ -583,17 +706,73 @@ class Worker:
                 builder.token = token
             if online and run_steps[0]["kind"] == steps.DBT:
                 builder.prepare_account()
-            ref, sha, checkout = self._checkout(conn, run, env, project, log_writer, run_dir)
-            self._deployment_started(conn, run["id"], log_writer)
+            source: Checkout | None = None
+            if any(step["kind"] != steps.RUN_FLIGHTS for step in run_steps):
+                # Flights run as they were deployed, so a run of nothing else needs nothing from the repository.
+                source = Checkout(*self._checkout(conn, run, env, project, log_writer, run_dir))
+                self._deployment_started(conn, run["id"], log_writer)
             if dbt_steps:
-                builder.open_project(checkout)
+                assert source is not None
+                builder.open_project(source.path)
                 run_steps = self._with_deps(conn, run["id"], run_steps, builder.project_dir)
             status, exit_code = "success", 0
             error: str | None = None
+            flights_ran = False
+            last_dbt = max((s["position"] for s in run_steps if s["kind"] == steps.DBT), default=None)
+            settled = False
+
+            def settle_build() -> None:
+                """Once there's no more dbt to run, and while nothing else can build there: compare what a pull
+                request built, rebuild the docs, and record what others can defer to."""
+                nonlocal settled
+                if settled or source is None:
+                    return
+                settled = True
+                if run["pr_number"] is not None and status in ("success", "failed") and token:
+                    # Before the run finishes, so the check run and the comment can say what changed.
+                    self._data_diff(conn, run["id"], token, builder.dest, log_writer, heartbeat)
+                if builder.kept_manifest and status != "cancelled":
+                    # The environment's docs (a pull request's preview, for its runs), from this run's manifest and
+                    # the pages in its checkout.
+                    docs_site.publish(
+                        conn,
+                        self.settings.artifacts_dir,
+                        run_id=run["id"],
+                        pr_number=run["pr_number"],
+                        env=env,
+                        project=project,
+                        checkout=source.path,
+                        manifest_path=builder.dest / "manifest.json",
+                        git_sha=source.sha,
+                        git_ref=source.ref,
+                        write_log=log_writer.write,
+                    )
+                if (
+                    # Whatever came of the steps that aren't dbt's: a guide that couldn't be published changes no
+                    # model.
+                    builder.built
+                    # A pull request's build is a preview: it must never become what others defer to.
+                    and run["pr_number"] is None
+                    and builder.kept_manifest
+                ):
+                    conn.execute(
+                        "insert into environment_state (environment_id, run_id, git_sha) values (%s, %s, %s)"
+                        " on conflict (environment_id) do update"
+                        " set run_id = excluded.run_id, git_sha = excluded.git_sha, updated_at = now()",
+                        (env["id"], run["id"], source.sha),
+                    )
+
             for step in run_steps:
                 if heartbeat.cancel_requested.is_set():
                     status = "cancelled"
                     break
+                self.check_stopping()
+                if place.enter(places.QUEUE_OF.get(step["kind"])) or flights_ran:
+                    flights_ran = False
+                    if source is not None and (newer := self._newer_commit(conn, run, source)):
+                        source = self._move_on(conn, run, project, source, newer, run_dir, log_writer)
+                        if dbt_steps:
+                            builder.move_to(source.path)
                 if step["kind"] == steps.DBT:
                     if not builder.started:
                         # What comes before a build may have made what it reads, so this waits until now.
@@ -625,56 +804,43 @@ class Worker:
                 )
                 if step["kind"] == steps.DBT:
                     step_status, exit_code, error = builder.run_step(position, step["args"])
+                    self.check_stopping()
                 else:
                     assert token is not None
                     step_status, error = self._ship(
-                        conn, run, env, step["kind"], checkout, ref, sha, token, heartbeat, log_writer
+                        conn, run, env, step, source, token, heartbeat, log_writer
                     )
                     exit_code = 0 if step_status == "success" else 1
+                    flights_ran = flights_ran or step["kind"] == steps.RUN_FLIGHTS
                 conn.execute(
                     "update run_steps set status = %s, exit_code = %s, finished_at = now()"
                     " where run_id = %s and position = %s",
                     (step_status, exit_code, run["id"], position),
                 )
+                if (
+                    step_status == "failed"
+                    and step["kind"] == steps.RUN_FLIGHTS
+                    and steps.goes_on(steps.record(steps.run_line(step["kind"], step["args"])))
+                ):
+                    # The run still ends as failed, with what the other flights loaded built.
+                    status = "failed"
+                    continue
                 if step_status != "success":
                     status = step_status
                     break
-            kept_manifest, dest = builder.kept_manifest, builder.dest
+                if position == last_dbt:
+                    settle_build()
 
+            settle_build()
+            if status == "failed":
+                # A flight that failed on the way isn't undone by the last step's success.
+                exit_code = exit_code or 1
             self._settle_steps(conn, run["id"], status)
-            if run["pr_number"] is not None and status in ("success", "failed") and token:
-                # Before the run finishes, so the check run and the comment can say what changed.
-                self._data_diff(conn, run["id"], token, dest, log_writer, heartbeat)
-            if kept_manifest and status != "cancelled":
-                # The environment's docs (a pull request's preview, for its runs), from this run's manifest and the
-                # pages in its checkout.
-                docs_site.publish(
-                    conn,
-                    self.settings.artifacts_dir,
-                    run_id=run["id"],
-                    pr_number=run["pr_number"],
-                    env=env,
-                    project=project,
-                    checkout=checkout,
-                    manifest_path=dest / "manifest.json",
-                    git_sha=sha,
-                    git_ref=ref,
-                    write_log=log_writer.write,
-                )
             self._finish(conn, run["id"], status, exit_code=exit_code, error=error)
-            if (
-                # Whatever came of the steps that aren't dbt's: a guide that couldn't be published changes no model.
-                builder.built
-                # A pull request's build is a preview: it must never become what others defer to.
-                and run["pr_number"] is None
-                and kept_manifest
-            ):
-                conn.execute(
-                    "insert into environment_state (environment_id, run_id, git_sha) values (%s, %s, %s)"
-                    " on conflict (environment_id) do update"
-                    " set run_id = excluded.run_id, git_sha = excluded.git_sha, updated_at = now()",
-                    (env["id"], run["id"], sha),
-                )
+        except Cancelled:
+            log_writer.write("Cancelled.")
+            self._settle_steps(conn, run["id"], "cancelled")
+            self._finish(conn, run["id"], "cancelled")
         except KeyboardInterrupt:
             log_writer.write("Run stopped: the worker was shut down.")
             self._settle_steps(conn, run["id"], "error")
@@ -832,7 +998,9 @@ class Worker:
                 repo_token,
             )
         conn.execute(
-            f"update {'tasks' if table == 'tasks' else 'runs'} set git_ref = %s, git_sha = %s where id = %s",
+            "update tasks set git_ref = %s, git_sha = %s where id = %s"
+            if table == "tasks"
+            else "update runs set git_ref = %s, git_sha = %s, checked_out_at = now() where id = %s",
             (ref, sha, run["id"]),
         )
         log_writer.write(f"Checking out {ref} at {sha[:12]}")
@@ -840,6 +1008,45 @@ class Worker:
         checkout = run_dir / "repo"
         git.export(mirror, sha, checkout)
         return ref, sha, checkout
+
+    def _newer_commit(self, conn: Conn, run: dict[str, Any], source: Checkout) -> dict[str, Any] | None:
+        """The commit another run has since shipped or built from in this run's environment, when it read what the
+        environment follows after this one did: {run_id, git_ref, git_sha}."""
+        if run["pr_number"] is not None:
+            return None
+        newer = conn.execute(
+            "select x.id as run_id, x.git_ref, x.git_sha from runs x join runs r on r.id = %s"
+            " where x.environment_id = r.environment_id and x.id <> r.id and x.kind = 'job' and x.pr_number is null"
+            " and x.checked_out_at > r.checked_out_at"
+            " and exists (select 1 from run_steps s where s.run_id = x.id and s.kind <> 'run_flights'"
+            "   and s.status not in ('pending', 'skipped', 'cancelled'))"
+            " order by x.checked_out_at desc limit 1",
+            (run["id"],),
+        ).fetchone()
+        return newer if newer and newer["git_sha"] != source.sha else None
+
+    def _move_on(
+        self,
+        conn: Conn,
+        run: dict[str, Any],
+        project: dict[str, Any],
+        source: Checkout,
+        newer: dict[str, Any],
+        run_dir: Path,
+        log_writer: process.RunLog,
+    ) -> Checkout:
+        """Check out a newer commit for the rest of a run, so a run that waited never puts older code back."""
+        log_writer.write(
+            f"Run #{newer['run_id']} has since used {newer['git_ref']} at {newer['git_sha'][:12]},"
+            " so the rest of this run does too."
+        )
+        path = run_dir / f"repo-{newer['git_sha'][:12]}"
+        git.export(git.mirror_path(self.settings.work_dir, project["repo_url"]), newer["git_sha"], path)
+        conn.execute(
+            "update runs set git_ref = %s, git_sha = %s where id = %s",
+            (newer["git_ref"], newer["git_sha"], run["id"]),
+        )
+        return Checkout(newer["git_ref"], newer["git_sha"], path)
 
     # Maintenance tasks
 
@@ -1592,24 +1799,31 @@ class Worker:
         conn: Conn,
         run: dict[str, Any],
         env: dict[str, Any],
-        kind: str,
-        checkout: Path,
-        ref: str,
-        sha: str,
+        step: dict[str, Any],
+        source: Checkout | None,
         token: str,
         heartbeat: process.Heartbeat,
         log_writer: process.RunLog,
     ) -> tuple[str, str | None]:
         """Run a step that isn't a dbt command. Returns its status, and an error when it couldn't finish: that ends
         the step, not the run's record of what its build did before it."""
+        kind = step["kind"]
         try:
+            if kind == steps.RUN_FLIGHTS:
+                wanted = steps.record(steps.run_line(kind, step["args"]))
+                return flight_work.run_flights(
+                    self, conn, run, env, wanted, token, heartbeat, log_writer
+                ), None
+            assert source is not None
             if kind == steps.DEPLOY_FLIGHTS:
                 return flight_work.deploy(
-                    self, conn, run, env, checkout, sha, token, heartbeat, log_writer
+                    self, conn, run, env, source.path, source.sha, token, log_writer
                 ), None
             work = guide_work if kind == steps.PUBLISH_GUIDES else dive_work
-            return work.publish(self, conn, run, env, checkout, ref, sha, token, log_writer), None
-        except flight_work.Cancelled:
+            return work.publish(
+                self, conn, run, env, source.path, source.ref, source.sha, token, log_writer
+            ), None
+        except Cancelled:
             log_writer.write("Cancelled.")
             return "cancelled", None
         except RunError as e:
@@ -1628,20 +1842,72 @@ class Worker:
         run_steps: list[dict[str, Any]],
         log_writer: process.RunLog,
     ) -> bool:
-        """Narrow a scheduled run's dbt steps, in place, when its job builds only what landed. Returns whether there's
-        anything to build."""
-        if run["job_id"] is None or run["trigger"] != "schedule":
+        """Fit a run's dbt steps, in place, to what flights loaded: a scheduled run builds only what landed when its
+        job does, and a step that builds what changed also builds what the run's own flights loaded. Returns whether
+        there's anything to build."""
+        if run["job_id"] is None:
             return True
         job = conn.execute(
             "select landed_only, other_sources from jobs where id = %s", (run["job_id"],)
         ).fetchone()
-        if not job or not job["landed_only"]:
-            return True
         dbt_steps = [s for s in run_steps if s["kind"] == steps.DBT]
+        # Whatever it builds, the next run that builds what landed starts from here.
+        conn.execute("update runs set landed_until = now() where id = %s", (run["id"],))
+        if not job or not job["landed_only"] or run["trigger"] != "schedule":
+            self._widen_to_own(conn, run, env, dbt_steps, log_writer)
+            return True
         narrowed = self._narrow_to_landings(conn, run, env, job, dbt_steps, log_writer)
         for step, changed in zip(dbt_steps, narrowed or [], strict=False):
             step["args"] = changed["args"]
         return narrowed is not None
+
+    def _widen_to_own(
+        self,
+        conn: Conn,
+        run: dict[str, Any],
+        env: dict[str, Any],
+        dbt_steps: list[dict[str, Any]],
+        log_writer: process.RunLog,
+    ) -> None:
+        """Add the sources the run's own flights loaded to each step that selects by state:modified."""
+        if not any(landings.widen(s["args"], []) for s in dbt_steps):
+            return
+        ran, tables, nothing = landings.own_tables(conn, run["id"])
+        if not ran:
+            return
+        state_run = landings.state_run(conn, run["job_id"])
+        found = (
+            landings.selectors(
+                artifacts.run_artifacts_dir(self.settings.artifacts_dir, state_run) / "manifest.json",
+                tables,
+                [(env["raw_database"], env["source_name"])],
+            )
+            if state_run is not None
+            else None
+        )
+        if found is None:
+            return  # No build yet, so there's no state either and everything is built.
+        select = found[0]
+        if nothing:
+            log_writer.write(f"Leaving out {', '.join(nothing)}, which got no rows.")
+        if tables is None:
+            log_writer.write(
+                f"Couldn't tell which tables {landings.names(ran)} loaded, so building every source in"
+                f" {env['raw_database']} too."
+            )
+        elif select:
+            log_writer.write(f"Building what reads {', '.join(tables)} too: {' '.join(select)}")
+        elif tables:
+            log_writer.write(f"No dbt source reads {', '.join(tables)}.")
+        if not select:
+            return
+        for step in dbt_steps:
+            if (args := landings.widen(step["args"], select)) is not None:
+                conn.execute(
+                    "update run_steps set args = %s where run_id = %s and position = %s",
+                    (args, run["id"], step["position"]),
+                )
+                step["args"] = args
 
     def _narrow_to_landings(
         self,

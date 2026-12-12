@@ -131,15 +131,18 @@ def _days(value: str) -> str:
     return value
 
 
-async def _posted_schedule(ctx: Ctx) -> tuple[dict[str, Any], tuple[str, str, datetime] | ScheduleError]:
-    """The frequency picker as submitted, and the cron, time zone and next run it makes, or why it makes none."""
+async def _posted_schedule(
+    ctx: Ctx, timezone: str | None = None
+) -> tuple[dict[str, Any], tuple[str, str, datetime] | ScheduleError]:
+    """The frequency picker as submitted, and the cron, time zone (the one given, or its own) and next run it makes, or
+    why it makes none."""
     data = await ctx.request.form()
     form = {k: str(v) for k, v in data.items() if k != "days"}
     days = [str(d) for d in data.getlist("days")]
     form_state = {**form, "days": days}
     try:
         cron = schedules.build_cron(form, days)
-        timezone = form.get("timezone", "").strip()
+        timezone = timezone or form.get("timezone", "").strip()
         schedules.zone(timezone)
         next_at = schedules.next_run(cron, timezone, datetime.now(UTC))
         if next_at is None:

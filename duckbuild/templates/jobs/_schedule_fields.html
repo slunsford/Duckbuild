@@ -1,4 +1,4 @@
-{# The frequency picker, shared by a job's Schedule tab and the New job form. #}
+{# The frequency picker, shared by a job's Schedule tab, the New Job form and, with utc_only, a flight's schedule. #}
 {% from "_macros.html" import timezone_select %}
 {% set every = form.get("every", "daily") %}
 {% set days = form.get("days") or weekdays|map("first")|list %}
@@ -51,8 +51,8 @@
   </div>
   <div class="field">
     <label for="schedule-timezone">Time Zone</label>
-    {#- A flight's schedule in MotherDuck is in UTC, the only zone its cron reads. #}
-    {% if form.get("in_motherduck") %}<input id="schedule-timezone" value="UTC" readonly><input type="hidden" name="timezone" value="UTC">
+    {#- A flight's own schedule is its cron in MotherDuck, which reads only UTC. #}
+    {% if utc_only %}<input id="schedule-timezone" value="UTC" readonly>
     {% else %}{{ timezone_select("schedule-timezone", "timezone", timezones, form.get("timezone", "UTC")) }}{% endif %}
   </div>
 </div>

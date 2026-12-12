@@ -5,7 +5,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from duckbuild import flights, gitevents, ingest, operations
+from duckbuild import flights, gitevents, ingest, operations, runs, steps
 from duckbuild.worker import flight_api
 from duckbuild.worker import flights as flight_work
 from duckbuild.worker.errors import RunError
@@ -246,6 +246,18 @@ def deploy(worker, sql, env_id) -> int:
     return run_id
 
 
+def ship(worker, sql, env_id, *more: str) -> int:
+    """Deploy the environment's flights and run the ones that changed, then any more steps, in one run."""
+    run_id = runs.enqueue(
+        sql,
+        environment_id=env_id,
+        steps=[steps.record(s) for s in ("deploy flights", "run flights --changed", *more)],
+        trigger="manual",
+    )
+    assert worker.run_once()
+    return run_id
+
+
 def follow(worker):
     worker.flights_checked.clear()
     flight_work.follow(worker)
@@ -341,7 +353,7 @@ def test_deploy_creates_updates_and_leaves_alone(worker, sql, keys, repo):
     assert run_row(sql, first)["status"] == "success", log_text(sql, first)
     log = log_text(sql, first)
     assert "Found 1 flight in flights/: orders" in log and "Created orders (version 1)" in log
-    assert "orders has no schedule yet: add one on its page." in log
+    assert "Nothing runs orders yet: add it to a job, or add a schedule on its page." in log
     assert sql.execute("select remind_to_schedule from flights").fetchone()["remind_to_schedule"]
     assert "orders: Left its schedule alone" in log
     assert TOKEN not in log and account.tokens == [TOKEN]
@@ -688,17 +700,15 @@ def test_flight_pages(app, admin, sql, keys, worker, repo):
     # A new flight without a schedule is marked, and reminded about until it gets one or the reminder is dismissed.
     sql.execute("update flights set remind_to_schedule = true")
     page = browser.get("/main/ingest").text
-    assert "No Schedule" in page and "New flight without a schedule:" in page
-    assert 'ingest/flights/orders#schedules"' in page
+    assert "Not Scheduled" in page and "New flight that nothing runs:" in page
+    assert 'ingest/flights/orders#schedule"' in page
     browser.post("/main/ingest/schedule-reminders/dismiss")
     page = browser.get("/main/ingest").text
-    assert "No Schedule" in page and "without a schedule" not in page
+    assert "Not Scheduled" in page and "that nothing runs" not in page
     sql.execute("update flights set remind_to_schedule = true")
-    browser.post(
-        "/main/ingest/flights/orders/schedules", data={"every": "daily", "at": "06:30", "timezone": "UTC"}
-    )
+    browser.post("/main/ingest/flights/orders/schedule", data={"every": "daily", "at": "06:30"})
     page = browser.get("/main/ingest").text
-    assert "No Schedule" not in page and "without a schedule" not in page and "Daily at 06:30" in page
+    assert "Not Scheduled" not in page and "that nothing runs" not in page and "Daily at 06:30" in page
     assert not sql.execute("select remind_to_schedule from flights").fetchone()["remind_to_schedule"]
     sql.execute("delete from flight_schedules")
 

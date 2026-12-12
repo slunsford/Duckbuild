@@ -7,7 +7,7 @@ Duckbuild is a self-hosted, open-source replacement for dbt Cloud, built for tea
 - Runs dbt v2 (the Apache 2.0 open-source build) natively on DuckDB, so deployed jobs behave like local builds
 - Orchestrates several projects (one dbt repository each) from one instance, with a project picker in the nav
 - Manages environments, each with its own git ref, databases, shares and grants, running as a shared connection: a MotherDuck service account and token that any environment in any project can reuse, across one organization or several
-- Deploys, schedules and monitors MotherDuck flights from a repo subdirectory, and starts dbt builds for only the models downstream of the flights that just landed
+- Runs whole pipelines as jobs: deploy MotherDuck flights from a repo subdirectory, run them, build only the models downstream of what they loaded, and publish guides and dives, in one run from one commit
 - Runs CI with data diffs, merge jobs and release-driven deploys as a GitHub App
 - Hosts a docs site for each environment, with previews for pull requests
 - Publishes MotherDuck guides from a repo subdirectory
@@ -64,7 +64,7 @@ CI runs as a GitHub App. In **Settings → GitHub**, make a webhook secret, then
 
 ## Building what flights loaded
 
-A scheduled job whose environment reads raw data that flights write can tick *Build only sources that landed*. Each scheduled run then builds only the dbt sources that read the tables the flights loaded rows into since the job's last successful run, and what's downstream of them, plus every source that doesn't come from flights unless *Always build sources that don't come from flights* is unticked. To know which tables those are, a flight prints MotherDuck's `@flight-run` progress lines with `effect=table:…` and `rows=…`. Without them it builds everything the job builds. Each run's page lists the flights that landed for it, the sources it built and the tables that got no rows.
+A job can run flights and then build from them, with a *Run Flights* step before its dbt steps. A scheduled job whose environment reads raw data that flights write can tick *Build only sources that landed*, which is on once it runs flights itself. Each scheduled run then builds only the dbt sources that read the tables the flights loaded rows into since the job's last successful run, and what's downstream of them, plus every source that doesn't come from flights unless *Always build sources that don't come from flights* is unticked. To know which tables those are, a flight prints MotherDuck's `@flight-run` progress lines with `effect=table:…` and `rows=…`. Without them it builds everything the job builds. Each run's page lists the flights that landed for it, the sources it built and the tables that got no rows.
 
 [Writing flights](duckbuild/flights_guide.md) explains what Duckbuild reads from a flight. Agents get the same guide from `get_flights_guide`.
 

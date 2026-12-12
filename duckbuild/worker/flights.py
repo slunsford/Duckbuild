@@ -14,10 +14,10 @@ from typing import TYPE_CHECKING, Any
 
 from psycopg.types.json import Jsonb
 
-from duckbuild import alerts, audit, flight_checks, flights, landings
+from duckbuild import alerts, audit, flight_checks, flight_starts, flights, landings, steps
 from duckbuild.db import Conn
 from duckbuild.worker import process
-from duckbuild.worker.errors import RunError
+from duckbuild.worker.errors import Cancelled, RunError
 
 if TYPE_CHECKING:
     from duckbuild.worker.main import Worker
@@ -31,13 +31,15 @@ IDLE_SECONDS = 60.0
 RUNS_READ = 20
 # How many of a flight's older runs each check reads, until it has them all.
 OLDER_RUNS_READ = 200
-# The cron a flight's schedules want in MotherDuck: its MotherDuck schedule's, unless that's paused.
-WANTED_CRON = (
-    "select s.cron from flight_schedules s where s.flight_id = f.id and s.in_motherduck and s.enabled"
-)
+# The cron a flight `f` is to have in MotherDuck: its schedule's, unless that's paused.
+WANTED_CRON = "select s.cron from flight_schedules s where s.flight_id = f.id and s.enabled"
 # How many flights a pull request's check runs at once, since they may share a source's limits with each other and with
 # production.
 PR_AT_ONCE = 3
+# How long a step waits for whoever is reading an environment's flight runs to be done.
+READ_WAIT_SECONDS = 60.0
+# How long a flight run MotherDuck no longer lists, or one past its time limit, is waited for.
+UNSEEN_SECONDS = 600.0
 # Keeps two workers from following one environment at once.
 LOCK_SPACE = 0x0F1167
 # The same, for the flights a move left in a connection's account.
@@ -45,10 +47,6 @@ LEFT_LOCK_SPACE = 0x0F1168
 
 
 # Deploying
-
-
-class Cancelled(Exception):
-    """Someone cancelled the run while it waited on flight runs."""
 
 
 @dataclass
@@ -201,12 +199,11 @@ def deploy(
     checkout: Path,
     sha: str,
     token: str,
-    heartbeat: process.Heartbeat,
     log_writer: process.RunLog,
 ) -> str:
     """A Deploy Flights step: push every flight in the project's flights directory that differs from what's deployed,
-    after a snapshot of the raw database; make each flight's Run grants match; check what was deployed; then run each
-    flight whose code or config changed, and wait for it. Returns the step's status. Raises Cancelled."""
+    after a snapshot of the raw database; make each flight's Run grants match; and check what was deployed. Returns
+    the step's status. Running them is a step of its own."""
     setup = _setup(conn, run, env, checkout, sha, log_writer)
     with worker.flight_api(token, worker.settings.work_dir) as api:
         missing = _missing_secrets(api, env, setup.found)
@@ -215,7 +212,7 @@ def deploy(
                 log_writer.write(line)
             log_writer.write("Didn't deploy anything: every secret the flights use has to be there first.")
             return "failed"
-        status = _deploy(worker, conn, api, env, run, setup, heartbeat, log_writer, token)
+        status = _deploy(conn, api, env, run, setup, log_writer)
     _missing(conn, env, setup.found, setup.problems, log_writer)
     return status
 
@@ -238,15 +235,12 @@ def _missing_secrets(api: Any, env: dict[str, Any], found: list[flights.Flight])
 
 
 def _deploy(
-    worker: Worker,
     conn: Conn,
     api: Any,
     env: dict[str, Any],
     run: dict[str, Any],
     setup: Setup,
-    heartbeat: process.Heartbeat,
     log_writer: process.RunLog,
-    token: str,
 ) -> str:
     ok = not setup.problems
     plans = _plan(conn, api, env, setup)
@@ -275,8 +269,6 @@ def _deploy(
                 made = api.create(flight.name, plan.wanted)
                 plan.flight_id, plan.version = str(made["flight_id"]), made["current_version"]
                 log_writer.write(f"Created {flight.name} (version {plan.version})")
-                if plan.how == "create" and not plan.moved:
-                    log_writer.write(f"{flight.name} has no schedule yet: add one on its page.")
             elif plan.wanted:
                 plan.version = api.update(plan.flight_id, plan.wanted)["current_version"]
                 log_writer.write(
@@ -294,42 +286,32 @@ def _deploy(
     ok = _grants(api, pushed, log_writer) and ok
     verified = _verify(api, pushed, log_writer)
     if not (ok and verified):
-        if any(p.runs and p.flight.run_on_deploy for p in pushed):
-            log_writer.write("Ran nothing: every flight has to deploy and check out first.")
         return "failed"
-    to_run = [p for p in pushed if p.runs and p.flight.run_on_deploy]
-    for plan in pushed:
-        if plan.runs and not plan.flight.run_on_deploy:
-            log_writer.write(f"Didn't run {plan.flight.name}: its run_on_deploy is false.")
-    if to_run:
-        results = _run_and_wait(
-            worker,
-            api,
-            [(p.flight.name, p.flight_id, p.flight.max_runtime_sec) for p in to_run],
-            heartbeat,
-            log_writer,
-            started=lambda _name, flight_id, found: _record_deploy_run(conn, env, run, flight_id, found),
-            polled=lambda _name, flight_id, found: _update_deploy_run(conn, env, flight_id, found),
-            finished=lambda _name, flight_id, _result, _found: _finish_deploy_run(
-                worker, conn, api, env, flight_id, token
-            ),
-        )
-        ok = all(r["status"] == "succeeded" for r in results.values())
-    if ok:
-        _prune(api, env, log_writer)
-    return "success" if ok else "failed"
+    created = [p.flight.name for p in pushed if p.how == "create" and not p.moved]
+    for row in conn.execute(
+        f"select f.name from flights f where f.environment_id = %s and f.name = any(%s)"
+        f" and {flight_starts.UNSCHEDULED_SQL} order by lower(f.name)",
+        (env["id"], created),
+    ).fetchall():
+        log_writer.write(f"Nothing runs {row['name']} yet: add it to a job, or add a schedule on its page.")
+    _prune(api, env, log_writer)
+    return "success"
 
 
 def _record(conn: Conn, env: dict[str, Any], run: dict[str, Any], setup: Setup, plan: Plan) -> None:
     changed = plan.new or bool(plan.wanted) or plan.how == "take_over"
     conn.execute(
         "insert into flights (environment_id, name, path, flight_id, version, deployed_sha, deployed_at,"
-        " deployed_run_id, override_keys, remind_to_schedule)"
-        " values (%(env)s, %(name)s, %(path)s, %(id)s, %(version)s, %(sha)s, now(), %(run)s, %(keys)s, %(remind)s)"
+        " deployed_run_id, override_keys, remind_to_schedule, run_on_deploy, code_version)"
+        " values (%(env)s, %(name)s, %(path)s, %(id)s, %(version)s, %(sha)s, now(), %(run)s, %(keys)s, %(remind)s,"
+        " %(run_on_deploy)s, case when %(runs)s then %(version)s::integer end)"
         " on conflict (environment_id, name) do update set path = excluded.path,"
         " override_keys = excluded.override_keys,"
         " flight_id = excluded.flight_id, version = excluded.version, missing_since = null,"
-        " delete_requested_by = null, delete_error = null,"
+        " delete_requested_by = null, delete_error = null, run_on_deploy = excluded.run_on_deploy,"
+        # Versions start again with a new MotherDuck flight.
+        " code_version = case when %(runs)s then excluded.code_version"
+        "   when flights.flight_id is distinct from excluded.flight_id then null else flights.code_version end,"
         " motherduck_cron = case when flights.flight_id is distinct from excluded.flight_id then null"
         "   else flights.motherduck_cron end,"
         # Moved here: what it runs from now on is about this raw database.
@@ -351,6 +333,8 @@ def _record(conn: Conn, env: dict[str, Any], run: dict[str, Any], setup: Setup, 
             "changed": changed,
             "keys": setup.keys,
             "remind": plan.how == "create",
+            "runs": plan.runs,
+            "run_on_deploy": plan.flight.run_on_deploy,
         },
     )
     # Moved within the account: the flight it left behind is this one.
@@ -423,54 +407,174 @@ def _verify(api: Any, pushed: list[Plan], log_writer: process.RunLog) -> bool:
     return ok
 
 
-def _record_deploy_run(
-    conn: Conn, env: dict[str, Any], run: dict[str, Any], flight_id: str, started: dict[str, Any]
+# Running
+
+
+def run_flights(
+    worker: Worker,
+    conn: Conn,
+    run: dict[str, Any],
+    env: dict[str, Any],
+    step: dict[str, Any],
+    token: str,
+    heartbeat: process.Heartbeat,
+    log_writer: process.RunLog,
+) -> str:
+    """A Run Flights step: run the flights it's set to side by side, as they were deployed, and wait until each has
+    finished and what it loaded can be read. Returns the step's status. Raises Cancelled."""
+    chosen, problems = _to_run(conn, env, step)
+    for problem in problems:
+        log_writer.write(problem)
+    if step["which"] == steps.CHANGED:
+        for name in _left_for_later(conn, env, run):
+            log_writer.write(f"Didn't run {name}: its run_on_deploy is false.")
+    if not chosen:
+        if not problems:
+            log_writer.write(
+                "Every flight has run since it last changed."
+                if step["which"] == steps.CHANGED
+                else f"{env['name']} has no flights to run."
+            )
+        return "failed" if problems else "success"
+    by_id = {str(f["flight_id"]): f for f in chosen}
+    with worker.flight_api(token, worker.settings.work_dir) as api:
+        results = _run_and_wait(
+            worker,
+            api,
+            [(f["name"], str(f["flight_id"]), None) for f in chosen],
+            heartbeat,
+            log_writer,
+            at_once=step.get("at_once"),
+            going=lambda flight_id: _already_going(api, by_id[flight_id], step),
+            started=lambda _name, flight_id, found: _record_run(conn, run, by_id[flight_id], found),
+            joined=lambda _name, flight_id, found: _record_run(
+                conn, run, by_id[flight_id], found, started=False
+            ),
+            polled=lambda _name, flight_id, found: _update_run(conn, by_id[flight_id], found),
+            finished=lambda _name, flight_id, _result, _found: _finish_run(
+                worker, conn, api, by_id[flight_id], token
+            ),
+        )
+    ok = not problems and all(r["status"] == "succeeded" for r in results.values())
+    return "success" if ok else "failed"
+
+
+# Whether a flight `f` is changed: no run of it has succeeded since its code, requirements or config last did.
+CHANGED_SQL = (
+    "f.code_version is not null and f.run_on_deploy and not exists (select 1 from flight_runs r"
+    " where r.flight_id = f.id and r.motherduck_flight_id = f.flight_id and r.status = 'succeeded'"
+    " and r.flight_version >= f.code_version and (f.raw_since is null or r.created_at >= f.raw_since))"
+)
+
+
+def _left_for_later(conn: Conn, env: dict[str, Any], run: dict[str, Any]) -> list[str]:
+    """The flights this run deployed a change to that aren't to run once deployed."""
+    rows = conn.execute(
+        "select name from flights where environment_id = %s and deployed_run_id = %s and not run_on_deploy"
+        " and code_version = version order by name",
+        (env["id"], run["id"]),
+    ).fetchall()
+    return [r["name"] for r in rows]
+
+
+def _to_run(conn: Conn, env: dict[str, Any], step: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
+    """The flights a step runs, and a line for each one it can't."""
+    rows = conn.execute(
+        f"select f.*, ({CHANGED_SQL}) as changed from flights f where f.environment_id = %s order by f.name",
+        (env["id"],),
+    ).fetchall()
+    if step["which"] == steps.CHOSEN:
+        by_name = {r["name"]: r for r in rows}
+        found = [by_name[n] for n in step["flights"] if n in by_name]
+        problems = [f"{env['name']} has no flight named {n}." for n in step["flights"] if n not in by_name]
+        problems += [f"{f['name']} hasn't been deployed yet." for f in found if f["flight_id"] is None]
+        return [f for f in found if f["flight_id"] is not None], problems
+    here = [r for r in rows if r["flight_id"] is not None and r["missing_since"] is None]
+    return [r for r in here if step["which"] == steps.ALL or r["changed"]], []
+
+
+def _already_going(
+    api: Any, flight: dict[str, Any], step: dict[str, Any]
+) -> tuple[dict[str, Any], bool] | None:
+    """The flight's run that's already going, and whether it will do: a run of what it was before it changed won't."""
+    newest = api.runs(flight["flight_id"], 1)
+    if not newest or run_values(newest[0])["status"] in flights.FINISHED:
+        return None
+    old = (
+        step["which"] == steps.CHANGED
+        and newest[0].get("flight_version") is not None
+        and newest[0]["flight_version"] < flight["code_version"]
+    )
+    return newest[0], not old
+
+
+def _record_run(
+    conn: Conn, run: dict[str, Any], flight: dict[str, Any], found: dict[str, Any], started: bool = True
 ) -> None:
-    """Record a run the deploy started as it starts, so the flight's page and the deploy's show it going. Reading
-    the flight's runs then follows it like any other, and finds it already known."""
-    values = run_values(started)
+    """Record a run a step waits for, one it started or one that was going, so the flight's page and the run's show
+    it. Reading the flight's runs then follows it like any other, and finds it already known."""
+    values = {**run_values(found), "flight": flight["id"], "job_run": run["id"] if started else None}
+    if started:
+        # Someone asked for a run the worker hasn't started yet: this is it.
+        asked = conn.execute(
+            "update flight_runs set run_number = %(run_number)s, run_uuid = %(run_uuid)s, status = %(status)s,"
+            " is_scheduled = %(is_scheduled)s, flight_version = %(flight_version)s, started_at = %(started_at)s,"
+            " motherduck_flight_id = %(md)s where id = (select id from flight_runs where flight_id = %(flight)s"
+            "   and status = 'requested' order by id limit 1) returning id",
+            {**values, "md": flight["flight_id"]},
+        ).fetchone()
+    else:
+        asked = None
+    row = (
+        asked
+        or conn.execute(
+            "insert into flight_runs (flight_id, run_number, run_uuid, status, is_scheduled, flight_version,"
+            " started_by, created_at, started_at, trigger, job_run_id)"
+            " values (%(flight)s, %(run_number)s, %(run_uuid)s, %(status)s, %(is_scheduled)s, %(flight_version)s,"
+            " %(started_by)s, coalesce(%(created_at)s, now()), %(started_at)s,"
+            " case when %(job_run)s::bigint is null then null else 'job' end, %(job_run)s)"
+            " on conflict on constraint flight_runs_number do update set"
+            " trigger = coalesce(excluded.trigger, flight_runs.trigger),"
+            " job_run_id = coalesce(excluded.job_run_id, flight_runs.job_run_id) returning id",
+            values,
+        ).fetchone()
+    )
+    assert row is not None
     conn.execute(
-        "insert into flight_runs (flight_id, run_number, run_uuid, status, is_scheduled, flight_version,"
-        " started_by, created_at, started_at, trigger, deploy_run_id)"
-        " select f.id, %(run_number)s, %(run_uuid)s, %(status)s, %(is_scheduled)s, %(flight_version)s,"
-        " %(started_by)s, coalesce(%(created_at)s, now()), %(started_at)s, 'deploy', %(deploy)s"
-        " from flights f where f.environment_id = %(env)s and f.flight_id = %(flight_id)s"
-        " on conflict on constraint flight_runs_number do update set trigger = 'deploy', deploy_run_id = excluded.deploy_run_id",
-        {**values, "env": env["id"], "flight_id": flight_id, "deploy": run["id"]},
+        "insert into run_flight_runs (run_id, flight_run_id) values (%s, %s) on conflict do nothing",
+        (run["id"], row["id"]),
     )
 
 
-def _update_deploy_run(conn: Conn, env: dict[str, Any], flight_id: str, found: dict[str, Any]) -> None:
-    """Keep a run the deploy is waiting on up to date while it goes, since the worker's usual reading of runs waits
-    behind the deploy."""
-    values = run_values(found)
+def _update_run(conn: Conn, flight: dict[str, Any], found: dict[str, Any]) -> None:
+    """Keep a run a step is waiting on up to date while it goes, since the worker's usual reading of runs may wait
+    behind a build."""
     conn.execute(
         "update flight_runs r set status = %(status)s, flight_version = %(flight_version)s,"
-        " started_at = %(started_at)s from flights f where f.id = r.flight_id and f.environment_id = %(env)s"
-        " and f.flight_id = %(flight_id)s and r.motherduck_flight_id = f.flight_id"
+        " started_at = %(started_at)s where r.flight_id = %(flight)s and r.motherduck_flight_id = %(md)s"
         " and r.run_number = %(run_number)s and r.status in ('pending', 'running')",
-        {**values, "env": env["id"], "flight_id": flight_id},
+        {**run_values(found), "flight": flight["id"], "md": flight["flight_id"]},
     )
 
 
-def _finish_deploy_run(
-    worker: Worker, conn: Conn, api: Any, env: dict[str, Any], flight_id: str, token: str
-) -> None:
-    """Record how a run the deploy waited on ended, with its log and alerts, as reading the flight's runs does.
-    If someone's watching it, its page may be recording that already."""
-    locked = conn.execute("select pg_try_advisory_lock(%s, %s) as ok", (LOCK_SPACE, env["id"])).fetchone()
-    if not (locked and locked["ok"]):
-        return
+def _finish_run(worker: Worker, conn: Conn, api: Any, flight: dict[str, Any], token: str) -> None:
+    """Record how a run a step waited on ended, with its log, alerts and landing, as reading the flight's runs does.
+    If something else is reading them, this waits for it, so what comes next finds what the run loaded."""
+    deadline = time.monotonic() + READ_WAIT_SECONDS
+    key = (LOCK_SPACE, flight["environment_id"])
+    while not conn.execute("select pg_try_advisory_lock(%s, %s) as ok", key).fetchone()["ok"]:
+        if time.monotonic() > deadline:
+            log.warning("The runs of flight %s are still being read elsewhere", flight["name"])
+            return
+        time.sleep(0.5)
     try:
-        flight = conn.execute(
-            "select * from flights where environment_id = %s and flight_id = %s", (env["id"], flight_id)
-        ).fetchone()
-        if flight is not None:
-            read_runs(worker, conn, api, flight, token)
+        now = conn.execute("select * from flights where id = %s", (flight["id"],)).fetchone()
+        if now is not None and now["flight_id"] is not None:
+            read_runs(worker, conn, api, now, token)
     except RunError as e:
-        log.warning("Couldn't record the end of a deploy's run of flight %s: %s", flight_id, e)
+        log.warning("Couldn't record the end of a run of flight %s: %s", flight["name"], e)
     finally:
-        conn.execute("select pg_advisory_unlock(%s, %s)", (LOCK_SPACE, env["id"]))
+        conn.execute("select pg_advisory_unlock(%s, %s)", key)
 
 
 def _run_and_wait(
@@ -484,25 +588,51 @@ def _run_and_wait(
     started: Callable[[str, str, dict[str, Any]], None] | None = None,
     finished: Callable[[str, str, dict[str, Any], dict[str, Any] | None], None] | None = None,
     polled: Callable[[str, str, dict[str, Any]], None] | None = None,
+    going: Callable[[str], tuple[dict[str, Any], bool] | None] | None = None,
+    joined: Callable[[str, str, dict[str, Any]], None] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Run each flight (name, id, max runtime) once, `at_once` at a time if given, and wait for them all. Returns each
     one's {status, run_number, tail}, where status is a run status, "not started" or "timed out". A flight in `limited`
     ran under that many seconds' limit, so a run cut off near it was stopped by the limit, not by a fault.
     `started` is called as each run starts, with its name, id and run as MotherDuck has it, `polled` each time a run
     that's still going is read, the same way, and `finished` as it ends, with its name, id, result and run (None when
-    Duckbuild stopped waiting for it)."""
+    Duckbuild stopped waiting for it).
+    `going` says whether a flight has a run already going, as that run and whether it will do. One that will is waited
+    for in place of a new one, and `joined` is called with it; one that won't is waited out first. With it, a run is
+    waited for as long as MotherDuck keeps it going; without it, until a while after its max runtime."""
     results: dict[str, dict[str, Any]] = {}
     waiting = list(items)
     pending: dict[str, tuple[str, int, float]] = {}
-    longest = max((runtime or 3600 for _, _, runtime in items), default=0)
+    ours: set[str] = set()
+    # Flights waiting for a run of an older version to end.
+    held_up: set[str] = set()
+    patience = UNSEEN_SECONDS + (0 if going else max((runtime or 3600 for _, _, runtime in items), default=0))
     while waiting or pending:
         if heartbeat.cancel_requested.is_set():
-            for flight_id, number, _ in pending.values():
+            for name, (flight_id, number, _) in pending.items():
+                if name not in ours:
+                    continue  # Someone else's run, which goes on.
                 with contextlib.suppress(RunError):
                     api.cancel(flight_id, number)
             raise Cancelled()
+        worker.check_stopping()
+        later: list[tuple[str, str, int | None]] = []
         while waiting and (at_once is None or len(pending) < at_once):
-            name, flight_id, _ = waiting.pop(0)
+            name, flight_id, runtime = waiting.pop(0)
+            if going and (already := going(flight_id)):
+                found, will_do = already
+                number = found["run_number"]
+                if will_do:
+                    log_writer.write(f"{name} is already running: waiting for run {number}")
+                    if joined:
+                        joined(name, flight_id, found)
+                    pending[name] = (flight_id, number, time.monotonic() + patience)
+                else:
+                    if name not in held_up:
+                        held_up.add(name)
+                        log_writer.write(f"Waiting for {name}'s run {number}, of the version before, to end")
+                    later.append((name, flight_id, runtime))
+                continue
             try:
                 run = api.run(flight_id)
             except RunError as e:
@@ -511,15 +641,20 @@ def _run_and_wait(
                 continue
             number = run["run_number"]
             log_writer.write(f"Started run {number} of {name}")
+            ours.add(name)
             if started:
                 started(name, flight_id, run)
-            pending[name] = (flight_id, number, time.monotonic() + longest + 600)
+            pending[name] = (flight_id, number, time.monotonic() + patience)
+        waiting += later
         for name, (flight_id, number, deadline) in list(pending.items()):
             found = next((r for r in api.runs(flight_id, 5) if r["run_number"] == number), None)
             status = flights.run_status(found.get("status"), found.get("exit_code")) if found else None
             if found is None or status not in flights.FINISHED:
                 if found is not None and polled:
                     polled(name, flight_id, found)
+                if found is not None and going:
+                    pending[name] = (flight_id, number, time.monotonic() + patience)
+                    continue
                 if time.monotonic() > deadline:
                     del pending[name]
                     log_writer.write(f"Stopped waiting for {name}'s run {number}.")
@@ -541,7 +676,8 @@ def _run_and_wait(
                     log_writer.write(f"  {line}")
             if finished:
                 finished(name, flight_id, results[name], found)
-        if pending:
+        if pending or later:
+            log_writer.flush()
             time.sleep(worker.flight_poll_seconds)
     return results
 
@@ -1160,10 +1296,10 @@ def follow_environment(worker: Worker, conn: Conn, env: dict[str, Any]) -> None:
 
 
 def sync_schedules(conn: Conn, api: Any, env: dict[str, Any]) -> None:
-    """Keep each flight's cron in MotherDuck in step with its MotherDuck schedule here.
+    """Keep each flight's cron in MotherDuck in step with its schedule here.
 
     Three crons are compared: what MotherDuck fires now (none while its schedule is disabled there), what the
-    schedules here want (none while paused), and what the two last agreed on. Whichever side moved from the
+    schedule here wants (none while paused), and what the two last agreed on. Whichever side moved from the
     agreed one wins: a change here is written to MotherDuck, and one made in MotherDuck is taken in.
     """
     found = {str(f["flight_id"]): f for f in api.list_flights()}
@@ -1198,17 +1334,14 @@ def sync_schedules(conn: Conn, api: Any, env: dict[str, Any]) -> None:
 
 
 def _take_in(conn: Conn, flight: dict[str, Any], cron: str | None, fires: str | None) -> None:
-    """Take in a change made to the flight's cron in MotherDuck: a new one becomes its MotherDuck schedule, a changed
+    """Take in a change made to the flight's cron in MotherDuck: a new one becomes its schedule, a changed
     one replaces its times, and a cleared or disabled one pauses it. Recorded in the audit log under no one."""
-    schedule = conn.execute(
-        "select * from flight_schedules where flight_id = %s and in_motherduck", (flight["id"],)
-    ).fetchone()
+    schedule = conn.execute("select * from flight_schedules where flight_id = %s", (flight["id"],)).fetchone()
     if schedule is None:
         if cron is None:
             return
         row = conn.execute(
-            "insert into flight_schedules (flight_id, cron, timezone, enabled, in_motherduck)"
-            " values (%s, %s, 'UTC', %s, true) returning id",
+            "insert into flight_schedules (flight_id, cron, enabled) values (%s, %s, %s) returning id",
             (flight["id"], cron, fires is not None),
         ).fetchone()
         assert row is not None
@@ -1223,12 +1356,9 @@ def _take_in(conn: Conn, flight: dict[str, Any], cron: str | None, fires: str | 
         )
         return
     new_cron = cron or schedule["cron"]
-    edited = new_cron != schedule["cron"]
     conn.execute(
-        "update flight_schedules set cron = %s, enabled = %s,"
-        " from_cron = case when %s then null else from_cron end,"
-        " from_timezone = case when %s then null else from_timezone end where id = %s",
-        (new_cron, fires is not None, edited, edited, schedule["id"]),
+        "update flight_schedules set cron = %s, enabled = %s where id = %s",
+        (new_cron, fires is not None, schedule["id"]),
     )
     audit.record(
         conn,
@@ -1306,7 +1436,11 @@ def read_runs(worker: Worker, conn: Conn, api: Any, flight: dict[str, Any], toke
                 alerts.on_flight_run_finished(conn, row["id"], worker.settings.base_url, quiet=quiet)
         except Exception:
             log.exception("Couldn't evaluate alerts for flight run %s", row["id"])
-        if values["status"] == "succeeded" and not quiet and landings.watched(conn, flight["environment_id"]):
+        if (
+            values["status"] == "succeeded"
+            and not quiet
+            and landings.watched(conn, flight["environment_id"], row["id"])
+        ):
             land(conn, api, flight, row["id"], values, text, truncated)
     conn.execute("update flights set checked_at = now() where id = %s", (flight["id"],))
 

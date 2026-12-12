@@ -18,7 +18,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import quote
 
-from duckbuild import mail, sealing, steps
+from duckbuild import flight_starts, mail, sealing, steps
 from duckbuild.db import Conn
 from duckbuild.settings import Settings
 
@@ -192,8 +192,8 @@ def on_new_flights(conn: Conn, run_id: int, base_url: str) -> int | None:
     flights = conn.execute(
         "select f.name, e.id as environment_id, e.name as environment_name, e.slug, p.slug as project_slug"
         " from flights f join environments e on e.id = f.environment_id join projects p on p.id = e.project_id"
-        " where f.deployed_run_id = %s and f.remind_to_schedule"
-        " and not exists (select 1 from flight_schedules s where s.flight_id = f.id) order by lower(f.name)",
+        f" where f.deployed_run_id = %s and f.remind_to_schedule and {flight_starts.UNSCHEDULED_SQL}"
+        " order by lower(f.name)",
         (run_id,),
     ).fetchall()
     if not flights:
@@ -315,7 +315,14 @@ def on_flight_run_finished(
             link_label="View Run",
             note="You won't get another email for this flight until it succeeds again.",
         )
-    to = recipients(conn, flight_id=run["flight_id"], environment_id=run["environment_id"])
+    told = _told_by_job(
+        conn, run["id"] if run["status"] != "succeeded" else changed["since_id"], run["status"]
+    )
+    to = [
+        email
+        for email in recipients(conn, flight_id=run["flight_id"], environment_id=run["environment_id"])
+        if email not in told
+    ]
     if not to:
         log.info("%s alert for flight run %s has no recipients", message.kind, run["id"])
         return None
@@ -325,6 +332,29 @@ def on_flight_run_finished(
         (run["flight_id"], run["id"], alert_id),
     )
     return alert_id
+
+
+def _told_by_job(conn: Conn, flight_run_id: int | None, status: str) -> set[str]:
+    """Who hears about a flight's failed run from the job whose run waited for it, so they get one alert and not two:
+    the recipients of each such job that isn't failing already, since its run is about to. For a recovery, it's who
+    heard of the failure that way; they hear when the job recovers."""
+    if status == "succeeded":
+        rows = conn.execute(
+            "select distinct lower(d.email) as email from run_flight_runs w"
+            " join alerts a on a.run_id = w.run_id and a.kind = 'failure' join alert_deliveries d on d.alert_id = a.id"
+            " where w.flight_run_id = %s and d.email is not null",
+            (flight_run_id,),
+        ).fetchall()
+        return {r["email"] for r in rows}
+    jobs = conn.execute(
+        "select j.id, j.environment_id from run_flight_runs w join runs r on r.id = w.run_id"
+        " join jobs j on j.id = r.job_id"
+        " where w.flight_run_id = %s and r.status = 'running' and r.pr_number is null and j.alert_state = 'ok'",
+        (flight_run_id,),
+    ).fetchall()
+    return {
+        email for j in jobs for email in recipients(conn, job_id=j["id"], environment_id=j["environment_id"])
+    }
 
 
 def environment_label(conn: Conn, environment_id: int, name: str) -> str:
@@ -375,7 +405,23 @@ def _failure(conn: Conn, run: dict[str, Any], base_url: str) -> mail.Message:
             ),
         )
     error = run["error"]
-    if step and step["kind"] != steps.DBT:
+    if step and step["kind"] == steps.RUN_FLIGHTS:
+        failed = conn.execute(
+            "select x.flight_name, x.run_number, x.status, x.exit_code from run_flight_runs w"
+            " join flight_runs x on x.id = w.flight_run_id where w.run_id = %s"
+            " and x.status not in ('succeeded', 'requested', 'pending', 'running') order by lower(x.flight_name)",
+            (run["id"],),
+        ).fetchall()
+        error = (
+            "\n".join(
+                f"{f['flight_name']}: {f['status']}"
+                + (f" with exit code {f['exit_code']}" if f["exit_code"] else "")
+                + (f" (run {f['run_number']})" if f["run_number"] else "")
+                for f in failed
+            )
+            or error
+        )
+    elif step and step["kind"] != steps.DBT:
         # Its log names what it couldn't deploy or publish, and why.
         lines = conn.execute(
             "select line from run_logs where run_id = %s and (line like 'Couldn''t %%' or line like 'Didn''t %%')"

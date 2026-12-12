@@ -27,7 +27,7 @@ def record(
 
 
 def start_job(conn: Conn, job_id: int, actor_id: int, via: dict[str, Any] | None = None) -> int:
-    """Queue a run of a job as it's defined. It waits in its environment's queue like any other run."""
+    """Queue a run of a job as it's defined. It waits its turn like any other run."""
     run_id = runs.enqueue_job(conn, job_id, "manual", actor_id)
     record(conn, actor_id, "run.start", "run", run_id, {"job": job_id}, via)
     return run_id
@@ -543,173 +543,76 @@ def cancel_flight_run(
     return row["status"]
 
 
-def _check_motherduck(
-    conn: Conn, flight_id: int, timezone: str, in_motherduck: bool, schedule_id: int | None = None
+def set_flight_schedule(
+    conn: Conn, flight: dict[str, Any], cron: str, actor_id: int, via: dict[str, Any] | None = None
 ) -> None:
-    """A schedule in MotherDuck is the flight's one cron there, so it's in UTC and no other schedule has it."""
-    if not in_motherduck:
-        return
-    if timezone != "UTC":
-        raise schedules.ScheduleError("A schedule in MotherDuck is in UTC.")
-    other = conn.execute(
-        "select cron from flight_schedules where flight_id = %s and in_motherduck and id is distinct from %s",
-        (flight_id, schedule_id),
-    ).fetchone()
-    if other:
-        raise schedules.ScheduleError(
-            f"Only one schedule can be in MotherDuck, and {schedules.describe(other['cron'])} UTC already is."
-        )
-
-
-def _flight_next_run(cron: str, timezone: str, enabled: bool, in_motherduck: bool) -> datetime | None:
-    """When Duckbuild's scheduler next starts it: never for one MotherDuck runs, or while it's paused."""
-    if in_motherduck or not enabled:
-        return None
-    return schedules.next_run(cron, timezone, datetime.now(UTC))
-
-
-def _wake_worker(conn: Conn, in_motherduck: bool) -> None:
-    """A change to the schedule in MotherDuck is the worker's to make, since it holds the token."""
-    if in_motherduck:
-        conn.execute(f"notify {runs.NOTIFY_CHANNEL}")
-
-
-def add_flight_schedule(
-    conn: Conn,
-    flight: dict[str, Any],
-    cron: str,
-    timezone: str,
-    actor_id: int,
-    via: dict[str, Any] | None = None,
-    *,
-    in_motherduck: bool = False,
-    came_from: tuple[str, str] | None = None,
-) -> int:
-    """Give a flight a schedule, on Duckbuild's clock or as its cron in MotherDuck. came_from is the schedule a
-    MotherDuck one was converted from, to give back if it moves to Duckbuild again. Raises ScheduleError for a bad
-    cron or time zone, or a second schedule in MotherDuck."""
+    """Set a flight's own schedule: its cron in MotherDuck, which is in UTC and the only one it has there. One that's
+    paused stays paused with its new times. The worker puts it in MotherDuck, since it holds the token. Raises
+    ScheduleError."""
     cron = schedules.validate_cron(cron)
-    schedules.zone(timezone)
-    _check_motherduck(conn, flight["id"], timezone, in_motherduck)
-    if schedules.next_run(cron, timezone, datetime.now(UTC)) is None:
+    if schedules.next_run(cron, "UTC", datetime.now(UTC)) is None:
         raise schedules.ScheduleError("That schedule never runs.")
-    from_cron, from_timezone = came_from if in_motherduck and came_from else (None, None)
-    row = conn.execute(
-        "insert into flight_schedules (flight_id, cron, timezone, next_run_at, in_motherduck, from_cron,"
-        " from_timezone) values (%s, %s, %s, %s, %s, %s, %s) returning id",
-        (
-            flight["id"],
-            cron,
-            timezone,
-            _flight_next_run(cron, timezone, True, in_motherduck),
-            in_motherduck,
-            from_cron,
-            from_timezone,
-        ),
+    before = conn.execute(
+        "select cron from flight_schedules where flight_id = %s", (flight["id"],)
     ).fetchone()
-    assert row is not None
+    conn.execute(
+        "insert into flight_schedules (flight_id, cron) values (%s, %s)"
+        " on conflict (flight_id) do update set cron = excluded.cron",
+        (flight["id"], cron),
+    )
     conn.execute("update flights set remind_to_schedule = false where id = %s", (flight["id"],))
-    _wake_worker(conn, in_motherduck)
+    conn.execute(f"notify {runs.NOTIFY_CHANNEL}")
     record(
         conn,
         actor_id,
-        "flight.schedule.add",
+        "flight.schedule.set",
         "flight",
         flight["id"],
-        {"schedule": row["id"], "cron": cron, "timezone": timezone, "in_motherduck": in_motherduck},
-        via,
-    )
-    return row["id"]
-
-
-def update_flight_schedule(
-    conn: Conn,
-    schedule: dict[str, Any],
-    cron: str,
-    timezone: str,
-    actor_id: int,
-    via: dict[str, Any] | None = None,
-    *,
-    in_motherduck: bool = False,
-    came_from: tuple[str, str] | None = None,
-) -> None:
-    """Change a flight's schedule in place, or move it between Duckbuild and MotherDuck. It keeps whether it's
-    paused. came_from is what a schedule moved to MotherDuck was converted from; without it, an edit forgets it."""
-    cron = schedules.validate_cron(cron)
-    schedules.zone(timezone)
-    _check_motherduck(conn, schedule["flight_id"], timezone, in_motherduck, schedule["id"])
-    if schedules.next_run(cron, timezone, datetime.now(UTC)) is None:
-        raise schedules.ScheduleError("That schedule never runs.")
-    from_cron, from_timezone = came_from if in_motherduck and came_from else (None, None)
-    conn.execute(
-        "update flight_schedules set cron = %s, timezone = %s, in_motherduck = %s, from_cron = %s,"
-        " from_timezone = %s, next_run_at = %s where id = %s",
-        (
-            cron,
-            timezone,
-            in_motherduck,
-            from_cron,
-            from_timezone,
-            _flight_next_run(cron, timezone, schedule["enabled"], in_motherduck),
-            schedule["id"],
-        ),
-    )
-    _wake_worker(conn, in_motherduck or schedule["in_motherduck"])
-    record(
-        conn,
-        actor_id,
-        "flight.schedule.update",
-        "flight",
-        schedule["flight_id"],
-        {
-            "schedule": schedule["id"],
-            "from": {
-                "cron": schedule["cron"],
-                "timezone": schedule["timezone"],
-                "in_motherduck": schedule["in_motherduck"],
-            },
-            "to": {"cron": cron, "timezone": timezone, "in_motherduck": in_motherduck},
-        },
+        {"name": flight["name"], "from": before["cron"] if before else None, "to": cron},
         via,
     )
 
 
 def set_flight_schedule_enabled(
-    conn: Conn, schedule: dict[str, Any], enabled: bool, actor_id: int, via: dict[str, Any] | None = None
+    conn: Conn, flight: dict[str, Any], enabled: bool, actor_id: int, via: dict[str, Any] | None = None
 ) -> bool:
-    """Pause or resume one of a flight's schedules. Resuming starts from its next time after now. Pausing the one
-    in MotherDuck clears its cron there, and resuming sets it again."""
-    if schedule["enabled"] == enabled:
+    """Pause or resume a flight's schedule: pausing clears its cron in MotherDuck, and resuming sets it again.
+    Returns whether that changed anything."""
+    changed = conn.execute(
+        "update flight_schedules set enabled = %s where flight_id = %s and enabled <> %s returning id",
+        (enabled, flight["id"], enabled),
+    ).fetchone()
+    if changed is None:
         return False
-    next_at = _flight_next_run(schedule["cron"], schedule["timezone"], enabled, schedule["in_motherduck"])
-    conn.execute(
-        "update flight_schedules set enabled = %s, next_run_at = %s where id = %s",
-        (enabled, next_at, schedule["id"]),
-    )
-    _wake_worker(conn, schedule["in_motherduck"])
+    conn.execute(f"notify {runs.NOTIFY_CHANNEL}")
     record(
         conn,
         actor_id,
         "flight.schedule.resume" if enabled else "flight.schedule.pause",
         "flight",
-        schedule["flight_id"],
-        {"schedule": schedule["id"]},
+        flight["id"],
+        {"name": flight["name"]},
         via,
     )
     return True
 
 
 def delete_flight_schedule(
-    conn: Conn, schedule: dict[str, Any], actor_id: int, via: dict[str, Any] | None = None
-) -> None:
-    conn.execute("delete from flight_schedules where id = %s", (schedule["id"],))
-    _wake_worker(conn, schedule["in_motherduck"])
-    record(
-        conn,
-        actor_id,
-        "flight.schedule.delete",
-        "flight",
-        schedule["flight_id"],
-        {"cron": schedule["cron"]},
-        via,
-    )
+    conn: Conn, flight: dict[str, Any], actor_id: int, via: dict[str, Any] | None = None
+) -> dict[str, Any] | None:
+    """Delete a flight's schedule, and its cron in MotherDuck with it. Returns what it was, or None without one."""
+    gone = conn.execute(
+        "delete from flight_schedules where flight_id = %s returning cron", (flight["id"],)
+    ).fetchone()
+    if gone is not None:
+        conn.execute(f"notify {runs.NOTIFY_CHANNEL}")
+        record(
+            conn,
+            actor_id,
+            "flight.schedule.delete",
+            "flight",
+            flight["id"],
+            {"name": flight["name"], "cron": gone["cron"]},
+            via,
+        )
+    return gone

@@ -39,7 +39,7 @@ def _run(conn: Conn, run_id: int) -> dict[str, Any] | None:
         " r.environment_id, r.github_deployment_id, r.error, j.name as job_name, e.name as environment_name,"
         " e.slug, e.target_database, e.github_deployments, e.production, p.slug as project_slug,"
         " p.name as project_name, p.repo_url,"
-        " (select s.kind from run_steps s where s.run_id = r.id and s.kind <> 'dbt' order by s.position limit 1) as ships,"
+        " (select s.kind from run_steps s where s.run_id = r.id and s.kind not in ('dbt', 'run_flights') order by s.position limit 1) as ships,"
         " (select count(*) from projects) as projects,"
         " (select count(*) from projects x where x.repo_url = p.repo_url) as sharing_repo"
         " from runs r join environments e on e.id = r.environment_id join projects p on p.id = e.project_id"

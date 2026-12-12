@@ -54,8 +54,12 @@ def _git(*args: str, cwd: Path | None = None, token: str | None = None) -> str:
     return result.stdout.strip()
 
 
+def mirror_path(work_dir: Path, repo_url: str) -> Path:
+    return work_dir / "git" / hashlib.sha256(repo_url.encode()).hexdigest()[:16]
+
+
 def update_mirror(work_dir: Path, repo_url: str, token: str | None = None) -> Path:
-    path = work_dir / "git" / hashlib.sha256(repo_url.encode()).hexdigest()[:16]
+    path = mirror_path(work_dir, repo_url)
     if (path / "HEAD").exists():
         _git("remote", "update", "--prune", cwd=path, token=token)
     else:

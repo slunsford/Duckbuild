@@ -8,7 +8,7 @@ from duckbuild.worker import flights as flight_work
 from tests.conftest import git
 from tests.test_api import agent, call, make_token
 from tests.test_ci import deliver, github_setup, hub, pem, pull_request  # noqa: F401 (fixtures)
-from tests.test_flights import FakeAccount, deploy, flights_env, write_flight
+from tests.test_flights import FakeAccount, deploy, flights_env, ship, write_flight
 from tests.test_worker import log_text, run_row, shipping_job
 
 # A manifest written for a developer's account, as committed.
@@ -141,7 +141,7 @@ def test_changed_flights_run_once_deployed(worker, sql, keys, repo):
     env_id = flights_env(sql, keys)
     write_flight(repo, "orders", meta={"name": "orders"})
     write_flight(repo, "costly", meta={"name": "costly", "run_on_deploy": False})
-    first = deploy(worker, sql, env_id)
+    first = ship(worker, sql, env_id)
     log = log_text(sql, first)
     assert run_row(sql, first)["status"] == "success", log
     assert "Checked 2 deployed flights against the repository" in log
@@ -150,13 +150,13 @@ def test_changed_flights_run_once_deployed(worker, sql, keys, repo):
     assert account.run_data[account.flights["costly"]] == []
 
     # Nothing changed: nothing runs.
-    second = deploy(worker, sql, env_id)
-    assert "Started run" not in log_text(sql, second)
+    second = ship(worker, sql, env_id)
+    assert "Every flight has run since it last changed." in log_text(sql, second)
 
-    # A run that fails fails the deploy, with the end of its log.
+    # A run that fails fails the step, with the end of its log.
     account.run_result = "FAILED"
     write_flight(repo, "orders", source="raise SystemExit(1)\n", meta={"name": "orders"})
-    third = deploy(worker, sql, env_id)
+    third = ship(worker, sql, env_id)
     log = log_text(sql, third)
     assert run_row(sql, third)["status"] == "failed"
     assert "orders's run 2: failed" in log and "  done" in log
@@ -167,11 +167,11 @@ def test_a_deploys_runs_show_on_the_flight_and_the_deploy(app, admin, worker, sq
     worker.flight_api = account.open
     env_id = flights_env(sql, keys)
     write_flight(repo, "orders", meta={"name": "orders"})
-    run_id = deploy(worker, sql, env_id)
+    run_id = ship(worker, sql, env_id)
     row = sql.execute("select * from flight_runs").fetchone()
-    assert (row["run_number"], row["trigger"], row["deploy_run_id"], row["status"]) == (
+    assert (row["run_number"], row["trigger"], row["job_run_id"], row["status"]) == (
         1,
-        "deploy",
+        "job",
         run_id,
         "succeeded",
     )
@@ -179,7 +179,7 @@ def test_a_deploys_runs_show_on_the_flight_and_the_deploy(app, admin, worker, sq
 
     browser, _ = admin
     flight_page = browser.get("/ingest/flights/orders").text
-    assert f"Started by run #{run_id}" in flight_page and "fa-rocket" in flight_page
+    assert f"Started by run #{run_id}" in flight_page and "fa-list-check" in flight_page
     run_page = browser.get(f"/ingest/flights/orders/runs/{row['id']}").text
     assert f'<a href="/runs/{run_id}">run #{run_id}</a>' in run_page
     deploy_page = browser.get(f"/runs/{run_id}").text
@@ -197,11 +197,11 @@ def test_a_flight_that_doesnt_match_after_deploying_isnt_run(worker, sql, keys, 
         return real_create(name, {k: v for k, v in fields.items() if k != "requirements_txt"})
 
     account.create = lossy_create
-    run_id = deploy(worker, sql, env_id)
+    run_id = ship(worker, sql, env_id)
     log = log_text(sql, run_id)
     assert run_row(sql, run_id)["status"] == "failed"
     assert "orders doesn't match the repository after deploying: requirements.txt" in log
-    assert "Ran nothing" in log and account.run_data[account.flights["orders"]] == []
+    assert account.run_data[account.flights["orders"]] == []
 
 
 def test_a_preview_changes_nothing(worker, sql, keys, repo):
@@ -336,7 +336,7 @@ def test_a_failed_pull_request_run_fails_its_check(app, sql, keys, worker, hub, 
     env_id = keyed_env(sql, keys, name="Ingest")
     shipping_job(sql, env_id, "deploy flights")
     write_flight(repo, "orders", meta=DEV)
-    deploy(worker, sql, env_id)
+    ship(worker, sql, env_id)
     sha = branch(repo, "broken", DEV, "raise SystemExit(1)\n")
     account.run_result = "FAILED"
     deliver(app, pull_request("opened", sha))
@@ -352,7 +352,7 @@ def test_a_failed_pull_request_run_fails_its_check(app, sql, keys, worker, hub, 
         "| orders | Changes main.py; runs once deployed |"
         f" [Failed](http://testserver/runs/{run['id']}/flights/{kept}) |" in done["output"]["summary"]
     )
-    # The deploy recorded the run it started, so the check compares with it.
+    # The job recorded the run it started, so the check compares with it.
     assert "Production's latest run of it succeeded." in done["output"]["text"]
     [comment] = hub.to("/issues/7/comments", "POST")
     assert "#### Flights" in comment["body"]

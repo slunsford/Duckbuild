@@ -7,6 +7,7 @@ a fixed job can be tried again. A custom run runs its command again, deferring w
 """
 
 from duckbuild import ci, runs
+from duckbuild import steps as job_steps
 from duckbuild.db import Conn
 
 
@@ -59,7 +60,7 @@ def start(conn: Conn, run_id: int, triggered_by: int | None) -> int:
     return runs.enqueue(
         conn,
         environment_id=run["environment_id"],
-        steps=[s["args"] or {"kind": s["kind"]} for s in steps],
+        steps=[job_steps.record(job_steps.run_line(s["kind"], s["args"])) for s in steps],
         trigger="ci" if run["pr_number"] is not None else "manual",
         triggered_by=triggered_by,
         kind=run["kind"],

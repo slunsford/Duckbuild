@@ -1,6 +1,6 @@
 # Writing Flights
 
-Flights are MotherDuck's Python jobs. Duckbuild deploys them from the repository, runs them on their schedules, watches their runs, and lets scheduled dbt jobs build only what they loaded. This guide covers what Duckbuild reads from a flight. MotherDuck's own guide covers writing the Python.
+Flights are MotherDuck's Python jobs. Duckbuild deploys them from the repository, runs them in jobs, watches their runs, and lets jobs build only what they loaded. This guide covers what Duckbuild reads from a flight. MotherDuck's own guide covers writing the Python.
 
 ## Files
 
@@ -18,7 +18,8 @@ flights/
 - `main.py` is the flight's code. `requirements.txt` and `chart.mmd` (its Mermaid chart) are optional. A file that's missing means the flight has none.
 - `flight.metadata.json` can set `name` (the directory's name otherwise), `config`, `max_runtime_sec`, `instance_type`, `access_token_name` and `flight_secret_names`. A field it leaves out keeps whatever MotherDuck has.
 - It can also set three keys of Duckbuild's own: `run_grantees` (who may run it besides its owner: `role:<name>`, `user:<name>` or `organization`), and `run_on_deploy` and `run_on_pull_request`, both true unless set false.
-- Schedules are set on the flight's page in Duckbuild, not in the file. A schedule in the file is ignored.
+- What runs a flight is set in Duckbuild, not in the file: a job with a Run Flights step, which can build right after it, or a schedule of the flight's own on its page, which is its cron in MotherDuck and in UTC. A schedule in the file is ignored.
+- A merge or release job usually deploys the flights, runs the ones whose code, requirements or config changed, and then builds. `run_on_deploy` false leaves a flight out of that.
 
 ## The Database
 
@@ -40,7 +41,7 @@ A flight that fails must exit non-zero, for example by letting an exception esca
 
 ## Saying What It Loaded
 
-A scheduled dbt job can build only what landed: each scheduled run builds the dbt sources that read the tables the environment's flights loaded rows into since its last successful run, and what's downstream of them. To know which tables those are, Duckbuild reads MotherDuck's `@flight-run` progress lines from the flight's log. Print one when a step starts and one when it ends, each on its own flushed line. A logger's prefix before the marker is fine if it's only times, numbers and a level, such as `2026-05-31 10:22:01 INFO @flight-run load ok`:
+A scheduled job can build only what landed: each scheduled run builds the dbt sources that read the tables the environment's flights loaded rows into since its last successful run, its own flights' included, and what's downstream of them. A merge or release job adds what its own flights loaded to the models that changed. To know which tables those are, Duckbuild reads MotherDuck's `@flight-run` progress lines from the flight's log. Print one when a step starts and one when it ends, each on its own flushed line. A logger's prefix before the marker is fine if it's only times, numbers and a level, such as `2026-05-31 10:22:01 INFO @flight-run load ok`:
 
 ```python
 print("@flight-run load running", flush=True)

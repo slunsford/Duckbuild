@@ -6,23 +6,48 @@ profile and target itself, plus --state and --defer when the job defers, so step
 
 A job keeps each step as a record, `{"kind": "dbt", "command": "build"}` or `{"kind": "deploy_flights"}`. Forms, the
 API and exports write one as a line: the dbt command, or one of the lines in LINES, none of which is a dbt command.
+A Run Flights step's line can go on to say which flights it runs and how:
+
+    run flights                          every flight
+    run flights --changed                the flights whose deployed version hasn't run successfully yet
+    run flights --only orders customers  these ones
+                --at-once 3              at most three side by side
+                --if-one-fails stop      or build: go on without it
 """
 
 import shlex
 from typing import Any
 
-DBT, DEPLOY_FLIGHTS, PUBLISH_GUIDES, PUBLISH_DIVES = (
+DBT, DEPLOY_FLIGHTS, RUN_FLIGHTS, PUBLISH_GUIDES, PUBLISH_DIVES = (
     "dbt",
     "deploy_flights",
+    "run_flights",
     "publish_guides",
     "publish_dives",
 )
 # The steps that aren't dbt commands, as they're written and as they're shown.
-LINES = {DEPLOY_FLIGHTS: "deploy flights", PUBLISH_GUIDES: "publish guides", PUBLISH_DIVES: "publish dives"}
-LABELS = {DEPLOY_FLIGHTS: "Deploy Flights", PUBLISH_GUIDES: "Publish Guides", PUBLISH_DIVES: "Publish Dives"}
+LINES = {
+    DEPLOY_FLIGHTS: "deploy flights",
+    RUN_FLIGHTS: "run flights",
+    PUBLISH_GUIDES: "publish guides",
+    PUBLISH_DIVES: "publish dives",
+}
+LABELS = {
+    DEPLOY_FLIGHTS: "Deploy Flights",
+    RUN_FLIGHTS: "Run Flights",
+    PUBLISH_GUIDES: "Publish Guides",
+    PUBLISH_DIVES: "Publish Dives",
+}
 KIND_OF_LINE = {line: kind for kind, line in LINES.items()}
 # A run's step `s`, as a line.
-LINE_SQL = "coalesce(nullif(array_to_string(s.args, ' '), ''), replace(s.kind, '_', ' '))"
+LINE_SQL = (
+    "case when s.kind = 'dbt' then array_to_string(s.args, ' ')"
+    " else concat_ws(' ', replace(s.kind, '_', ' '), nullif(array_to_string(s.args, ' '), '')) end"
+)
+# Which flights a Run Flights step runs, and what a run does when one of them fails.
+ALL, CHANGED, CHOSEN = "all", "changed", "chosen"
+BUILD, STOP = "build", "stop"
+MOST_AT_ONCE = 50
 # The step a run `r` is named by: its first, unless that's only installing packages.
 FIRST_SQL = (
     f"(select {LINE_SQL} from run_steps s where s.run_id = r.id"
@@ -110,25 +135,135 @@ def parse(line: str) -> list[str]:
 
 def normalize(line: str) -> str:
     """A valid step's line: without the leading `dbt`, quoted only where needed."""
-    if kind := kind_of(line):
+    kind = kind_of(line)
+    if kind == RUN_FLIGHTS:
+        return run_flights_line(parse_run_flights(line))
+    if kind:
         return LINES[kind]
     return shlex.join(parse(line))
 
 
 def kind_of(line: str) -> str | None:
     """Which of the steps that aren't dbt commands a line is, or None."""
-    return KIND_OF_LINE.get(" ".join(line.lower().split()))
+    words = line.lower().split()
+    return RUN_FLIGHTS if words[:2] == ["run", "flights"] else KIND_OF_LINE.get(" ".join(words))
+
+
+def parse_run_flights(line: str) -> dict[str, Any]:
+    """A typed Run Flights step as a job keeps it. Raises StepError with a reason a person can act on."""
+    if len(line) > MAX_LENGTH:
+        raise StepError(f"Keep a step under {MAX_LENGTH} characters.")
+    try:
+        words = shlex.split(line)[2:]
+    except ValueError as e:
+        raise StepError(f"Couldn't read this step: {e}.") from None
+    step: dict[str, Any] = {"kind": RUN_FLIGHTS, "which": ALL}
+    while words:
+        flag = words.pop(0)
+        if flag in ("--changed", "--only") and step["which"] != ALL:
+            raise StepError("Use --changed or --only once, not both.")
+        if flag == "--changed":
+            step["which"] = CHANGED
+        elif flag == "--only":
+            names: list[str] = []
+            while words and not words[0].startswith("--"):
+                if (name := words.pop(0)) not in names:
+                    names.append(name)
+            if not names:
+                raise StepError("Choose at least one flight to run.")
+            step |= {"which": CHOSEN, "flights": names}
+        elif flag == "--at-once":
+            value = words.pop(0) if words else ""
+            if not (value.isdecimal() and 1 <= int(value) <= MOST_AT_ONCE):
+                raise StepError(f"Run 1 to {MOST_AT_ONCE} flights at once.")
+            step["at_once"] = int(value)
+        elif flag == "--if-one-fails":
+            value = words.pop(0) if words else ""
+            if value not in (BUILD, STOP):
+                raise StepError("--if-one-fails is build or stop.")
+            step["if_one_fails"] = value
+        else:
+            raise StepError(
+                f"Run Flights doesn't take {flag}. Use --changed, --only, --at-once or --if-one-fails."
+            )
+    if step.get("if_one_fails") == _if_one_fails(step["which"]):
+        del step["if_one_fails"]
+    return step
+
+
+def _if_one_fails(which: str) -> str:
+    """What a run does when a flight fails, unless its step says: models that changed with a flight may expect what it
+    was to load, and otherwise one broken source doesn't hold up the rest."""
+    return STOP if which == CHANGED else BUILD
+
+
+def run_flights_view(text: str) -> dict[str, Any]:
+    """A Run Flights line as the job form's row shows it, even one with something to fix."""
+    try:
+        step = parse_run_flights(text)
+    except StepError:
+        step = {"which": CHOSEN if "--only" in text else CHANGED if "--changed" in text else ALL}
+    return {
+        "which": step["which"],
+        "flights": step.get("flights", []),
+        "at_once": step.get("at_once"),
+        "if_one_fails": BUILD if goes_on(step) else STOP,
+    }
+
+
+def pull_request_problem(kept: list[str]) -> str | None:
+    """Why a CI job can't have these steps, or None. It runs the flights a pull request changes, and dbt."""
+    kinds = {kind_of(text) for text in kept}
+    if kinds & {DEPLOY_FLIGHTS, PUBLISH_GUIDES, PUBLISH_DIVES}:
+        return "A CI job runs dbt and flights only. Deploys, guides and dives are checked apart from it."
+    if any(kind_of(text) == RUN_FLIGHTS and parse_run_flights(text)["which"] != CHANGED for text in kept):
+        return "A CI job runs only the flights a pull request changes: run flights --changed."
+    return None
+
+
+def goes_on(step: dict[str, Any]) -> bool:
+    """Whether a run goes on when one of its Run Flights step's flights fails."""
+    return step.get("if_one_fails", _if_one_fails(step["which"])) == BUILD
+
+
+def run_flights_line(step: dict[str, Any]) -> str:
+    words = [LINES[RUN_FLIGHTS]]
+    if step["which"] == CHANGED:
+        words.append("--changed")
+    elif step["which"] == CHOSEN:
+        words += ["--only", *(shlex.quote(name) for name in step["flights"])]
+    if step.get("at_once"):
+        words += ["--at-once", str(step["at_once"])]
+    if step.get("if_one_fails"):
+        words += ["--if-one-fails", step["if_one_fails"]]
+    return " ".join(words)
 
 
 def record(line: str) -> dict[str, Any]:
     """A valid step's line as a job keeps it."""
     kind = kind_of(line)
+    if kind == RUN_FLIGHTS:
+        return parse_run_flights(line)
     return {"kind": kind} if kind else {"kind": DBT, "command": line}
 
 
 def line(step: dict[str, Any]) -> str:
     """A kept step as a line."""
+    if step["kind"] == RUN_FLIGHTS:
+        return run_flights_line(step)
     return step["command"] if step["kind"] == DBT else LINES[step["kind"]]
+
+
+def run_args(step: dict[str, Any]) -> list[str]:
+    """What a run keeps beside a step's kind: a dbt command's arguments, or the rest of a Run Flights step's line."""
+    if step["kind"] == DBT:
+        return parse(step["command"])
+    return run_flights_line(step).split(" ")[2:] if step["kind"] == RUN_FLIGHTS else []
+
+
+def run_line(kind: str, args: list[str]) -> str:
+    """A run's step as a line."""
+    return shlex.join(args) if kind == DBT else " ".join([LINES[kind], *args])
 
 
 def lines(kept: list[dict[str, Any]]) -> list[str]:
@@ -136,9 +271,18 @@ def lines(kept: list[dict[str, Any]]) -> list[str]:
 
 
 def shown(text: str) -> str:
-    """A step's line as people see it: Deploy Flights, or dbt build."""
+    """A step's line as people see it: Deploy Flights, Run Flights: orders, or dbt build."""
     kind = kind_of(text)
+    if kind == RUN_FLIGHTS:
+        step = parse_run_flights(text)
+        what = "Changed" if step["which"] == CHANGED else ", ".join(step.get("flights", []))
+        return LABELS[kind] + (f": {what}" if what else "")
     return LABELS[kind] if kind else f"dbt {text}"
+
+
+def runs_flight(kept: list[dict[str, Any]], name: str) -> bool:
+    """Whether a job with these steps runs a flight whenever the job runs: changed flights run only once."""
+    return any(s["kind"] == RUN_FLIGHTS and (s["which"] == ALL or name in s.get("flights", [])) for s in kept)
 
 
 def problem(kept: list[str], env: dict[str, Any]) -> str | None:
@@ -148,6 +292,8 @@ def problem(kept: list[str], env: dict[str, Any]) -> str | None:
         return f"{env['name']} has no target database, so it can't run dbt."
     if DEPLOY_FLIGHTS in kinds and not env["raw_database"]:
         return f"{env['name']} has no raw database, so it can't deploy flights."
+    if RUN_FLIGHTS in kinds and not env["raw_database"]:
+        return f"{env['name']} has no raw database, so it has no flights to run."
     return None
 
 

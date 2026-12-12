@@ -1,7 +1,7 @@
 """Starting points for the New job form: a type fills in the steps, trigger and defer target.
 
-A merge or release job ships the whole pipeline: it deploys the environment's flights, builds, and in production
-publishes guides and dives. CI and merge jobs build only what changed, so both start from `state:modified+` and defer to
+A merge or release job ships the whole pipeline: it deploys the environment's flights and runs the ones that changed,
+builds, and in production publishes guides and dives. A CI job runs the flights a pull request changes. CI and merge jobs build only what changed, so both start from `state:modified+` and defer to
 their own environment. Its latest successful run, which a pull request never is, supplies the
 state to compare against, and unbuilt models resolve to its normal target database.
 """
@@ -51,7 +51,7 @@ def shipping_steps(env: dict[str, Any]) -> list[str]:
     them, then guides and dives, so they never describe a model that isn't there yet. Those go out from production
     only, since they're shared with the organization and another environment's would sit beside the real ones."""
     return [
-        *(["deploy flights"] if env.get("raw_database") else []),
+        *(["deploy flights", "run flights --changed"] if env.get("raw_database") else []),
         *([CHANGED_ONLY] if env.get("target_database") else []),
         *(["publish guides", "publish dives"] if env.get("production") or not _builds(env) else []),
     ]
@@ -64,7 +64,11 @@ def _builds(env: dict[str, Any]) -> bool:
 def starting_values(kind: str, env: dict[str, Any]) -> dict[str, Any]:
     """The New job form's values for a type. An unknown type is a scheduled job."""
     base: dict[str, Any] = {
-        "steps": ["build"] if env.get("target_database") else shipping_steps(env),
+        "steps": ["build"]
+        if env.get("target_database")
+        else ["run flights"]
+        if env.get("raw_database")
+        else shipping_steps(env),
         "enabled": True,
         "pr_isolation": "database",
         "diff_samples": 20,
@@ -76,7 +80,15 @@ def starting_values(kind: str, env: dict[str, Any]) -> dict[str, Any]:
         return {
             **base,
             "name": "CI Job",
-            "steps": [CHANGED_ONLY],
+            # A pull request's flights need a config key that points them at its copy of the raw database.
+            "steps": [
+                *(
+                    ["run flights --changed"]
+                    if env.get("raw_database") and env.get("flight_database_key")
+                    else []
+                ),
+                CHANGED_ONLY,
+            ],
             "on_pull_request": True,
             "defer_environment_id": env["id"],
         }

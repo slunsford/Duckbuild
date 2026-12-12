@@ -430,15 +430,58 @@ input[type="radio"] { width: 1rem; height: 1rem; margin: 0; accent-color: var(--
     &.is-dragging { opacity: 0.6; }
 
     /* The shared field look, in monospace. */
-    input { min-width: 0; font-family: var(--font-mono); }
+    > input { min-width: 0; font-family: var(--font-mono); }
     &.has-error input { border-color: var(--danger); }
+  }
+
+  /* Run Flights: its settings beside its name, and the flights to choose from below. */
+  .run-flights-row {
+    grid-template-columns: auto auto 1fr auto;
+    .step-name { grid-column: 2; }
+    > [data-remove-step] { grid-row: 1; grid-column: 4; }
+    .run-flights-options {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 0.5rem 1rem;
+      label { display: flex; align-items: center; gap: 0.4rem; margin: 0; font-size: 0.875rem; font-weight: normal; color: var(--text-muted); }
+      select, input { width: auto; margin: 0; }
+      input { width: 4.5rem; }
+    }
+    .flight-choices {
+      grid-column: 2 / 4;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.35rem 1.25rem;
+      margin: 0;
+      padding: 0 0 0.5rem;
+      background: none;
+      border: 0;
+      box-shadow: none;
+      &[hidden] { display: none; }
+      .check { margin: 0; }
+      p { margin: 0; }
+    }
+
+    /* On a narrow screen the settings go under the name, a line each. */
+    @media (width < 48rem) {
+      .step-name { grid-column: 2 / 4; }
+      .run-flights-options {
+        grid-column: 2 / -1;
+        flex-direction: column;
+        gap: 0.5rem;
+        label { justify-content: space-between; }
+        select, input { width: 13rem; }
+      }
+      .flight-choices { grid-column: 2 / -1; }
+    }
   }
 
   .add-steps { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 }
 
 /* A step is offered only where the chosen environment has the database it needs. */
-body:has([data-job-environment] option[data-raw="no"]:checked) [data-add-step="deploy_flights"],
+body:has([data-job-environment] option[data-raw="no"]:checked) :is([data-add-step="deploy_flights"], [data-add-step="run_flights"]),
 body:has([data-job-environment] option[data-target="no"]:checked) [data-add-step="dbt"] { display: none; }
 
 /* A secret that's already set: just a Rotate button, and the field comes up when it's pressed. */
@@ -794,14 +837,4 @@ details.rotate {
   &:hover .info-tip-text,
   &:has(.info-tip-button:focus-visible) .info-tip-text,
   &:has([aria-expanded="true"]) .info-tip-text { visibility: visible; opacity: 1; translate: 0 0; }
-}
-
-/* A flight schedule's Schedule in MotherDuck box, with its ⓘ beside the label. */
-.schedule-form .motherduck-choice {
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-  margin-bottom: 1rem;
-  .check { margin: 0; }
-  ~ .field-hint { margin: -0.5rem 0 1rem; }
 }

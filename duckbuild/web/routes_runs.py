@@ -1,7 +1,6 @@
 """Jobs, and the runs they start."""
 
 import re
-import shlex
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
@@ -101,10 +100,11 @@ def check_job(conn: Conn, project_id: int, values: dict[str, Any], errs: dict[st
     check_same_project(conn, project_id, values, errs)
     if "environment_id" not in errs and "steps" not in errs:
         env = conn.execute("select * from environments where id = %s", (values["environment_id"],)).fetchone()
-        if env and (problem := steps.problem(values["steps"], env)):
+        problem = steps.problem(values["steps"], env) if env else None
+        if problem is None and values["on_pull_request"]:
+            problem = steps.pull_request_problem(values["steps"])
+        if problem:
             errs["steps"] = problem
-        elif values["on_pull_request"] and any(steps.kind_of(line) for line in values["steps"]):
-            errs["steps"] = "A CI job runs dbt only. Flights, guides and dives are checked apart from it."
     # Building only what landed takes raw data to land in.
     if values["landed_only"] and (
         "environment_id" in errs or not reads_flights(conn, values["environment_id"])
@@ -236,12 +236,27 @@ def _job_form(
         examples=STEP_EXAMPLES,
         environments=environments,
         job_environment=values.get("environment_id") or env["id"],
-        step_kinds=steps.KIND_OF_LINE,
+        step_kind=steps.kind_of,
         step_labels=steps.LABELS,
-        step_lines=steps.LINES,
+        # A new step of each kind. What a pull request runs is always what it changes.
+        new_steps={steps.RUN_FLIGHTS: "run flights --changed"} if kind == job_types.CI else steps.LINES,
+        run_flights_view=steps.run_flights_view,
+        flight_names=_flight_names(ctx.conn, env["project_id"]),
         status_code=status,
         **_picker(),
     )
+
+
+def _flight_names(conn: Conn, project_id: int) -> dict[int, list[str]]:
+    """Each environment's flights, for a Run Flights step to choose from."""
+    names: dict[int, list[str]] = {}
+    for f in conn.execute(
+        "select f.environment_id, f.name from flights f join environments e on e.id = f.environment_id"
+        " where e.project_id = %s and f.missing_since is null order by lower(f.name)",
+        (project_id,),
+    ):
+        names.setdefault(f["environment_id"], []).append(f["name"])
+    return names
 
 
 def _picker() -> dict[str, Any]:
@@ -569,7 +584,7 @@ def _steps(conn: Conn, run_id: int) -> list[dict[str, Any]]:
 
 def _command(step: dict[str, Any]) -> str:
     """A run's step as a line."""
-    return shlex.join(step["args"]) if step["kind"] == steps.DBT else steps.LINES[step["kind"]]
+    return steps.run_line(step["kind"], step["args"])
 
 
 def _results(conn: Conn, run_id: int, run_steps: list[dict[str, Any]]) -> dict[str, Any]:
@@ -595,14 +610,14 @@ def _results(conn: Conn, run_id: int, run_steps: list[dict[str, Any]]) -> dict[s
 
 
 def _flight_runs(ctx: Ctx, run_id: int) -> list[dict[str, Any]]:
-    """The flights a deploy ran, or a flights check ran or found already run, with what its page says about each."""
+    """The flights a run's steps waited for, or a flights check ran or found already run, with what its page says about each."""
     conn = ctx.conn
-    deployed = conn.execute(
+    waited_for = conn.execute(
         "select x.id, x.status, x.error, x.flight_name as name from flight_runs x"
-        " where x.deploy_run_id = %s order by x.id",
+        " join run_flight_runs w on w.flight_run_id = x.id where w.run_id = %s order by x.id",
         (run_id,),
     ).fetchall()
-    if deployed:
+    if waited_for:
         return [
             {
                 "name": r["name"],
@@ -610,7 +625,7 @@ def _flight_runs(ctx: Ctx, run_id: int) -> list[dict[str, Any]]:
                 "notes": [r["error"]] if r["error"] else [],
                 "url": f"/runs/flights/{r['id']}",
             }
-            for r in deployed
+            for r in waited_for
         ]
     row = conn.execute("select flights_report from runs where id = %s", (run_id,)).fetchone()
     report = row["flights_report"] if row else None
@@ -696,7 +711,8 @@ def show_run(run_id: int, ctx: Viewer) -> Response:
             for s in run_steps
         ],
         builds=any(s["kind"] == steps.DBT for s in run_steps),
-        ships_flights=any(s["kind"] == steps.DEPLOY_FLIGHTS for s in run_steps),
+        runs_flights=any(s["kind"] == steps.RUN_FLIGHTS for s in run_steps),
+        waiting=runs.waiting_for(ctx.conn, run_id),
         flight_runs=_flight_runs(ctx, run_id),
         landed=_landed(ctx, run_id),
         # A diff holds rows of the data itself, so it's for operators and admins, not viewers.
@@ -784,6 +800,7 @@ def run_log(run_id: int, ctx: Operator, after: int = 0, results_seen: int = 0) -
         "runs/_log_update.html",
         run=run,
         flight_runs=_flight_runs(ctx, run_id),
+        waiting=runs.waiting_for(ctx.conn, run_id),
         lines=lines,
         last_seq=lines[-1]["seq"] if lines else after,
         **(panel or {"result_total": total}),

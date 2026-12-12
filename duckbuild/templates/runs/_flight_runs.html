@@ -1,4 +1,4 @@
-{# The flights a pull request's check ran, or whose earlier run still stands. #}
+{# The flights a run ran or waited for, or a pull request's flights whose earlier run still stands. #}
 {% from "_status.html" import flight_status %}
 <section class="panel" id="flight-runs"{% if oob %} hx-swap-oob="true"{% endif %}>
   <h2>Flight Runs</h2>

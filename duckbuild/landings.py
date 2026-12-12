@@ -145,15 +145,17 @@ def in_database(tables: list[str] | None, database: str) -> list[str] | None:
 # Landing
 
 
-def watched(conn: Conn, flights_environment_id: int) -> bool:
-    """Whether an enabled job builds what lands in an environment's raw database, so its runs are published and
-    noted."""
+def watched(conn: Conn, flights_environment_id: int, flight_run_id: int | None = None) -> bool:
+    """Whether a flight run should land: an enabled job builds what lands in its environment's raw database, or a
+    job's run is waiting for it."""
     return bool(
         conn.execute(
             "select 1 from jobs j where j.enabled and j.landed_only and (j.environment_id = %(id)s"
             " or exists (select 1 from environment_sources s where s.environment_id = j.environment_id"
-            "   and s.reads_from_id = %(id)s)) limit 1",
-            {"id": flights_environment_id},
+            "   and s.reads_from_id = %(id)s))"
+            " union all select 1 from run_flight_runs w join runs r on r.id = w.run_id"
+            " where w.flight_run_id = %(run)s and r.status = 'running' limit 1",
+            {"id": flights_environment_id, "run": flight_run_id},
         ).fetchone()
     )
 
@@ -255,20 +257,36 @@ def names(items: list[str]) -> str:
 # What the run builds
 
 
-def landed_tables(conn: Conn, run_id: int) -> tuple[list[str] | None, list[str]]:
-    """The tables the flight runs a run took in loaded rows into (None if any run's are unknown), and the tables
-    they wrote that got no rows in any of them."""
-    rows = conn.execute(
-        "select r.wrote, r.empty from run_landings l join flight_runs r on r.id = l.flight_run_id"
-        " where l.run_id = %s",
-        (run_id,),
-    ).fetchall()
+def _loaded(rows: list[dict[str, Any]]) -> tuple[list[str] | None, list[str]]:
     if any(r["wrote"] is None for r in rows):
         return None, []
     # A table counts once any of the runs loaded rows into it.
     wrote = {t for r in rows for t in r["wrote"]}
     loaded = {t for r in rows for t in set(r["wrote"]) - set(r["empty"] or [])}
     return sorted(loaded), sorted(wrote - loaded)
+
+
+def landed_tables(conn: Conn, run_id: int) -> tuple[list[str] | None, list[str]]:
+    """The tables the flight runs a run took in loaded rows into (None if any run's are unknown), and the tables
+    they wrote that got no rows in any of them."""
+    return _loaded(
+        conn.execute(
+            "select r.wrote, r.empty from run_landings l join flight_runs r on r.id = l.flight_run_id"
+            " where l.run_id = %s",
+            (run_id,),
+        ).fetchall()
+    )
+
+
+def own_tables(conn: Conn, run_id: int) -> tuple[list[str], list[str] | None, list[str]]:
+    """The flights a run's own steps ran that landed, and the tables they loaded and left empty, as landed_tables
+    has them."""
+    rows = conn.execute(
+        "select r.flight_name, r.wrote, r.empty from run_flight_runs w join flight_runs r on r.id = w.flight_run_id"
+        " where w.run_id = %s and r.status = 'succeeded' and r.landed_at is not null",
+        (run_id,),
+    ).fetchall()
+    return sorted({r["flight_name"] for r in rows}), *_loaded(rows)
 
 
 def state_run(conn: Conn, job_id: int) -> int | None:
@@ -284,10 +302,10 @@ def state_run(conn: Conn, job_id: int) -> int | None:
 
 
 def selectors(
-    manifest: Path, tables: list[str], flights: list[tuple[str, str]]
+    manifest: Path, tables: list[str] | None, flights: list[tuple[str, str]]
 ) -> tuple[list[str], list[str]] | None:
-    """dbt selectors for the sources that read these tables, and for the sources that don't come from flights at
-    all, each with everything downstream of it. None if there's no manifest to read.
+    """dbt selectors for the sources that read these tables (with None, every table flights load), and for the sources
+    that don't come from flights at all, each with everything downstream of it. None if there's no manifest to read.
 
     `flights` are the raw databases with the aliases they're attached under. dbt sources name a
     raw database by its alias, or by the database itself, with the same schema and identifier as the table.
@@ -300,20 +318,36 @@ def selectors(
     from_flights = set(alias_of) | set(alias_of.values())
     by_table: dict[str, list[str]] = {}
     other: set[str] = set()
+    raw: set[str] = set()
     for source in nodes.values():
         database = str(source.get("database") or "").lower()
         key = ".".join([database, *(str(source.get(k) or "").lower() for k in ("schema", "identifier"))])
         selector = f"source:{source['source_name']}.{source['name']}+"
         by_table.setdefault(key, []).append(selector)
-        if database not in from_flights:
-            other.add(selector)
-    found: set[str] = set()
-    for table in tables:
+        (raw if database in from_flights else other).add(selector)
+    found: set[str] = raw if tables is None else set()
+    for table in tables or []:
         database, schema, name = table.split(".", 2)
         found.update(by_table.get(f"{database}.{schema}.{name}", []))
         if (alias := alias_of.get(database)) and alias != database:
             found.update(by_table.get(f"{alias}.{schema}.{name}", []))
     return sorted(found), sorted(other - found)
+
+
+def widen(args: list[str], select: list[str]) -> list[str] | None:
+    """A step that selects what changed, with `select` as well, or None if it doesn't select by state:modified."""
+    for i, arg in enumerate(args):
+        flag, equals, value = arg.partition("=")
+        if flag not in SELECTING:
+            continue
+        if equals:
+            if "state:modified" in value:
+                return [*args[:i], flag, value, *select, *args[i + 1 :]]
+            continue
+        end = next((j for j in range(i + 1, len(args)) if args[j].startswith("-")), len(args))
+        if any("state:modified" in v for v in args[i + 1 : end]):
+            return [*args[:end], *select, *args[end:]]
+    return None
 
 
 def narrow(args: list[str], select: list[str]) -> list[str] | None:

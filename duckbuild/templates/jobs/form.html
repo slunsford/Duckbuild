@@ -1,12 +1,38 @@
 {% extends "base.html" %}
 {% from "_macros.html" import field, environment_breadcrumbs with context %}
 {% from "_status.html" import job_type %}
+{#- A Run Flights step's settings. job-form.js writes them into the step's line, the one field that's sent. #}
+{% macro run_flights_options(step) %}
+        <div class="run-flights-options">
+          {% if job_kind != "ci" %}
+          <label>Flights
+            <select data-which>
+              {% for value, label in (("all", "All"), ("changed", "Changed"), ("chosen", "Chosen")) %}<option value="{{ value }}" {% if step.which == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+          </label>
+          {% endif %}
+          <label>At Once <input type="number" data-at-once min="1" max="50" value="{{ step.at_once or '' }}" placeholder="{{ 3 if job_kind == 'ci' else 'All' }}"></label>
+          <label>If a Flight Fails
+            <select data-if-one-fails>
+              <option value="build" {% if step.if_one_fails == "build" %}selected{% endif %}>Build What Landed</option>
+              <option value="stop" {% if step.if_one_fails == "stop" %}selected{% endif %}>Stop the Run</option>
+            </select>
+          </label>
+        </div>
+        {% if job_kind != "ci" %}
+        {#- The chosen environment's flights, and any the step already names. #}
+        <fieldset class="flight-choices" data-flight-choices data-chosen="{{ step.flights|tojson|forceescape }}" {% if step.which != "chosen" %}hidden{% endif %}>
+          <legend class="visually-hidden">Flights to Run</legend>
+        </fieldset>
+        {% endif %}
+{%- endmacro %}
 {% macro step_row(line, index=1, err=none) %}
-{%- set kind = step_kinds.get(line) %}
-      <li class="step-row {% if err %}has-error{% endif %}">
+{%- set kind = step_kind(line) %}
+      <li class="step-row{% if err %} has-error{% endif %}{% if kind == "run_flights" %} run-flights-row{% endif %}"{% if kind == "run_flights" %} data-run-flights{% endif %}>
         <button type="button" class="drag-handle" data-drag-step aria-label="Drag to reorder; or focus and use the arrow keys" title="Drag to Reorder"></button>
         {% if kind %}
         <span class="step-name">{{ step_labels[kind] }}<input type="hidden" name="steps" value="{{ line }}"></span>
+        {% if kind == "run_flights" %}{{ run_flights_options(run_flights_view(line)) }}{% endif %}
         {% else %}
         <label class="step-prefix" for="step-{{ index }}">dbt</label>
         <input id="step-{{ index }}" name="steps" value="{{ line }}" autocomplete="off" autocapitalize="off"
@@ -85,12 +111,13 @@
       {% for step in (values.get('steps') or ['']) %}{{ step_row(step, loop.index, (errors.get('step_errors') or {}).get(loop.index0)) }}{% endfor %}
     </ol>
     <template data-step-template="dbt">{{ step_row("") }}</template>
-    {% if job_kind != "ci" %}{% for line, kind in step_kinds.items() %}<template data-step-template="{{ kind }}">{{ step_row(line) }}</template>{% endfor %}{% endif %}
+    {% for kind, line in new_steps.items() %}<template data-step-template="{{ kind }}">{{ step_row(line) }}</template>{% endfor %}
+    <script type="application/json" data-flight-names>{{ flight_names|tojson }}</script>
     <div class="add-steps">
       <button type="button" class="button" data-add-step="dbt"><i class="fa-solid fa-plus" aria-hidden="true"></i>dbt Step</button>
-      {% if job_kind != "ci" %}{% for line, kind in step_kinds.items() %}
+      {% for kind in new_steps %}
       <button type="button" class="button" data-add-step="{{ kind }}"><i class="fa-solid fa-plus" aria-hidden="true"></i>{{ step_labels[kind] }}</button>
-      {% endfor %}{% endif %}
+      {% endfor %}
     </div>
   </fieldset>
 
