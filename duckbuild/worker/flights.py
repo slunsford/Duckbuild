@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from psycopg.types.json import Jsonb
 
-from duckbuild import alerts, audit, flight_checks, flight_starts, flights, landings, steps
+from duckbuild import alerts, audit, ci, flight_checks, flight_starts, flights, landings, steps
 from duckbuild.db import Conn
 from duckbuild.worker import process
 from duckbuild.worker.errors import Cancelled, RunError
@@ -33,7 +33,7 @@ RUNS_READ = 20
 OLDER_RUNS_READ = 200
 # The cron a flight `f` is to have in MotherDuck: its schedule's, unless that's paused.
 WANTED_CRON = "select s.cron from flight_schedules s where s.flight_id = f.id and s.enabled"
-# How many flights a pull request's check runs at once, since they may share a source's limits with each other and with
+# How many of its flights a pull request runs at once at most, since they may share a source's limits with each other and with
 # production.
 PR_AT_ONCE = 3
 # How long a step waits for whoever is reading an environment's flight runs to be done.
@@ -112,10 +112,13 @@ def _setup(
     for flight in found:
         flight.config = flights.config_for(flight, overrides, key, env["raw_database"])
     if found and (overrides or key):
-        # A pull request's runs write to its clone; the plan still compares against a deploy's config.
-        clone = run["database_override"] if run["kind"] == "flights_check" else None
-        database = f"{env['raw_database']} (runs here write to {clone})" if clone else env["raw_database"]
-        named = [*overrides, *([f"{key}={database}"] if key else [])]
+        # A pull request's runs write to its clone instead; the plan still compares against a deploy's config.
+        clone = (
+            ci.pr_database(env["raw_database"], run["pr_number"])
+            if run["kind"] == "job" and run["pr_number"]
+            else None
+        )
+        named = [*overrides, *([f"{key}={clone or env['raw_database']}"] if key else [])]
         log_writer.write(f"Config from {env['name']}, over each flight's own: {', '.join(named)}")
     for problem in problems:
         log_writer.write(f"Couldn't read {problem}")
@@ -763,9 +766,8 @@ def _missing(
 
 
 def check(worker: Worker, conn: Conn, run: dict[str, Any]) -> None:
-    """Say what deploying a commit would change, flight by flight. For a pull request from the repository itself
-    (database_override names its clone), also run each changed flight against a clone of the environment's
-    database. Without a pull request it previews what the environment follows."""
+    """Say what deploying a commit would change, flight by flight: a pull request's, or what the environment follows.
+    It runs no code, so a fork's pull request is checked too."""
     from duckbuild.worker.main import ENVIRONMENT_FOR_RUN
 
     run_dir = worker.settings.work_dir / "runs" / str(run["id"])
@@ -791,14 +793,8 @@ def check(worker: Worker, conn: Conn, run: dict[str, Any]) -> None:
             for line in secrets:
                 log_writer.write(line)
             _write_plan(report, env, log_writer)
-            if run["pr_number"] is not None and not secrets:
-                _try_pr(worker, conn, api, env, run, setup, plans, report, heartbeat, log_writer)
         conn.execute("update runs set flights_report = %s where id = %s", (Jsonb(report), run["id"]))
-        failed = bool(report["problems"]) or any(
-            f["change"] == "refused"
-            or (f.get("run") or {}).get("status") not in (None, *flight_checks.PASSED)
-            for f in report["flights"]
-        )
+        failed = bool(report["problems"]) or any(f["change"] == "refused" for f in report["flights"])
         worker._finish(conn, run["id"], "failed" if failed else "success", exit_code=1 if failed else 0)
     except Cancelled:
         log_writer.write("Cancelled.")
@@ -864,57 +860,107 @@ def _write_plan(report: dict[str, Any], env: dict[str, Any], log_writer: process
         )
 
 
-def _try_pr(
+# Running a pull request's flights
+
+
+def run_pull_request(
     worker: Worker,
     conn: Conn,
-    api: Any,
-    env: dict[str, Any],
     run: dict[str, Any],
-    setup: Setup,
-    plans: list[Plan],
-    report: dict[str, Any],
+    env: dict[str, Any],
+    step: dict[str, Any],
+    checkout: Path,
+    sha: str,
+    token: str,
     heartbeat: process.Heartbeat,
     log_writer: process.RunLog,
-) -> None:
-    """Run each flight the pull request changes, as a flight of its own (pr-<n>-<name>), writing to a clone of the
-    environment's raw database, under the environment's time limit for pull requests. One that passed an earlier check
-    with everything it runs with the same isn't run again, which saves its source's quota."""
+) -> str:
+    """A CI job's Run Flights step: run each flight the pull request changes, as a flight of its own (pr-<n>-<name>),
+    writing to a clone of the environment's raw database that the run's dbt steps then read, under the environment's
+    time limit for pull requests. While none has changed since they all passed, none is run again and the build reads
+    what they loaded, which saves their sources' quotas. Returns the step's status. Raises Cancelled."""
     number = run["pr_number"]
-    clone = run["database_override"]
-    entries = {e["name"]: e for e in report["flights"]}
-    changed = [p for p in plans if p.how != "refused" and p.runs and p.flight.name in entries]
-    if not changed or setup.problems:
-        return
-    if clone is None:
-        log_writer.write(
-            "Ran nothing: the pull request is from a fork, and its code would run with the account's secrets."
-        )
-        return
+    setup = _setup(conn, run, env, checkout, sha, log_writer)
+    if setup.problems:
+        return "failed"
     key = env["flight_database_key"]
-    if not key:
-        log_writer.write(
-            f"Ran nothing: {env['name']} has no database config key, so a run couldn't be kept out of"
-            f" {env['raw_database']}."
-        )
-        return
-    to_run = [p for p in changed if p.flight.run_on_pull_request]
-    for plan in changed:
-        if not plan.flight.run_on_pull_request:
-            log_writer.write(f"Didn't run {plan.flight.name}: its run_on_pull_request is false.")
-    if not to_run:
-        return
+    with worker.flight_api(token, worker.settings.work_dir) as api:
+        plans = [p for p in _plan(conn, api, env, setup) if p.how != "refused" and p.runs]
+        report = _report(env, setup, plans)
+        entries = {e["name"]: e for e in report["flights"]}
+        plans = [p for p in plans if p.flight.name in entries]
+        to_run = []
+        for plan in plans:
+            if plan.flight.run_on_pull_request:
+                to_run.append(plan)
+            else:
+                log_writer.write(f"Didn't run {plan.flight.name}: its run_on_pull_request is false.")
+        if not plans:
+            log_writer.write(
+                "The pull request changes no flights, so the build reads the raw database as it is."
+            )
+        elif not key:
+            log_writer.write(
+                f"Ran nothing: {env['name']} has no database config key, so a run couldn't be kept out of"
+                f" {env['raw_database']}."
+            )
+        if not to_run or not key:
+            return "success"
+        missing = _missing_secrets(api, env, [p.flight for p in to_run])
+        if missing:
+            for line in missing:
+                log_writer.write(line)
+            return "failed"
+        clone = ci.pr_database(env["raw_database"], number)
+        trials, limited = _trials(env, number, clone, to_run)
+        rows = _still_stands(conn, api, env, run, clone, {t.plan.flight.name: t.fingerprint for t in trials})
+        if rows is None:
+            _clone(conn, api, env, run, clone, log_writer)
+            rows = _run_trials(
+                worker, conn, api, env, run, step, clone, trials, limited, entries, heartbeat, log_writer
+            )
+        else:
+            log_writer.write(
+                f"No flight has changed since run #{next(iter(rows.values()))['run_id']} ran them, so the build reads"
+                f" {clone} as it left it."
+            )
+        run["raw_clone"] = report["database"] = clone
+        conn.execute("update runs set raw_clone = %s where id = %s", (clone, run["id"]))
+    for trial in trials:
+        name = trial.plan.flight.name
+        if name in rows:
+            outcome = flight_checks.outcome(
+                conn,
+                worker.settings.artifacts_dir,
+                env,
+                run["id"],
+                rows[name],
+                trial.plan.flight.chart,
+                clone,
+            )
+            entries[name]["run"] = outcome
+            _write_outcome(worker, name, outcome, log_writer)
+    conn.execute("update runs set flights_report = %s where id = %s", (Jsonb(report), run["id"]))
+    passed = all(name in rows and rows[name]["passed"] for name in (t.plan.flight.name for t in trials))
+    return "success" if passed else "failed"
+
+
+@dataclass
+class Trial:
+    """A flight as a pull request runs it."""
+
+    plan: Plan
+    flight: flights.Flight
+    fingerprint: str
+
+
+def _trials(
+    env: dict[str, Any], number: int, clone: str, to_run: list[Plan]
+) -> tuple[list[Trial], dict[str, int]]:
+    """Each flight as the pull request's own, and the seconds of those held to the environment's limit."""
     limit = env["pr_flight_minutes"] * 60
-    ours = {
-        r["name"]: str(r["flight_id"])
-        for r in conn.execute(
-            "select name, flight_id from pull_request_flights where environment_id = %s and pr_number = %s",
-            (env["id"], number),
-        ).fetchall()
-    }
-    passed = _passed_before(conn, env, run)
-    trials: list[tuple[Plan, flights.Flight, str]] = []
+    trials: list[Trial] = []
     limited: dict[str, int] = {}
-    rows: dict[str, dict[str, Any]] = {}
     for plan in to_run:
         flight = plan.flight
         name = flights.pr_name(number, flight.name)
@@ -928,26 +974,51 @@ def _try_pr(
         trial = replace(
             flight,
             name=name,
-            config={**(flight.config or {}), key: clone, flights.PR_CONFIG: str(number)},
+            config={
+                **(flight.config or {}),
+                env["flight_database_key"]: clone,
+                flights.PR_CONFIG: str(number),
+            },
             max_runtime_sec=runtime,
             run_grantees=None,
             **kept,
         )
-        fingerprint = _fingerprint(trial)
-        if earlier := passed.get((flight.name, fingerprint)):
-            rows[flight.name] = earlier
-            continue
         if runtime < (flight.max_runtime_sec or 0) or not flight.max_runtime_sec:
             limited[name] = runtime
-        trials.append((plan, trial, fingerprint))
-    if trials:
-        _clone(conn, api, env, run, clone, log_writer)
-        report["database"] = clone
-    deployed = {f["flight_name"]: f for f in api.list_flights()} if trials else {}
+        trials.append(Trial(plan, trial, _fingerprint(trial)))
+    return trials, limited
+
+
+def _run_trials(
+    worker: Worker,
+    conn: Conn,
+    api: Any,
+    env: dict[str, Any],
+    run: dict[str, Any],
+    step: dict[str, Any],
+    clone: str,
+    trials: list[Trial],
+    limited: dict[str, int],
+    entries: dict[str, dict[str, Any]],
+    heartbeat: process.Heartbeat,
+    log_writer: process.RunLog,
+) -> dict[str, dict[str, Any]]:
+    """Deploy the pull request's flights and run each once. Returns their runs as kept, by flight; what stopped one
+    from running goes in its entry of the report."""
+    number = run["pr_number"]
+    ours = {
+        r["name"]: str(r["flight_id"])
+        for r in conn.execute(
+            "select name, flight_id from pull_request_flights where environment_id = %s and pr_number = %s",
+            (env["id"], number),
+        ).fetchall()
+    }
+    rows: dict[str, dict[str, Any]] = {}
+    deployed = {f["flight_name"]: f for f in api.list_flights()}
     items: list[tuple[str, str, int | None]] = []
-    ran: dict[str, tuple[flights.Flight, str]] = {}
-    for plan, trial, fingerprint in trials:
-        flight, name = plan.flight, trial.name
+    ran: dict[str, Trial] = {}
+    for trial in trials:
+        flight, name = trial.plan.flight, trial.flight.name
         current = deployed.get(name)
         try:
             if current is not None and str(current["flight_id"]) != ours.get(name):
@@ -955,7 +1026,7 @@ def _try_pr(
                     f"{env['username']} already has a flight called {name} that Duckbuild didn't make"
                 )
             if current is None:
-                flight_id = str(api.create(name, flights.changes(trial, None))["flight_id"])
+                flight_id = str(api.create(name, flights.changes(trial.flight, None))["flight_id"])
                 conn.execute(
                     "insert into pull_request_flights (project_id, pr_number, environment_id, name, flight_id)"
                     " values (%s, %s, %s, %s, %s) on conflict (environment_id, pr_number, name)"
@@ -964,7 +1035,7 @@ def _try_pr(
                 )
             else:
                 flight_id = str(current["flight_id"])
-                wanted = flights.changes(trial, api.version(flight_id, current["current_version"]))
+                wanted = flights.changes(trial.flight, api.version(flight_id, current["current_version"]))
                 if wanted:
                     api.update(flight_id, wanted)
         except RunError as e:
@@ -972,13 +1043,12 @@ def _try_pr(
             entries[flight.name]["run"] = {"status": "not started", "error": str(e)}
             continue
         log_writer.write(f"Deployed {flight.name} as {name}, writing to {clone}")
-        items.append((name, flight_id, trial.max_runtime_sec))
-        ran[name] = (flight, fingerprint)
+        items.append((name, flight_id, trial.flight.max_runtime_sec))
+        ran[name] = trial
 
     kept: dict[str, int] = {}
 
     def start(name: str, flight_id: str, found: dict[str, Any]) -> None:
-        flight, fingerprint = ran[name]
         values = run_values(found)
         keep_chart(conn, api, flight_id, values["flight_version"])
         row = conn.execute(
@@ -987,11 +1057,11 @@ def _try_pr(
             " values (%s, %s, %s, %s, %s, 'running', false, %s, coalesce(%s, now()), %s) returning id",
             (
                 run["id"],
-                flight.name,
+                ran[name].plan.flight.name,
                 flight_id,
                 values["run_number"],
                 values["flight_version"],
-                fingerprint,
+                ran[name].fingerprint,
                 values["created_at"],
                 values["started_at"],
             ),
@@ -1001,38 +1071,35 @@ def _try_pr(
         log_writer.write(f"  Watch it at {worker.settings.base_url}/runs/{run['id']}/flights/{row['id']}")
 
     def finish(name: str, flight_id: str, result: dict[str, Any], found: dict[str, Any] | None) -> None:
-        # Kept as each one ends, so a check that a newer commit cuts short still saves the next one these runs.
-        flight, _ = ran[name]
+        flight = ran[name].plan.flight
         rows[flight.name] = _keep_pr_run(
             conn, api, env, clone, kept[name], flight.name, flight_id, result, found, log_writer.secrets
         )
 
-    results = _run_and_wait(worker, api, items, heartbeat, log_writer, limited, PR_AT_ONCE, start, finish)
+    at_once = min(step.get("at_once") or PR_AT_ONCE, PR_AT_ONCE)
+    results = _run_and_wait(worker, api, items, heartbeat, log_writer, limited, at_once, start, finish)
     for name, result in results.items():
-        if ran[name][0].name not in rows:
+        flight = ran[name].plan.flight
+        if flight.name not in rows:
             error = result["tail"][0] if result["tail"] else None
-            entries[ran[name][0].name]["run"] = {
+            entries[flight.name]["run"] = {
                 "status": result["status"],
                 "tail": result["tail"],
                 "external": flight_checks.external(error),
             }
-    for plan in to_run:
-        name = plan.flight.name
-        if name not in rows:
-            continue
-        outcome = flight_checks.outcome(
-            conn, worker.settings.artifacts_dir, env, run["id"], rows[name], plan.flight.chart, clone
-        )
-        entries[name]["run"] = outcome
-        log_writer.write(f"{name}: {flight_checks.status_words(outcome)}")
-        url = f"{worker.settings.base_url}/runs/{outcome['check_run']}/flights/{outcome['id']}"
-        log_writer.write(f"  Flight run {outcome['id']}: {url}")
-        for note in flight_checks.notes(outcome):
-            log_writer.write(f"  {note}")
-        for table in outcome["tables"]:
-            log_writer.write(f"  {table['name']} rows: {table['rows']} (production: {table['production']})")
-        for warning in outcome["warnings"]:
-            log_writer.write(f"  Warning: {warning}")
+    return rows
+
+
+def _write_outcome(worker: Worker, name: str, outcome: dict[str, Any], log_writer: process.RunLog) -> None:
+    log_writer.write(f"{name}: {flight_checks.status_words(outcome)}")
+    url = f"{worker.settings.base_url}/runs/{outcome['check_run']}/flights/{outcome['id']}"
+    log_writer.write(f"  Flight run {outcome['id']}: {url}")
+    for note in flight_checks.notes(outcome):
+        log_writer.write(f"  {note}")
+    for table in outcome["tables"]:
+        log_writer.write(f"  {table['name']} rows: {table['rows']} (production: {table['production']})")
+    for warning in outcome["warnings"]:
+        log_writer.write(f"  Warning: {warning}")
 
 
 def _fingerprint(trial: flights.Flight) -> str:
@@ -1041,24 +1108,35 @@ def _fingerprint(trial: flights.Flight) -> str:
     return hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
 
 
-def _passed_before(
-    conn: Conn, env: dict[str, Any], run: dict[str, Any]
-) -> dict[tuple[str, str], dict[str, Any]]:
-    """The pull request's flight runs that needn't be repeated, by name and fingerprint: the latest with each, where it
-    passed. None when the last check of this same commit passed, since then someone asked to run them again."""
-    last = conn.execute(
-        "select status::text as status, pr_sha from runs where environment_id = %s and pr_number = %s"
-        " and kind = 'flights_check' and id < %s and status <> 'cancelled' order by id desc limit 1",
-        (env["id"], run["pr_number"], run["id"]),
-    ).fetchone()
-    if last is not None and last["status"] == "success" and last["pr_sha"] == run["pr_sha"]:
-        return {}
-    found = conn.execute(
-        "select distinct on (x.name, x.fingerprint) x.* from pull_request_flight_runs x join runs r on r.id = x.run_id"
-        " where r.environment_id = %s and r.pr_number = %s order by x.name, x.fingerprint, x.id desc",
-        (env["id"], run["pr_number"]),
+def clone_runs(conn: Conn, run: dict[str, Any]) -> list[dict[str, Any]]:
+    """The pull request flight runs that loaded the clone a run reads: its own, or an earlier run's."""
+    return conn.execute(
+        "select x.* from pull_request_databases d join pull_request_flight_runs x on x.run_id = d.flights_run_id"
+        " where d.environment_id = %s and d.pr_number = %s and d.name = %s order by x.name",
+        (run["environment_id"], run["pr_number"], run["raw_clone"]),
     ).fetchall()
-    return {(r["name"], r["fingerprint"]): r for r in found if r["passed"]}
+
+
+def _still_stands(
+    conn: Conn, api: Any, env: dict[str, Any], run: dict[str, Any], clone: str, wanted: dict[str, str]
+) -> dict[str, dict[str, Any]] | None:
+    """What the pull request's flights loaded before, as their runs by name, when the clone can be read as it is:
+    exactly these flights, with these fingerprints, loaded it and all passed. None when they have to run, as when the
+    job's last run of this same commit passed, since then someone asked to run it again."""
+    rows = clone_runs(conn, {**run, "raw_clone": clone})
+    if not rows or not all(r["passed"] for r in rows):
+        return None
+    if {r["name"]: r["fingerprint"] for r in rows} != wanted or not api.database_exists(clone):
+        return None
+    if rows[0]["run_id"] != run["id"]:
+        last = conn.execute(
+            "select status::text as status, pr_sha from runs where job_id = %s and pr_number = %s and id < %s"
+            " and status <> 'cancelled' order by id desc limit 1",
+            (run["job_id"], run["pr_number"], run["id"]),
+        ).fetchone()
+        if last is not None and last["status"] == "success" and last["pr_sha"] == run["pr_sha"]:
+            return None
+    return {r["name"]: r for r in rows}
 
 
 def _keep_pr_run(
@@ -1112,11 +1190,12 @@ def _clone(
     conn: Conn, api: Any, env: dict[str, Any], run: dict[str, Any], clone: str, log_writer: process.RunLog
 ) -> None:
     """A fresh zero-copy clone of the environment's raw database for the pull request, so incremental flights carry on
-    from production's state. A clone from an earlier commit is replaced; a database by that name that Duckbuild
+    from the environment's state. A clone from an earlier commit is replaced; a database by that name that Duckbuild
     didn't make is never touched."""
+    # Until it's made again, nothing has loaded it.
     made = conn.execute(
-        "select 1 from pull_request_databases where project_id = %s and pr_number = %s and environment_id = %s"
-        " and name = %s",
+        "update pull_request_databases set flights_run_id = null where project_id = %s and pr_number = %s"
+        " and environment_id = %s and name = %s returning 1",
         (env["project_id"], run["pr_number"], env["id"], clone),
     ).fetchone()
     if api.database_exists(clone):
@@ -1133,9 +1212,10 @@ def _clone(
         api.create_database(clone)
         log_writer.write(f"Made {clone}: {database} doesn't exist yet, so there's nothing to clone")
     conn.execute(
-        "insert into pull_request_databases (project_id, pr_number, environment_id, name) values (%s, %s, %s, %s)"
-        " on conflict do nothing",
-        (env["project_id"], run["pr_number"], env["id"], clone),
+        "insert into pull_request_databases (project_id, pr_number, environment_id, name, flights_run_id)"
+        " values (%s, %s, %s, %s, %s) on conflict (project_id, pr_number, environment_id, name)"
+        " do update set flights_run_id = excluded.flights_run_id",
+        (env["project_id"], run["pr_number"], env["id"], clone, run["id"]),
     )
 
 

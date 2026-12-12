@@ -10,6 +10,7 @@ import re
 import threading
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import duckdb
 
@@ -58,6 +59,33 @@ def connect(token: str, work_dir: Path) -> duckdb.DuckDBPyConnection:
     except duckdb.Error as e:
         conn.close()
         raise RunError(f"Connected to MotherDuck, but couldn't start a session: {e}") from e
+    return conn
+
+
+def connect_as(
+    token: str, work_dir: Path, database: str, attachments: list[dict[str, Any]]
+) -> duckdb.DuckDBPyConnection:
+    """A connection that sees databases under the names a run's profile gives them, as dbt does.
+
+    Only in single attach mode does MotherDuck attach a database the account owns under another name, even one another
+    of its databases has. Attachments stay with the session, so each gets one of its own.
+    """
+    extensions = work_dir / "duckdb-extensions"
+    extensions.mkdir(parents=True, exist_ok=True)
+    try:
+        conn = duckdb.connect(
+            f"md:{database}?attach_mode=single&session_name=duckbuild_{uuid4().hex}",
+            config={"motherduck_token": token, "extension_directory": str(extensions)},
+        )
+    except duckdb.Error as e:
+        raise RunError(f"Couldn't connect to MotherDuck as the connection's account: {e}") from e
+    try:
+        for a in attachments:
+            source = a["source"].replace("'", "''")
+            conn.execute(f"attach '{source}' as {_quote(a['alias'])} (read_only)")
+    except duckdb.Error as e:
+        conn.close()
+        raise RunError(f"Couldn't attach {a['alias']}: {str(e).splitlines()[0][:300]}") from e
     return conn
 
 

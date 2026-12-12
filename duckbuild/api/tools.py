@@ -977,7 +977,7 @@ def get_ci_report(call: Call) -> dict[str, Any]:
         raise ToolError("not_found", f"{project['name']} has no CI runs for pull request #{number}.")
     latest = call.conn.execute(
         "select distinct on (r.job_id) r.id, r.status::text as status, r.pr_number, r.pr_sha, r.error,"
-        " r.schema_override, r.database_override, j.name as job_name"
+        " r.schema_override, r.database_override, r.flights_report, j.name as job_name"
         " from runs r join jobs j on j.id = r.job_id where r.project_id = %s and r.pr_number = %s and r.kind = 'job'"
         " order by r.job_id, r.id desc",
         (project["id"], number),
@@ -1015,6 +1015,7 @@ def _diff_model(m: dict[str, Any], full: bool) -> dict[str, Any]:
     out = {
         "model": m["name"],
         "unique_id": m["unique_id"],
+        "raw_table": m["raw"],
         "change": m["change"],
         "differs": m["differs"],
         "relation": m["head_relation"],
@@ -2296,7 +2297,7 @@ def _flight_run_summary(call: Call, r: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-# A pull request's runs of flights, with the pull request each one's check was for.
+# A pull request's runs of flights, with the pull request each was for.
 PR_FLIGHT_RUNS = (
     "select x.*, r.pr_number, r.project_id, e.slug as environment_slug from pull_request_flight_runs x"
     " join runs r on r.id = x.run_id join environments e on e.id = r.environment_id"
@@ -2363,7 +2364,7 @@ def list_flights(call: Call) -> dict[str, Any]:
     "read",
     "List a Flight's Runs",
     "A flight's runs in MotherDuck, newest first, as Duckbuild last read them (about once a minute, more often"
-    " while one is going). With pull_request, the finished runs its flights checks made of the flight instead.",
+    " while one is going). With pull_request, the finished runs its CI jobs made of the flight instead.",
     {
         "project": PROJECT,
         "environment": ENVIRONMENT,
@@ -2406,7 +2407,7 @@ def list_flight_runs(call: Call) -> dict[str, Any]:
     "read",
     "Get a Flight Run",
     "One flight run with its log, read from MotherDuck once the run finished. Long logs keep their last lines. A pull"
-    " request's run has its id in its flights check's log and in list_flight_runs.",
+    " request's run has its id in its CI job's log and in list_flight_runs.",
     {"flight_run_id": FLIGHT_RUN_ID},
     ("flight_run_id",),
     read_only=True,

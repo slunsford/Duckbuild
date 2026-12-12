@@ -63,7 +63,7 @@
 {% endif %}
 
 {% if flight_runs %}{% include "runs/_flight_runs.html" %}
-{% elif (run.kind == "flights_check" or runs_flights) and not finished %}
+{% elif runs_flights and not finished %}
 {# Where the flights go once the first one starts. #}
 <div id="flight-runs" hidden></div>
 {% endif %}

@@ -280,7 +280,16 @@ def landed_tables(conn: Conn, run_id: int) -> tuple[list[str] | None, list[str]]
 
 def own_tables(conn: Conn, run_id: int) -> tuple[list[str], list[str] | None, list[str]]:
     """The flights a run's own steps ran that landed, and the tables they loaded and left empty, as landed_tables
-    has them."""
+    has them. For a pull request's, the flights that loaded the clone it reads."""
+    clone = conn.execute(
+        "select x.name as flight_name, x.wrote, x.empty from runs r"
+        " join pull_request_databases d on d.environment_id = r.environment_id and d.pr_number = r.pr_number"
+        "   and d.name = r.raw_clone"
+        " join pull_request_flight_runs x on x.run_id = d.flights_run_id where r.id = %s",
+        (run_id,),
+    ).fetchall()
+    if clone:
+        return sorted({r["flight_name"] for r in clone}), *_loaded(clone)
     rows = conn.execute(
         "select r.flight_name, r.wrote, r.empty from run_flight_runs w join flight_runs r on r.id = w.flight_run_id"
         " where w.run_id = %s and r.status = 'succeeded' and r.landed_at is not null",

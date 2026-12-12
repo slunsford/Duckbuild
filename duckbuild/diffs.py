@@ -10,7 +10,7 @@ from duckbuild.db import Conn
 ORDER = {"error": 0, "compared": 1, "added": 2, "removed": 3, "skipped": 4}
 COLUMNS = (
     "unique_id, name, change, base_relation, head_relation, primary_key, key_source, base_rows, head_rows,"
-    " added_rows, removed_rows, changed_rows, matched_rows, columns, samples, note"
+    " added_rows, removed_rows, changed_rows, matched_rows, columns, samples, note, raw, head_read"
 )
 
 
@@ -32,7 +32,7 @@ def store(
         with conn.cursor() as cur:
             cur.executemany(
                 f"insert into data_diff_models (run_id, {COLUMNS}) values"
-                " (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                " (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                 [
                     (
                         run_id,
@@ -52,6 +52,8 @@ def store(
                         Jsonb(m.get("columns") or []),
                         Jsonb(m.get("samples") or {}),
                         m.get("note"),
+                        bool(m.get("raw")),
+                        _relation(m.get("head_read")),
                     )
                     for m in models or []
                 ],
@@ -88,8 +90,20 @@ def column_changes(m: dict[str, Any]) -> list[str]:
     return out
 
 
+def only_newer(m: dict[str, Any]) -> bool:
+    """Whether all a model or raw table changed is rows it gained, which newer data at the source would do too."""
+    return not (
+        m.get("removed_rows") or m.get("changed_rows") or m["column_changes"] or m["change"] != "compared"
+    )
+
+
+# Said where flights loaded what's compared.
+NEWER = "Flights also load what's new at the source, so added rows may only be newer data."
+
+
 def load(conn: Conn, run_id: int) -> dict[str, Any] | None:
-    """The run's diff with its models, most interesting first. None if the run has none."""
+    """The run's diff with its models, most interesting first, after any raw tables its flights loaded. None if the
+    run has none."""
     diff = conn.execute(
         "select run_id, status, base_run_id, note, created_at, save_run_id, saved_to, saved_tables from data_diffs"
         " where run_id = %s",
@@ -103,19 +117,34 @@ def load(conn: Conn, run_id: int) -> dict[str, Any] | None:
             c.setdefault("skipped", None)  # Diffs made before columns could be skipped.
         m["differs"] = differs(m)
         m["column_changes"] = column_changes(m) if m["change"] == "compared" else []
-    models.sort(key=lambda m: (ORDER.get(m["change"], 9), not m["differs"], m["name"]))
-    compared = [m for m in models if m["change"] == "compared"]
+    loaded = any(m["raw"] for m in models)
+    models.sort(
+        key=lambda m: (
+            not m["raw"],
+            ORDER.get(m["change"], 9),
+            not m["differs"],
+            # What flights loaded is in all of it, so what can't be just newer data comes first.
+            loaded and only_newer(m),
+            m["name"],
+        )
+    )
     return {
         **diff,
         "models": models,
-        "counts": {
-            "compared": len(compared),
-            "changed": sum(1 for m in compared if m["differs"]),
-            "added": sum(1 for m in models if m["change"] == "added"),
-            "removed": sum(1 for m in models if m["change"] == "removed"),
-            "errors": sum(1 for m in models if m["change"] == "error"),
-            "skipped": sum(1 for m in models if m["change"] == "skipped"),
-        },
+        "counts": _counts([m for m in models if not m["raw"]]),
+        "raw_counts": _counts([m for m in models if m["raw"]]) if loaded else None,
+    }
+
+
+def _counts(models: list[dict[str, Any]]) -> dict[str, int]:
+    compared = [m for m in models if m["change"] == "compared"]
+    return {
+        "compared": len(compared),
+        "changed": sum(1 for m in compared if m["differs"]),
+        "added": sum(1 for m in models if m["change"] == "added"),
+        "removed": sum(1 for m in models if m["change"] == "removed"),
+        "errors": sum(1 for m in models if m["change"] == "error"),
+        "skipped": sum(1 for m in models if m["change"] == "skipped"),
     }
 
 
@@ -123,15 +152,19 @@ def headline(diff: dict[str, Any]) -> str:
     """One line for the whole diff, as the check run and the comment say it."""
     if diff["status"] != "compared":
         return diff["note"] or "No data diff."
-    c = diff["counts"]
     if not diff["models"]:
         return "No models were built to compare."
+    raw = _headline(diff["raw_counts"], "raw table") if diff["raw_counts"] else ""
+    return "; ".join(filter(None, [raw, _headline(diff["counts"], "model")]))
+
+
+def _headline(c: dict[str, int], noun: str) -> str:
     parts = []
     if c["compared"]:
         parts.append(
-            f"{c['changed']} of {c['compared']} model{'s' if c['compared'] != 1 else ''} changed"
+            f"{c['changed']} of {c['compared']} {noun}{'s' if c['compared'] != 1 else ''} changed"
             if c["changed"]
-            else f"No changes in {c['compared']} model{'s' if c['compared'] != 1 else ''}"
+            else f"No changes in {c['compared']} {noun}{'s' if c['compared'] != 1 else ''}"
         )
     if c["added"]:
         parts.append(f"{c['added']} new")

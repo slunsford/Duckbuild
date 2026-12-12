@@ -30,7 +30,7 @@ QUEUE_OF = {
 WAIT_SECONDS = 1.0
 # The queues a queued run `q` or task `q` starts in, as SQL. A run starts in its first step's.
 RUN_QUEUES = (
-    "case when q.kind in ('flights_check', 'diff_save') then array['build']"
+    "case when q.kind = 'diff_save' then array['build']"
     " when q.kind <> 'job' then '{}'::text[]"
     " else (select case s.kind when 'dbt' then array['build'] when 'deploy_flights' then array['deploy']"
     "   when 'publish_guides' then array['guides'] when 'publish_dives' then array['dives'] else '{}'::text[] end"

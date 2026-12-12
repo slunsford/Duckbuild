@@ -351,7 +351,7 @@ BASE_MANIFEST = {
 }
 
 
-def local_diff(token, entries, work_dir, should_stop):
+def local_diff(token, entries, work_dir, should_stop, reads):
     """Stands in for MotherDuck: both databases in one local DuckDB."""
     conn = duckdb.connect()
     conn.execute("attach ':memory:' as analytics_ci; attach ':memory:' as analytics_ci_pr_7")
@@ -651,7 +651,7 @@ def test_an_operator_saves_a_diff_through_the_queue(app, admin, sql, keys, worke
 
     written = []
 
-    def save(token, models, location, work_dir, log):
+    def save(token, models, location, work_dir, log, reads):
         written.append((location, [m["name"] for m in models]))
         log("Saved analytics_ci_pr_7.duckbuild_diff.orders__added: 1 rows")
         return ["orders__added", "orders__changed"]
@@ -714,7 +714,10 @@ def test_query_data_diff_reads_the_saved_tables_through_the_worker(
     assert call(reader, "query_data_diff", run_id=run, model="orders", kind="added").status_code == 403
 
     browser.post(f"/runs/{run}/diff/save")
-    worker.run_save = lambda token, models, location, work_dir, log: ["orders__added", "orders__changed"]
+    worker.run_save = lambda token, models, location, work_dir, log, reads: [
+        "orders__added",
+        "orders__changed",
+    ]
     assert worker.run_once()
 
     asked = []

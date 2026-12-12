@@ -3,13 +3,13 @@
 import json
 from datetime import UTC, datetime, timedelta
 
-from duckbuild import flights, operations, runs, tasks
+from duckbuild import ci, flights, operations, runs, tasks
 from duckbuild.worker import flights as flight_work
 from tests.conftest import git
 from tests.test_api import agent, call, make_token
 from tests.test_ci import deliver, github_setup, hub, pem, pull_request  # noqa: F401 (fixtures)
 from tests.test_flights import FakeAccount, deploy, flights_env, ship, write_flight
-from tests.test_worker import log_text, run_row, shipping_job
+from tests.test_worker import log_text, make_job, run_row, shipping_job
 
 # A manifest written for a developer's account, as committed.
 DEV = {"name": "orders", "config": {"TARGET_DATABASE": "ingest_dev", "TARGET_SCHEMA": "raw"}}
@@ -230,22 +230,18 @@ def test_a_preview_changes_nothing(worker, sql, keys, repo):
     assert account.snapshots == []
 
 
-def pr_check(sql, env_id: int, sha: str, number: int = 7, fork: bool = False) -> int:
+def pr_run(sql, env_id: int, sha: str, number: int = 7, steps=("run flights --changed",)) -> int:
+    """A pull request's run of the environment's CI job, as a push starts it."""
     sql.execute(
         "insert into pull_requests (project_id, number, title, url, head_sha, state)"
         " select project_id, %s, 't', 'u', %s, 'open' from environments where id = %s on conflict do nothing",
         (number, sha, env_id),
     )
-    return runs.enqueue(
-        sql,
-        environment_id=env_id,
-        steps=[],
-        trigger="ci",
-        kind="flights_check",
-        pr_number=number,
-        pr_sha=sha,
-        database_override=None if fork else f"ingest_pr_{number}",
-    )
+    job = sql.execute(
+        "select id from jobs where environment_id = %s and on_pull_request", (env_id,)
+    ).fetchone()
+    job_id = job["id"] if job else make_job(sql, env_id, name="CI", steps=list(steps), on_pull_request=True)
+    return ci.enqueue_build(sql, job_id, number, sha, None)
 
 
 def branch(repo, name: str, meta: dict, source: str) -> str:
@@ -267,12 +263,11 @@ def test_a_pull_request_runs_its_changed_flights_against_a_clone(worker, sql, ke
     account.update(deployed["orders"], {"flight_secret_names": ["hubspot"]})  # Set in MotherDuck.
 
     sha = branch(repo, "faster", {**DEV, "max_runtime_sec": 3600}, "print('faster')\n")
-    run_id = pr_check(sql, env_id, sha)
+    run_id = pr_run(sql, env_id, sha)
     assert worker.run_once()
     log = log_text(sql, run_id)
     assert run_row(sql, run_id)["status"] == "success", log
-    assert "orders: Changes main.py; runs once deployed" in log
-    assert "TARGET_DATABASE=ingest (runs here write to ingest_pr_7)" in log
+    assert "TARGET_DATABASE=ingest_pr_7" in log
     assert "Cloned ingest as ingest_pr_7" in log
     assert "Deployed orders as pr-7-orders, writing to ingest_pr_7" in log
     assert account.clones == [("ingest", "ingest_pr_7")]
@@ -296,7 +291,7 @@ def test_a_pull_request_runs_its_changed_flights_against_a_clone(worker, sql, ke
     # A newer commit replaces the clone and updates the same pull request flight.
     sha = branch(repo, "faster-2", {**DEV, "max_runtime_sec": 3600}, "print('fastest')\n")
     account.run_result = "INTERRUPTED"  # Cut off by the limit.
-    run_id = pr_check(sql, env_id, sha)
+    run_id = pr_run(sql, env_id, sha)
     assert worker.run_once()
     log = log_text(sql, run_id)
     assert account.dropped == ["ingest_pr_7"] and len(account.clones) == 2
@@ -305,9 +300,7 @@ def test_a_pull_request_runs_its_changed_flights_against_a_clone(worker, sql, ke
 
     # Closing the pull request deletes its flights and drops its clone.
     pr_flight = account.flights["pr-7-orders"]
-    tasks.enqueue(
-        sql, environment_id=env_id, kind="cleanup", trigger="ci", pr_number=7, database_override="ingest_pr_7"
-    )
+    tasks.enqueue(sql, environment_id=env_id, kind="cleanup", trigger="ci", pr_number=7)
     dropped = []
     worker.drop_pr_database = lambda token, name, work_dir: dropped.append(name) or True
     assert worker.run_once()
@@ -315,37 +308,49 @@ def test_a_pull_request_runs_its_changed_flights_against_a_clone(worker, sql, ke
     assert sql.execute("select count(*) as n from pull_request_flights").fetchone()["n"] == 0
 
 
-def test_a_forks_flights_are_planned_not_run(worker, sql, keys, repo):
+def test_a_check_plans_and_runs_nothing(worker, sql, keys, repo):
     account = FakeAccount()
     worker.flight_api = account.open
     env_id = keyed_env(sql, keys)
     write_flight(repo, "orders", meta=DEV)
     deploy(worker, sql, env_id)
     sha = branch(repo, "forked", DEV, "print('fork')\n")
-    run_id = pr_check(sql, env_id, sha, fork=True)
+    sql.execute(
+        "insert into pull_requests (project_id, number, title, url, head_sha, state)"
+        " select project_id, 7, 't', 'u', %s, 'open' from environments where id = %s",
+        (sha, env_id),
+    )
+    run_id = runs.enqueue(
+        sql, environment_id=env_id, steps=[], trigger="ci", kind="flights_check", pr_number=7, pr_sha=sha
+    )
     assert worker.run_once()
     log = log_text(sql, run_id)
     assert run_row(sql, run_id)["status"] == "success", log
-    assert "orders: Changes main.py" in log and "Ran nothing: the pull request is from a fork" in log
+    assert "orders: Changes main.py; runs once deployed" in log
     assert account.clones == [] and "pr-7-orders" not in account.flights
 
 
-def test_a_failed_pull_request_run_fails_its_check(app, sql, keys, worker, hub, github_setup, repo):  # noqa: F811
+def test_a_failed_pull_request_flight_fails_its_job(app, sql, keys, worker, hub, github_setup, repo):  # noqa: F811
     account = FakeAccount()
     worker.flight_api = account.open
     env_id = keyed_env(sql, keys, name="Ingest")
     shipping_job(sql, env_id, "deploy flights")
     write_flight(repo, "orders", meta=DEV)
     ship(worker, sql, env_id)
+    make_job(sql, env_id, name="CI", steps=["run flights --changed"], on_pull_request=True)
     sha = branch(repo, "broken", DEV, "raise SystemExit(1)\n")
     account.run_result = "FAILED"
     deliver(app, pull_request("opened", sha))
     worker.process_webhooks()
-    run = sql.execute("select * from runs where kind = 'flights_check'").fetchone()
-    assert run["database_override"] == "ingest_pr_7"
-    assert worker.run_once()
-    assert run_row(sql, run["id"])["status"] == "failed"
-    [done] = [p for p in hub.to("/check-runs", "PATCH") if p.get("status") == "completed"]
+    while worker.run_once():
+        pass
+    run = sql.execute("select * from runs where kind = 'job' and pr_number = 7").fetchone()
+    assert run["database_override"] is None and run["raw_clone"] == "ingest_pr_7"
+    assert run["status"] == "failed"
+    planned, done = [p for p in hub.to("/check-runs", "PATCH") if p.get("status") == "completed"]
+    if planned["conclusion"] == "failure":
+        planned, done = done, planned
+    assert planned["output"]["title"] == "1 flight would change"
     assert done["conclusion"] == "failure" and done["output"]["title"] == "1 flight run failed"
     kept = sql.execute("select id from pull_request_flight_runs").fetchone()["id"]
     assert (
@@ -354,8 +359,8 @@ def test_a_failed_pull_request_run_fails_its_check(app, sql, keys, worker, hub, 
     )
     # The job recorded the run it started, so the check compares with it.
     assert "Production's latest run of it succeeded." in done["output"]["text"]
-    [comment] = hub.to("/issues/7/comments", "POST")
-    assert "#### Flights" in comment["body"]
+    report = ci.Reporter(sql, None, run["project_id"], "acme/analytics", "http://testserver").comment_body(7)
+    assert "#### Flights: CI" in report and "#### Flights\n" in report
 
 
 def reported(sql, run_id: int) -> dict:
@@ -363,7 +368,7 @@ def reported(sql, run_id: int) -> dict:
     return {f["name"]: f.get("run") for f in report["flights_report"]["flights"]}
 
 
-def test_a_check_reruns_only_flights_that_changed_or_failed(worker, sql, keys, repo):
+def test_flights_run_again_only_when_one_changed_or_failed(worker, sql, keys, repo):
     account = FakeAccount()
     worker.flight_api = account.open
     env_id = keyed_env(sql, keys)
@@ -376,46 +381,48 @@ def test_a_check_reruns_only_flights_that_changed_or_failed(worker, sql, keys, r
     sha = git(repo, "rev-parse", "HEAD")
 
     def check(sha: str) -> tuple[int, dict]:
-        run_id = pr_check(sql, env_id, sha)
+        run_id = pr_run(sql, env_id, sha)
         assert worker.run_once()
         return run_id, reported(sql, run_id)
 
     def ran(name: str) -> int:
         return len(account.run_data[account.flights[f"pr-7-{name}"]])
 
-    first, found = check(sha)
+    _, found = check(sha)
     assert (ran("orders"), ran("events")) == (1, 1) and not found["orders"]["reused"]
 
-    # A push that changes one flight runs only that one, and the other keeps its result.
+    # A push that changes one flight replaces the clone, so both load it again.
     write_flight(repo, "events", source="print('c')\n", meta={"name": "events"})
     sha = git(repo, "rev-parse", "HEAD")
     account.run_result = "FAILED"
     second, found = check(sha)
-    assert (ran("orders"), ran("events")) == (1, 2)
-    assert found["orders"]["reused"] and found["orders"]["check_run"] == first
-    assert run_row(sql, second)["status"] == "failed"
-    assert f"orders: Succeeded in run #{first}" in log_text(sql, second)
+    assert (ran("orders"), ran("events")) == (2, 2) and account.dropped == ["ingest_pr_7"]
+    assert not found["orders"]["reused"] and run_row(sql, second)["status"] == "failed"
 
-    # Rerunning the failed check tries only what failed.
+    # So does a run after one that failed.
     account.run_result = "SUCCEEDED"
     third, found = check(sha)
-    assert (ran("orders"), ran("events")) == (1, 3) and run_row(sql, third)["status"] == "success"
+    assert (ran("orders"), ran("events")) == (3, 3) and run_row(sql, third)["status"] == "success"
 
     # A push that touches no flight runs none, and leaves the clone alone.
     git(repo, "commit", "-q", "--allow-empty", "-m", "nothing")
     sha = git(repo, "rev-parse", "HEAD")
     clones = len(account.clones)
     fourth, found = check(sha)
-    assert (ran("orders"), ran("events")) == (1, 3) and len(account.clones) == clones
-    assert run_row(sql, fourth)["status"] == "success"
+    assert (ran("orders"), ran("events")) == (3, 3) and len(account.clones) == clones
+    assert found["orders"]["reused"] and found["orders"]["check_run"] == third
+    assert run_row(sql, fourth)["status"] == "success" and run_row(sql, fourth)["raw_clone"] == "ingest_pr_7"
+    assert f"orders: Succeeded in run #{third}" in log_text(sql, fourth)
 
-    # Rerunning a check that passed runs everything again.
+    # Running the same commit again after it passed runs everything again.
     check(sha)
-    assert (ran("orders"), ran("events")) == (2, 4)
+    assert (ran("orders"), ran("events")) == (4, 4)
     git(repo, "checkout", "-q", "main")
 
 
-def test_a_check_says_what_each_run_loaded_beside_production(app, admin, worker, sql, keys, repo):
+def test_a_pull_request_run_says_what_each_flight_loaded_beside_production(
+    app, admin, worker, sql, keys, repo
+):
     account = FakeAccount()
     worker.flight_api = account.open
     env_id = keyed_env(sql, keys)
@@ -443,7 +450,7 @@ def test_a_check_says_what_each_run_loaded_beside_production(app, admin, worker,
         account.log_data[(account.flights[name], number)] = lines
 
     account.finish = finish_with_log
-    run_id = pr_check(sql, env_id, sha)
+    run_id = pr_run(sql, env_id, sha)
     assert worker.run_once()
     run = reported(sql, run_id)["orders"]
     assert run["tables"] == [

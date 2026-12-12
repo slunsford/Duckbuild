@@ -247,12 +247,7 @@ class DbtSteps:
             "select count(*) as n from run_steps where run_id = %s and kind = 'dbt'", (self.run["id"],)
         ).fetchone()
         self.expected = counted["n"] if counted else 0
-        profiles_dir = self.run_dir / "profiles"
-        profiles_dir.mkdir(parents=True)
-        attachments = self.worker._run_attachments(self.conn, self.run, self.env)
-        (profiles_dir / "profiles.yml").write_text(
-            profiles.render(self.profile, self.env, attachments, self.env["threads"])
-        )
+        profiles_dir = self.write_profile()
         self.base = [
             "--project-dir",
             str(self.project_dir),
@@ -263,6 +258,16 @@ class DbtSteps:
         ]
         self.state_args = self.worker._state_args(self.conn, self.run, self.log)
         self.child_env = self.worker._child_env(self.run_dir, self.token if online else None)
+
+    def write_profile(self) -> Path:
+        """Write what the run's steps read and where they build. Returns its directory."""
+        profiles_dir = self.run_dir / "profiles"
+        profiles_dir.mkdir(parents=True, exist_ok=True)
+        attachments = self.worker._run_attachments(self.conn, self.run, self.env)
+        (profiles_dir / "profiles.yml").write_text(
+            profiles.render(self.profile, self.env, attachments, self.env["threads"])
+        )
+        return profiles_dir
 
     def run_step(self, position: int, args: list[str]) -> tuple[str, int, str | None]:
         """Run one dbt command. Returns the step's status, its exit code and an error when something stopped it."""
@@ -382,7 +387,7 @@ class Worker:
             " exists (select 1 from runs r where r.id = p.run_id and r.status not in ('queued', 'running'))"
             " or exists (select 1 from tasks t where t.id = p.task_id and t.status not in ('queued', 'running'))"
         )
-        # A flights check that was cancelled or stopped leaves the flight runs it was waiting on unrecorded.
+        # A pull request's run that was cancelled or stopped leaves the flight runs it was waiting on unrecorded.
         conn.execute(
             "update pull_request_flight_runs x set status = 'cancelled', ended_at = now() from runs r"
             " where r.id = x.run_id and x.status = 'running' and r.status not in ('queued', 'running')"
@@ -406,9 +411,17 @@ class Worker:
                     f"  where q.status = 'queued' and {free.format('(' + places.RUN_QUEUES + ')')}"
                     "   and not exists (select 1 from runs x where x.job_id = q.job_id and x.status = 'running'"
                     "     and x.pr_number is not distinct from q.pr_number)"
+                    # Two jobs that run one pull request's flights share its clone.
+                    "   and (q.pr_number is null or not exists (select 1 from runs x where x.status = 'running'"
+                    "     and x.environment_id = q.environment_id and x.pr_number = q.pr_number"
+                    "     and exists (select 1 from run_steps s where s.run_id = x.id and s.kind = 'run_flights')"
+                    "     and exists (select 1 from run_steps s where s.run_id = q.id and s.kind = 'run_flights')))"
                     "  union all"
                     f"  select 'tasks', q.id, q.queued_at, {places.TASK_QUEUES} from tasks q"
                     f"  where q.status = 'queued' and {free.format('(' + places.TASK_QUEUES + ')')}"
+                    # A pull request's run that's still stopping may be loading what its cleanup drops.
+                    "   and (q.kind <> 'cleanup' or not exists (select 1 from runs x where x.status = 'running'"
+                    "     and x.environment_id = q.environment_id and x.pr_number = q.pr_number))"
                     ") n where (select runs_paused_at from instance) is null"
                     " order by queued_at, source, id limit 1"
                 ).fetchone()
@@ -690,7 +703,9 @@ class Worker:
                 "select position, kind, args from run_steps where run_id = %s order by position", (run["id"],)
             ).fetchall()
             shipping = any(step["kind"] != steps.DBT for step in run_steps)
-            if shipping and run["pr_number"] is not None:
+            if run["pr_number"] is not None and any(
+                step["kind"] not in (steps.DBT, steps.RUN_FLIGHTS) for step in run_steps
+            ):
                 # It would ship a branch nobody has merged.
                 raise RunError("A pull request's run can't deploy flights or publish guides or dives.")
             dbt_steps = [step for step in run_steps if step["kind"] == steps.DBT]
@@ -707,8 +722,9 @@ class Worker:
             if online and run_steps[0]["kind"] == steps.DBT:
                 builder.prepare_account()
             source: Checkout | None = None
-            if any(step["kind"] != steps.RUN_FLIGHTS for step in run_steps):
-                # Flights run as they were deployed, so a run of nothing else needs nothing from the repository.
+            if run["pr_number"] is not None or any(step["kind"] != steps.RUN_FLIGHTS for step in run_steps):
+                # Flights run as they were deployed, so a run of nothing else needs nothing from the repository. A
+                # pull request's run as it has them.
                 source = Checkout(*self._checkout(conn, run, env, project, log_writer, run_dir))
                 self._deployment_started(conn, run["id"], log_writer)
             if dbt_steps:
@@ -730,7 +746,7 @@ class Worker:
                 settled = True
                 if run["pr_number"] is not None and status in ("success", "failed") and token:
                     # Before the run finishes, so the check run and the comment can say what changed.
-                    self._data_diff(conn, run["id"], token, builder.dest, log_writer, heartbeat)
+                    self._data_diff(conn, run, env, token, builder.dest, log_writer, heartbeat)
                 if builder.kept_manifest and status != "cancelled":
                     # The environment's docs (a pull request's preview, for its runs), from this run's manifest and
                     # the pages in its checkout.
@@ -812,6 +828,8 @@ class Worker:
                     )
                     exit_code = 0 if step_status == "success" else 1
                     flights_ran = flights_ran or step["kind"] == steps.RUN_FLIGHTS
+                    if run.get("raw_clone") and builder.started:
+                        builder.write_profile()
                 conn.execute(
                     "update run_steps set status = %s, exit_code = %s, finished_at = now()"
                     " where run_id = %s and position = %s",
@@ -869,16 +887,19 @@ class Worker:
     def _data_diff(
         self,
         conn: Conn,
-        run_id: int,
+        run: dict[str, Any],
+        env: dict[str, Any],
         token: str,
         dest: Path,
         log_writer: process.RunLog,
         heartbeat: process.Heartbeat,
     ) -> None:
-        """Compare each model a pull request run built with the run it deferred to, and store the report.
+        """Compare the raw tables a pull request's flights loaded with the environment's, and each model its run built
+        with the run it deferred to, and store the report.
 
         Never fails the run: a diff that can't be made is stored as an error with the reason.
         """
+        run_id = run["id"]
         try:
             row = conn.execute(
                 "select r.defer_run_id, r.started_at, j.diff_samples, j.diff_skip_time_columns from runs r left join jobs j on j.id = r.job_id"
@@ -886,55 +907,65 @@ class Worker:
                 (run_id,),
             ).fetchone()
             base_run_id = row["defer_run_id"] if row else None
-            if base_run_id is None:
-                diffs.store(
-                    conn,
-                    run_id,
-                    "skipped",
-                    note="No data diff: the job doesn't defer to an environment with a successful build.",
-                )
-                return
             head = data_diff.load_manifest(dest / "manifest.json")
-            base = data_diff.load_manifest(
-                artifacts.run_artifacts_dir(self.settings.artifacts_dir, base_run_id) / "manifest.json"
-            )
-            if head is None or base is None:
-                which = "this run's" if head is None else f"run {base_run_id}'s"
-                diffs.store(
-                    conn,
-                    run_id,
-                    "skipped",
-                    base_run_id=base_run_id,
-                    note=f"No data diff: {which} manifest couldn't be read.",
+            raw = self._raw_tables(conn, run, env, head, log_writer)
+            to_compare: list[dict[str, Any]] = []
+            others: list[dict[str, Any]] = []
+            note = None
+            if base_run_id is None:
+                note = "No data diff: the job doesn't defer to an environment with a successful build."
+            else:
+                base = data_diff.load_manifest(
+                    artifacts.run_artifacts_dir(self.settings.artifacts_dir, base_run_id) / "manifest.json"
                 )
+                if head is None or base is None:
+                    which = "this run's" if head is None else f"run {base_run_id}'s"
+                    note = f"No data diff: {which} manifest couldn't be read."
+                else:
+                    built = [
+                        r["unique_id"]
+                        for r in conn.execute(
+                            "select distinct unique_id from run_nodes where run_id = %s and status = 'success'"
+                            " and resource_type in ('model', 'seed', 'snapshot')",
+                            (run_id,),
+                        ).fetchall()
+                    ]
+                    to_compare, others = data_diff.plan(head, base, built)
+            if note and not raw:
+                diffs.store(conn, run_id, "skipped", base_run_id=base_run_id, note=note)
                 return
-            built = [
-                r["unique_id"]
-                for r in conn.execute(
-                    "select distinct unique_id from run_nodes where run_id = %s and status = 'success'"
-                    " and resource_type in ('model', 'seed', 'snapshot')",
-                    (run_id,),
-                ).fetchall()
-            ]
-            to_compare, others = data_diff.plan(head, base, built)
             samples = row["diff_samples"] if row and row["diff_samples"] is not None else data_diff.SAMPLES
-            to_compare = [{**e, "sample_rows": samples} for e in to_compare]
+            to_compare = [{**e, "sample_rows": samples} for e in [*raw, *to_compare]]
             if row and row["diff_skip_time_columns"]:
                 head_built = (row["started_at"], datetime.now(UTC))
-                built_at = self._built_at(conn, base_run_id, [e["unique_id"] for e in to_compare])
+                built_at = (
+                    self._built_at(conn, base_run_id, [e["unique_id"] for e in to_compare])
+                    if base_run_id
+                    else {}
+                )
                 for e in to_compare:
                     e["skip_time_columns"] = True
                     if base_built := built_at.get(e["unique_id"]):
                         e["days_between"] = data_diff.days_between(base_built, head_built)
-            if to_compare:
+            models = len(to_compare) - len(raw)
+            if raw:
                 log_writer.write(
-                    f"Comparing {len(to_compare)} model{'s' if len(to_compare) != 1 else ''}"
-                    f" with run {base_run_id}"
+                    f"Comparing {len(raw)} raw table{'s' if len(raw) != 1 else ''} with {env['raw_database']}"
+                )
+            if models:
+                log_writer.write(
+                    f"Comparing {models} model{'s' if models != 1 else ''} with run {base_run_id}"
                 )
             compared = self.run_diff(
-                token, to_compare, self.settings.work_dir, heartbeat.cancel_requested.is_set
+                token,
+                to_compare,
+                self.settings.work_dir,
+                heartbeat.cancel_requested.is_set,
+                self._diff_reads(conn, run, env),
             )
-            diffs.store(conn, run_id, "compared", base_run_id=base_run_id, models=compared + others)
+            diffs.store(
+                conn, run_id, "compared", base_run_id=base_run_id, models=compared + others, note=note
+            )
             stored = diffs.load(conn, run_id)
             if stored is not None:
                 log_writer.write(f"Data diff: {diffs.headline(stored)}")
@@ -945,6 +976,37 @@ class Worker:
             log.exception("The data diff of run %s failed unexpectedly", run_id)
             log_writer.write("No data diff: an internal error; see the worker log.")
             diffs.store(conn, run_id, "error", note=f"Internal error: {type(e).__name__}")
+
+    def _raw_tables(
+        self,
+        conn: Conn,
+        run: dict[str, Any],
+        env: dict[str, Any],
+        manifest: dict[str, Any] | None,
+        log_writer: process.RunLog,
+    ) -> list[dict[str, Any]]:
+        """The raw tables to compare: those the flights that loaded the run's clone say they loaded."""
+        if not run.get("raw_clone"):
+            return []
+        rows = flight_work.clone_runs(conn, run)
+        if unknown := [r["name"] for r in rows if r["wrote"] is None]:
+            log_writer.write(
+                f"Couldn't tell which tables {landings.names(unknown)} loaded, so they aren't in the data diff."
+            )
+        tables = sorted({t for r in rows for t in set(r["wrote"] or []) - set(r["empty"] or [])})
+        return data_diff.raw_entries(
+            manifest, tables, env["raw_database"], env["source_name"], run["raw_clone"]
+        )
+
+    def _diff_reads(self, conn: Conn, run: dict[str, Any], env: dict[str, Any]) -> data_diff.Reads:
+        """What a data diff attaches: what the environment's builds do, and with a clone, what the run's did."""
+        reads = data_diff.Reads(self._run_attachments(conn, {**run, "raw_clone": None}, env))
+        if run.get("raw_clone") and (run["database_override"] or run["schema_override"]):
+            reads.built = self._run_attachments(conn, run, env)
+            reads.copies = data_diff.save_location(
+                run["database_override"], run["schema_override"], env["target_database"]
+            )
+        return reads
 
     def _built_at(
         self, conn: Conn, base_run_id: int, unique_ids: list[str]
@@ -1171,27 +1233,29 @@ class Worker:
                 log_writer.write("Removed the docs preview")
             token = self._open_token(env)
             log_writer.secrets.append(token)
-            name = run["database_override"]
-            if name:
-                made = conn.execute(
-                    "select 1 from pull_request_databases"
-                    " where project_id = %s and pr_number = %s and environment_id = %s and name = %s",
-                    (env["project_id"], number, env["id"], name),
-                ).fetchone()
-                if not made:
-                    # Never drop a database Duckbuild didn't make, whatever its name.
-                    log_writer.write(f"Left {name} alone: Duckbuild didn't make it.")
-                elif self.drop_pr_database(token, name, self.settings.work_dir):
+            self._delete_pr_flights(conn, env, token, number, log_writer)
+            # What its builds went into and what its flights loaded, as recorded when Duckbuild made them.
+            made = [
+                r["name"]
+                for r in conn.execute(
+                    "select name from pull_request_databases"
+                    " where project_id = %s and pr_number = %s and environment_id = %s order by name",
+                    (env["project_id"], number, env["id"]),
+                ).fetchall()
+            ]
+            if run["database_override"] and run["database_override"] not in made:
+                # Never drop a database Duckbuild didn't make, whatever its name.
+                log_writer.write(f"Left {run['database_override']} alone: Duckbuild didn't make it.")
+            for name in made:
+                if self.drop_pr_database(token, name, self.settings.work_dir):
                     log_writer.write(f"Dropped database {name}")
                 else:
                     log_writer.write(f"The database {name} was already gone.")
-                if made:
-                    conn.execute(
-                        "delete from pull_request_databases"
-                        " where project_id = %s and pr_number = %s and environment_id = %s and name = %s",
-                        (env["project_id"], number, env["id"], name),
-                    )
-            self._delete_pr_flights(conn, env, token, number, log_writer)
+                conn.execute(
+                    "delete from pull_request_databases"
+                    " where project_id = %s and pr_number = %s and environment_id = %s and name = %s",
+                    (env["project_id"], number, env["id"], name),
+                )
             if run["schema_override"]:
                 dropped = self.drop_pr_schemas(token, env["target_database"], number, self.settings.work_dir)
                 for schema in dropped:
@@ -1258,7 +1322,7 @@ class Worker:
     def _delete_pr_flights(
         self, conn: Conn, env: dict[str, Any], token: str, number: int, log_writer: process.RunLog
     ) -> None:
-        """Delete the flights a pull request's checks made. They're Duckbuild's own, named after the pull request."""
+        """Delete the flights a pull request's runs made. They're Duckbuild's own, named after the pull request."""
         made = conn.execute(
             "select name, flight_id from pull_request_flights where environment_id = %s and pr_number = %s"
             " order by name",
@@ -1293,7 +1357,8 @@ class Worker:
             env = conn.execute(ENVIRONMENT_FOR_RUN, (run["environment_id"],)).fetchone()
             assert env is not None
             diff = conn.execute(
-                "select run_id from data_diffs where save_run_id = %s", (run["id"],)
+                "select d.run_id, r.job_id from data_diffs d join runs r on r.id = d.run_id where d.save_run_id = %s",
+                (run["id"],),
             ).fetchone()
             if diff is None:
                 raise RunError("The data diff to save is gone.")
@@ -1310,7 +1375,14 @@ class Worker:
                 f"{len(models)} model{'s' if len(models) != 1 else ''} that changed. It compares the tables as"
                 " they are now."
             )
-            made = self.run_save(token, models, location, self.settings.work_dir, log_writer.write)
+            made = self.run_save(
+                token,
+                models,
+                location,
+                self.settings.work_dir,
+                log_writer.write,
+                self._diff_reads(conn, {**run, "raw_clone": None, "job_id": diff["job_id"]}, env),
+            )
             conn.execute(
                 "update data_diffs set saved_to = %s, saved_tables = %s where run_id = %s",
                 (".".join(location), made, diff["run_id"]),
@@ -1703,6 +1775,13 @@ class Worker:
         owned database). Only once there's state to defer to, so a database not built yet isn't asked for.
         """
         attachments = ingest.run_attachments(conn, env)
+        if run.get("raw_clone"):
+            # What the pull request's flights loaded, under the name its sources use.
+            own = {"alias": env["source_name"], "source": f"md:{env['raw_database']}"}
+            attachments = [
+                {**a, "source": f"md:{run['raw_clone']}"} if own.items() <= a.items() else a
+                for a in attachments
+            ]
         defer_to = self._defer_environment(conn, run)
         if defer_to is None:
             return attachments
@@ -1811,6 +1890,11 @@ class Worker:
         try:
             if kind == steps.RUN_FLIGHTS:
                 wanted = steps.record(steps.run_line(kind, step["args"]))
+                if run["pr_number"] is not None:
+                    assert source is not None
+                    return flight_work.run_pull_request(
+                        self, conn, run, env, wanted, source.path, source.sha, token, heartbeat, log_writer
+                    ), None
                 return flight_work.run_flights(
                     self, conn, run, env, wanted, token, heartbeat, log_writer
                 ), None

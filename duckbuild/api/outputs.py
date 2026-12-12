@@ -38,6 +38,7 @@ DIFF_MODEL = obj(
         "string",
         "compared, added (a new model), removed (gone from the project), skipped (not compared) or error.",
     ),
+    raw_table=field("boolean", "Whether it's a raw table the pull request's flights loaded, not a model."),
     differs=field("boolean", "Whether its data or columns changed."),
     relation=field("string?", "Where the pull request built it."),
     compared_with=field("string?", "The relation it was compared with."),
@@ -320,7 +321,7 @@ FLIGHT_RUN = obj(
     id=field("integer", "Duckbuild's id for the run."),
     run_number=field("integer?", "MotherDuck's number for it, once it has started."),
     environment=field("string", "The environment it ran in, which may have been deleted since."),
-    pull_request=field("integer?", "The pull request whose flights check ran it; null for any other run."),
+    pull_request=field("integer?", "The pull request whose CI job ran it; null for any other run."),
     status=FLIGHT_RUN_STATUS,
     scheduled=field("boolean", "Whether MotherDuck's schedule started it."),
     started_by=field("string?"),
@@ -627,7 +628,9 @@ OUTPUTS: dict[str, dict[str, Any]] = {
             errors=field("integer"),
             skipped=field("integer"),
         ),
-        models=items(DIFF_MODEL, "A page of models, those that changed first."),
+        models=items(
+            DIFF_MODEL, "A page of models, those that changed first, after the raw tables its flights loaded."
+        ),
         total=TOTAL,
         next=field("integer?", "Pass as offset for the next page. Null on the last."),
         saved_to=field("string?", "Where save_data_diff wrote every differing row, as database.schema."),

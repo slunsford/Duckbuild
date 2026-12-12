@@ -9,10 +9,9 @@ An environment with a job that publishes guides also checks the pull request's g
 what publishing them would change, and one with a job that publishes dives its dives. That publishes nothing, so it
 runs for pull requests from forks too.
 
-One with a job that deploys flights checks the pull request's flights the same way, listing what deploying them would change.
-For a branch in this repository it also runs each changed flight once, as a flight of the pull request's own that
-writes to a zero-copy clone of the environment's raw database, `<raw database>_pr_<number>`. A fork's flights aren't run,
-since they'd run with the account's secrets.
+One with a job that deploys flights checks the pull request's flights the same way. It runs none: a CI job with a Run
+Flights step does, each changed flight once, as a flight of the pull request's own that writes to a zero-copy clone of
+the environment's raw database, `<raw database>_pr_<number>`, which the job's dbt steps then read.
 """
 
 import logging
@@ -87,10 +86,10 @@ def owned_schemas(names: Iterable[str], number: int) -> list[str]:
     return sorted(n for n in names if n == prefix or n.startswith(prefix + "_"))
 
 
-def _built_into(run: dict[str, Any]) -> str:
+def _built_into(run: dict[str, Any]) -> str | None:
     if run["database_override"]:
         return f"database `{run['database_override']}`"
-    return f"schema `{run['schema_override']}`"
+    return f"schema `{run['schema_override']}`" if run["schema_override"] else None
 
 
 def check_name(job_name: str) -> str:
@@ -115,7 +114,8 @@ def enqueue_build(
     installation: int | None,
     triggered_by: int | None = None,
 ) -> int:
-    """Queue a job's run of a pull request's commit, into a database or schemas of the pull request's own."""
+    """Queue a job's run of a pull request's commit, into a database or schemas of the pull request's own. One in an
+    environment that builds nothing only runs flights, into a clone of its raw database."""
     job = conn.execute(
         "select j.steps, j.environment_id, j.pr_isolation, e.target_database from jobs j"
         " join environments e on e.id = j.environment_id where j.id = %s",
@@ -123,6 +123,7 @@ def enqueue_build(
     ).fetchone()
     if job is None:
         raise LookupError(f"No job {job_id}")
+    isolation = job["pr_isolation"] if job["target_database"] else None
     return runs.enqueue(
         conn,
         environment_id=job["environment_id"],
@@ -132,10 +133,8 @@ def enqueue_build(
         job_id=job_id,
         pr_number=number,
         pr_sha=sha,
-        schema_override=schema_prefix(number) if job["pr_isolation"] == "schema" else None,
-        database_override=(
-            pr_database(job["target_database"], number) if job["pr_isolation"] == "database" else None
-        ),
+        schema_override=schema_prefix(number) if isolation == "schema" else None,
+        database_override=pr_database(job["target_database"], number) if isolation == "database" else None,
         installation_id=installation,
     )
 
@@ -202,7 +201,7 @@ class Dispatcher:
         # Code from a fork would run with the environment's token. Only branches in this repository
         # build; whoever can push one already has write access.
         from_fork = head_repo != self.repo
-        checked = self._check_shipped(number, sha, installation, checks, from_fork)
+        checked = self._check_shipped(number, sha, installation, checks)
         started = 0
         for job in jobs:
             self._supersede(number, job["id"])
@@ -230,11 +229,8 @@ class Dispatcher:
         sha: str,
         installation: int | None,
         checks: list[dict[str, Any]],
-        from_fork: bool,
     ) -> int:
-        """Queue each check of the pull request's flights, guides and dives, replacing an older one. A flights check
-        from this repository runs changed flights against a clone named in its database_override; a fork's only
-        plans."""
+        """Queue each check of the pull request's flights, guides and dives, replacing an older one."""
         for env in checks:
             kind = env["kind"]
             for old in self.conn.execute(
@@ -244,9 +240,6 @@ class Dispatcher:
             ).fetchall():
                 if runs.request_cancel(self.conn, old["id"]) == "cancelled":
                     self._report(old["id"], lambda reporter, run_id=old["id"]: reporter.finished(run_id))
-            clone = None
-            if kind == "flights_check" and not from_fork:
-                clone = pr_database(env["raw_database"], number)
             run_id = runs.enqueue(
                 self.conn,
                 environment_id=env["id"],
@@ -255,7 +248,6 @@ class Dispatcher:
                 kind=kind,
                 pr_number=number,
                 pr_sha=sha,
-                database_override=clone,
                 installation_id=installation,
             )
             self._report(run_id, lambda reporter, run_id=run_id: reporter.queued(run_id))
@@ -280,22 +272,20 @@ class Dispatcher:
         ).fetchall():
             if runs.request_cancel(self.conn, active["id"]) == "cancelled":
                 self._report(active["id"], lambda reporter, run_id=active["id"]: reporter.finished(run_id))
-        # What each environment's runs made, so cleanup touches exactly that and nothing else: a database its builds
-        # went into, one its flights loaded, or schemas.
+        # Each environment its runs made something in, so cleanup touches exactly that and nothing else: a database its
+        # builds went into, one its flights loaded, or schemas.
         made = self.conn.execute(
             "select environment_id, bool_or(schema_override is not null) as schemas,"
-            " database_override as database from runs"
-            " where project_id = %s and pr_number = %s and kind in ('job', 'flights_check')"
-            " group by environment_id, database_override order by environment_id, database_override nulls first",
+            " max(database_override) as database from runs where project_id = %s and pr_number = %s and kind = 'job'"
+            " group by environment_id order by environment_id",
             (self.project_id, number),
         ).fetchall()
         queued = 0
         for env in made:
             pending = self.conn.execute(
                 "select 1 from tasks where project_id = %s and pr_number = %s and environment_id = %s"
-                " and database_override is not distinct from %s"
-                " and kind = 'cleanup' and status in ('queued', 'running')",
-                (self.project_id, number, env["environment_id"], env["database"]),
+                " and kind = 'cleanup' and status = 'queued'",
+                (self.project_id, number, env["environment_id"]),
             ).fetchone()
             if pending:
                 continue
@@ -366,7 +356,8 @@ def summarize(conn: Conn, base_url: str, run: dict[str, Any]) -> tuple[str, str,
     if status == "success":
         title = "Passed" + (f" with {warnings} warning{'s' if warnings != 1 else ''}" if warnings else "")
     elif status == "failed":
-        title = f"{min(len(failing), 20)}{'+' if len(failing) > 20 else ''} failing" if failing else "Failed"
+        title = f"{min(len(failing), 20)}{'+' if len(failing) > 20 else ''} failing" if failing else ""
+        title = ", ".join(filter(None, [_failed_runs(run["flights_report"]), title])) or "Failed"
     elif status == "error":
         title = "Couldn't finish"
     elif status == "blocked":
@@ -378,13 +369,23 @@ def summarize(conn: Conn, base_url: str, run: dict[str, Any]) -> tuple[str, str,
     if run["error"]:
         lines.append(run["error"])
     if run["pr_sha"]:
-        lines.append(f"[View the run]({link}) · commit `{run['pr_sha'][:7]}` · {_built_into(run)}")
+        into = _built_into(run)
+        lines.append(
+            f"[View the run]({link}) · commit `{run['pr_sha'][:7]}`" + (f" · {into}" if into else "")
+        )
+    report = run["flights_report"]
+    if report and report["flights"]:
+        if report["database"]:
+            lines.append(f"Its changed flights loaded `{report['database']}`, a clone the build then read.")
+        lines.append("\n".join(_flight_rows(base_url, report, CHECK_FLIGHTS, link)))
     diff = diffs.load(conn, run["id"])
     if diff is not None:
         lines.append(f"**Data diff:** {diffs.headline(diff)} · [see the diff]({link}#data-diff)")
     text = "\n".join(f"- `{n['unique_id']}`: {(n['message'] or '').strip()[:300]}" for n in failing[:20])
     if len(failing) > 20:
         text += f"\n- …and more; see [the run]({link})."
+    if report:
+        text = "\n".join(filter(None, [text, *_flight_details(base_url, report, link, len(text.encode()))]))
     return title, "\n\n".join(lines), text
 
 
@@ -521,7 +522,8 @@ class Reporter:
 
     def comment_body(self, number: int) -> str:
         latest = self.conn.execute(
-            "select distinct on (r.job_id) r.id, r.status::text as status, r.pr_sha, j.name as job_name"
+            "select distinct on (r.job_id) r.id, r.status::text as status, r.pr_sha, r.flights_report,"
+            " j.name as job_name"
             " from runs r join jobs j on j.id = r.job_id"
             " where r.project_id = %s and r.pr_number = %s and r.kind = 'job' order by r.job_id, r.id desc",
             (self.project_id, number),
@@ -564,6 +566,7 @@ class Reporter:
             )
             lines += ["", f"Docs preview: {links}"]
         for r in sorted(latest, key=lambda r: r["job_name"]):
+            lines += flight_runs_section(self.base_url, r)
             lines += diff_section(self.conn, self.base_url, r)
         for r in sorted(checks, key=lambda r: r["job_name"]):
             if r["kind"] == "flights_check":
@@ -598,6 +601,8 @@ def diff_section(conn: Conn, base_url: str, run: dict[str, Any]) -> list[str]:
     shown = [m for m in diff["models"] if m["differs"] or m["change"] == "error"]
     if not shown:
         return out
+    if diff["raw_counts"]:
+        out += ["", diffs.NEWER]
     out += [
         "",
         "| Model | Rows | Added | Removed | Changed | Columns |",
@@ -733,19 +738,36 @@ def _flights_title(run: dict[str, Any]) -> str:
             run["status"], "Couldn't finish"
         )
     problems = len(report["problems"]) + sum(1 for f in report["flights"] if f["change"] == "refused")
-    ran = [f for f in report["flights"] if f.get("run")]
-    failed = [f for f in ran if f["run"]["status"] not in flight_checks.PASSED]
     if problems:
         return f"{problems} problem{'s' if problems != 1 else ''} in flights"
-    if failed:
-        title = f"{len(failed)} flight run{'s' if len(failed) != 1 else ''} failed"
-        return title + (", possibly external" if all(f["run"].get("external") for f in failed) else "")
     changes = len(report["flights"])
-    if changes:
-        title = f"{changes} flight{'s' if changes != 1 else ''} would change"
-        now = sum(1 for f in ran if not f["run"].get("reused"))
-        return title + (f", {now} ran" if now else "")
-    return "No changes to flights"
+    return (
+        f"{changes} flight{'s' if changes != 1 else ''} would change" if changes else "No changes to flights"
+    )
+
+
+def _failed_runs(report: dict[str, Any] | None) -> str:
+    """How many of a pull request's flights failed, if any, in words."""
+    ran = [f["run"] for f in (report or {}).get("flights", []) if f.get("run")]
+    failed = [r for r in ran if r["status"] not in flight_checks.PASSED]
+    if not failed:
+        return ""
+    title = f"{len(failed)} flight run{'s' if len(failed) != 1 else ''} failed"
+    return title + (", possibly external" if all(r.get("external") for r in failed) else "")
+
+
+def flight_runs_section(base_url: str, run: dict[str, Any]) -> list[str]:
+    """The comment's flight runs for one job's run: each flight the pull request changes and how its run went."""
+    report = run["flights_report"]
+    if not report or not report["flights"]:
+        return []
+    link = f"{base_url}/runs/{run['id']}"
+    return [
+        "",
+        f"#### Flights: {_cell(run['job_name'])}",
+        "",
+        *_flight_rows(base_url, report, COMMENT_FLIGHTS, link),
+    ]
 
 
 def _flight_rows(base_url: str, report: dict[str, Any], limit: int, link: str) -> list[str]:
@@ -791,9 +813,21 @@ def _flight_run_details(base_url: str, f: dict[str, Any]) -> list[str]:
     return out
 
 
+def _flight_details(base_url: str, report: dict[str, Any], link: str, used: int) -> list[str]:
+    """Each flight run's details, failures first. GitHub refuses a text over its limit, so whatever doesn't fit after
+    what's already there is left to the run's page."""
+    text: list[str] = []
+    ran = [f for f in report["flights"] if f.get("run")]
+    for f in sorted(ran, key=lambda f: f["run"]["status"] in flight_checks.PASSED):
+        details = _flight_run_details(base_url, f)
+        if used + len("\n".join(text + details).encode()) > CHECK_TEXT:
+            return [*text, "", f"The rest is on [the run]({link})."]
+        text += details
+    return text
+
+
 def summarize_flights(base_url: str, run: dict[str, Any]) -> tuple[str, str, str]:
-    """A flights check's title, summary (what deploying would change, and how the runs went) and text (problems,
-    and the end of each failed run's log)."""
+    """A flights check's title, summary (what deploying would change) and text (problems)."""
     report = run["flights_report"]
     link = f"{base_url}/runs/{run['id']}"
     lines = [f"**{LABELS.get(run['status'], run['status'])}**"]
@@ -811,19 +845,9 @@ def summarize_flights(base_url: str, run: dict[str, Any]) -> tuple[str, str, str
             lines.append(
                 f"Compared with what's deployed in {run['environment_name']}, deploying would change these."
             )
-            if report.get("database"):
-                lines.append(f"Changed flights ran against `{report['database']}`, a clone of its database.")
             lines.append("\n".join(_flight_rows(base_url, report, CHECK_FLIGHTS, link)))
         elif not problems:
             lines.append(f"Deploying would change nothing in {run['environment_name']}.")
-        # Failures first. GitHub refuses a text over its limit, so whatever doesn't fit is left to the run's page.
-        ran = [f for f in report["flights"] if f.get("run")]
-        for f in sorted(ran, key=lambda f: f["run"]["status"] in flight_checks.PASSED):
-            details = _flight_run_details(base_url, f)
-            if len("\n".join(text + details).encode()) > CHECK_TEXT:
-                text += ["", f"The rest is on [the run]({link})."]
-                break
-            text += details
     return _flights_title(run), "\n\n".join(lines), "\n".join(text)
 
 

@@ -610,7 +610,8 @@ def _results(conn: Conn, run_id: int, run_steps: list[dict[str, Any]]) -> dict[s
 
 
 def _flight_runs(ctx: Ctx, run_id: int) -> list[dict[str, Any]]:
-    """The flights a run's steps waited for, or a flights check ran or found already run, with what its page says about each."""
+    """The flights a run's steps waited for, or a pull request's flights it ran or found already run, with what its page says
+    about each."""
     conn = ctx.conn
     waited_for = conn.execute(
         "select x.id, x.status, x.error, x.flight_name as name from flight_runs x"
@@ -657,7 +658,7 @@ def _flight_runs(ctx: Ctx, run_id: int) -> list[dict[str, Any]]:
 
 @router.get("/runs/{run_id}/flights/{flight_run_id}")
 def show_pr_flight_run(run_id: int, flight_run_id: int, ctx: Operator) -> Response:
-    """A pull request's run of a flight, from the check that ran it."""
+    """A pull request's run of a flight, from the run that ran it."""
     row = ctx.conn.execute(
         "select x.*, exists (select 1 from pull_request_flights p where p.flight_id = x.flight_id) as deployed"
         " from pull_request_flight_runs x where x.id = %s and x.run_id = %s",

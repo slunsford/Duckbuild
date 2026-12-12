@@ -1,4 +1,4 @@
-"""What a pull request's run of a flight did, for its flights check: the rows each table got beside production's, what
+"""What a pull request's run of a flight did, for its CI job's check: the rows each table got beside production's, what
 a job building what landed would build from it, progress lines that won't be read as intended, and whether a failure looks
 like the source's rather than the change's."""
 

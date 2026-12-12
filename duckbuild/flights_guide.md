@@ -31,9 +31,9 @@ DB = os.environ["TARGET_DATABASE"]
 
 Each deploy sets that key (`TARGET_DATABASE` unless the environment names another) to the environment's database, over the flight's own `config`. The same code then writes to production, to a developer's database, or to a pull request's clone.
 
-When a pull request changes a flight, Duckbuild runs it against a clone of the database and sets `DUCKBUILD_PULL_REQUEST` to the pull request's number. A flight can check it to load less, for example a day instead of a month.
+When a pull request changes a flight, a CI job with a Run Flights step runs it against a clone of the database, then builds the models downstream from what it loaded. It sets `DUCKBUILD_PULL_REQUEST` to the pull request's number. A flight can check it to load less, for example a day instead of a month.
 
-The check links each run and shows the rows each table got beside production's last successful run. It also warns about progress lines that won't be read as intended. Once a flight passes, later pushes don't run it again until its code, requirements, config or settings change. Rerunning a check that failed tries only the flights that failed, and rerunning one that passed runs them all.
+The job's check links each run and shows the rows each table got beside production's last successful run. It also warns about progress lines that won't be read as intended. Once they've all passed, later pushes don't run them again until the code, requirements, config or settings of one changes. Then they all run again, against a fresh clone.
 
 ## Failing
 

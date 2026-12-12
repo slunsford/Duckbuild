@@ -30,7 +30,7 @@
     {% if m.primary_key %}{{ count(m.changed_rows, "changed", "~") }}{% else %}<span class="diff-num diff-none">—</span>{% endif %}
     {{ count(m.removed_rows, "removed", "−") }}
     {% else %}
-    <span class="diff-label"><span class="status {{ {"added": "diff-tag-added", "removed": "diff-tag-removed", "error": "status-danger", "skipped": "status-muted"}[m.change] }}">{{ {"added": "New Model", "removed": "Removed Model", "error": "Error", "skipped": "Skipped"}[m.change] }}</span></span>
+    <span class="diff-label"><span class="status {{ {"added": "diff-tag-added", "removed": "diff-tag-removed", "error": "status-danger", "skipped": "status-muted"}[m.change] }}">{{ {"added": "New Table" if m.raw else "New Model", "removed": "Removed Model", "error": "Error", "skipped": "Skipped"}[m.change] }}</span></span>
     {% endif %}
   </summary>
   <div class="diff-detail">
@@ -96,7 +96,7 @@
     {% endif %}
   </header>
   {% if diff.status == "compared" %}
-  <p class="panel-intro">{{ diff|diff_headline }}, compared with {% if diff.base_run_id %}<a href="/runs/{{ diff.base_run_id }}">Run #{{ diff.base_run_id }}</a>{% else %}the run this one deferred to{% endif %}.</p>
+  <p class="panel-intro">{{ diff|diff_headline }}{% if diff.base_run_id %}, compared with <a href="/runs/{{ diff.base_run_id }}">Run #{{ diff.base_run_id }}</a>{% endif %}.{% if diff.raw_counts %} Flights also load what's new at the source, so added rows may only be newer data.{% endif %}</p>
   {% else %}
   <p class="panel-intro">{{ diff.note }}</p>
   {% endif %}
@@ -109,17 +109,17 @@
   {% endif %}
   {% set unchanged = diff.models|selectattr("change", "equalto", "compared")|rejectattr("differs")|list %}
   {% set shown = diff.models|reject("in", unchanged)|list %}
-  {% if shown %}
+  {% for title, rows in [("Raw Table", shown|selectattr("raw")|list), ("Model", shown|rejectattr("raw")|list)] if rows %}
   <div class="diff-rows">
     <div class="diff-head" aria-hidden="true">
-      <span></span><span>Model</span><span>Rows</span><span class="diff-key-added">Added</span><span class="diff-key-changed">Changed</span><span class="diff-key-removed">Removed</span>
+      <span></span><span>{{ title }}</span><span>Rows</span><span class="diff-key-added">Added</span><span class="diff-key-changed">Changed</span><span class="diff-key-removed">Removed</span>
     </div>
-    {% for m in shown %}{{ model_row(m, open=shown|length == 1) }}{% endfor %}
+    {% for m in rows %}{{ model_row(m, open=shown|length == 1) }}{% endfor %}
   </div>
-  {% endif %}
+  {% endfor %}
   {% if unchanged %}
   <details class="diff-unchanged">
-    <summary>{{ unchanged|length }} Unchanged Model{{ "s" if unchanged|length != 1 }}</summary>
+    <summary>{{ unchanged|length }} Unchanged{% if not unchanged|selectattr("raw")|list %} Model{{ "s" if unchanged|length != 1 }}{% endif %}</summary>
     {% for m in unchanged %}{{ model_row(m) }}{% endfor %}
   </details>
   {% endif %}

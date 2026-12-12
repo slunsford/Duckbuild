@@ -25,6 +25,7 @@ import json
 import re
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -98,6 +99,13 @@ def _as_list(value: Any) -> list[str]:
     return []
 
 
+def _tests(test: dict[str, Any], unique_id: str) -> bool:
+    """Whether a test is about a node. dbt says so for a model's; a source's only has what it depends on."""
+    if unique_id.startswith("source."):
+        return (test.get("depends_on") or {}).get("nodes") == [unique_id]
+    return test.get("attached_node") == unique_id
+
+
 def primary_keys(manifest: dict[str, Any], unique_id: str) -> list[tuple[list[str], str]]:
     """The model's possible keys and where each came from (constraints, tests or config), the best first."""
     node = manifest.get("nodes", {}).get(unique_id) or {}
@@ -118,7 +126,7 @@ def primary_keys(manifest: dict[str, Any], unique_id: str) -> list[tuple[list[st
     not_null: set[str] = set()
     combinations: list[list[str]] = []
     for test in manifest.get("nodes", {}).values():
-        if test.get("resource_type") != "test" or test.get("attached_node") != unique_id:
+        if test.get("resource_type") != "test" or not _tests(test, unique_id):
             continue
         if (test.get("config") or {}).get("where"):
             continue  # It says nothing about the rows it leaves out.
@@ -163,6 +171,7 @@ def plan(
         if node.get("resource_type") == "model" and materialized not in DIFFABLE:
             continue  # Ephemeral models build nothing to compare.
         entry["head_relation"] = relation(node)
+        entry["view"] = materialized == "view"
         if unique_id not in base_nodes:
             other.append({**entry, "change": "added", "note": "New in this pull request."})
             continue
@@ -233,6 +242,55 @@ def days_between(base: tuple[datetime, datetime], head: tuple[datetime, datetime
     return (max(least, 1), most) if most >= 1 else None
 
 
+# Raw tables a pull request's flights loaded
+
+
+def source_keys(
+    manifest: dict[str, Any] | None, databases: set[str], table: str
+) -> list[tuple[list[str], str]]:
+    """A raw table's possible keys from the tests of the dbt source that reads it, the best first. `table` is its
+    schema and name, and `databases` what sources may call the database it's in."""
+    for unique_id, source in ((manifest or {}).get("sources") or {}).items():
+        name = f"{source.get('schema')}.{source.get('identifier') or source.get('name')}".lower()
+        if name == table.lower() and str(source.get("database") or "").lower() in databases:
+            return primary_keys(manifest or {}, unique_id)
+    return []
+
+
+def raw_entries(
+    manifest: dict[str, Any] | None, tables: list[str], database: str, source_name: str, clone: str
+) -> list[dict[str, Any]]:
+    """What to compare of the raw tables a pull request's flights loaded (database.schema.table, as the
+    environment's own), each in the clone with the same one in the environment's database."""
+    out = []
+    for table in tables[:MAX_MODELS]:
+        _, schema, name = table.split(".", 2)
+        keys = source_keys(manifest, {database.lower(), source_name.lower()}, f"{schema}.{name}")
+        out.append(
+            {
+                "unique_id": f"raw.{schema}.{name}",
+                "name": f"{schema}.{name}",
+                "raw": True,
+                "base_relation": [database, schema, name],
+                "head_relation": [clone, schema, name],
+                "primary_key": keys[0][0] if keys else None,
+                "key_source": keys[0][1] if keys else None,
+                "other_keys": keys[1:],
+            }
+        )
+    return out
+
+
+def _table_key(conn: duckdb.DuckDBPyConnection, rel: list[str]) -> list[str] | None:
+    """A table's own primary key, if it has one."""
+    row = conn.execute(
+        "select constraint_column_names from duckdb_constraints() where constraint_type = 'PRIMARY KEY'"
+        " and database_name = ? and schema_name = ? and table_name = ?",
+        rel,
+    ).fetchone()
+    return list(row[0]) if row else None
+
+
 # Comparing
 
 
@@ -269,7 +327,7 @@ def _count(conn: duckdb.DuckDBPyConnection, query: str) -> int:
 
 def compare(conn: duckdb.DuckDBPyConnection, entry: dict[str, Any]) -> dict[str, Any]:
     """Compare one model's two relations. Returns the entry with its counts, columns and samples."""
-    base_rel, head_rel = entry["base_relation"], entry["head_relation"]
+    base_rel, head_rel = entry["base_relation"], entry.get("head_read") or entry["head_relation"]
     base_cols, head_cols = _columns(conn, base_rel), _columns(conn, head_rel)
     out = {**entry, "change": "compared", "samples": {}}
     if not head_cols:
@@ -313,8 +371,12 @@ def compare(conn: duckdb.DuckDBPyConnection, entry: dict[str, Any]) -> dict[str,
 
     key = None
     problems: list[str] = []
-    if entry.get("primary_key"):
-        for candidate, source in [(entry["primary_key"], entry["key_source"]), *entry.get("other_keys", [])]:
+    candidates = [(entry["primary_key"], entry["key_source"])] if entry.get("primary_key") else []
+    candidates += entry.get("other_keys", [])
+    if entry.get("raw") and (own := _table_key(conn, head_rel)):
+        candidates = [(own, "the table's primary key"), *candidates]
+    if candidates:
+        for candidate, source in candidates:
             if why := problem(candidate):
                 problems.append(why)
                 continue
@@ -486,6 +548,9 @@ def compare_all(
         if should_stop():
             out.append({**entry, "change": "skipped", "note": "Not compared: the run was cancelled."})
             continue
+        if entry.get("problem"):
+            out.append({**entry, "change": "error", "note": entry["problem"]})
+            continue
         timed_out = threading.Event()
 
         def stop(timed_out: threading.Event = timed_out) -> None:
@@ -506,19 +571,76 @@ def compare_all(
     return out
 
 
+@dataclass
+class Reads:
+    """What the environment's builds attach, so its views read what they're meant to. When the pull request's build
+    read a clone of the raw database under the same name, `built` is what that attached, and `copies` the database and
+    schema its views are copied into: a view keeps only the name it reads, so anywhere else it reads the
+    environment's."""
+
+    attachments: list[dict[str, Any]]
+    built: list[dict[str, Any]] | None = None
+    copies: list[str] | None = None
+
+
+def _session(token: str, work_dir: Path, attachments: list[dict[str, Any]], databases: list[str]) -> Any:
+    """A connection with these attachments, and each database under its own name too."""
+    from duckbuild.worker.motherduck import connect_as
+
+    main, *others = dict.fromkeys(databases)
+    found = {a["alias"]: a for a in attachments if a["alias"] != main}
+    for name in others:
+        found.setdefault(name, {"alias": name, "source": f"md:{name}"})
+    return connect_as(token, work_dir, main, list(found.values()))
+
+
+def copy_views(
+    conn: duckdb.DuckDBPyConnection,
+    entries: list[dict[str, Any]],
+    location: list[str],
+    seconds: float = MODEL_SECONDS,
+) -> list[dict[str, Any]]:
+    """Copy each view a pull request built into a table, read as its build reads it, for comparing. One that can't be
+    copied says why, and isn't compared."""
+    conn.execute(f"create schema if not exists {quote(location[0])}.{quote(location[1])}")
+    out = []
+    for entry in entries:
+        if entry.get("view"):
+            copy = [*location, f"{entry['name']}__built"]
+            timer = threading.Timer(seconds, conn.interrupt)
+            timer.start()
+            try:
+                into, built = (".".join(quote(p) for p in rel) for rel in (copy, entry["head_relation"]))
+                conn.execute(f"create or replace table {into} as select * from {built}")
+                entry = {**entry, "head_read": copy}
+            except duckdb.Error as e:
+                entry = {**entry, "problem": f"Couldn't read the view: {str(e)[:400]}"}
+            finally:
+                timer.cancel()
+        out.append(entry)
+    return out
+
+
 def run_diff(
-    token: str, entries: list[dict[str, Any]], work_dir: Path, should_stop: Callable[[], bool]
+    token: str,
+    entries: list[dict[str, Any]],
+    work_dir: Path,
+    should_stop: Callable[[], bool],
+    reads: Reads,
 ) -> list[dict[str, Any]]:
     """Compare the models as the token's account, which sees its own databases and the pull request's."""
-    from duckbuild.worker.motherduck import connect
-
     if not entries:
         return []
-    with connect(token, work_dir) as conn:
-        try:
+    try:
+        if reads.built is not None and reads.copies and any(e.get("view") for e in entries):
+            heads = [e["head_relation"][0] for e in entries if e.get("view")]
+            with _session(token, work_dir, reads.built, [reads.copies[0], *heads]) as conn:
+                entries = copy_views(conn, entries, reads.copies)
+        names = [e[side][0] for side in ("head_relation", "base_relation") for e in entries]
+        with _session(token, work_dir, reads.attachments, names) as conn:
             return compare_all(conn, entries, should_stop)
-        except duckdb.Error as e:
-            raise RunError(f"Couldn't compare the data: {e}") from e
+    except duckdb.Error as e:
+        raise RunError(f"Couldn't compare the data: {e}") from e
 
 
 def load_manifest(path: Path) -> dict[str, Any] | None:
@@ -557,7 +679,7 @@ def save_statements(model: dict[str, Any], location: list[str]) -> list[tuple[st
     The SQL runs in MotherDuck, so the rows never leave it. It reads both relations as they are when it runs.
     """
     base = ".".join(quote(p) for p in _split(model["base_relation"]))
-    head = ".".join(quote(p) for p in _split(model["head_relation"]))
+    head = ".".join(quote(p) for p in _split(model.get("head_read") or model["head_relation"]))
     types = {c["name"]: (c["base_type"], c["head_type"]) for c in model["columns"]}
     skipped = {c["name"] for c in model["columns"] if c.get("skipped")}
     common = [n for n, (b, h) in types.items() if b is not None and h is not None and n not in skipped]
@@ -644,11 +766,15 @@ def save(
 
 
 def run_save(
-    token: str, models: list[dict[str, Any]], location: list[str], work_dir: Path, log: Callable[[str], None]
+    token: str,
+    models: list[dict[str, Any]],
+    location: list[str],
+    work_dir: Path,
+    log: Callable[[str], None],
+    reads: Reads,
 ) -> list[str]:
-    from duckbuild.worker.motherduck import connect
-
-    with connect(token, work_dir) as conn:
+    names = [_split(m[side])[0] for side in ("head_relation", "base_relation") for m in models]
+    with _session(token, work_dir, reads.attachments, [location[0], *names]) as conn:
         try:
             return save(conn, models, location, log)
         except duckdb.Error as e:

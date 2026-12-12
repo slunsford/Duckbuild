@@ -109,3 +109,38 @@ alter table flight_schedules
     drop column next_run_at,
     drop column last_fired_at,
     add constraint flight_schedules_flight unique (flight_id);
+
+-- A pull request's flights run in its CI job's Run Flights step, and the build after it reads what they loaded: the
+-- clone of the raw database the run's dbt steps read in its place, and the run whose flights loaded a clone, while
+-- nothing has replaced it.
+alter table runs add column raw_clone text;
+alter table pull_request_databases add column flights_run_id bigint references runs on delete set null;
+
+-- The flights check now only says what a deploy would change.
+update runs set database_override = null where kind = 'flights_check' and status = 'queued';
+
+-- So that a pull request's flights still run: CI jobs run them first, where the environment can keep them out of its
+-- raw database, and an environment whose flights were checked gets a CI job if it has none.
+update jobs j set steps = '[{"kind": "run_flights", "which": "changed"}]'::jsonb || j.steps
+from environments e
+where e.id = j.environment_id and j.on_pull_request and e.raw_database is not null and e.flight_database_key is not null;
+
+insert into jobs (environment_id, name, steps, on_pull_request)
+select
+    e.id,
+    'CI Job' || case when exists (select 1 from jobs x where x.environment_id = e.id and x.name = 'CI Job') then ' (Flights)' else '' end,
+    '[{"kind": "run_flights", "which": "changed"}]'::jsonb,
+    true
+from environments e
+where e.raw_database is not null and e.flight_database_key is not null
+    and not exists (select 1 from jobs j where j.environment_id = e.id and j.on_pull_request)
+    and exists (
+        select 1 from jobs j where j.environment_id = e.id and j.enabled and j.on_merges_and_releases
+            and j.steps @> '[{"kind": "deploy_flights"}]'
+    );
+
+-- A data diff also compares the raw tables they loaded, and a view the pull request built is compared by a copy of it,
+-- since anywhere else it reads the environment's raw database.
+alter table data_diff_models
+    add column raw boolean not null default false,
+    add column head_read text;
