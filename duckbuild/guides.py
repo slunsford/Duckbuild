@@ -1,6 +1,6 @@
 """Guides in a repository, and how they compare with what's published in MotherDuck.
 
-A guides environment publishes every Markdown file under its guides directory as a MotherDuck guide: the Markdown
+A Publish Guides step publishes every Markdown file under the project's guides directory as a MotherDuck guide: the Markdown
 documents agents read to answer an organization's data questions correctly. A file's folder is its topic
 (revenue/nrr.md is in revenue), and optional front matter sets its title, description, access and references.
 A folder holding guide.md and guide.metadata.json, the layout the `motherduck guide` CLI reads, is one guide

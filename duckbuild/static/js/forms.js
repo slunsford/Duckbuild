@@ -33,14 +33,17 @@ function init(root) {
 init(document);
 document.addEventListener("htmx:load", (event) => init(event.target));
 
-// Step editors: a list of text inputs that can grow, shrink and be dragged into order.
-// <fieldset data-steps> holds <ol data-step-rows> of rows and a [data-add-step] button.
+// Step editors: a list of steps that can grow, shrink and be dragged into order. A dbt step has a text input;
+// the others are only a name with a hidden input. <fieldset data-steps> holds <ol data-step-rows> of rows, a
+// [data-add-step="<kind>"] button for each kind of step and a <template data-step-template="<kind>"> with its row.
 
 function renumber(rows) {
   rows.querySelectorAll("li").forEach((row, i) => {
+    const label = row.querySelector("label");
+    if (!label) return;
     const input = row.querySelector("input");
     input.id = `step-${i + 1}`;
-    row.querySelector("label").htmlFor = input.id;
+    label.htmlFor = input.id;
   });
 }
 
@@ -48,20 +51,23 @@ document.addEventListener("click", (event) => {
   const editor = event.target.closest("[data-steps]");
   if (!editor) return;
   const rows = editor.querySelector("[data-step-rows]");
-  if (event.target.closest("[data-add-step]")) {
-    const row = rows.lastElementChild.cloneNode(true);
-    row.classList.remove("has-error");
-    row.querySelector(".field-error")?.remove();
-    row.querySelector("input").value = "";
-    rows.append(row);
+  const add = event.target.closest("[data-add-step]");
+  if (add) {
+    const template = editor.querySelector(`[data-step-template="${add.dataset.addStep}"]`);
+    // An empty dbt row is the starting row: the step added takes its place.
+    const last = rows.lastElementChild;
+    if (last?.querySelector("label") && !last.querySelector("input").value.trim()) last.remove();
+    rows.append(template.content.firstElementChild.cloneNode(true));
     renumber(rows);
-    row.querySelector("input").focus();
+    const row = rows.lastElementChild;
+    (row.querySelector("label") ? row.querySelector("input") : row.querySelector("[data-drag-step]")).focus();
+    rows.closest("form")?.dispatchEvent(new Event("change", { bubbles: true }));
   } else if (event.target.closest("[data-remove-step]")) {
     const row = event.target.closest("li");
     if (rows.children.length === 1) {
-      row.querySelector("input").value = "";
+      row.replaceWith(editor.querySelector('[data-step-template="dbt"]').content.firstElementChild.cloneNode(true));
     } else {
-      (row.nextElementSibling || row.previousElementSibling).querySelector("input").focus();
+      (row.nextElementSibling || row.previousElementSibling).querySelector("[data-drag-step]").focus();
       row.remove();
     }
     renumber(rows);

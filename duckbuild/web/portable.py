@@ -14,6 +14,7 @@ from datetime import UTC, datetime, time
 from typing import Any
 
 from psycopg import sql
+from psycopg.types.json import Jsonb
 
 from duckbuild import (
     audit,
@@ -30,9 +31,10 @@ from duckbuild.db import Conn
 from duckbuild.schedules import DAY_SETS, ScheduleError
 from duckbuild.web import routes_environments as environments
 from duckbuild.web.routes_admin import EMAIL
-from duckbuild.web.routes_projects import validate_project
+from duckbuild.web.routes_projects import PROJECT_FIELDS, validate_project
 
-FORMAT = 1
+# 2 since environments are only deployed or local, and deploys and publishes are job steps.
+FORMAT = 2
 MAX_BYTES = 2 * 1024 * 1024
 ENVIRONMENT_FIELDS = environments.FIELDS
 JOB_FIELDS = (
@@ -63,13 +65,13 @@ class NotImportable(ValueError):
 
 def export(conn: Conn, project_id: int) -> dict[str, Any]:
     project = conn.execute(
-        "select slug, name, repo_url, dbt_project_dir, pages_dir from projects where id = %s", (project_id,)
+        f"select {', '.join(PROJECT_FIELDS)} from projects where id = %s", (project_id,)
     ).fetchone()
     assert project is not None
     envs = conn.execute(
         "select e.*, e.ref_kind::text as ref_kind, c.name as connection_name"
         " from environments e left join connections c on c.id = e.connection_id"
-        " where e.project_id = %s order by e.kind = 'flights' desc, e.slug",
+        " where e.project_id = %s order by e.production desc, e.slug",
         (project_id,),
     ).fetchall()
     slugs = {e["id"]: e["slug"] for e in envs}
@@ -114,11 +116,11 @@ def _export_environment(conn: Conn, env: dict[str, Any], slugs: dict[int, str]) 
         out["developers"] = [
             {"type": d["grantee_type"], "grantee": d["grantee"]} for d in ingest.developers(conn, env["id"])
         ]
-    if env["kind"] in ingest.READING:
+    else:
         out["source_databases"] = local.describe_sources(
             conn, env["project_id"], ingest.sources(conn, env["id"])
         )
-    if env["kind"] == "flights":
+    if env["raw_database"]:
         out["deploy_without_snapshot"] = env["deploy_without_snapshot"]
         out["flight_config"] = conn.execute(
             "select name, value from environment_flight_config where environment_id = %s order by name",
@@ -154,6 +156,7 @@ def _export_environment(conn: Conn, env: dict[str, Any], slugs: dict[int, str]) 
     out["jobs"] = [
         {
             **{k: j[k] for k in JOB_FIELDS},
+            "steps": steps.lines(j["steps"]),
             "defer_to": slugs.get(j["defer_environment_id"]),
             "schedules": conn.execute(
                 "select cron, timezone, enabled from job_schedules where job_id = %s order by id", (j["id"],)
@@ -238,9 +241,7 @@ def plan_import(conn: Conn, doc: dict[str, Any], slug: str = "", name: str = "")
     """Check a parsed file against this instance and work out what importing it makes. Raises NotImportable."""
     check = _Checker()
     source = check.obj(doc.get("project"), "Project")
-    project_form = {
-        k: check.text(source.get(k)) for k in ("slug", "name", "repo_url", "dbt_project_dir", "pages_dir")
-    }
+    project_form = {k: check.text(source.get(k)) for k in PROJECT_FIELDS}
     project_form.update({k: v for k, v in (("slug", slug.strip()), ("name", name.strip())) if v})
     project, errs = validate_project(project_form)
     for field, message in errs.items():
@@ -291,10 +292,10 @@ def plan_import(conn: Conn, doc: dict[str, Any], slug: str = "", name: str = "")
         raw = check.obj(doc.get("semantic_layer"), "Semantic layer")
         layer = {k: check.text(raw.get(k)) for k in ("environment", "connection", "tables")}
         env = by_slug.get(layer["environment"])
-        if env is None or env["values"]["kind"] != "dbt":
+        if env is None or not env["values"]["target_database"]:
             check.problem(
                 "Semantic layer",
-                f"its environment {layer['environment'] or '(none)'} isn't a dbt environment in the file.",
+                f"its environment {layer['environment'] or '(none)'} isn't one in the file with a target database.",
             )
         if layer["connection"] not in wanted:
             check.problem(
@@ -309,10 +310,10 @@ def plan_import(conn: Conn, doc: dict[str, Any], slug: str = "", name: str = "")
         raw = check.obj(doc.get("run_history"), "Run history")
         run_history = {"environment": check.text(raw.get("environment"))}
         env = by_slug.get(run_history["environment"])
-        if env is None or env["values"]["kind"] not in ("dbt", "flights"):
+        if env is None or env["values"]["kind"] == "local":
             check.problem(
                 "Run history",
-                f"its environment {run_history['environment'] or '(none)'} isn't a dbt or flights environment"
+                f"its environment {run_history['environment'] or '(none)'} isn't a deployed environment"
                 " in the file.",
             )
 
@@ -335,11 +336,11 @@ def plan_import(conn: Conn, doc: dict[str, Any], slug: str = "", name: str = "")
 def _check_environment(
     conn: Conn, check: _Checker, e: dict[str, Any], index: int, wanted: dict[str, dict[str, Any]]
 ) -> dict[str, Any]:
-    kind = e.get("kind", "dbt")
+    kind = e.get("kind", "deployed")
     where = f"Environment {e.get('slug') or index + 1}"
     if kind not in ingest.KINDS:
-        check.problem(where, "kind should be dbt, flights, local, guides or dives.")
-        kind = "dbt"
+        check.problem(where, "kind should be deployed or local.")
+        kind = "deployed"
     values, errs = environments.validate(
         {
             **{k: check.text(e.get(k)) for k in ENVIRONMENT_FIELDS},
@@ -374,13 +375,10 @@ def _check_environment(
         check.problem(
             where, "a local environment owns no databases or shares: developers' are in their own accounts."
         )
-    if kind not in ingest.READING and e.get("source_databases"):
+    if kind == "local" and e.get("source_databases"):
         check.problem(
-            where,
-            "only a dbt environment has source databases of its own; a local environment's targets each have theirs.",
+            where, "a local environment has no source databases of its own: its targets each have theirs."
         )
-    if kind in ingest.PUBLISHING and (e.get("databases") or e.get("shares")):
-        check.problem(where, f"a {kind} environment owns no databases or shares.")
 
     targets = []
     for t in check.items(e, "targets", where) if kind == "local" else []:
@@ -392,16 +390,16 @@ def _check_environment(
 
     sources = local.parse_sources(
         [check.obj(x, f"{where}, source") for x in check.items(e, "source_databases", where)]
-        if kind in ingest.READING
+        if kind == "deployed"
         else []
     )
     if any(x["reads"] == "file" for x in sources):
         check.problem(where, "only a local environment's targets read local files.")
-    for message in environments.check_sources("It", sources, lambda x: None):
+    for message in environments.check_sources("It", sources, lambda x: None, values["source_name"]):
         check.problem(where, message)
 
     flight_config = []
-    for c in check.items(e, "flight_config", where) if kind == "flights" else []:
+    for c in check.items(e, "flight_config", where) if values["raw_database"] else []:
         c = check.obj(c, f"{where}, flight config")
         name, value = check.text(c.get("name")).strip(), check.text(c.get("value"))
         if not environments.CONFIG_NAME.match(name) or len(value) > 4000:
@@ -438,14 +436,12 @@ def _check_environment(
         label = f"{where}, share {share['name'] or '(no name)'}"
         if not reconcile.IDENTIFIER.match(share["name"]):
             check.problem(label, "isn't a valid share name.")
-        if share["database_name"] not in {values["target_database"], *databases}:
+        if share["database_name"] not in {values["target_database"], values["raw_database"], *databases}:
             check.problem(label, "is made from a database this environment doesn't own.")
         if problem := reconcile.settings_problem(share["access"], share["visibility"], share["update_mode"]):
             check.problem(label, problem)
-        if share["managed"] and (kind != "flights" or share["name"] != values["target_database"]):
-            check.problem(
-                label, "only a flights environment keeps a share of its own database for its readers."
-            )
+        if share["managed"] and not values["raw_database"] == share["database_name"] == share["name"]:
+            check.problem(label, "the share an environment keeps for its readers is of its raw database.")
         for g in check.items(s, "grants", label):
             g = check.obj(g, f"{label}, grant")
             grant = {"type": check.text(g.get("type")), "grantee": check.text(g.get("grantee")).strip()}
@@ -457,10 +453,13 @@ def _check_environment(
         check.problem(where, "two shares have the same name.")
 
     jobs = []
-    if kind != "dbt" and e.get("jobs"):
-        check.problem(where, f"a {kind} environment has no jobs.")
-    for j in check.items(e, "jobs", where) if kind == "dbt" else []:
-        jobs.append(_check_job(check, check.obj(j, f"{where}, job"), where))
+    if kind == "local" and e.get("jobs"):
+        check.problem(where, "a local environment has no jobs.")
+    for j in check.items(e, "jobs", where) if kind == "deployed" else []:
+        job = _check_job(check, check.obj(j, f"{where}, job"), where)
+        if problem := steps.problem(job["values"]["steps"], values):
+            check.problem(f"{where}, job {job['values']['name']}", problem)
+        jobs.append(job)
     names = [j["values"]["name"] for j in jobs]
     if len(set(names)) != len(names):
         check.problem(where, "two jobs have the same name.")
@@ -507,6 +506,8 @@ def _check_job(check: _Checker, j: dict[str, Any], env_where: str) -> dict[str, 
     }
     if values["on_pull_request"] and values["on_merges_and_releases"]:
         check.problem(where, "it starts more than one way; a job runs on pull requests or on merges.")
+    if values["on_pull_request"] and any(steps.kind_of(line) for line in job_steps):
+        check.problem(where, "a CI job runs dbt only.")
     if values["landed_only"] and (values["on_pull_request"] or values["on_merges_and_releases"]):
         check.problem(where, "only a scheduled job can build only what landed.")
     found = []
@@ -574,10 +575,10 @@ def _resolve_references(
         target = job["defer_to"]
         if target is None:
             continue
-        if target not in by_slug or by_slug[target]["values"]["kind"] != "dbt":
+        if target not in by_slug or not by_slug[target]["values"]["target_database"]:
             check.problem(
                 where,
-                f"job {job['values']['name']} defers to {target}, which isn't a dbt environment in the file.",
+                f"job {job['values']['name']} defers to {target}, which isn't an environment in the file with a target database.",
             )
     env["warning"] = None
     named = [(f"target {t['name']}", s) for t in env["targets"] for s in t["sources"]]
@@ -587,8 +588,10 @@ def _resolve_references(
             continue
         project, _, slug = s["flights"].rpartition("/")
         if project in ("", exported_slug):
-            if slug not in by_slug or by_slug[slug]["values"]["kind"] != "flights":
-                check.problem(where, f"{who} reads {slug}, which isn't a flights environment in the file.")
+            if slug not in by_slug or not by_slug[slug]["values"]["raw_database"]:
+                check.problem(
+                    where, f"{who} reads {slug}, which isn't an environment in the file with raw data."
+                )
             s["reads_slug"] = slug
         elif row := _flights_elsewhere(conn, project, slug):
             s["reads_from_id"] = row["id"]
@@ -602,7 +605,7 @@ def _resolve_references(
 def _flights_elsewhere(conn: Conn, project: str, slug: str) -> dict[str, Any] | None:
     return conn.execute(
         "select e.id from environments e join projects p on p.id = e.project_id"
-        " where p.slug = %s and e.slug = %s and e.kind = 'flights'",
+        " where p.slug = %s and e.slug = %s and e.raw_database is not null",
         (project, slug),
     ).fetchone()
 
@@ -615,15 +618,9 @@ def apply_import(
     with conn.transaction():
         values = plan["project"]
         project = conn.execute(
-            "insert into projects (slug, name, repo_url, dbt_project_dir, pages_dir)"
-            " values (%s, %s, %s, %s, %s) returning *",
-            (
-                values["slug"],
-                values["name"],
-                values["repo_url"],
-                values["dbt_project_dir"],
-                values["pages_dir"],
-            ),
+            f"insert into projects ({', '.join(PROJECT_FIELDS)})"
+            f" values ({', '.join(['%s'] * len(PROJECT_FIELDS))}) returning *",
+            [values[k] for k in PROJECT_FIELDS],
         ).fetchone()
         assert project is not None
         _add_recipients(conn, "project_id", project["id"], plan["recipients"])
@@ -728,7 +725,7 @@ def _fill_environment(conn: Conn, env: dict[str, Any], env_ids: dict[str, int]) 
     for s in [*(s for t in env["targets"] for s in t["sources"]), *env["sources"]]:
         if s.get("reads_slug"):
             s["reads_from_id"] = env_ids[s["reads_slug"]]
-    # A flights environment in another project that isn't here is left out.
+    # Another project's environment that isn't here is left out.
     for t in env["targets"]:
         t["sources"] = [s for s in t["sources"] if not s.get("missing")]
     env["sources"] = [s for s in env["sources"] if not s.get("missing")]
@@ -787,7 +784,7 @@ def _fill_environment(conn: Conn, env: dict[str, Any], env_ids: dict[str, int]) 
             (
                 row["id"],
                 v["name"],
-                v["steps"],
+                Jsonb([steps.record(line) for line in v["steps"]]),
                 env_ids.get(job["defer_to"]) if job["defer_to"] else None,
                 v["enabled"],
                 v["schedules_paused"],

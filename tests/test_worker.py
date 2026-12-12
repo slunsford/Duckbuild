@@ -4,8 +4,9 @@ import time
 from pathlib import Path
 
 import yaml
+from psycopg.types.json import Jsonb
 
-from duckbuild import runs, sealing
+from duckbuild import runs, sealing, steps
 from tests.conftest import git, install_dbt
 
 TOKEN = "md_service_token_9f8e7d6c"
@@ -62,10 +63,16 @@ def make_env(sql, keys, slug="prod", no_token=False, **overrides) -> int:
 
 def make_job(sql, env_id, **overrides) -> int:
     values = {"environment_id": env_id, "name": "Nightly", "steps": ["build"], **overrides}
+    values["steps"] = Jsonb([steps.record(line) for line in values["steps"]])
     return sql.execute(
         f"insert into jobs ({', '.join(values)}) values ({', '.join(['%s'] * len(values))}) returning id",
         list(values.values()),
     ).fetchone()["id"]
+
+
+def shipping_job(sql, env_id, step: str, **overrides) -> int:
+    """A job that deploys flights, or publishes guides or dives, when what the environment follows moves."""
+    return make_job(sql, env_id, name=step.title(), steps=[step], on_merges_and_releases=True, **overrides)
 
 
 def run_row(sql, run_id):
@@ -78,15 +85,15 @@ def log_text(sql, run_id) -> str:
     )
 
 
-def task_row(sql, task_id):
-    return sql.execute("select *, status::text as status from tasks where id = %s", (task_id,)).fetchone()
-
-
 def task_log(sql, task_id) -> str:
     return "\n".join(
         r["line"]
         for r in sql.execute("select line from task_logs where task_id = %s order by seq", (task_id,))
     )
+
+
+def task_row(sql, task_id):
+    return sql.execute("select *, status::text as status from tasks where id = %s", (task_id,)).fetchone()
 
 
 def test_successful_build(worker, sql, keys, repo):

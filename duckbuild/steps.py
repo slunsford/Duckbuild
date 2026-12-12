@@ -1,11 +1,41 @@
-"""Job steps: dbt commands people type, checked before they're saved.
+"""Job steps, checked before they're saved: dbt commands people type, and work on the environment's flights, guides
+and dives.
 
-A step is the part after `dbt`, e.g. `build --select tag:daily --full-refresh`.
-The worker adds the project, profile and target itself, plus --state and
---defer when the job defers, so steps may not set those.
+A dbt step is the part after `dbt`, e.g. `build --select tag:daily --full-refresh`. The worker adds the project,
+profile and target itself, plus --state and --defer when the job defers, so steps may not set those.
+
+A job keeps each step as a record, `{"kind": "dbt", "command": "build"}` or `{"kind": "deploy_flights"}`. Forms, the
+API and exports write one as a line: the dbt command, or one of the lines in LINES, none of which is a dbt command.
 """
 
 import shlex
+from typing import Any
+
+DBT, DEPLOY_FLIGHTS, PUBLISH_GUIDES, PUBLISH_DIVES = (
+    "dbt",
+    "deploy_flights",
+    "publish_guides",
+    "publish_dives",
+)
+# The steps that aren't dbt commands, as they're written and as they're shown.
+LINES = {DEPLOY_FLIGHTS: "deploy flights", PUBLISH_GUIDES: "publish guides", PUBLISH_DIVES: "publish dives"}
+LABELS = {DEPLOY_FLIGHTS: "Deploy Flights", PUBLISH_GUIDES: "Publish Guides", PUBLISH_DIVES: "Publish Dives"}
+KIND_OF_LINE = {line: kind for kind, line in LINES.items()}
+# A run's step `s`, as a line.
+LINE_SQL = "coalesce(nullif(array_to_string(s.args, ' '), ''), replace(s.kind, '_', ' '))"
+# The step a run `r` is named by: its first, unless that's only installing packages.
+FIRST_SQL = (
+    f"(select {LINE_SQL} from run_steps s where s.run_id = r.id"
+    " order by coalesce(s.args[1] = 'deps', false), s.position limit 1)"
+)
+# Whether a run `r` has a dbt step, so it built or checked models rather than only shipping flights, guides or dives.
+HAS_DBT_SQL = "exists (select 1 from run_steps ds where ds.run_id = r.id and ds.kind = 'dbt')"
+
+# Whether a run `r` built: it has dbt steps and all of them succeeded, whatever came of its other steps.
+BUILT_SQL = (
+    f"({HAS_DBT_SQL} and not exists (select 1 from run_steps ds where ds.run_id = r.id and ds.kind = 'dbt'"
+    " and ds.status <> 'success'))"
+)
 
 # Subcommands a job may run. Anything that installs, signs in or changes dbt itself is left out.
 ALLOWED = {
@@ -79,8 +109,46 @@ def parse(line: str) -> list[str]:
 
 
 def normalize(line: str) -> str:
-    """How a valid step is stored and shown: without the leading `dbt`, quoted only where needed."""
+    """A valid step's line: without the leading `dbt`, quoted only where needed."""
+    if kind := kind_of(line):
+        return LINES[kind]
     return shlex.join(parse(line))
+
+
+def kind_of(line: str) -> str | None:
+    """Which of the steps that aren't dbt commands a line is, or None."""
+    return KIND_OF_LINE.get(" ".join(line.lower().split()))
+
+
+def record(line: str) -> dict[str, Any]:
+    """A valid step's line as a job keeps it."""
+    kind = kind_of(line)
+    return {"kind": kind} if kind else {"kind": DBT, "command": line}
+
+
+def line(step: dict[str, Any]) -> str:
+    """A kept step as a line."""
+    return step["command"] if step["kind"] == DBT else LINES[step["kind"]]
+
+
+def lines(kept: list[dict[str, Any]]) -> list[str]:
+    return [line(s) for s in kept]
+
+
+def shown(text: str) -> str:
+    """A step's line as people see it: Deploy Flights, or dbt build."""
+    kind = kind_of(text)
+    return LABELS[kind] if kind else f"dbt {text}"
+
+
+def problem(kept: list[str], env: dict[str, Any]) -> str | None:
+    """Why an environment can't run these steps, or None."""
+    kinds = {kind_of(text) or DBT for text in kept}
+    if DBT in kinds and not env["target_database"]:
+        return f"{env['name']} has no target database, so it can't run dbt."
+    if DEPLOY_FLIGHTS in kinds and not env["raw_database"]:
+        return f"{env['name']} has no raw database, so it can't deploy flights."
+    return None
 
 
 def parse_all(lines: list[str]) -> tuple[list[str], dict[int, str]]:

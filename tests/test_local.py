@@ -23,7 +23,7 @@ def named(sql, data):
     """The form's fields with the ingest flights environment's id where targets() left INGEST."""
     if INGEST not in data.get("source_reads", []):
         return data
-    row = sql.execute("select id from environments where slug = 'ingest' and kind = 'flights'").fetchone()
+    row = sql.execute("select id from environments where slug = 'ingest'").fetchone()
     return {**data, "source_reads": [str(row["id"]) if r == INGEST else r for r in data["source_reads"]]}
 
 

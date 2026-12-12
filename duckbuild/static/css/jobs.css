@@ -9,7 +9,7 @@ body:has(option[data-git-kind="merge"]:checked) .type-cards li:has(> [data-kind=
 fieldset.schedule-form:has(input[name="add_schedule"]):not(:has(input[name="add_schedule"]:checked)) .schedule-fields { display: none; }
 fieldset.schedule-form .schedule-fields { margin-top: 1rem; }
 
-/* Building only what landed needs an environment that reads a flights environment, and other sources are a part of
+/* Building only what landed needs an environment that reads raw data, and other sources are a part of
    it. */
 body:has(#environment_id option[data-reads-flights="no"]:checked) .landed-options { display: none; }
 .landed-options {

@@ -383,14 +383,14 @@ def test_a_pull_request_run_can_be_rerun_from_its_page(
     assert "/runs/1/rerun" in browser.get("/runs/1").text
 
     # The job was what was wrong, so its steps as they are now are what run.
-    sql.execute("update jobs set steps = '{build}' where id = %s", (job_id,))
+    sql.execute('update jobs set steps = \'[{"kind": "dbt", "command": "build"}]\' where id = %s', (job_id,))
     hub.calls.clear()
     response = browser.post("/runs/1/rerun", follow_redirects=False)
     assert response.headers["location"] == "/runs/2"
     run = sql.execute("select * from runs where id = 2").fetchone()
     assert (run["trigger"], run["kind"], run["job_id"], run["pr_number"], run["pr_sha"]) == (
         "ci",
-        "dbt",
+        "job",
         job_id,
         7,
         sha,

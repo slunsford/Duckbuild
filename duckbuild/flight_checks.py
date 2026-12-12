@@ -128,7 +128,7 @@ def outcome(
     clone: str,
 ) -> dict[str, Any]:
     """A pull request run (a row of pull_request_flight_runs) as its check reports it, beside production's runs."""
-    database = env["target_database"]
+    database = env["raw_database"]
     status = shown_status(row)
     log = row["log"]
     latest = _production(conn, env, row["name"], ["succeeded", "failed", "interrupted"])
@@ -156,7 +156,8 @@ def outcome(
 def _production(conn: Conn, env: dict[str, Any], name: str, statuses: list[str]) -> dict[str, Any] | None:
     return conn.execute(
         "select r.* from flight_runs r join flights f on f.id = r.flight_id"
-        " where f.environment_id = %s and f.name = %s and r.status = any(%s) and r.run_number is not null"
+        " where f.environment_id = %s and f.name = %s and r.motherduck_flight_id = f.flight_id"
+        " and (f.raw_since is null or r.created_at >= f.raw_since) and r.status = any(%s) and r.run_number is not null"
         " order by r.run_number desc limit 1",
         (env["id"], name, statuses),
     ).fetchone()
@@ -204,13 +205,14 @@ def _tables(
 def _builds(
     conn: Conn, artifacts_dir: Path, env: dict[str, Any], row: dict[str, Any]
 ) -> list[dict[str, Any]]:
-    """What each job that builds what lands from the flights environment would build from this run: dbt sources,
+    """What each job that builds what lands in the environment's raw database would build from this run: dbt sources,
     or None for everything."""
     out: list[dict[str, Any]] = []
     for job in conn.execute(
-        "select j.id, j.name from jobs j join environment_sources s on s.environment_id = j.environment_id"
-        " where s.reads_from_id = %s and j.enabled and j.landed_only order by lower(j.name)",
-        (env["id"],),
+        "select j.id, j.name from jobs j where j.enabled and j.landed_only and (j.environment_id = %(id)s"
+        " or exists (select 1 from environment_sources s where s.environment_id = j.environment_id"
+        "   and s.reads_from_id = %(id)s)) order by lower(j.name)",
+        {"id": env["id"]},
     ).fetchall():
         sources: list[str] | None = None
         if row["wrote"] is not None:
@@ -220,7 +222,7 @@ def _builds(
                 sources = []
             elif build is not None:
                 manifest = run_artifacts.run_dir(artifacts_dir, build) / "manifest.json"
-                found = landings.selectors(manifest, loaded, [(env["target_database"], env["source_name"])])
+                found = landings.selectors(manifest, loaded, [(env["raw_database"], env["source_name"])])
                 if found is not None:
                     sources = [s.removeprefix("source:").removesuffix("+") for s in found[0]]
         out.append({"job": job["name"], "sources": sources})

@@ -5,13 +5,13 @@ from pathlib import Path
 
 import pytest
 
-from duckbuild import dives, gitevents, operations
+from duckbuild import dives, gitevents, operations, runs
 from duckbuild.worker import dive_api
 from duckbuild.worker.errors import RunError
 from tests.conftest import git
 from tests.test_ci import deliver, github_setup, hub, pem, pull_request  # noqa: F401 (fixtures)
 from tests.test_ingest import env_row
-from tests.test_worker import TOKEN, log_text, make_env, run_row
+from tests.test_worker import TOKEN, log_text, make_env, run_row, shipping_job, task_log
 
 
 class FakeAccount:
@@ -121,7 +121,7 @@ def commit(repo: Path, folder: str, source: str = PIPELINE, message: str = "dive
 
 
 def dives_env(sql, keys, slug="dives", **overrides) -> int:
-    values = {"kind": "dives", "target_database": None, "dbt_target": None, "dbt_version": None, **overrides}
+    values = {"target_database": None, "dbt_target": None, "dbt_version": None, **overrides}
     env_id = make_env(sql, keys, slug=slug, **values)
     sql.execute("delete from environment_sources where environment_id = %s", (env_id,))
     return env_id
@@ -435,17 +435,22 @@ def test_another_environments_dive_isnt_adopted(worker, sql, keys, repo):
     assert f"Its id is dive {taken}, which another environment publishing as" in log_text(sql, run_id)
 
 
-def test_a_push_publishes_the_dives_environments_following_it(sql, keys):
+def test_a_push_starts_the_jobs_that_publish_dives(sql, keys):
     env_id = dives_env(sql, keys)
     project = sql.execute("select project_id from environments where id = %s", (env_id,)).fetchone()[
         "project_id"
     ]
+    shipping_job(sql, env_id, "publish dives")
     status, message = gitevents.push(sql, project, {"ref": "refs/heads/main", "after": "abc1234"})
-    assert status == "done" and "Publishing the dives of 1 environment." in message
+    assert status == "done" and "queued 1 of 1 job." in message
+    # One still waiting covers the next push too.
     status, message = gitevents.push(sql, project, {"ref": "refs/heads/main", "after": "def5678"})
-    assert "(1 already waiting)" in message
-    runs = sql.execute("select trigger, kind from runs where environment_id = %s", (env_id,)).fetchall()
-    assert runs == [{"trigger": "git", "kind": "dives_publish"}]
+    assert "queued 0 of 1 job." in message
+    runs = sql.execute(
+        "select r.trigger, r.kind, s.kind as step from runs r join run_steps s on s.run_id = r.id where r.environment_id = %s",
+        (env_id,),
+    ).fetchall()
+    assert runs == [{"trigger": "git", "kind": "job", "step": "publish_dives"}]
 
 
 def test_dive_api_writes_literals():
@@ -476,41 +481,38 @@ def test_dive_api_writes_literals():
 # The UI
 
 
-def test_a_dives_environment_from_the_form(admin, sql, worker, repo):
+def test_an_environment_that_only_publishes_dives(admin, sql, worker, repo):
     browser, _ = admin
     data = {
-        "kind": "dives",
         "name": "Dives",
         "slug": "dives",
         "ref_kind": "branch",
         "ref_name": "main",
         "connection_id": "1",
-        "dives_dir": "/apps/dives/",
-        "target_database": "ignored",
     }
     created = browser.post("/projects/main/environments", data=data, follow_redirects=False)
     assert created.status_code == 303, created.text
     assert created.headers["location"].endswith("/dives")
     env = env_row(sql, "dives")
-    assert (env["kind"], env["dives_dir"], env["target_database"]) == ("dives", "apps/dives", None)
-    bad = browser.post("/projects/main/environments", data={**data, "slug": "d2", "dives_dir": "../up"})
-    assert bad.status_code == 422 and "A directory in the repository, such as dives." in bad.text
-
-    page = browser.get("/dives")
-    assert "Dives environment" in page.text and "<code>apps/dives/</code>" in page.text
-    assert "Nothing published yet." in page.text and "/dives/publish" in page.text
+    assert (env["kind"], env["raw_database"], env["target_database"]) == ("deployed", None, None)
     assert browser.get("/dives/settings/databases").status_code == 404
-    assert 'name="dives_dir"' in browser.get("/dives/settings").text
-    listed = browser.get("/environments").text
-    assert "fa-chart-column" in listed and "Publishes <code>apps/dives/</code>" in listed
+    made = browser.post(
+        "/dives/jobs",
+        data={"name": "Publish", "steps": ["publish dives"], "enabled": "on"},
+        follow_redirects=False,
+    )
+    assert made.status_code == 303, made.text
+    page = browser.get("/dives")
+    assert "Nothing published yet." in page.text and "<code>dives/</code>" in page.text
 
     from duckbuild import reconcile
 
     assert "dives" not in [e["slug"] for e in reconcile.load_environments(sql, env["project_id"])]
 
-    published = browser.post("/dives/publish", follow_redirects=False)
+    published = browser.post("/dives/dives/publish", follow_redirects=False)
     run_id = int(published.headers["location"].rsplit("/", 1)[1])
-    assert sql.execute("select kind from runs where id = %s", (run_id,)).fetchone()["kind"] == "dives_publish"
+    step = sql.execute("select kind from run_steps where run_id = %s", (run_id,)).fetchone()
+    assert step == {"kind": "publish_dives"}
     assert "Publish Dives" in browser.get("/dives").text
 
 
@@ -521,7 +523,6 @@ def test_a_dropped_dive_is_deleted_only_when_a_person_asks(admin, sql, worker, r
     browser.post(
         "/projects/main/environments",
         data={
-            "kind": "dives",
             "name": "Dives",
             "slug": "dives",
             "ref_kind": "branch",
@@ -546,8 +547,8 @@ def test_a_dropped_dive_is_deleted_only_when_a_person_asks(admin, sql, worker, r
     asked = browser.post(f"/dives/dives/{churn['id']}/delete", follow_redirects=False)
     assert asked.status_code == 303
     assert worker.run_once()
-    run_id = int(asked.headers["location"].rsplit("/", 1)[1])
-    assert "Deleted churn (Churn) from MotherDuck, as" in log_text(sql, run_id)
+    task_id = int(asked.headers["location"].rsplit("/", 1)[1])
+    assert "Deleted churn (Churn) from MotherDuck, as" in task_log(sql, task_id)
     assert account.deleted == [str(churn["dive_id"])]
     assert sql.execute(
         "select 1 from audit_log where action = 'dives.delete' and target_id = 'churn'"
@@ -622,6 +623,7 @@ def test_a_pull_request_checks_its_dives_and_fails_naming_the_file(
     account = FakeAccount()
     worker.dive_api = account.open
     env_id = dives_env(sql, keys, name="Dives")
+    shipping_job(sql, env_id, "publish dives")
     commit(repo, "pipeline")
     commit(repo, "churn", title="Churn")
     publish(worker, sql, env_id)
@@ -653,7 +655,7 @@ def test_a_pull_request_checks_its_dives_and_fails_naming_the_file(
     assert done["conclusion"] == "success" and done["output"]["title"] == "3 dives would change"
     assert "| Retention `retention` | New |" in done["output"]["summary"]
     [comment] = hub.to("/issues/7/comments", "POST")
-    assert "#### Dives: Dives" in comment["body"] and "3 dives would change" in comment["body"]
+    assert "#### Dives" in comment["body"] and "3 dives would change" in comment["body"]
 
     # Broken metadata or REQUIRED_DATABASES fails the check, naming the folder and file.
     broken = dives_branch(
@@ -686,7 +688,7 @@ def test_a_pull_request_checks_its_dives_and_fails_naming_the_file(
 
 def test_a_forks_dives_are_checked_too(app, sql, keys, worker, hub, github_setup, repo):  # noqa: F811
     worker.dive_api = FakeAccount().open
-    dives_env(sql, keys)
+    shipping_job(sql, dives_env(sql, keys), "publish dives")
     sha = dives_branch(repo, "forked", {"pipeline": PIPELINE})
     deliver(app, pull_request("opened", sha, head_repo="stranger/analytics"))
     worker.process_webhooks()
@@ -705,16 +707,21 @@ def test_publishes_alert_when_they_start_failing_and_recover(worker, sql, keys, 
     sql.execute(
         "insert into alert_recipients (environment_id, email) values (%s, 'ops@example.com')", (env_id,)
     )
+    job_id = shipping_job(sql, env_id, "publish dives")
+
+    def run_job():
+        run_id = runs.enqueue_job(sql, job_id, "git")
+        assert worker.run_once()
+        return run_id
+
     commit(repo, "pipeline", status="endorsed")
-    assert run_row(sql, publish(worker, sql, env_id))["status"] == "failed"
+    assert run_row(sql, run_job())["status"] == "failed"
     alert = sql.execute("select kind, subject, body from alerts").fetchone()
-    assert alert["kind"] == "failure" and alert["subject"].endswith(
-        "Failed: Publishing dives in Main › Dives"
-    )
+    assert alert["kind"] == "failure" and alert["subject"].endswith("Failed: Publish Dives in Main › Dives")
     assert "Couldn't publish pipeline: Only an organization admin can endorse a dive" in alert["body"]
-    assert "Dives it couldn't publish keep the version they had." in alert["body"]
+    assert "Step: 1 of 1: Publish Dives" in alert["body"]
     account.refuse_status = None
-    publish(worker, sql, env_id)
+    run_job()
     assert sql.execute("select kind from alerts order by id desc").fetchone()["kind"] == "recovery"
 
 
@@ -735,7 +742,6 @@ def test_an_admin_shares_a_database_a_dive_reads_in_one_step(app, admin, sql, wo
     browser.post(
         "/projects/main/environments",
         data={
-            "kind": "dives",
             "name": "Dives",
             "slug": "dives",
             "ref_kind": "branch",

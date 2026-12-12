@@ -201,6 +201,7 @@ def test_failing_lists_an_environment_its_schedules_left_stale(app, admin, sql):
         "update runs set status = 'success', finished_at = now() - interval '30 hours' where id = %s",
         (run_id,),
     )
+    sql.execute("update run_steps set status = 'success' where run_id = %s", (run_id,))
     assert "Stale" not in browser.get("/").text  # Within twice a day.
     sql.execute("update runs set finished_at = now() - interval '50 hours'")
     assert "Last built" in browser.get("/").text

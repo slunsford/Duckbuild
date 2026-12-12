@@ -14,6 +14,7 @@ def env(id=1, connection_id=1, target="analytics_prod", databases=(), shares=(),
         "connection_id": connection_id,
         "connection_name": f"Conn {connection_id}",
         "target_database": target,
+        "raw_database": None,
         "imported_at": datetime.now(UTC) if imported else None,
         "databases": [{"id": i, "name": n, "removed": r} for i, (n, r) in enumerate(databases, 100)],
         "shares": [

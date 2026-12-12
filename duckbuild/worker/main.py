@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import psycopg
-from psycopg import errors
+from psycopg import errors, sql
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
@@ -86,8 +86,9 @@ STALE_AFTER = "2 minutes"
 RECONCILE_STALE_AFTER = "15 minutes"
 # A run's environment with its project and the connection it runs as: the sealed token, never opened here.
 ENVIRONMENT_FOR_RUN = (
-    "select e.*, e.ref_kind::text as ref_kind, c.name as connection_name, c.username, s.sealed"
-    " from environments e join connections c on c.id = e.connection_id"
+    "select e.*, e.ref_kind::text as ref_kind, c.name as connection_name, c.username, s.sealed,"
+    " p.flights_dir, p.guides_dir, p.dives_dir"
+    " from environments e join connections c on c.id = e.connection_id join projects p on p.id = e.project_id"
     " left join secrets s on s.id = c.token_secret_id where e.id = %s"
 )
 # Commands that write to MotherDuck and so need a token and a matching DuckDB version.
@@ -112,6 +113,164 @@ def kept_summary(kept: list[str]) -> str:
     others = len(kept) - len(named)
     parts = named + ([f"{others} metadata files"] if others else [])
     return f"Kept {len(kept)} artifacts: {', '.join(parts)}"
+
+
+class DbtSteps:
+    """The dbt steps of one run: the dbt it uses, its profile, and what its commands leave behind. The run's other
+    steps can come before or after them."""
+
+    def __init__(
+        self,
+        worker: Worker,
+        conn: Conn,
+        run: dict[str, Any],
+        env: dict[str, Any],
+        project: dict[str, Any],
+        run_dir: Path,
+        log_writer: process.RunLog,
+        heartbeat: process.Heartbeat,
+    ) -> None:
+        self.worker, self.conn, self.run, self.env = worker, conn, run, env
+        self.project, self.run_dir = project, run_dir
+        self.log, self.heartbeat = log_writer, heartbeat
+        self.token: str | None = None
+        self.project_dir = run_dir
+        self.dest = artifacts.run_artifacts_dir(worker.settings.artifacts_dir, run["id"])
+        self.base: list[str] = []
+        self.state_args: list[str] = []
+        self.child_env: dict[str, str] = {}
+        self.prepared = self.started = self.nothing_to_build = False
+        self.kept_manifest = False
+        self.ran: list[tuple[str, bool]] = []
+        self.expected = 0
+
+    @property
+    def built(self) -> bool:
+        """Whether every dbt step succeeded and one of them built something others can defer to."""
+        return (
+            len(self.ran) >= self.expected
+            and all(ok for _, ok in self.ran)
+            and any(command in steps.STATE for command, _ in self.ran)
+        )
+
+    def choose(self, online: bool) -> None:
+        """Pick the run's dbt and check MotherDuck supports its DuckDB."""
+        try:
+            supported = versions.supported_duckdb_version(self.worker.settings.duckdb_version_url)
+        except RunError:
+            if online:
+                raise
+            supported = None  # Offline steps don't connect, so they can run without knowing.
+        choice = self.worker.choose_dbt(self.conn, self.env, supported, self.log)
+        self.log.write(
+            f"Using dbt {choice.dbt_version} ({'pinned' if choice.pinned else 'default'}),"
+            f" which bundles DuckDB {choice.duckdb_version}"
+            + (f"; MotherDuck supports up to {supported}" if supported else "")
+        )
+        self.binary = choice.binary
+        self.conn.execute(
+            "update runs set dbt_version = %s, duckdb_version = %s where id = %s",
+            (choice.dbt_version, choice.duckdb_version, self.run["id"]),
+        )
+
+    def prepare_account(self) -> None:
+        """dbt connects to the target and attaches everything at start-up, so they have to exist first. This only
+        adds: an empty target database, or a share that was shared but not attached."""
+        if self.prepared:
+            return
+        self.prepared = True
+        assert self.token is not None
+        env, run = self.env, self.run
+        attachments = self.worker._run_attachments(self.conn, run, env)
+        for note in self.worker.prepare_account(
+            self.token, env["target_database"], attachments, self.worker.settings.work_dir
+        ):
+            self.log.write(f"{note} for {env['username']} ({env['connection_name']})")
+            if run["database_override"] and note == f"{CREATED}{run['database_override']}":
+                # Remember it, so cleanup drops this database and never one it didn't make.
+                self.conn.execute(
+                    "insert into pull_request_databases (project_id, pr_number, environment_id, name)"
+                    " values (%s, %s, %s, %s) on conflict do nothing",
+                    (env["project_id"], run["pr_number"], env["id"], run["database_override"]),
+                )
+
+    def open_project(self, checkout: Path) -> None:
+        self.project_dir = (checkout / self.project["dbt_project_dir"]).resolve()
+        if not self.project_dir.is_relative_to(checkout.resolve()):
+            raise RunError("The dbt project directory must be inside the repository.")
+        self.profile = profiles.profile_name(self.project_dir)
+        # Developers' downloaded profiles are named to match.
+        local.record_profile(self.conn, self.env["project_id"], self.profile)
+
+    def start(self, online: bool) -> None:
+        """Write the profile and settle what the steps defer to, just before the first of them."""
+        self.started = True
+        counted = self.conn.execute(
+            "select count(*) as n from run_steps where run_id = %s and kind = 'dbt'", (self.run["id"],)
+        ).fetchone()
+        self.expected = counted["n"] if counted else 0
+        profiles_dir = self.run_dir / "profiles"
+        profiles_dir.mkdir(parents=True)
+        attachments = self.worker._run_attachments(self.conn, self.run, self.env)
+        (profiles_dir / "profiles.yml").write_text(
+            profiles.render(self.profile, self.env, attachments, self.env["threads"])
+        )
+        self.base = [
+            "--project-dir",
+            str(self.project_dir),
+            "--profiles-dir",
+            str(profiles_dir),
+            "--target",
+            self.env["dbt_target"],
+        ]
+        self.state_args = self.worker._state_args(self.conn, self.run, self.log)
+        self.child_env = self.worker._child_env(self.run_dir, self.token if online else None)
+
+    def run_step(self, position: int, args: list[str]) -> tuple[str, int, str | None]:
+        """Run one dbt command. Returns the step's status, its exit code and an error when something stopped it."""
+        conn, run_id = self.conn, self.run["id"]
+        state_args = self.state_args if args[0] in steps.DEFERRABLE else []
+        # Our flags go last, so they work after nested commands like `source freshness`.
+        argv = [str(self.binary), *args, *self.base, *state_args]
+        self.log.write("$ " + shown_command(args, self.env["dbt_target"], state_args))
+        (self.project_dir / "target" / "run_results.json").unlink(missing_ok=True)
+        # dbt also writes its log as JSON lines, one folder per step, so results show as nodes finish.
+        # Set by environment, not flags, so a command that doesn't take them still runs. No size limit: dbt
+        # would start a new file every 10 MB, and the feed would lose its place.
+        step_logs = self.run_dir / "dbt-logs" / str(position)
+        feed = artifacts.NodeFeed(conn, run_id, position, step_logs / "dbt.log")
+        exit_code, cancelled = process.run(
+            argv,
+            cwd=self.project_dir,
+            env={
+                **self.child_env,
+                "DBT_LOG_PATH": str(step_logs),
+                "DBT_LOG_FORMAT_FILE": "json",
+                "DBT_LOG_FILE_MAX_BYTES": "0",
+            },
+            log=self.log,
+            should_cancel=self.heartbeat.cancel_requested.is_set,
+            on_tick=feed.poll,
+        )
+        feed.poll(final=True)
+        error = None
+        if not cancelled and (killed := process.killed_message(exit_code)):
+            self.log.write(killed)
+            error = killed
+        kept = artifacts.collect(self.project_dir / "target", self.dest, step=position)
+        if kept:
+            self.log.write(kept_summary(kept))
+        self.kept_manifest = self.kept_manifest or "manifest.json" in kept
+        artifacts.load_results(
+            conn,
+            run_id,
+            self.dest / "steps" / str(position) / "run_results.json",
+            position,
+            manifest=self.dest / "manifest.json",
+        )
+        status = "cancelled" if cancelled else {0: "success", 1: "failed"}.get(exit_code, "error")
+        self.ran.append((args[0], status == "success"))
+        return status, exit_code, error
 
 
 class Worker:
@@ -142,8 +301,10 @@ class Worker:
         self.mint_read_token = semantic_work.mint_read_token
         self.sync_semantic_share = sync_semantic_share
         self.attach_semantic_share = attach_share
-        # When each flights environment's runs were last read, so idle ones are read once a minute.
+        # When each environment's flight runs were last read, so idle ones are read once a minute, and when each
+        # connection's flights that moved away were.
         self.flights_checked: dict[int, float] = {}
+        self.left_behind_checked: dict[int, float] = {}
         self.github_transport = github.urllib_transport
         self._github_app: tuple[tuple[str, bytes], github.GitHubApp] | None = None
 
@@ -262,6 +423,10 @@ class Worker:
                 except Exception:
                     log.exception("Following flight runs failed; retrying shortly")
                 try:
+                    flight_work.follow_left_behind(self)
+                except Exception:
+                    log.exception("Settling flights that moved failed; retrying shortly")
+                try:
                     semantic_work.maintain(self)
                 except Exception:
                     log.exception("Keeping the semantic layer ready failed; retrying shortly")
@@ -367,17 +532,8 @@ class Worker:
     # A run
 
     def execute(self, conn: Conn, run: dict[str, Any]) -> None:
-        if run["kind"] == "deploy":
-            flight_work.deploy(self, conn, run)
-            return
-        if run["kind"] == "publish":
-            guide_work.publish(self, conn, run)
-            return
         if run["kind"] == "guides_check":
             guide_work.check(self, conn, run)
-            return
-        if run["kind"] == "dives_publish":
-            dive_work.publish(self, conn, run)
             return
         if run["kind"] == "dives_check":
             dive_work.check(self, conn, run)
@@ -408,155 +564,73 @@ class Worker:
                 (env["project_id"],),
             ).fetchone()
             assert project is not None
-
             run_steps = conn.execute(
-                "select position, args from run_steps where run_id = %s order by position", (run["id"],)
+                "select position, kind, args from run_steps where run_id = %s order by position", (run["id"],)
             ).fetchall()
-            online = any(step["args"][0] not in steps.OFFLINE for step in run_steps)
-            try:
-                supported = versions.supported_duckdb_version(self.settings.duckdb_version_url)
-            except RunError:
-                if online:
-                    raise
-                supported = None  # Offline steps don't connect, so they can run without knowing.
-            choice = self.choose_dbt(conn, env, supported, log_writer)
-            log_writer.write(
-                f"Using dbt {choice.dbt_version} ({'pinned' if choice.pinned else 'default'}),"
-                f" which bundles DuckDB {choice.duckdb_version}"
-                + (f"; MotherDuck supports up to {supported}" if supported else "")
-            )
-            dbt = choice.binary
-            if online:
+            shipping = any(step["kind"] != steps.DBT for step in run_steps)
+            if shipping and run["pr_number"] is not None:
+                # It would ship a branch nobody has merged.
+                raise RunError("A pull request's run can't deploy flights or publish guides or dives.")
+            dbt_steps = [step for step in run_steps if step["kind"] == steps.DBT]
+            online = any(step["args"][0] not in steps.OFFLINE for step in dbt_steps)
+            builder = DbtSteps(self, conn, run, env, project, run_dir, log_writer, heartbeat)
+            if dbt_steps:
+                # First of all, so a dbt that can't run stops the run before it ships anything.
+                builder.choose(online)
+            if online or shipping:
                 token = self._open_token(env)
                 log_writer.secrets.append(token)
-                # dbt connects to the target and attaches everything at start-up, so they have to exist first.
-                # This only adds: an empty target database, or a share that was shared but not attached.
-                attachments = self._run_attachments(conn, run, env)
-                for note in self.prepare_account(
-                    token, env["target_database"], attachments, self.settings.work_dir
-                ):
-                    log_writer.write(f"{note} for {env['username']} ({env['connection_name']})")
-                    if run["database_override"] and note == f"{CREATED}{run['database_override']}":
-                        # Remember it, so cleanup drops this database and never one it didn't make.
-                        conn.execute(
-                            "insert into pull_request_databases (project_id, pr_number, environment_id, name)"
-                            " values (%s, %s, %s, %s) on conflict do nothing",
-                            (env["project_id"], run["pr_number"], env["id"], run["database_override"]),
-                        )
-
-            conn.execute(
-                "update runs set dbt_version = %s, duckdb_version = %s where id = %s",
-                (choice.dbt_version, choice.duckdb_version, run["id"]),
-            )
+                builder.token = token
+            if online and run_steps[0]["kind"] == steps.DBT:
+                builder.prepare_account()
             ref, sha, checkout = self._checkout(conn, run, env, project, log_writer, run_dir)
             self._deployment_started(conn, run["id"], log_writer)
-            project_dir = (checkout / project["dbt_project_dir"]).resolve()
-            if not project_dir.is_relative_to(checkout.resolve()):
-                raise RunError("The dbt project directory must be inside the repository.")
-
-            profiles_dir = run_dir / "profiles"
-            profiles_dir.mkdir(parents=True)
-            attachments = self._run_attachments(conn, run, env)
-            profile = profiles.profile_name(project_dir)
-            # Developers' downloaded profiles are named to match.
-            local.record_profile(conn, env["project_id"], profile)
-            (profiles_dir / "profiles.yml").write_text(
-                profiles.render(profile, env, attachments, env["threads"])
-            )
-
-            base = [
-                "--project-dir",
-                str(project_dir),
-                "--profiles-dir",
-                str(profiles_dir),
-                "--target",
-                env["dbt_target"],
-            ]
-            job = (
-                conn.execute(
-                    "select landed_only, other_sources from jobs where id = %s", (run["job_id"],)
-                ).fetchone()
-                if run["job_id"] is not None and run["trigger"] == "schedule"
-                else None
-            )
-            if job and job["landed_only"]:
-                narrowed = self._narrow_to_landings(conn, run, env, job, run_steps, log_writer)
-                if narrowed is None:
-                    conn.execute("update run_steps set status = 'skipped' where run_id = %s", (run["id"],))
-                    self._finish(conn, run["id"], "success", exit_code=0)
-                    return
-                run_steps = narrowed
-            run_steps = self._with_deps(conn, run["id"], run_steps, project_dir)
-            state_args = self._state_args(conn, run, log_writer)
-            child_env = self._child_env(run_dir, token)
-            dest = artifacts.run_artifacts_dir(self.settings.artifacts_dir, run["id"])
-            status, exit_code, kept_manifest = "success", 0, False
+            if dbt_steps:
+                builder.open_project(checkout)
+                run_steps = self._with_deps(conn, run["id"], run_steps, builder.project_dir)
+            status, exit_code = "success", 0
             error: str | None = None
             for step in run_steps:
-                position, args = step["position"], step["args"]
+                if heartbeat.cancel_requested.is_set():
+                    status = "cancelled"
+                    break
+                if step["kind"] == steps.DBT:
+                    if not builder.started:
+                        # What comes before a build may have made what it reads, so this waits until now.
+                        if online and token:
+                            builder.prepare_account()
+                        builder.start(online)
+                        if not self._narrow(conn, run, env, run_steps, log_writer):
+                            builder.nothing_to_build = True
+                    if builder.nothing_to_build:
+                        conn.execute(
+                            "update run_steps set status = 'skipped' where run_id = %s and position = %s",
+                            (run["id"], step["position"]),
+                        )
+                        continue
+                position = step["position"]
                 conn.execute(
                     "update run_steps set status = 'running', started_at = now() where run_id = %s and position = %s",
                     (run["id"], position),
                 )
-                # Our flags go last, so they work after nested commands like `source freshness`.
-                argv = [str(dbt), *args, *base, *(state_args if args[0] in steps.DEFERRABLE else [])]
                 log_writer.write(
                     f"Step {position} of {len(run_steps)}"
                     + (
                         " (installs the project's packages; every run does this first)"
                         if step.get("automatic")
                         else ""
+                        if step["kind"] == steps.DBT
+                        else f": {steps.LABELS[step['kind']]}"
                     )
                 )
-                log_writer.write(
-                    "$ "
-                    + shown_command(
-                        args, env["dbt_target"], state_args if args[0] in steps.DEFERRABLE else []
-                    )
-                )
-                (project_dir / "target" / "run_results.json").unlink(missing_ok=True)
-                # dbt also writes its log as JSON lines, one folder per step, so results show as nodes finish.
-                # Set by environment, not flags, so a command that doesn't take them still runs. No size limit: dbt
-                # would start a new file every 10 MB, and the feed would lose its place.
-                step_logs = run_dir / "dbt-logs" / str(position)
-                feed = artifacts.NodeFeed(conn, run["id"], position, step_logs / "dbt.log")
-                exit_code, cancelled = process.run(
-                    argv,
-                    cwd=project_dir,
-                    env={
-                        **child_env,
-                        "DBT_LOG_PATH": str(step_logs),
-                        "DBT_LOG_FORMAT_FILE": "json",
-                        "DBT_LOG_FILE_MAX_BYTES": "0",
-                    },
-                    log=log_writer,
-                    should_cancel=heartbeat.cancel_requested.is_set,
-                    on_tick=feed.poll,
-                )
-                feed.poll(final=True)
-                if not cancelled and (killed := process.killed_message(exit_code)):
-                    log_writer.write(killed)
-                    error = killed
-                kept = artifacts.collect(project_dir / "target", dest, step=position)
-                if kept:
-                    log_writer.write(kept_summary(kept))
-                kept_manifest = kept_manifest or "manifest.json" in kept
-                artifacts.load_results(
-                    conn,
-                    run["id"],
-                    dest / "steps" / str(position) / "run_results.json",
-                    position,
-                    manifest=dest / "manifest.json",
-                )
-
-                if cancelled:
-                    step_status = "cancelled"
-                elif exit_code == 0:
-                    step_status = "success"
-                elif exit_code == 1:
-                    step_status = "failed"
+                if step["kind"] == steps.DBT:
+                    step_status, exit_code, error = builder.run_step(position, step["args"])
                 else:
-                    step_status = "error"
+                    assert token is not None
+                    step_status, error = self._ship(
+                        conn, run, env, step["kind"], checkout, ref, sha, token, heartbeat, log_writer
+                    )
+                    exit_code = 0 if step_status == "success" else 1
                 conn.execute(
                     "update run_steps set status = %s, exit_code = %s, finished_at = now()"
                     " where run_id = %s and position = %s",
@@ -565,6 +639,7 @@ class Worker:
                 if step_status != "success":
                     status = step_status
                     break
+            kept_manifest, dest = builder.kept_manifest, builder.dest
 
             self._settle_steps(conn, run["id"], status)
             if run["pr_number"] is not None and status in ("success", "failed") and token:
@@ -588,11 +663,11 @@ class Worker:
                 )
             self._finish(conn, run["id"], status, exit_code=exit_code, error=error)
             if (
-                status == "success"
+                # Whatever came of the steps that aren't dbt's: a guide that couldn't be published changes no model.
+                builder.built
                 # A pull request's build is a preview: it must never become what others defer to.
                 and run["pr_number"] is None
                 and kept_manifest
-                and any(step["args"][0] in steps.STATE for step in run_steps)
             ):
                 conn.execute(
                     "insert into environment_state (environment_id, run_id, git_sha) values (%s, %s, %s)"
@@ -718,7 +793,7 @@ class Worker:
                 "select distinct on (n.unique_id) n.unique_id, r.started_at, r.finished_at"
                 " from run_nodes n join runs r on r.id = n.run_id"
                 " where r.environment_id = (select environment_id from runs where id = %s)"
-                " and r.kind = 'dbt' and r.pr_number is null and n.status = 'success'"
+                " and r.kind = 'job' and r.pr_number is null and n.status = 'success'"
                 " and r.started_at is not null and r.finished_at is not null and n.unique_id = any(%s)"
                 " order by n.unique_id, r.finished_at desc",
                 (base_run_id, unique_ids),
@@ -769,7 +844,9 @@ class Worker:
     # Maintenance tasks
 
     def execute_task(self, conn: Conn, task: dict[str, Any]) -> None:
-        if task["kind"] == "cleanup":
+        if task["kind"] == "removal":
+            self.execute_removal(conn, task)
+        elif task["kind"] == "cleanup":
             self.execute_cleanup(conn, task)
         else:
             self.execute_docs(conn, task)
@@ -907,8 +984,7 @@ class Worker:
                         " where project_id = %s and pr_number = %s and environment_id = %s and name = %s",
                         (env["project_id"], number, env["id"], name),
                     )
-            if env["kind"] == "flights":
-                self._delete_pr_flights(conn, env, token, number, log_writer)
+            self._delete_pr_flights(conn, env, token, number, log_writer)
             if run["schema_override"]:
                 dropped = self.drop_pr_schemas(token, env["target_database"], number, self.settings.work_dir)
                 for schema in dropped:
@@ -926,6 +1002,51 @@ class Worker:
         finally:
             heartbeat.stop()
             log_writer.flush()
+
+    def execute_removal(self, conn: Conn, task: dict[str, Any]) -> None:
+        """Delete from MotherDuck the guides and dives people asked to, which have left the repository."""
+        log_writer = process.RunLog(conn, task["id"], table="tasks")
+        heartbeat = process.Heartbeat(self.connect, task["id"], self.heartbeat_seconds, table="tasks")
+        heartbeat.start()
+        try:
+            env = conn.execute(ENVIRONMENT_FOR_RUN, (task["environment_id"],)).fetchone()
+            assert env is not None
+            token = self._open_token(env)
+            log_writer.secrets.append(token)
+            ok = True
+            for what, open_api, work in (
+                ("guides", self.guide_api, guide_work),
+                ("dives", self.dive_api, dive_work),
+            ):
+                asked = sql.SQL(
+                    "select 1 from {} where environment_id = %s and delete_requested_by is not null"
+                )
+                if conn.execute(asked.format(sql.Identifier(what)), (env["id"],)).fetchone():
+                    with open_api(token, self.settings.work_dir) as api:
+                        ok = work.delete(conn, api, env, log_writer) and ok
+            self._finish(conn, task["id"], "success" if ok else "failed", table="tasks")
+        except RunError as e:
+            log_writer.write(f"Stopped: {e}")
+            self._finish(conn, task["id"], "error", error=str(e), table="tasks")
+        except Exception as e:
+            log.exception("Removal task %s failed unexpectedly", task["id"])
+            log_writer.write("Stopped by an internal error; see the worker log.")
+            self._finish(
+                conn, task["id"], "error", error=f"Internal error: {type(e).__name__}", table="tasks"
+            )
+        finally:
+            heartbeat.stop()
+            log_writer.flush()
+            # What's still here can be asked for again, unless a later task is about to see to it.
+            for what in ("guides", "dives"):
+                conn.execute(
+                    sql.SQL(
+                        "update {} set delete_requested_by = null where environment_id = %(env)s and not exists"
+                        " (select 1 from tasks where environment_id = %(env)s and kind = 'removal'"
+                        "   and status = 'queued')"
+                    ).format(sql.Identifier(what)),
+                    {"env": task["environment_id"]},
+                )
 
     def _delete_pr_flights(
         self, conn: Conn, env: dict[str, Any], token: str, number: int, log_writer: process.RunLog
@@ -1135,14 +1256,17 @@ class Worker:
     def _read_leftovers(
         self, conn: Conn, envs: list[dict[str, Any]], observed: dict[str, Any]
     ) -> dict[str, Any]:
-        """For each dbt environment, the tables and views in its databases that its latest manifest doesn't build.
+        """For each environment that builds with dbt, the tables and views in its databases that its latest manifest
+        doesn't build. Flights write to its raw database, so that isn't looked in.
 
         A database another environment on the same account also owns or builds into isn't looked in, since this
         environment's manifest can't say what the other one makes there.
         """
         out: dict[str, Any] = {}
         for env in envs:
-            if env["kind"] != "dbt" or "error" in observed.get(str(env["connection_id"]), {"error": ""}):
+            if not env["target_database"] or "error" in observed.get(
+                str(env["connection_id"]), {"error": ""}
+            ):
                 continue
             state = conn.execute(
                 "select run_id from environment_state where environment_id = %s", (env["id"],)
@@ -1162,14 +1286,14 @@ class Worker:
                     "unchecked": f"The manifest of run {state['run_id']} couldn't be read."
                 }
                 continue
-            databases = reconcile.owned_databases(env)
+            databases = reconcile.owned_databases(env) - {env["raw_database"]}
             shared = {
                 r["name"]: r["environment"]
                 for r in conn.execute(
                     "select lower(d.name) as name, e.name as environment from environments e"
-                    " cross join lateral (select e.target_database as name union"
+                    " cross join lateral (select e.target_database as name union select e.raw_database union"
                     " select name from environment_databases where environment_id = e.id) d"
-                    " where e.connection_id = %s and e.id <> %s",
+                    " where e.connection_id = %s and e.id <> %s and d.name is not null",
                     (env["connection_id"], env["id"]),
                 ).fetchall()
             }
@@ -1436,20 +1560,88 @@ class Worker:
     def _with_deps(
         self, conn: Conn, run_id: int, run_steps: list[dict[str, Any]], project_dir: Path
     ) -> list[dict[str, Any]]:
-        """Put `dbt deps` first when the project declares packages, unless a step already runs it.
+        """Put `dbt deps` before the first dbt step when the project declares packages, unless a step already runs it.
 
         Each run starts from a clean checkout, so packages have to be installed every time. The step is
         recorded like any other, so the run page shows its output and timing, and a failure stops the run.
         """
         declares = any((project_dir / name).is_file() for name in steps.PACKAGE_FILES)
-        if not declares or any(step["args"][0] == "deps" for step in run_steps):
+        if not declares or any(step["args"][:1] == ["deps"] for step in run_steps):
             return run_steps
-        # Make room at position 1: negate first so the shift never collides with the primary key.
-        conn.execute("update run_steps set position = -position where run_id = %s", (run_id,))
-        conn.execute("update run_steps set position = 1 - position where run_id = %s", (run_id,))
-        conn.execute("insert into run_steps (run_id, position, args) values (%s, 1, %s)", (run_id, ["deps"]))
-        shifted = [{**step, "position": step["position"] + 1} for step in run_steps]
-        return [{"position": 1, "args": ["deps"], "automatic": True}, *shifted]
+        at = next(step["position"] for step in run_steps if step["kind"] == steps.DBT)
+        # Make room: negate first so the shift never collides with the primary key.
+        conn.execute(
+            "update run_steps set position = -position where run_id = %s and position >= %s", (run_id, at)
+        )
+        conn.execute(
+            "update run_steps set position = 1 - position where run_id = %s and position < 0", (run_id,)
+        )
+        conn.execute(
+            "insert into run_steps (run_id, position, args) values (%s, %s, %s)", (run_id, at, ["deps"])
+        )
+        before = [step for step in run_steps if step["position"] < at]
+        after = [{**step, "position": step["position"] + 1} for step in run_steps if step["position"] >= at]
+        return [
+            *before,
+            {"position": at, "kind": steps.DBT, "args": ["deps"], "automatic": True},
+            *after,
+        ]
+
+    def _ship(
+        self,
+        conn: Conn,
+        run: dict[str, Any],
+        env: dict[str, Any],
+        kind: str,
+        checkout: Path,
+        ref: str,
+        sha: str,
+        token: str,
+        heartbeat: process.Heartbeat,
+        log_writer: process.RunLog,
+    ) -> tuple[str, str | None]:
+        """Run a step that isn't a dbt command. Returns its status, and an error when it couldn't finish: that ends
+        the step, not the run's record of what its build did before it."""
+        try:
+            if kind == steps.DEPLOY_FLIGHTS:
+                return flight_work.deploy(
+                    self, conn, run, env, checkout, sha, token, heartbeat, log_writer
+                ), None
+            work = guide_work if kind == steps.PUBLISH_GUIDES else dive_work
+            return work.publish(self, conn, run, env, checkout, ref, sha, token, log_writer), None
+        except flight_work.Cancelled:
+            log_writer.write("Cancelled.")
+            return "cancelled", None
+        except RunError as e:
+            log_writer.write(f"{steps.LABELS[kind]} stopped: {e}")
+            return "error", str(e)
+        except Exception as e:
+            log.exception("%s in run %s failed unexpectedly", steps.LABELS[kind], run["id"])
+            log_writer.write(f"{steps.LABELS[kind]} stopped by an internal error; see the worker log.")
+            return "error", f"Internal error: {type(e).__name__}"
+
+    def _narrow(
+        self,
+        conn: Conn,
+        run: dict[str, Any],
+        env: dict[str, Any],
+        run_steps: list[dict[str, Any]],
+        log_writer: process.RunLog,
+    ) -> bool:
+        """Narrow a scheduled run's dbt steps, in place, when its job builds only what landed. Returns whether there's
+        anything to build."""
+        if run["job_id"] is None or run["trigger"] != "schedule":
+            return True
+        job = conn.execute(
+            "select landed_only, other_sources from jobs where id = %s", (run["job_id"],)
+        ).fetchone()
+        if not job or not job["landed_only"]:
+            return True
+        dbt_steps = [s for s in run_steps if s["kind"] == steps.DBT]
+        narrowed = self._narrow_to_landings(conn, run, env, job, dbt_steps, log_writer)
+        for step, changed in zip(dbt_steps, narrowed or [], strict=False):
+            step["args"] = changed["args"]
+        return narrowed is not None
 
     def _narrow_to_landings(
         self,
@@ -1467,7 +1659,7 @@ class Worker:
         The sources come from the latest successful build's manifest: this environment's, else the one the job
         defers to. When the tables or the manifest are unknown, the steps run as the job defines them.
         """
-        landed, since = landings.take(conn, run, run["started_at"])
+        landed, since = landings.take(conn, run, datetime.now(UTC))
         if since is None:
             log_writer.write(
                 "There's no successful run to build since, so building everything the job builds."
@@ -1493,7 +1685,7 @@ class Worker:
             landings.selectors(
                 artifacts.run_artifacts_dir(self.settings.artifacts_dir, state_run) / "manifest.json",
                 tables,
-                [(f["target_database"], f["source_name"]) for f in ingest.all_read(conn, env)],
+                [(f["raw_database"], f["source_name"]) for f in ingest.all_read(conn, env)],
             )
             if state_run is not None
             else None

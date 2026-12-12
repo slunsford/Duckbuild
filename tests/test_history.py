@@ -42,7 +42,7 @@ def test_finished_runs_are_copied_once_with_their_steps_and_results(worker, sql,
     row = duck.execute(
         "select run_id, project, environment, job, status, kind, trigger from duckbuild.runs"
     ).fetchall()
-    assert row == [(first, "main", "prod", "Nightly", "success", "dbt", "manual")]
+    assert row == [(first, "main", "prod", "Nightly", "success", "job", "manual")]
     assert duck.execute(
         "select position, command, status from duckbuild.run_steps order by 1"
     ).fetchall() == [

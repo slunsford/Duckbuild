@@ -1,6 +1,6 @@
 {# The databases dives read as databases while shared beyond their owner, each with what sharing it has come to. An
    admin shares one in a click; then it shows the line that reads the share, to put in the dive's code. Needs
-   dive_shares (routes_dives.share_states), share_env (the dives environment, with project_slug), and here (this
+   dive_shares (routes_dives.share_states), share_env (the dives' environment, with project_slug), dives_dir (the project's), and here (this
    page's path, polled while a share is being made and returned to after sharing). #}
 {% from "_macros.html" import copy_field %}
 <section class="panel dive-shares" id="dive-shares" {% if dive_shares|selectattr("state", "equalto", "sharing")|list %}hx-get="{{ here }}" hx-trigger="every 2s" hx-select="#dive-shares" hx-target="this" hx-swap="outerHTML"{% endif %}>
@@ -8,9 +8,9 @@
   <ul>
     {% for d in dive_shares %}
     <li>
-      <p><code>{{ share_env.dives_dir }}/{{ d.path }}</code> reads <code>{{ d.url }}</code> as a database, which only the account publishing it can query.</p>
+      <p><code>{{ dives_dir }}/{{ d.path }}</code> reads <code>{{ d.url }}</code> as a database, which only the account publishing it can query.</p>
       {% if d.state == "shared" %}
-      <p>Shared as <code>{{ d.share.name }}</code> by <a href="{{ env_url(share_env.project_slug, d.owner.slug) }}/settings/databases#owned">{{ d.owner.name }}</a>. Put this in place of its line in <code>{{ share_env.dives_dir }}/{{ d.path }}/index.tsx</code>:</p>
+      <p>Shared as <code>{{ d.share.name }}</code> by <a href="{{ env_url(share_env.project_slug, d.owner.slug) }}/settings/databases#owned">{{ d.owner.name }}</a>. Put this in place of its line in <code>{{ dives_dir }}/{{ d.path }}/index.tsx</code>:</p>
       {{ copy_field(d.line, "Line for " ~ d.alias, "Copy Line") }}
       {% elif d.state == "sharing" %}
       <p class="muted"><i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> Sharing it as <code>{{ d.share.name }}</code> from {{ d.owner.name }}…</p>

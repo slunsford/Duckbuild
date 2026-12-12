@@ -1,5 +1,5 @@
-"""A dives environment's dives, and deleting from MotherDuck the ones the repository dropped. Publishing goes
-through the same route as a guides environment's, in routes_guides."""
+"""An environment's dives: publishing them, deleting from MotherDuck the ones the repository dropped, and sharing the
+databases they read."""
 
 from typing import Any
 
@@ -8,7 +8,7 @@ from fastapi.responses import RedirectResponse, Response
 
 from duckbuild import audit, dives, operations, reconcile
 from duckbuild.db import Conn
-from duckbuild.web.context import Admin, NotFound
+from duckbuild.web.context import Admin, NotFound, Operator
 from duckbuild.web.routes_guides import publishing_environment
 
 # At /<project>/<environment>/…; included with the other environment pages.
@@ -25,11 +25,19 @@ def environment_dives(conn: Conn, env_id: int) -> list[dict[str, Any]]:
     ).fetchall()
 
 
+@scoped.post("/{slug}/dives/publish")
+def publish_dives(project: str, slug: str, ctx: Operator) -> Response:
+    env = publishing_environment(ctx.conn, project, slug)
+    assert ctx.user is not None
+    run_id, _ = operations.publish_dives(ctx.conn, env["id"], "manual", ctx.user["id"])
+    return RedirectResponse(f"/runs/{run_id}", status_code=303)
+
+
 @scoped.post("/{slug}/dives/{dive_id}/delete")
 def delete_dive(project: str, slug: str, dive_id: int, ctx: Admin) -> Response:
     """Delete a dive the repository no longer has from MotherDuck. A dive still in the repository would only be
     published again, so it can't be deleted here."""
-    env = publishing_environment(ctx.conn, project, slug, ("dives",))
+    env = publishing_environment(ctx.conn, project, slug)
     dive = ctx.conn.execute(
         "select * from dives where id = %s and environment_id = %s and missing_since is not null",
         (dive_id, env["id"]),
@@ -37,8 +45,8 @@ def delete_dive(project: str, slug: str, dive_id: int, ctx: Admin) -> Response:
     if dive is None:
         raise NotFound()
     assert ctx.user is not None
-    run_id = operations.delete_dive(ctx.conn, dive, ctx.user["id"])
-    return RedirectResponse(f"/runs/{run_id}", status_code=303)
+    task_id = operations.delete_dive(ctx.conn, dive, ctx.user["id"])
+    return RedirectResponse(f"/tasks/{task_id}", status_code=303)
 
 
 # Sharing a database a dive reads. A dive shared beyond its owner that reads a database directly works only for the
@@ -54,8 +62,8 @@ OPEN = ("organization", "unrestricted")
 def owner_of(conn: Conn, project_id: int, database: str) -> dict[str, Any] | None:
     """The environment in the project that owns a database, production first."""
     return conn.execute(
-        "select e.* from environments e where e.project_id = %s and e.kind in ('dbt', 'flights')"
-        " and (e.target_database = %s or exists (select 1 from environment_databases d"
+        "select e.* from environments e where e.project_id = %s"
+        " and (%s in (e.target_database, e.raw_database) or exists (select 1 from environment_databases d"
         "      where d.environment_id = e.id and d.name = %s and d.removed_at is null))"
         " order by e.production desc, e.id limit 1",
         (project_id, database, database),
@@ -126,7 +134,7 @@ async def share_database(project: str, slug: str, ctx: Admin) -> Response:
     """Share a database a dive reads as a database: record a share of it on the environment that owns it, open to
     the organization, and create it now. Only the share's create and grants are applied; the rest of the plan
     waits for a person as usual."""
-    env = publishing_environment(ctx.conn, project, slug, ("dives",))
+    env = publishing_environment(ctx.conn, project, slug)
     form = await ctx.request.form()
     database = str(form.get("database") or "")
     back = _back(form.get("back"), f"/{project}/{slug}")

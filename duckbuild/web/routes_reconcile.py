@@ -11,7 +11,7 @@ from fastapi.responses import RedirectResponse, Response
 from psycopg import errors
 from psycopg.types.json import Jsonb
 
-from duckbuild import audit, ingest, reconcile
+from duckbuild import audit, reconcile
 from duckbuild.runs import NOTIFY_CHANNEL
 from duckbuild.web.context import Admin, Ctx, NotFound
 from duckbuild.web.routes_environments import _load as load_environment
@@ -198,9 +198,9 @@ def keep(project: str, plan_id: int, ctx: Admin, operation: Annotated[int, Form(
 
 def _owning(ctx: Ctx, project: str, slug: str) -> dict[str, Any]:
     """An environment that owns databases and shares in MotherDuck. A local one owns nothing there: each
-    developer's database is in their own account. Nor does a guides or dives one, which only publishes."""
+    developer's database is in their own account."""
     env = load_environment(ctx.conn, project, slug)
-    if env["kind"] in ("local", *ingest.PUBLISHING):
+    if env["kind"] == "local":
         raise NotFound()
     return env
 
@@ -240,8 +240,10 @@ def _claimed_elsewhere(ctx: Ctx, env: dict[str, Any], kind: str, name: str) -> b
     return name in claim[kind] and name not in mine
 
 
-KEPT = "Duckbuild keeps this share for the dbt environments that read from it. Change the database on the Environment tab instead."
-KEPT_FOR_HISTORY = "Duckbuild keeps this share for the dbt environments that read run history. Change what they read instead."
+KEPT = "Duckbuild keeps this share for the environments that read from it. Change the database on the Environment tab instead."
+KEPT_FOR_HISTORY = (
+    "Duckbuild keeps this share for the environments that read run history. Change what they read instead."
+)
 
 
 def _share(ctx: Ctx, env: dict[str, Any], share_id: int) -> dict[str, Any]:

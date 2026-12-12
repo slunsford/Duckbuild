@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% from "_macros.html" import breadcrumbs %}
+{% set label = what|capitalize %}
+{% block title %}Move {{ label }} · {{ env.name }}{% endblock %}
+{% block content %}
+{{ breadcrumbs([("Environments", "/environments"), (env.name, env_url(env.project_slug, env.slug)), ("Move " ~ label, None)]) }}
+<header class="page-header"><h1>Move {{ label }}</h1></header>
+{% if not items %}
+<p class="empty-state">{{ env.name }} has no {{ what }} to move.</p>
+{% elif not destinations %}
+<p class="empty-state">No other environment in this project has {{ needs }}. <a href="{{ ctx.environments_path(env.project_slug) }}/new">Create one</a>{% if what == "flights" %}, or give one a raw database in its settings{% endif %}.</p>
+{% else %}
+<form class="form" method="post" action="{{ env_url(env.project_slug, env.slug) }}/move/{{ what }}">
+  <section class="field">
+    <span class="field-title">{{ label }}</span>
+    <ul class="plain-list">{% for i in items %}<li>{{ i.label }}</li>{% endfor %}</ul>
+  </section>
+  <div class="field {% if error %}has-error{% endif %}">
+    <label for="to">To</label>
+    <select id="to" name="to">
+      {% for d in destinations %}<option value="{{ d.id }}" {% if d.id == to %}selected{% endif %}>{{ d.name }}{% if what == "flights" %} ({{ d.raw_database }}){% endif %}</option>{% endfor %}
+    </select>
+    {% if error %}<p class="field-error" role="alert">{{ error }}</p>
+    {% elif what == "flights" %}<p class="field-hint">They're deployed there by its next deploy, with their schedules paused until you resume them.</p>{% endif %}
+  </div>
+  {% if same_names %}
+  <div class="field has-error">
+    <p class="field-error" role="alert">{{ destination.name }} already has {{ same_names|join(", ") }}.</p>
+    <label class="check"><input type="checkbox" name="join" required> Join their run histories and keep {{ destination.name }}'s schedules and settings</label>
+  </div>
+  {% endif %}
+  <div class="form-actions">
+    <button class="button button-primary">Move {{ label }}</button>
+    <a class="button" href="{{ env_url(env.project_slug, env.slug) }}#{{ what }}">Cancel</a>
+  </div>
+</form>
+{% endif %}
+{% endblock %}

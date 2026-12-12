@@ -26,7 +26,7 @@ def blocker(conn: Conn, run_id: int) -> str | None:
     ).fetchone()
     if run is None or run["kind"] not in ci.PR_KINDS:
         return "Only a job's run or a pull request's check can be rerun."
-    if run["kind"] == "dbt" and run["job_id"] is None and not run["custom"]:
+    if run["kind"] == "job" and run["job_id"] is None and not run["custom"]:
         return "The run's job has been deleted."
     if run["status"] not in runs.FINISHED:
         return "The run hasn't finished yet."
@@ -54,12 +54,12 @@ def start(conn: Conn, run_id: int, triggered_by: int | None) -> int:
             conn, run["job_id"], run["pr_number"], run["head_sha"], run["installation_id"], triggered_by
         )
     steps = conn.execute(
-        "select args from run_steps where run_id = %s order by position", (run_id,)
+        "select kind, args from run_steps where run_id = %s order by position", (run_id,)
     ).fetchall()
     return runs.enqueue(
         conn,
         environment_id=run["environment_id"],
-        steps=[s["args"] for s in steps],
+        steps=[s["args"] or {"kind": s["kind"]} for s in steps],
         trigger="ci" if run["pr_number"] is not None else "manual",
         triggered_by=triggered_by,
         kind=run["kind"],

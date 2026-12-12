@@ -67,7 +67,7 @@ def test_warnings():
 
 def test_what_a_job_would_build_had_the_run_landed(worker, sql, keys, repo):
     _, prod, _ = landed_setup(worker, sql, keys, repo)
-    env = sql.execute("select * from environments where kind = 'flights'").fetchone()
+    env = sql.execute("select * from environments where raw_database is not null").fetchone()
     row = {
         "name": "orders",
         "wrote": ["ingest.main.orders", "ingest.main.empty"],

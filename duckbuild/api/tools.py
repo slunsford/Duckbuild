@@ -25,11 +25,13 @@ from duckbuild import (
     job_types,
     landings,
     local,
+    moves,
     operations,
     reconcile,
     run_artifacts,
     runs,
     schedules,
+    steps,
     tasks,
 )
 from duckbuild import flights as flights_module
@@ -39,7 +41,7 @@ from duckbuild.schedules import ScheduleError
 from duckbuild.steps import normalize as normalize_step
 from duckbuild.web import ansi, portable, results, routes_flights, routes_projects
 from duckbuild.web import routes_environments as environments
-from duckbuild.web.routes_runs import check_job, check_schedules_allowed, validate_job
+from duckbuild.web.routes_runs import check_job, check_schedules_allowed, kept, validate_job
 from duckbuild.web.routes_webhooks import job_webhook_names, webhooks_for
 
 PROJECT = {
@@ -84,12 +86,20 @@ def _project(call: Call, slug: str | None) -> dict[str, Any]:
     raise ToolError("invalid", f"Name the project: one of {', '.join(p['slug'] for p in projects)}.")
 
 
-def _environment(call: Call, kinds: tuple[str, ...] | None = None) -> dict[str, Any]:
+# What a tool can need of an environment: the column that has it, and how to say it's missing.
+NEEDS = {
+    "dbt": ("target_database", "has no target database, so dbt doesn't build there"),
+    "flights": ("raw_database", "has no raw database, so it has no flights"),
+    "deployed": ("connection_id", "is a local environment, which runs nothing"),
+}
+
+
+def _environment(call: Call, needs: str | None = None) -> dict[str, Any]:
     project = _project(call, call.text("project"))
     slug = call.text("environment")
     env = call.conn.execute(
         "select e.*, e.ref_kind::text as ref_kind, p.slug as project_slug, p.name as project_name,"
-        " c.name as connection_name, c.username, s.hint as token_hint"
+        " p.flights_dir, p.guides_dir, p.dives_dir, c.name as connection_name, c.username, s.hint as token_hint"
         " from environments e join projects p on p.id = e.project_id left join connections c on c.id = e.connection_id"
         " left join secrets s on s.id = c.token_secret_id where e.project_id = %s and e.slug = %s",
         (project["id"], slug),
@@ -98,10 +108,10 @@ def _environment(call: Call, kinds: tuple[str, ...] | None = None) -> dict[str, 
         raise ToolError(
             "not_found", f"{project['name']} has no environment {slug}. list_environments shows them."
         )
-    if kinds and env["kind"] not in kinds:
-        raise ToolError(
-            "invalid", f"{env['name']} is a {env['kind']} environment; this needs {' or '.join(kinds)}."
-        )
+    if needs == "local" and env["kind"] != "local":
+        raise ToolError("invalid", f"{env['name']} isn't a local environment.")
+    if needs in NEEDS and env[NEEDS[needs][0]] is None:
+        raise ToolError("invalid", f"{env['name']} {NEEDS[needs][1]}.")
     return env
 
 
@@ -136,7 +146,7 @@ def _url(call: Call, path: str) -> str:
 
 
 def _visible_source(call: Call, source: str | None) -> str | None:
-    """A source database, without naming a flights environment in a project the token can't see."""
+    """A source database, without naming an environment in a project the token can't see."""
     project, _, _ = (source or "").partition("/")
     if (
         not source
@@ -220,9 +230,9 @@ def list_projects(call: Call) -> dict[str, Any]:
     "list_environments",
     "read",
     "List Environments",
-    "A project's environments: dbt environments that build with jobs, flights environments that hold raw data,"
-    " guides and dives environments that publish the repository's guides and dives to MotherDuck, and local"
-    " environments that describe developers' own setup.",
+    "A project's environments: deployed ones, whose jobs deploy flights that write to a raw database, build into a"
+    " target database with dbt, and publish guides and dives to MotherDuck, and local ones that describe developers'"
+    " own setup.",
     {"project": PROJECT},
     read_only=True,
 )
@@ -232,12 +242,12 @@ def list_environments(call: Call) -> dict[str, Any]:
         "select e.*, e.ref_kind::text as ref_kind, c.name as connection_name, c.username,"
         " c.token_secret_id is not null as token_set"
         " from environments e left join connections c on c.id = e.connection_id where e.project_id = %s"
-        " order by e.kind = 'flights' desc, e.kind = 'guides', e.kind = 'dives', e.kind = 'local', lower(e.name)",
+        " order by e.production desc, e.kind = 'local', lower(e.name)",
         (project["id"],),
     ).fetchall()
     out = []
     for e in rows:
-        reads = ingest.all_read(call.conn, e)
+        reads = ingest.others_read(call.conn, e)
         out.append(
             {
                 "name": e["name"],
@@ -245,11 +255,12 @@ def list_environments(call: Call) -> dict[str, Any]:
                 "kind": e["kind"],
                 "follows": _follows(e),
                 "database": e["target_database"],
+                "raw_database": e["raw_database"],
                 "schema": e["dbt_schema"],
                 "connection": e["connection_name"],
                 "username": e["username"],
                 "token_set": e["token_set"] if e["kind"] != "local" else None,
-                "reads_flights_from": [
+                "reads_raw_data_from": [
                     f["slug"] if call.identity.sees(f["project_id"]) else "another project" for f in reads
                 ],
                 "url": _url(call, f"/{project['slug']}/{e['slug']}"),
@@ -279,6 +290,7 @@ def get_environment(call: Call) -> dict[str, Any]:
         "follows": _follows(env),
         "database": env["target_database"],
         "schema": env["dbt_schema"],
+        "raw_database": env["raw_database"],
     }
     if env["kind"] != "local":
         out["connection"] = {
@@ -286,29 +298,24 @@ def get_environment(call: Call) -> dict[str, Any]:
             "username": env["username"],
             "token": f"••••{env['token_hint']}" if env["token_hint"] else None,
         }
-    if env["kind"] == "dbt":
         out |= {
-            "dbt_target": env["dbt_target"],
-            "dbt_version": env["dbt_version"] or "newest MotherDuck supports",
             "production": env["production"],
             "for_viewers": env["for_viewers"],
             "github_deployments": env["github_deployments"],
         }
-    if env["kind"] == "flights":
-        out["dbt_sources_call_it"] = env["source_name"]
-        out["github_deployments"] = env["github_deployments"]
+    if env["target_database"]:
         out |= {
+            "dbt_target": env["dbt_target"],
+            "dbt_version": env["dbt_version"] or "newest MotherDuck supports",
+        }
+    if env["raw_database"]:
+        out |= {
+            "source_name": env["source_name"],
             "flight_database_key": env["flight_database_key"],
             "snapshot_keep_days": env["snapshot_keep_days"],
             "deploy_without_snapshot": env["deploy_without_snapshot"],
             "pr_flight_minutes": env["pr_flight_minutes"],
         }
-    if env["kind"] == "guides":
-        out["guides_dir"] = env["guides_dir"]
-        out["github_deployments"] = env["github_deployments"]
-    if env["kind"] == "dives":
-        out["dives_dir"] = env["dives_dir"]
-        out["github_deployments"] = env["github_deployments"]
     if env["kind"] == "local":
         out |= {
             "targets": [
@@ -327,7 +334,7 @@ def get_environment(call: Call) -> dict[str, Any]:
                 for d in ingest.developers(call.conn, env["id"])
             ],
         }
-    if env["kind"] in ingest.READING:
+    if env["target_database"]:
         out["source_databases"] = [
             {**x, "source": _visible_source(call, x["source"])}
             for x in local.describe_sources(
@@ -372,7 +379,7 @@ def get_environment(call: Call) -> dict[str, Any]:
 )
 def get_local_profile(call: Call) -> dict[str, Any]:
     if call.text("environment"):
-        env = _environment(call, ("local",))
+        env = _environment(call, "local")
     else:
         project = _project(call, call.text("project"))
         found = local.environments(call.conn, project["id"])
@@ -547,7 +554,7 @@ def get_job(call: Call) -> dict[str, Any]:
         "project": job["project_slug"],
         "type": job_types.label(job) or "Scheduled",
         "enabled": job["enabled"],
-        "steps": [f"dbt {s}" for s in job["steps"]],
+        "steps": [_shown_step(line) for line in steps.lines(job["steps"])],
         "defers_to": job["defer_slug"],
         "triggers": {
             "pull_requests": job["on_pull_request"],
@@ -571,6 +578,11 @@ def get_job(call: Call) -> dict[str, Any]:
         "trigger_log": log,
         "url": _url(call, f"/jobs/{job['id']}"),
     }
+
+
+def _shown_step(line: str) -> str:
+    """A step as the tools show it, which create_job and update_job take back: a whole dbt command, or what it does."""
+    return line if steps.kind_of(line) else f"dbt {line}"
 
 
 # Runs
@@ -658,14 +670,14 @@ def _steps(call: Call, run_id: int) -> list[dict[str, Any]]:
     return [
         {
             "position": s["position"],
-            "command": "dbt " + " ".join(s["args"]),
+            "command": "dbt " + " ".join(s["args"]) if s["kind"] == steps.DBT else steps.LINES[s["kind"]],
             "status": s["status"],
             "exit_code": s["exit_code"],
             "started_at": s["started_at"],
             "finished_at": s["finished_at"],
         }
         for s in call.conn.execute(
-            "select position, args, status::text as status, exit_code, started_at, finished_at from run_steps"
+            "select position, kind, args, status::text as status, exit_code, started_at, finished_at from run_steps"
             " where run_id = %s order by position",
             (run_id,),
         )
@@ -966,7 +978,7 @@ def get_ci_report(call: Call) -> dict[str, Any]:
     latest = call.conn.execute(
         "select distinct on (r.job_id) r.id, r.status::text as status, r.pr_number, r.pr_sha, r.error,"
         " r.schema_override, r.database_override, j.name as job_name"
-        " from runs r join jobs j on j.id = r.job_id where r.project_id = %s and r.pr_number = %s and r.kind = 'dbt'"
+        " from runs r join jobs j on j.id = r.job_id where r.project_id = %s and r.pr_number = %s and r.kind = 'job'"
         " order by r.job_id, r.id desc",
         (project["id"], number),
     ).fetchall()
@@ -1167,7 +1179,7 @@ def run_job(call: Call) -> dict[str, Any]:
     "run_command",
     "operate",
     "Run a dbt Command",
-    "Queue one dbt command, typed as it would be after `dbt` (e.g. `build --select my_model+`), to run once in a dbt"
+    "Queue one dbt command, typed as it would be after `dbt` (e.g. `build --select my_model+`), to run once in an"
     " environment without a job. It builds what the environment follows, waits in its queue like any other run and"
     " writes to MotherDuck as the environment's MotherDuck account. Duckbuild sets the project, profile and target,"
     " and --state and --defer from defer_to. Returns the run's id; follow it with get_run.",
@@ -1181,7 +1193,7 @@ def run_job(call: Call) -> dict[str, Any]:
         },
         "defer_to": {
             "type": "string",
-            "description": "The slug of a dbt environment of the same project to defer to, e.g. prod. Left out,"
+            "description": "The slug of an environment of the same project to defer to, e.g. prod. Left out,"
             " it doesn't defer.",
         },
     },
@@ -1190,15 +1202,17 @@ def run_job(call: Call) -> dict[str, Any]:
     open_world=True,
 )
 def run_command(call: Call) -> dict[str, Any]:
-    env = _environment(call, ("dbt",))
+    env = _environment(call, "dbt")
     defer_id = None
     if defer_slug := call.text("defer_to"):
         row = call.conn.execute(
-            "select id from environments where project_id = %s and slug = %s and kind = 'dbt'",
+            "select id from environments where project_id = %s and slug = %s and target_database is not null",
             (env["project_id"], defer_slug),
         ).fetchone()
         if row is None:
-            raise ToolError("invalid", f"defer_to should be a dbt environment of {env['project_name']}.")
+            raise ToolError(
+                "invalid", f"defer_to should be an environment of {env['project_name']} that builds with dbt."
+            )
         defer_id = row["id"]
     try:
         run_id = operations.run_command(
@@ -1417,8 +1431,12 @@ JOB_PROPERTIES = {
     "steps": {
         "type": "array",
         "items": {"type": "string"},
-        "description": "dbt commands in order, as typed after `dbt`.",
-        "examples": [["seed", "build --select tag:daily"]],
+        "description": 'Steps in order: dbt commands, as typed after `dbt`, and "deploy flights", "publish guides"'
+        ' and "publish dives". A CI job runs dbt only.',
+        "examples": [
+            ["seed", "build --select tag:daily"],
+            ["deploy flights", "build --select state:modified+"],
+        ],
     },
     "enabled": {"type": "boolean"},
     "defer_to": {
@@ -1442,7 +1460,7 @@ JOB_PROPERTIES = {
     },
     "landed_only": {
         "type": "boolean",
-        "description": "For a scheduled job whose environment reads a flights environment: each scheduled run builds"
+        "description": "For a scheduled job whose environment reads raw data: each scheduled run builds"
         " only the dbt sources that flights loaded since the job's last successful run, and what's downstream."
         " Runs started by hand build everything. Default false.",
     },
@@ -1477,16 +1495,16 @@ def _job_form(call: Call, current: dict[str, Any], environment_id: int, project_
         if row is None:
             raise ToolError("invalid", f"defer_to: there's no environment {defer} in this project.")
         defer_id = str(row["id"])
-    steps = get("steps", current.get("steps") or [])
-    if not isinstance(steps, list) or not all(isinstance(s, str) for s in steps):
-        raise ToolError("invalid", "steps should be a list of dbt commands.")
+    lines = get("steps", steps.lines(current.get("steps") or []))
+    if not isinstance(lines, list) or not all(isinstance(s, str) for s in lines):
+        raise ToolError("invalid", "steps should be a list of text.")
     pairs: list[tuple[str, str | UploadFile]] = [
         ("environment_id", str(environment_id)),
         ("name", str(get("name", current.get("name", "")))),
         ("defer_environment_id", defer_id),
         ("pr_isolation", str(get("pull_request_builds_into", current.get("pr_isolation", "database")))),
         ("diff_samples", str(get("diff_sample_rows", current.get("diff_samples", 20)))),
-        *[("steps", s) for s in steps],
+        *[("steps", s) for s in lines],
     ]
     if get("diff_skip_time_columns", current.get("diff_skip_time_columns", True)):
         pairs.append(("diff_skip_time_columns", "on"))
@@ -1523,7 +1541,7 @@ def _schedule_items(call: Call, key: str) -> list[dict[str, Any]]:
     "create_job",
     "admin",
     "Create a Job",
-    "Add a job to a dbt environment: its steps, triggers and schedules. Returns the new job.",
+    "Add a job to an environment: its steps, triggers and schedules. Returns the new job.",
     {
         "project": PROJECT,
         "environment": ENVIRONMENT,
@@ -1535,7 +1553,7 @@ def _schedule_items(call: Call, key: str) -> list[dict[str, Any]]:
     destructive=True,
 )
 def create_job(call: Call) -> dict[str, Any]:
-    env = _environment(call, ("dbt",))
+    env = _environment(call, "deployed")
     form = _job_form(call, {}, env["id"], env["project_id"])
     values, errs = validate_job(form, env["id"])
     check_job(call.conn, env["project_id"], values, errs)
@@ -1543,7 +1561,9 @@ def create_job(call: Call) -> dict[str, Any]:
         raise _form_errors(errs)
     try:
         with call.conn.transaction():
-            job_id = operations.create_job(call.conn, values, None, call.actor_id, call.via, env["slug"])
+            job_id = operations.create_job(
+                call.conn, kept(values), None, call.actor_id, call.via, env["slug"]
+            )
             for item in _schedule_items(call, "schedules"):
                 operations.add_schedule(
                     call.conn,
@@ -1609,7 +1629,7 @@ def update_job(call: Call) -> dict[str, Any]:
     changes: list[str] = []
     try:
         with call.conn.transaction():
-            changed = operations.update_job(call.conn, job, values, call.actor_id, call.via)
+            changed = operations.update_job(call.conn, job, kept(values), call.actor_id, call.via)
             changes += [f"{k.replace('_', ' ')}: {v['from']} → {v['to']}" for k, v in changed.items()]
             for item in _schedule_items(call, "add_schedules"):
                 s = operations.add_schedule(
@@ -1661,13 +1681,13 @@ SOURCE_DATABASES = {
         "properties": {
             "source": {
                 "type": ["string", "null"],
-                "description": "A flights environment, as project/environment or just environment in this project;"
+                "description": "An environment's raw data, as project/environment or just environment in this project;"
                 f' "{local.RUN_HISTORY}" for the project\'s run history; md:<database> or a share URL; a local .duckdb'
                 " file (local targets only).",
             },
             "alias": {
                 "type": ["string", "null"],
-                "description": "The name dbt sources use. A flights environment has its own, and run history is"
+                "description": "The name dbt sources use. Raw data has its own, and run history is"
                 " duckbuild.",
             },
         },
@@ -1678,7 +1698,15 @@ SOURCE_DATABASES = {
 ENVIRONMENT_CHANGES = {
     "follows": {"type": "string", "enum": ["release", "prerelease", "branch", "tag"]},
     "ref_name": {"type": "string", "description": "The branch or tag, when it follows one."},
-    "database": {"type": "string", "description": "Where it builds, or where its flights write."},
+    "database": {
+        "type": ["string", "null"],
+        "description": "The target database, where dbt builds; null if it runs no dbt.",
+    },
+    "raw_database": {
+        "type": ["string", "null"],
+        "description": "Where its flights write; null if it has none.",
+    },
+    "source_name": {"type": "string", "description": "What dbt sources call its raw database."},
     "schema": {
         "type": ["string", "null"],
         "description": "The schema dbt builds into; null for dbt's default.",
@@ -1687,7 +1715,7 @@ ENVIRONMENT_CHANGES = {
     "dbt_target": {"type": "string"},
     "dbt_version": {
         "type": ["string", "null"],
-        "description": "dbt environments: a pinned version, e.g. 2.0.11, or null.",
+        "description": "With a target database: a pinned version, e.g. 2.0.11, or null.",
     },
     "threads": {"type": "integer", "description": "A local environment's threads."},
     "targets": {
@@ -1702,7 +1730,7 @@ ENVIRONMENT_CHANGES = {
                 "default": {"type": "boolean"},
                 "source_databases": {
                     **SOURCE_DATABASES,
-                    "description": "What it reads: the project's flights environment if left out and it has exactly one.",
+                    "description": "What it reads: what production reads if left out.",
                 },
             },
             "required": ["name", "builds_into", "database"],
@@ -1715,22 +1743,21 @@ ENVIRONMENT_CHANGES = {
     },
     "source_databases": {
         **SOURCE_DATABASES,
-        "description": "dbt environments: the source databases it reads, the whole list, replacing what's there."
-        " An empty list reads nothing.",
+        "description": "The source databases a deployed environment's dbt builds read, the whole list, replacing what's"
+        " there. Its own raw database is always read, and isn't in the list.",
     },
     "production": {
         "type": "boolean",
-        "description": "dbt environments: whether it's the project's production. Marking one moves the mark from the"
+        "description": "Whether it's the project's production. Marking one moves the mark from the"
         " environment that had it.",
     },
     "for_viewers": {
         "type": "boolean",
-        "description": "dbt environments: whether viewers see its jobs' health and when its data was last built.",
+        "description": "Whether viewers see its jobs' health and when its data was last built.",
     },
     "github_deployments": {
         "type": "boolean",
-        "description": "dbt and flights environments: whether its runs that ship code are reported to GitHub as"
-        " deployments.",
+        "description": "Whether its runs that ship code are reported to GitHub as deployments.",
     },
     "alert_recipients": {
         "type": "array",
@@ -1739,20 +1766,20 @@ ENVIRONMENT_CHANGES = {
     },
     "flight_database_key": {
         "type": ["string", "null"],
-        "description": "Flights environments: the config key every deploy sets to its database, such as"
+        "description": "With a raw database: the config key every deploy sets to it, such as"
         " TARGET_DATABASE; null when its flights don't read their database from config.",
     },
     "snapshot_keep_days": {
         "type": "integer",
-        "description": "Flights environments: how many days a deploy's named snapshot keeps its name.",
+        "description": "With a raw database: how many days a deploy's named snapshot keeps its name.",
     },
     "deploy_without_snapshot": {
         "type": "boolean",
-        "description": "Flights environments: whether a deploy goes ahead when it can't take a snapshot first.",
+        "description": "With a raw database: whether a deploy goes ahead when it can't take a snapshot first.",
     },
     "pr_flight_minutes": {
         "type": "integer",
-        "description": "Flights environments: the longest a pull request's run of a changed flight may take.",
+        "description": "With a raw database: the longest a pull request's run of a changed flight may take.",
     },
 }
 
@@ -1761,40 +1788,37 @@ def _flights_id(call: Call, env: dict[str, Any], value: str) -> int:
     project, _, slug = value.rpartition("/")
     row = call.conn.execute(
         "select e.id, e.project_id from environments e join projects p on p.id = e.project_id"
-        " where p.slug = %s and e.slug = %s and e.kind = 'flights'",
+        " where p.slug = %s and e.slug = %s and e.raw_database is not null",
         (project or env["project_slug"], slug),
     ).fetchone()
     if row is None or not call.identity.sees(row["project_id"]):
-        raise ToolError("invalid", f"There's no flights environment {value}.")
+        raise ToolError("invalid", f"There's no environment {value} with raw data.")
     return row["id"]
 
 
 def _sources(call: Call, env: dict[str, Any]) -> list[dict[str, Any]] | None:
-    """The source databases to give a dbt environment, or None to leave them."""
+    """The source databases to give a deployed environment, or None to leave them."""
     if "source_databases" not in call.args:
         return None
-    if env["kind"] not in ingest.READING:
-        raise ToolError(
-            "invalid", "source_databases: only a dbt environment has its own; a local one's targets do."
-        )
+    if env["kind"] == "local":
+        raise ToolError("invalid", "source_databases: a local environment's targets each have their own.")
     rows = local.parse_sources(call.args["source_databases"] or [])
     for source in rows:
         if flights := source.pop("flights"):
             source["reads_from_id"] = _flights_id(call, env, flights)
     if any(r["reads"] == "file" for r in rows):
         raise ToolError("invalid", "source_databases: only a local environment's targets read local files.")
-    if problems := environments.check_sources(
-        "It", rows, environments.flights_namer(call.conn, env["project_id"])
-    ):
-        raise ToolError("invalid", "source_databases: " + " ".join(problems))
     return rows
 
 
 def _targets(call: Call, env: dict[str, Any]) -> list[dict[str, Any]] | None:
     """The targets to give a local environment, or None to leave them."""
-    given = [k for k in ("database", "schema") if k in call.args]
+    given = [k for k in ("database", "schema", "raw_database", "source_name") if k in call.args]
     if env["kind"] == "local" and given:
-        raise ToolError("invalid", f"{given[0]}: a local environment's targets each have their own.")
+        raise ToolError(
+            "invalid",
+            f"{given[0]}: a local environment only has targets, each with its own database and schema.",
+        )
     if "targets" not in call.args:
         return None
     if env["kind"] != "local":
@@ -1817,7 +1841,7 @@ def _targets(call: Call, env: dict[str, Any]) -> list[dict[str, Any]] | None:
     "update_environment",
     "admin",
     "Change an Environment",
-    "Change an environment's ref, database, schema, dbt target and version, the source databases it reads, whether"
+    "Change an environment's ref, databases, schema, dbt target and version, the source databases it reads, whether"
     " viewers see it and its alert recipients. Only what's given changes. Its connection and token can only be changed in the UI."
     " Returns what changed.",
     {"project": PROJECT, "environment": ENVIRONMENT, **ENVIRONMENT_CHANGES},
@@ -1835,14 +1859,12 @@ def update_environment(call: Call) -> dict[str, Any]:
         "name": env["name"],
         "ref_kind": a.get("follows", env["ref_kind"]),
         "ref_name": a.get("ref_name", env["ref_name"]) or "",
-        "target_database": a.get("database", env["target_database"]),
+        "target_database": a.get("database", env["target_database"]) or "",
+        "raw_database": a.get("raw_database", env["raw_database"]) or "",
         "dbt_target": a.get("dbt_target", env["dbt_target"]) or "",
         "dbt_schema": (a["schema"] or "") if "schema" in a else env["dbt_schema"] or "",
         "dbt_version": (a["dbt_version"] or "") if "dbt_version" in a else env["dbt_version"] or "",
-        "source_name": env["source_name"] or "",
-        "flights_dir": env["flights_dir"],
-        "guides_dir": env["guides_dir"],
-        "dives_dir": env["dives_dir"],
+        "source_name": a.get("source_name", env["source_name"]) or "",
         "threads": str(a.get("threads", env["threads"])),
         "profile_name": a.get("profile_name", env["profile_name"]) or "",
         "production": "on" if a.get("production", env["production"]) else "",
@@ -1858,16 +1880,31 @@ def update_environment(call: Call) -> dict[str, Any]:
         else "",
     }
     values, errs = environments.validate(form, env["kind"])
+    errs = {**environments.in_use_problems(call.conn, env, values), **errs}
     if errs:
         raise _form_errors(errs)
+    if not values["target_database"] and env["kind"] != "local":
+        if sources:
+            raise ToolError(
+                "invalid", "source_databases: it has no target database, so no dbt builds read them."
+            )
+        sources = []
+    if env["kind"] != "local" and (
+        problems := environments.source_problems(
+            call.conn,
+            values,
+            sources if sources is not None else ingest.sources(call.conn, env["id"]),
+            env["project_id"],
+            env["id"],
+        )
+    ):
+        raise ToolError("invalid", "source_databases: " + " ".join(problems))
     changed = {k: {"from": env[k], "to": values[k]} for k in environments.SAVED if env[k] != values[k]}
     changes = [f"{k.replace('_', ' ')}: {v['from']} → {v['to']}" for k, v in changed.items()]
     before = ingest.all_read(call.conn, env)
     if sources is not None and ingest.save_sources(call.conn, env["id"], sources):
         described = local.describe_sources(call.conn, env["project_id"], sources)
-        changes.append(
-            "source databases: " + ", ".join(str(x["source"] or "project's flights") for x in described)
-        )
+        changes.append("source databases: " + ", ".join(str(x["source"]) for x in described))
         environments.saved(call.conn, {**env, **values}, env["project_id"])
         for flights in before:
             reconcile.supersede(call.conn, flights["project_id"])
@@ -1902,6 +1939,7 @@ def update_environment(call: Call) -> dict[str, Any]:
             [*(values[k] for k in environments.SAVED), env["id"]],
         )
         environments.saved(call.conn, {**env, **values}, env["project_id"])
+        environments.redeploy_flights(call.conn, env, values, call.actor_id, via=call.via)
         for flights in before:
             reconcile.supersede(call.conn, flights["project_id"])
         operations.record(
@@ -2015,6 +2053,76 @@ def import_project(call: Call) -> dict[str, Any]:
         "warnings": made["warnings"],
         "result": result,
         "url": _url(call, f"/admin/projects/{project['slug']}"),
+    }
+
+
+@tool(
+    "move_to_environment",
+    "admin",
+    "Move Flights, Guides or Dives",
+    "Move all of an environment's flights, guides or dives to another environment of its project, as the Move pages"
+    " do. Flights need one with a raw database and keep their run history; its next deploy puts them in its"
+    " MotherDuck account, with their schedules paused until they're resumed. Guides and dives need one on the same"
+    " connection. From then on they're deployed or published from what the new environment follows, so check that it"
+    " isn't behind the old one: a release can be older than a branch. Anything gone from the repository stays.",
+    {
+        "project": PROJECT,
+        "environment": ENVIRONMENT | {"description": "The slug of the environment they're in now."},
+        "what": {"type": "string", "enum": list(moves.KINDS), "examples": ["flights"]},
+        "to": {"type": "string", "description": "The other environment's slug.", "examples": ["prod"]},
+        "join_histories": {
+            "type": "boolean",
+            "description": "When the other environment has flights by the same names: join their run histories,"
+            " keeping the other environment's schedules and settings. Default false, which refuses the move.",
+        },
+    },
+    ("environment", "what", "to"),
+    read_only=False,
+    destructive=True,
+)
+def move_to_environment(call: Call) -> dict[str, Any]:
+    env = _environment(call, "deployed")
+    what = call.text("what")
+    if what not in moves.KINDS:
+        raise ToolError("invalid", f"what is one of {', '.join(moves.KINDS)}.")
+    slug = call.text("to")
+    able = moves.destinations(call.conn, env, what)
+    to = next((d for d in able if d["slug"] == slug), None)
+    if to is None:
+        needs = "a raw database" if what == moves.FLIGHTS else f"{env['name']}'s connection"
+        others = ", ".join(d["slug"] for d in able) or "none"
+        raise ToolError(
+            "invalid",
+            f"{slug} can't take them: it has to be another environment of {env['project_name']} with {needs}."
+            f" Those that can: {others}.",
+        )
+    try:
+        with call.conn.transaction():
+            moved = moves.move(
+                call.conn,
+                env,
+                to,
+                what,
+                call.actor_id,
+                join=call.args.get("join_histories") is True,
+                via=call.via,
+            )
+    except moves.SameNames as e:
+        raise ToolError(
+            "conflict",
+            f"{to['name']} already has {', '.join(e.names)}. Pass join_histories to join their run histories.",
+        ) from e
+    except moves.CantMove as e:
+        raise ToolError("conflict", str(e)) from e
+    then = "deployed there by its next deploy" if what == moves.FLIGHTS else "published by its next publish"
+    return {
+        "project": env["project_slug"],
+        "what": what,
+        "from": env["slug"],
+        "to": to["slug"],
+        "moved": moved,
+        "result": f"Moved to {to['name']}. They're {then}, from its {_follows(to)}.",
+        "url": _url(call, f"/{env['project_slug']}/{to['slug']}"),
     }
 
 
@@ -2138,7 +2246,7 @@ def _flight_url(call: Call, env: dict[str, Any], name: str) -> str:
 
 
 def _flight(call: Call) -> tuple[dict[str, Any], dict[str, Any]]:
-    env = _environment(call, ("flights",))
+    env = _environment(call, "flights")
     name = call.text("flight")
     if not name:
         raise ToolError("invalid", "flight is required.")
@@ -2150,23 +2258,22 @@ def _flight(call: Call) -> tuple[dict[str, Any], dict[str, Any]]:
     return env, flight
 
 
-def _flight_run(call: Call) -> tuple[dict[str, Any], dict[str, Any]]:
+def _flight_run(call: Call) -> dict[str, Any]:
     run_id = call.required_number("flight_run_id")
     run = call.conn.execute(
-        "select r.*, f.name as flight_name, f.environment_id, e.project_id, e.slug, p.slug as project_slug"
-        " from flight_runs r join flights f on f.id = r.flight_id join environments e on e.id = f.environment_id"
-        " join projects p on p.id = e.project_id where r.id = %s",
+        "select r.*, p.slug as project_slug from flight_runs r join projects p on p.id = r.project_id where r.id = %s",
         (run_id,),
     ).fetchone()
     if run is None or not call.identity.sees(run["project_id"]):
         raise ToolError("not_found", f"There's no flight run {run_id}. list_flight_runs shows them.")
-    return run, {"project_slug": run["project_slug"], "slug": run["slug"]}
+    return run
 
 
-def _flight_run_summary(call: Call, env: dict[str, Any], name: str, r: dict[str, Any]) -> dict[str, Any]:
+def _flight_run_summary(call: Call, r: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": r["id"],
         "run_number": r["run_number"],
+        "environment": r["environment_slug"],
         "pull_request": None,
         "status": r["status"],
         "scheduled": r["is_scheduled"],
@@ -2177,20 +2284,21 @@ def _flight_run_summary(call: Call, env: dict[str, Any], name: str, r: dict[str,
         "created_at": r["created_at"],
         "started_at": r["started_at"],
         "ended_at": r["ended_at"],
-        "url": f"{_flight_url(call, env, name)}/runs/{r['id']}",
+        "url": _url(call, f"/runs/flights/{r['id']}"),
     }
 
 
 # A pull request's runs of flights, with the pull request each one's check was for.
 PR_FLIGHT_RUNS = (
-    "select x.*, r.pr_number, r.project_id from pull_request_flight_runs x join runs r on r.id = x.run_id"
+    "select x.*, r.pr_number, r.project_id, e.slug as environment_slug from pull_request_flight_runs x"
+    " join runs r on r.id = x.run_id join environments e on e.id = r.environment_id"
 )
 
 
 def _pr_flight_run_summary(call: Call, r: dict[str, Any]) -> dict[str, Any]:
     run = {**r, "is_scheduled": False, "started_by": None}
     return {
-        **_flight_run_summary(call, {"project_slug": "", "slug": ""}, r["name"], run),
+        **_flight_run_summary(call, run),
         "pull_request": r["pr_number"],
         "url": _url(call, f"/runs/{r['run_id']}/flights/{r['id']}"),
     }
@@ -2200,19 +2308,19 @@ def _pr_flight_run_summary(call: Call, r: dict[str, Any]) -> dict[str, Any]:
     "list_flights",
     "read",
     "List Flights",
-    "The flights a flights environment deploys, with each one's version, latest run and schedules. A flight that's"
+    "The flights an environment deploys, with each one's version, latest run and schedules. A flight that's"
     " no longer in the repository stays deployed in MotherDuck and shows missing_since.",
     {"project": PROJECT, "environment": ENVIRONMENT},
     ("environment",),
     read_only=True,
 )
 def list_flights(call: Call) -> dict[str, Any]:
-    env = _environment(call, ("flights",))
+    env = _environment(call, "flights")
     rows = call.conn.execute(
         "select f.*, r.id as run_id, r.status as last_status,"
         " coalesce(r.started_at, r.created_at) as last_run_at from flights f"
         " left join lateral (select * from flight_runs x where x.flight_id = f.id"
-        "   order by x.run_number desc nulls first, x.id desc limit 1) r on true"
+        "   order by x.run_number is null desc, coalesce(x.started_at, x.created_at) desc, x.id desc limit 1) r on true"
         " where f.environment_id = %s order by lower(f.name)",
         (env["id"],),
     ).fetchall()
@@ -2229,7 +2337,7 @@ def list_flights(call: Call) -> dict[str, Any]:
             {
                 "name": f["name"],
                 "path": f["path"],
-                "motherduck_id": str(f["flight_id"]),
+                "motherduck_id": str(f["flight_id"]) if f["flight_id"] else None,
                 "version": f["version"],
                 "deployed_sha": f["deployed_sha"],
                 "deployed_at": f["deployed_at"],
@@ -2269,7 +2377,7 @@ def list_flights(call: Call) -> dict[str, Any]:
 def list_flight_runs(call: Call) -> dict[str, Any]:
     if (number := call.number("pull_request", None, 1)) is not None:
         # A flight the pull request adds isn't deployed yet, so it's found by its runs alone.
-        env = _environment(call, ("flights",))
+        env = _environment(call, "flights")
         name = call.text("flight")
         rows = call.conn.execute(
             f"{PR_FLIGHT_RUNS} where r.environment_id = %s and r.pr_number = %s and x.name = %s"
@@ -2277,14 +2385,15 @@ def list_flight_runs(call: Call) -> dict[str, Any]:
             (env["id"], number, name, _limit(call)),
         ).fetchall()
         return {"flight": name, "runs": [_pr_flight_run_summary(call, r) for r in rows]}
-    env, flight = _flight(call)
+    _, flight = _flight(call)
     rows = call.conn.execute(
-        "select * from flight_runs where flight_id = %s order by run_number desc nulls first, id desc limit %s",
+        "select * from flight_runs where flight_id = %s order by run_number is null desc,"
+        " coalesce(started_at, created_at) desc, id desc limit %s",
         (flight["id"], _limit(call)),
     ).fetchall()
     return {
         "flight": flight["name"],
-        "runs": [_flight_run_summary(call, env, flight["name"], r) for r in rows],
+        "runs": [_flight_run_summary(call, r) for r in rows],
     }
 
 
@@ -2306,9 +2415,9 @@ def get_flight_run(call: Call) -> dict[str, Any]:
     if run is not None and call.identity.sees(run["project_id"]):
         name, summary = run["name"], _pr_flight_run_summary(call, run)
     else:
-        run, env = _flight_run(call)
+        run = _flight_run(call)
         name = run["flight_name"]
-        summary = _flight_run_summary(call, env, name, run)
+        summary = _flight_run_summary(call, run)
     return {
         "flight": name,
         **summary,
@@ -2324,7 +2433,7 @@ def get_flight_run(call: Call) -> dict[str, Any]:
     "deploy_flights",
     "operate",
     "Deploy Flights",
-    "Queue a deploy of a flights environment: it checks out what the environment follows and pushes each flight"
+    "Queue a deploy of an environment's flights, without a job: it checks out what the environment follows and pushes each flight"
     " that differs from what's in MotherDuck, as the environment's MotherDuck account. A deploy already waiting is"
     " returned instead of queueing another. Follow it with get_run.",
     {"project": PROJECT, "environment": ENVIRONMENT},
@@ -2333,7 +2442,7 @@ def get_flight_run(call: Call) -> dict[str, Any]:
     open_world=True,
 )
 def deploy_flights(call: Call) -> dict[str, Any]:
-    env = _environment(call, ("flights",))
+    env = _environment(call, "flights")
     run_id, new = operations.deploy_flights(call.conn, env["id"], "manual", call.actor_id, call.via)
     return {
         "run_id": run_id,
@@ -2348,7 +2457,7 @@ def deploy_flights(call: Call) -> dict[str, Any]:
     "preview_flights_deploy",
     "operate",
     "Preview a Flights Deploy",
-    "Queue a preview of a flights environment's deploy: it checks out what the environment follows and lists, flight"
+    "Queue a preview of deploying an environment's flights: it checks out what the environment follows and lists, flight"
     " by flight, what a deploy would change (fields, config keys with old and new values, grants, and whether it"
     " would run). It changes nothing in MotherDuck. Follow it with get_run.",
     {"project": PROJECT, "environment": ENVIRONMENT},
@@ -2357,7 +2466,7 @@ def deploy_flights(call: Call) -> dict[str, Any]:
     open_world=True,
 )
 def preview_flights_deploy(call: Call) -> dict[str, Any]:
-    env = _environment(call, ("flights",))
+    env = _environment(call, "flights")
     run_id = operations.preview_flights(call.conn, env["id"], call.actor_id, call.via)
     return {"run_id": run_id, "result": "Queued a preview.", "url": _url(call, f"/runs/{run_id}")}
 
@@ -2366,7 +2475,7 @@ def preview_flights_deploy(call: Call) -> dict[str, Any]:
     "list_guides",
     "read",
     "List Guides",
-    "The guides a guides environment publishes to MotherDuck, each with the file it comes from, its topic (the"
+    "The guides an environment publishes to MotherDuck, each with the file it comes from, its topic (the"
     " file's folder), who it's shared with and the version published. A guide that's no longer in the repository"
     " stays in MotherDuck and shows missing_since.",
     {"project": PROJECT, "environment": ENVIRONMENT},
@@ -2374,7 +2483,7 @@ def preview_flights_deploy(call: Call) -> dict[str, Any]:
     read_only=True,
 )
 def list_guides(call: Call) -> dict[str, Any]:
-    env = _environment(call, ("guides",))
+    env = _environment(call, "deployed")
     rows = call.conn.execute(
         "select * from guides where environment_id = %s order by topic nulls first, lower(title)",
         (env["id"],),
@@ -2404,7 +2513,7 @@ def list_guides(call: Call) -> dict[str, Any]:
     "publish_guides",
     "operate",
     "Publish Guides",
-    "Queue a publish of a guides environment: it checks out what the environment follows, checks every guide, and"
+    "Queue a publish of the guides from an environment, without a job: it checks out what the environment follows, checks every guide, and"
     " publishes each one that differs from MotherDuck, as the environment's MotherDuck account. A mistake in any"
     " guide publishes none. A publish already waiting is returned instead of queueing another. Follow it with"
     " get_run.",
@@ -2414,7 +2523,7 @@ def list_guides(call: Call) -> dict[str, Any]:
     open_world=True,
 )
 def publish_guides(call: Call) -> dict[str, Any]:
-    env = _environment(call, ("guides",))
+    env = _environment(call, "deployed")
     run_id, new = operations.publish_guides(call.conn, env["id"], "manual", call.actor_id, call.via)
     return {
         "run_id": run_id,
@@ -2429,7 +2538,7 @@ def publish_guides(call: Call) -> dict[str, Any]:
     "list_dives",
     "read",
     "List Dives",
-    "The dives a dives environment publishes to MotherDuck, each with the folder it comes from, its status, who"
+    "The dives an environment publishes to MotherDuck, each with the folder it comes from, its status, who"
     " it's shared with and the version published. A dive that's no longer in the repository stays in MotherDuck"
     " and shows missing_since.",
     {"project": PROJECT, "environment": ENVIRONMENT},
@@ -2437,7 +2546,7 @@ def publish_guides(call: Call) -> dict[str, Any]:
     read_only=True,
 )
 def list_dives(call: Call) -> dict[str, Any]:
-    env = _environment(call, ("dives",))
+    env = _environment(call, "deployed")
     rows = call.conn.execute(
         "select * from dives where environment_id = %s order by lower(title), path", (env["id"],)
     ).fetchall()
@@ -2466,7 +2575,7 @@ def list_dives(call: Call) -> dict[str, Any]:
     "publish_dives",
     "operate",
     "Publish Dives",
-    "Queue a publish of a dives environment: it checks out what the environment follows, checks every dive, and"
+    "Queue a publish of the dives from an environment, without a job: it checks out what the environment follows, checks every dive, and"
     " publishes each one that differs from MotherDuck, as the environment's MotherDuck account. A mistake in any"
     " dive publishes none. A publish already waiting is returned instead of queueing another. Follow it with"
     " get_run.",
@@ -2476,7 +2585,7 @@ def list_dives(call: Call) -> dict[str, Any]:
     open_world=True,
 )
 def publish_dives(call: Call) -> dict[str, Any]:
-    env = _environment(call, ("dives",))
+    env = _environment(call, "deployed")
     run_id, new = operations.publish_dives(call.conn, env["id"], "manual", call.actor_id, call.via)
     return {
         "run_id": run_id,
@@ -2491,7 +2600,7 @@ def publish_dives(call: Call) -> dict[str, Any]:
     "refresh_docs",
     "operate",
     "Refresh Docs",
-    "Queue a docs refresh of a dbt environment: a maintenance task that checks out what the environment follows,"
+    "Queue a docs refresh of an environment that builds with dbt: a maintenance task that checks out what the environment follows,"
     " parses the project and rebuilds its docs site, without running a job. A refresh or a run already waiting"
     " there is returned instead of queueing another, since it rebuilds the docs from the newest commit too.",
     {"project": PROJECT, "environment": ENVIRONMENT},
@@ -2499,7 +2608,7 @@ def publish_dives(call: Call) -> dict[str, Any]:
     read_only=False,
 )
 def refresh_docs(call: Call) -> dict[str, Any]:
-    env = _environment(call, ("dbt",))
+    env = _environment(call, "dbt")
     waiting = tasks.docs_waiting(call.conn, env["id"])
     what, number = waiting or (
         "task",
@@ -2551,7 +2660,7 @@ def run_flight(call: Call) -> dict[str, Any]:
     idempotent=True,
 )
 def cancel_flight_run(call: Call) -> dict[str, Any]:
-    run, _ = _flight_run(call)
+    run = _flight_run(call)
     outcome = operations.cancel_flight_run(call.conn, run["id"], call.actor_id, call.via)
     return {
         "flight_run_id": run["id"],

@@ -1,4 +1,4 @@
-{#- Run Command: one dbt command, run once in a dbt environment without a job. `command` holds what was sent (its
+{#- Run Command: one dbt command, run once in an environment without a job. `command` holds what was sent (its
     environment as an id or a slug) and `command_errors` what's wrong with it. htmx swaps the form back in with its
     errors, and the server sends the browser on to the run once it's queued. -#}
 {%- set command = command or {} -%}

@@ -295,6 +295,7 @@ def test_a_failed_runs_landings_are_built_by_the_next(worker, sql, keys, repo):
     follow(worker)
     first, _ = builds.run()
     sql.execute("update runs set status = 'failed' where id = %s", (first,))
+    sql.execute("update run_steps set status = 'failed' where run_id = %s", (first,))
 
     account.add_run("orders", "SUCCEEDED", exit_code=0, lines=["@flight-run a ok effect=table:main.items"])
     follow(worker)
@@ -323,9 +324,10 @@ def test_a_schedule_skips_when_nothing_landed(worker, sql, keys, repo):
     assert Scheduler(worker.settings, now=lambda: now).tick(sql) == 1
     first = sql.execute("select id from runs where job_id = %s", (job_id,)).fetchone()["id"]
     sql.execute(
-        "update runs set status = 'success', started_at = %s where id = %s",
-        (now - timedelta(minutes=1), first),
+        "update runs set status = 'success', started_at = %s, finished_at = %s where id = %s",
+        (now - timedelta(minutes=1), now, first),
     )
+    sql.execute("update run_steps set status = 'success' where run_id = %s", (first,))
 
     due_now()
     Scheduler(worker.settings, now=lambda: now).tick(sql)

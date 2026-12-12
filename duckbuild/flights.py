@@ -1,6 +1,6 @@
 """Flights in a repository, and how they compare with what's deployed in MotherDuck.
 
-A flights environment deploys every directory under its flights directory that has a flight.metadata.json,
+A Deploy Flights step deploys every directory under the project's flights directory that has a flight.metadata.json,
 in the layout the motherduck CLI reads: main.py, an optional requirements.txt and chart.mmd, and the metadata
 file. The repository decides what it states. A field the metadata leaves out keeps whatever MotherDuck has, so
 a flight's settings can still be changed there. Schedules don't come from the repository at all: pushing a

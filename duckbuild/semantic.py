@@ -2,7 +2,7 @@
 
 A project has no semantic layer until an admin turns it on by choosing two things on the project's settings:
 
-- the dbt environment it serves, usually production. Its metrics come from the semantic manifest of that
+- the environment it serves, usually production. Its metrics come from the semantic manifest of that
   environment's latest successful build, so they always match what's in its database.
 - the connection queries run as. The environment's own reads its database directly. Another one reads through a
   share Duckbuild keeps of that database (`<database>_semantic`), which reconcile grants to the connection's
@@ -67,10 +67,10 @@ def settings_for(conn: Conn, project_id: int) -> dict[str, Any]:
 
 
 def environment_choices(conn: Conn, project_id: int) -> list[dict[str, Any]]:
-    """The environments a project's semantic layer can serve: its dbt environments."""
+    """The environments a project's semantic layer can serve: those that build with dbt."""
     return conn.execute(
-        "select id, slug, name, connection_id, production from environments where project_id = %s and kind = 'dbt'"
-        " order by production desc, lower(name)",
+        "select id, slug, name, connection_id, production from environments where project_id = %s"
+        " and target_database is not null order by production desc, lower(name)",
         (project_id,),
     ).fetchall()
 
@@ -94,7 +94,9 @@ def validate(conn: Conn, project_id: int, form: dict[str, str]) -> tuple[dict[st
         values["semantic_connection_id"] = None
         return values, errs
     if values["semantic_environment_id"] not in {e["id"] for e in environment_choices(conn, project_id)}:
-        errs["semantic_environment_id"] = "Choose one of this project's dbt environments, or none."
+        errs["semantic_environment_id"] = (
+            "Choose one of this project's environments that build with dbt, or none."
+        )
     if values["semantic_connection_id"] not in {c["id"] for c in connection_choices(conn)}:
         errs["semantic_connection_id"] = "Choose the connection queries run as."
     if values["semantic_tables"] not in TABLES:

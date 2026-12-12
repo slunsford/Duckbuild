@@ -11,7 +11,7 @@ from duckbuild.worker.errors import RunError
 from tests.conftest import git
 from tests.test_ci import deliver, github_setup, hub, pem, pull_request  # noqa: F401 (fixtures)
 from tests.test_ingest import add_connection, env_row
-from tests.test_worker import TOKEN, log_text, make_env, run_row
+from tests.test_worker import TOKEN, log_text, make_env, run_row, shipping_job, task_log
 
 
 class FakeAccount:
@@ -103,7 +103,6 @@ def remove(repo: Path, path: str) -> None:
 
 def guides_env(sql, keys, slug="guides", **overrides) -> int:
     values = {
-        "kind": "guides",
         "target_database": None,
         "dbt_target": None,
         "dbt_version": None,
@@ -404,64 +403,76 @@ def test_a_guide_that_fails_doesnt_stop_the_rest(worker, sql, keys, repo):
     assert sql.execute("select count(*) as n from guides").fetchone()["n"] == 0
 
 
-def test_a_push_publishes_the_guides_environments_following_it(sql, keys):
+def test_a_push_starts_the_jobs_that_publish_guides(sql, keys):
     env_id = guides_env(sql, keys)
     project = sql.execute("select project_id from environments where id = %s", (env_id,)).fetchone()[
         "project_id"
     ]
+    shipping_job(sql, env_id, "publish guides")
     status, message = gitevents.push(sql, project, {"ref": "refs/heads/main", "after": "abc1234"})
-    assert status == "done" and "Publishing the guides of 1 environment." in message
+    assert status == "done" and "queued 1 of 1 job." in message
+    # One still waiting covers the next push too.
     status, message = gitevents.push(sql, project, {"ref": "refs/heads/main", "after": "def5678"})
-    assert "(1 already waiting)" in message
-    runs = sql.execute("select trigger, kind from runs where environment_id = %s", (env_id,)).fetchall()
-    assert runs == [{"trigger": "git", "kind": "publish"}]
+    assert "queued 0 of 1 job." in message
+    runs = sql.execute(
+        "select r.trigger, r.kind, s.kind as step from runs r join run_steps s on s.run_id = r.id where r.environment_id = %s",
+        (env_id,),
+    ).fetchall()
+    assert runs == [{"trigger": "git", "kind": "job", "step": "publish_guides"}]
 
 
 # The UI
 
 
-def test_a_guides_environment_from_the_form(admin, sql, worker, repo):
+def test_an_environment_that_only_publishes_guides(admin, sql, worker, repo):
     browser, _ = admin
     add_connection(browser, name="Guides", account="guides_sa")
     data = {
-        "kind": "guides",
         "name": "Guides",
         "slug": "guides",
         "ref_kind": "branch",
         "ref_name": "main",
         "connection_id": "2",
-        "guides_dir": "/docs/guides/",
-        "target_database": "ignored",
     }
     created = browser.post("/projects/main/environments", data=data, follow_redirects=False)
     assert created.status_code == 303, created.text
     env = env_row(sql, "guides")
-    assert (env["kind"], env["guides_dir"], env["target_database"], env["dbt_target"]) == (
-        "guides",
-        "docs/guides",
+    assert (env["kind"], env["raw_database"], env["target_database"], env["dbt_target"]) == (
+        "deployed",
+        None,
         None,
         None,
     )
-    bad = browser.post("/projects/main/environments", data={**data, "slug": "g2", "guides_dir": "../up"})
-    assert bad.status_code == 422 and "A directory in the repository, such as guides." in bad.text
-
     page = browser.get("/guides")
-    assert "Guides environment" in page.text and "<code>docs/guides/</code>" in page.text
-    assert "Nothing published yet." in page.text and "/guides/publish" in page.text
-    assert "Builds Into" not in page.text and "Attached" not in page.text
+    assert "New Job" in page.text and "Run Command" not in page.text
     assert "/guides/settings/databases" not in browser.get("/guides/settings").text
     assert browser.get("/guides/settings/databases").status_code == 404
-    listed = browser.get("/environments").text
-    assert "fa-book-open" in listed and "Publishes <code>docs/guides/</code>" in listed
+    # It has no target database, so its jobs publish and run no dbt.
+    refused = browser.post("/guides/jobs", data={"name": "Build", "steps": ["build"], "enabled": "on"})
+    assert refused.status_code == 422 and "Guides has no target database" in refused.text
+    made = browser.post(
+        "/guides/jobs",
+        data={
+            "name": "Publish",
+            "steps": ["publish guides"],
+            "enabled": "on",
+            "on_merges_and_releases": "on",
+        },
+        follow_redirects=False,
+    )
+    assert made.status_code == 303, made.text
+    page = browser.get("/guides")
+    assert "Nothing published yet." in page.text and "<code>guides/</code>" in page.text
 
     # Reconcile has nothing to read for it.
     from duckbuild import reconcile
 
     assert [e["slug"] for e in reconcile.load_environments(sql, env["project_id"])] == []
 
-    published = browser.post("/guides/publish", follow_redirects=False)
+    published = browser.post("/guides/guides/publish", follow_redirects=False)
     run_id = int(published.headers["location"].rsplit("/", 1)[1])
-    assert sql.execute("select kind from runs where id = %s", (run_id,)).fetchone()["kind"] == "publish"
+    step = sql.execute("select kind from run_steps where run_id = %s", (run_id,)).fetchone()
+    assert step == {"kind": "publish_guides"}
     assert "Publish Guides" in browser.get("/guides").text
 
 
@@ -472,7 +483,6 @@ def test_a_dropped_guide_is_deleted_only_when_a_person_asks(admin, sql, worker, 
     browser.post(
         "/projects/main/environments",
         data={
-            "kind": "guides",
             "name": "Guides",
             "slug": "guides",
             "ref_kind": "branch",
@@ -498,8 +508,8 @@ def test_a_dropped_guide_is_deleted_only_when_a_person_asks(admin, sql, worker, 
     assert asked.status_code == 303
     assert "Deleting" in browser.get("/guides").text
     assert worker.run_once()
-    run_id = int(asked.headers["location"].rsplit("/", 1)[1])
-    log = log_text(sql, run_id)
+    task_id = int(asked.headers["location"].rsplit("/", 1)[1])
+    log = task_log(sql, task_id)
     assert "Deleted joins.md (Joins) from MotherDuck, as" in log
     assert account.deleted == [str(joins["guide_id"])]
     assert sql.execute("select count(*) as n from guides where path = 'joins.md'").fetchone()["n"] == 0
@@ -583,6 +593,7 @@ def test_a_pull_request_checks_its_guides_and_says_what_would_change(
     account = FakeAccount()
     worker.guide_api = account.open
     env_id = guides_env(sql, keys, name="Guides")
+    shipping_job(sql, env_id, "publish guides")
     write(repo, "revenue/nrr.md", NRR)
     write(repo, "joins.md", "# Joins\n")
     publish(worker, sql, env_id)
@@ -614,7 +625,7 @@ def test_a_pull_request_checks_its_guides_and_says_what_would_change(
     assert done["conclusion"] == "success" and done["output"]["title"] == "3 guides would change"
     assert "| Churn `churn.md` | New |" in done["output"]["summary"]
     [comment] = hub.to("/issues/7/comments", "POST")
-    assert "#### Guides: Guides" in comment["body"] and "3 guides would change" in comment["body"]
+    assert "#### Guides" in comment["body"] and "3 guides would change" in comment["body"]
     assert "| Guides | ✅ Passed |" in comment["body"]
 
     # A broken guide fails the check, and a newer commit replaces the waiting check.
@@ -631,7 +642,7 @@ def test_a_pull_request_checks_its_guides_and_says_what_would_change(
 
 def test_a_forks_guides_are_checked_too(app, sql, keys, worker, hub, github_setup, repo):  # noqa: F811
     worker.guide_api = FakeAccount().open
-    guides_env(sql, keys)
+    shipping_job(sql, guides_env(sql, keys), "publish guides")
     sha = guides_branch(repo, "forked", {"nrr.md": "# NRR\n"})
     deliver(app, pull_request("opened", sha, head_repo="stranger/analytics"))
     worker.process_webhooks()

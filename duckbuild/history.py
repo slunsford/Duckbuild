@@ -27,7 +27,7 @@ def environment_choices(conn: Conn, project_id: int) -> list[dict[str, Any]]:
     return conn.execute(
         "select e.id, e.slug, e.name, e.kind, c.name as connection_name from environments e"
         " join connections c on c.id = e.connection_id"
-        " where e.project_id = %s and e.kind in ('dbt', 'flights') order by e.production desc, lower(e.name)",
+        " where e.project_id = %s and num_nonnulls(e.target_database, e.raw_database) > 0 order by e.production desc, lower(e.name)",
         (project_id,),
     ).fetchall()
 
@@ -38,7 +38,7 @@ def validate(conn: Conn, project_id: int, form: dict[str, str]) -> tuple[dict[st
     chosen = values["history_environment_id"]
     if chosen is not None and chosen not in {e["id"] for e in environment_choices(conn, project_id)}:
         return values, {
-            "history_environment_id": "Choose one of the project's dbt or flights environments, or none."
+            "history_environment_id": "Choose one of the project's environments with a database, or none."
         }
     return values, {}
 
@@ -77,8 +77,7 @@ def status(conn: Conn, project_id: int) -> dict[str, Any]:
         " p.history_error as error, p.history_error_at as error_at, p.history_copied_at as copied_at,"
         " (select count(*) from runs r where r.project_id = p.id and r.finished_at is not null"
         "    and r.history_copied_to is distinct from e.connection_id)"
-        " + (select count(*) from flight_runs fr join flights f on f.id = fr.flight_id"
-        "    join environments fe on fe.id = f.environment_id where fe.project_id = p.id"
+        " + (select count(*) from flight_runs fr where fr.project_id = p.id"
         f"    and fr.status in {FINISHED_FLIGHT_RUNS} and fr.history_copied_to is distinct from e.connection_id)"
         " as waiting,"
         " (select count(*) from semantic_queries q where q.project_id = p.id"
@@ -114,7 +113,8 @@ def waiting(conn: Conn, project_id: int, connection_id: int) -> dict[str, list[d
     ).fetchall()
     ids = [r["run_id"] for r in runs]
     steps = conn.execute(
-        "select run_id, position, 'dbt ' || array_to_string(args, ' ') as command, status::text as status,"
+        "select run_id, position, kind, 'dbt ' || nullif(array_to_string(args, ' '), '') as command,"
+        " status::text as status,"
         " exit_code, started_at, finished_at from run_steps where run_id = any(%s) order by run_id, position",
         (ids,),
     ).fetchall()
@@ -125,13 +125,13 @@ def waiting(conn: Conn, project_id: int, connection_id: int) -> dict[str, list[d
         (ids,),
     ).fetchall()
     flight_runs = conn.execute(
-        "select fr.id as flight_run_id, p.slug as project, e.slug as environment, f.name as flight,"
+        "select fr.id as flight_run_id, p.slug as project, fr.environment_slug as environment,"
+        " fr.flight_name as flight,"
         " fr.run_number, fr.status, coalesce(fr.trigger, case when fr.is_scheduled then 'schedule' end) as trigger,"
         " fr.flight_version, fr.started_by, fr.created_at as queued_at, fr.started_at, fr.ended_at as finished_at,"
         " extract(epoch from fr.ended_at - fr.started_at)::double precision as seconds, fr.exit_code, fr.error"
-        " from flight_runs fr join flights f on f.id = fr.flight_id join environments e on e.id = f.environment_id"
-        " join projects p on p.id = e.project_id"
-        f" where e.project_id = %s and fr.status in {FINISHED_FLIGHT_RUNS}"
+        " from flight_runs fr join projects p on p.id = fr.project_id"
+        f" where fr.project_id = %s and fr.status in {FINISHED_FLIGHT_RUNS}"
         " and fr.history_copied_to is distinct from %s order by fr.id limit %s",
         (project_id, connection_id, BATCH),
     ).fetchall()
@@ -180,7 +180,7 @@ def mark_failed(conn: Conn, project_id: int, error: str) -> None:
     )
 
 
-# Reading run history. A dbt environment that lists it among its source databases attaches duckbuild by name, as
+# Reading run history. An environment that lists it among its source databases attaches duckbuild by name, as
 # does a local environment's target. One that runs as another account than the history environment, and every
 # developer, reads it through a share of duckbuild, which Duckbuild keeps and grants to them.
 
@@ -211,7 +211,7 @@ def share_url(conn: Conn, project_id: int) -> str | None:
     return row["url"] if row else None
 
 
-# Environments that list run history: a dbt environment's own rows or a local environment's targets'.
+# Environments that list run history: a deployed environment's own rows or a local environment's targets'.
 _READS_HISTORY = (
     "exists (select from environment_sources s where s.environment_id = r.id and s.reads = 'history'"
     " union all select from environment_targets t join environment_target_sources s on s.target_id = t.id"
@@ -220,13 +220,13 @@ _READS_HISTORY = (
 
 
 def readers(conn: Conn, connection_id: int) -> list[dict[str, Any]]:
-    """The environments, in any project, that read the duckbuild of this account through its share: dbt
+    """The environments, in any project, that read the duckbuild of this account through its share: deployed
     environments that run as another account, and local environments, with their developers."""
     found = conn.execute(
         "select r.id, r.name, r.kind, r.connection_id, c.username from environments r"
         " left join connections c on c.id = r.connection_id join projects p on p.id = r.project_id"
         " join environments h on h.id = p.history_environment_id"
-        f" where h.connection_id = %s and r.kind in ('dbt', 'local') and {_READS_HISTORY}"
+        f" where h.connection_id = %s and {_READS_HISTORY}"
         " and (r.kind = 'local' or r.connection_id <> %s) order by lower(r.name)",
         (connection_id, connection_id),
     ).fetchall()

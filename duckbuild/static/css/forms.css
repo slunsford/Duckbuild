@@ -170,6 +170,7 @@ input[type="radio"] { width: 1rem; height: 1rem; margin: 0; accent-color: var(--
 
   /* A field after a hint paragraph needs air; the last field's own margin would double the padding. */
   .field-hint + .field { margin-top: 1rem; }
+  .field + fieldset { margin-top: 1.5rem; }
   fieldset > .field:last-child, fieldset > .choice-group:last-child { margin-bottom: 0; }
   /* Saved from the save bar, so nothing shows below it. */
   > fieldset:has(+ noscript) { margin-bottom: 0; }
@@ -423,6 +424,8 @@ input[type="radio"] { width: 1rem; height: 1rem; margin: 0; accent-color: var(--
     gap: 0.5rem;
 
     .step-prefix { font-family: var(--font-mono); color: var(--text-muted); }
+    /* A step that isn't a dbt command: just its name, as tall as a field. */
+    .step-name { grid-column: 2 / 4; padding: 0.5rem 0; }
     .field-error { grid-column: 2 / -1; margin: 0; color: var(--danger); font-size: 0.875em; }
     &.is-dragging { opacity: 0.6; }
 
@@ -430,7 +433,13 @@ input[type="radio"] { width: 1rem; height: 1rem; margin: 0; accent-color: var(--
     input { min-width: 0; font-family: var(--font-mono); }
     &.has-error input { border-color: var(--danger); }
   }
+
+  .add-steps { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 }
+
+/* A step is offered only where the chosen environment has the database it needs. */
+body:has([data-job-environment] option[data-raw="no"]:checked) [data-add-step="deploy_flights"],
+body:has([data-job-environment] option[data-target="no"]:checked) [data-add-step="dbt"] { display: none; }
 
 /* A secret that's already set: just a Rotate button, and the field comes up when it's pressed. */
 /* A secret's status with its Rotate button beside it; the button opens the field for a new one below. */

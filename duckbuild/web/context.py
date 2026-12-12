@@ -76,33 +76,43 @@ class Ctx:
 
     @cached_property
     def flights_environments(self) -> int:
-        """How many flights environments the project has. With none there's no Flights tab, and with one a flight
-        needn't say which environment it's in."""
+        """How many environments of the project have flights. With one, a flight needn't say which it's in."""
         if self.project is None:
             return 0
         return self.conn.execute(
-            "select count(*) as n from environments where project_id = %s and kind = 'flights'",
+            "select count(*) as n from environments where project_id = %s and raw_database is not null",
             (self.project["id"],),
         ).fetchone()["n"]
 
     @cached_property
+    def has_flights(self) -> bool:
+        """Whether there's a Flights tab: while an environment has flights, and after, while their runs are kept."""
+        if self.project is None:
+            return False
+        return self.flights_environments > 0 or bool(
+            self.conn.execute(
+                "select 1 from flight_runs where project_id = %s limit 1", (self.project["id"],)
+            ).fetchone()
+        )
+
+    @cached_property
     def command_environments(self) -> list[dict[str, Any]]:
-        """The project's dbt environments, production first: where the Run Command sheet can run, and defer to."""
+        """The project's environments that build with dbt, production first: where the Run Command sheet can run, and defer to."""
         if self.project is None or not self.can("operator"):
             return []
         return self.conn.execute(
-            "select id, slug, name from environments where project_id = %s and kind = 'dbt'"
+            "select id, slug, name from environments where project_id = %s and target_database is not null"
             " order by production desc, name",
             (self.project["id"],),
         ).fetchall()
 
     @cached_property
     def deploy_tabs(self) -> list[tuple[str, str, str]]:
-        """The Deploy page's tabs, as (path, label, icon). Flights is there only while the project has a flights
-        environment."""
+        """The Deploy page's tabs, as (path, label, icon). Flights is there only while the project has flights
+        or their runs."""
         return [
             ("/runs", "Runs", "fa-solid fa-play"),
-            *([("/runs/flights", "Flights", "fa-solid fa-paper-plane")] if self.flights_environments else []),
+            *([("/runs/flights", "Flights", "fa-solid fa-paper-plane")] if self.has_flights else []),
             ("/jobs", "Jobs", "fa-solid fa-list-check"),
             ("/environments", "Environments", "fa-solid fa-layer-group"),
         ]

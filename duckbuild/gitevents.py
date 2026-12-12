@@ -1,5 +1,4 @@
-"""Merge and release jobs: a job runs when the ref its environment follows moves, and a flights environment
-deploys.
+"""Merge and release jobs: a job runs when the ref its environment follows moves.
 
 An environment follows a branch, a tag, or the latest release or prerelease. A push to that branch (which is
 what a merge is), a push of that tag, or a published release starts the environment's jobs that ask for it.
@@ -10,7 +9,7 @@ any newer commit, and another one isn't queued behind it.
 import logging
 from typing import Any, LiteralString
 
-from duckbuild import operations, runs, tasks
+from duckbuild import runs, tasks
 from duckbuild.db import Conn
 
 log = logging.getLogger(__name__)
@@ -65,40 +64,11 @@ def _start(
     conn: Conn, project_id: int, where: LiteralString, params: tuple, why: str, what: str
 ) -> tuple[str, str]:
     jobs = conn.execute(
-        "select j.id, j.name, j.environment_id from jobs j join environments e on e.id = j.environment_id"
+        'select j.id, j.name, j.environment_id, j.steps @> \'[{"kind": "dbt"}]\' as builds'
+        " from jobs j join environments e on e.id = j.environment_id"
         f" where j.on_merges_and_releases and j.enabled and e.project_id = %s and {where} order by j.id",
         (project_id, *params),
     ).fetchall()
-    # Flights environments deploy whenever what they follow moves.
-    deploys = conn.execute(
-        "select e.id from environments e where e.kind = 'flights' and e.project_id = %s"
-        f" and {where} order by e.id",
-        (project_id, *params),
-    ).fetchall()
-    queued = sum(operations.deploy_flights(conn, d["id"], "git", None)[1] for d in deploys)
-    deployed = (
-        f" Deploying the flights of {len(deploys)} environment{'s' if len(deploys) != 1 else ''}"
-        + (f" ({len(deploys) - queued} already waiting)" if queued < len(deploys) else "")
-        + "."
-        if deploys
-        else ""
-    )
-    # So do guides and dives environments, publishing them.
-    publishing = 0
-    for kind, publish in (("guides", operations.publish_guides), ("dives", operations.publish_dives)):
-        publishes = conn.execute(
-            f"select e.id from environments e where e.kind = %s and e.project_id = %s and {where} order by e.id",
-            (kind, project_id, *params),
-        ).fetchall()
-        publishing += len(publishes)
-        queued = sum(publish(conn, g["id"], "git", None)[1] for g in publishes)
-        deployed += (
-            f" Publishing the {kind} of {len(publishes)} environment{'s' if len(publishes) != 1 else ''}"
-            + (f" ({len(publishes) - queued} already waiting)" if queued < len(publishes) else "")
-            + "."
-            if publishes
-            else ""
-        )
     started = 0
     for job in jobs:
         # A run that's still waiting will build the newest commit, so it covers this one. A run that's
@@ -117,27 +87,27 @@ def _start(
                 run_id,
             ),
         )
-    # A dbt environment whose ref moved gets its docs re-rendered from the new commit, even when no job runs on
-    # it: a parse needs no token and writes the manifest the docs are built from.
-    reparsed = _reparse(conn, project_id, where, params, {j["environment_id"] for j in jobs})
+    # An environment that builds with dbt whose ref moved gets its docs re-rendered from the new commit, even when no job builds
+    # on it: a parse needs no token and writes the manifest the docs are built from.
+    reparsed = _reparse(conn, project_id, where, params, {j["environment_id"] for j in jobs if j["builds"]})
     docs = f" Updating the docs of {reparsed} environment{'s' if reparsed != 1 else ''}." if reparsed else ""
     if not jobs:
-        if deploys or publishing or reparsed:
-            return "done", f"{why}:{deployed}{docs}"
+        if reparsed:
+            return "done", f"{why}:{docs}"
         return "ignored", f"No enabled job runs on {what}."
     return (
         "done",
-        f"{why}: queued {started} of {len(jobs)} job{'s' if len(jobs) != 1 else ''}.{deployed}{docs}",
+        f"{why}: queued {started} of {len(jobs)} job{'s' if len(jobs) != 1 else ''}.{docs}",
     )
 
 
 def _reparse(conn: Conn, project_id: int, where: LiteralString, params: tuple, building: set[int]) -> int:
-    """Queue a docs refresh in each dbt environment that follows what moved and has no job building it now.
+    """Queue a docs refresh in each environment with dbt that follows what moved and has no job building it now.
 
     A run or refresh that's already waiting there will check out the new commit and render the docs from it, so
     it covers this one."""
     envs = conn.execute(
-        "select e.id from environments e where e.kind = 'dbt' and e.project_id = %s"
+        "select e.id from environments e where e.target_database is not null and e.project_id = %s"
         f" and {where} order by e.id",
         (project_id, *params),
     ).fetchall()

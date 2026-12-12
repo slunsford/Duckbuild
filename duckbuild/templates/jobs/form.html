@@ -1,6 +1,21 @@
 {% extends "base.html" %}
 {% from "_macros.html" import field, environment_breadcrumbs with context %}
 {% from "_status.html" import job_type %}
+{% macro step_row(line, index=1, err=none) %}
+{%- set kind = step_kinds.get(line) %}
+      <li class="step-row {% if err %}has-error{% endif %}">
+        <button type="button" class="drag-handle" data-drag-step aria-label="Drag to reorder; or focus and use the arrow keys" title="Drag to Reorder"></button>
+        {% if kind %}
+        <span class="step-name">{{ step_labels[kind] }}<input type="hidden" name="steps" value="{{ line }}"></span>
+        {% else %}
+        <label class="step-prefix" for="step-{{ index }}">dbt</label>
+        <input id="step-{{ index }}" name="steps" value="{{ line }}" autocomplete="off" autocapitalize="off"
+               spellcheck="false" placeholder="build --select tag:daily">
+        {% endif %}
+        <button type="button" class="button button-small" data-remove-step aria-label="Remove {{ step_labels[kind] if kind else 'dbt' }} Step">Remove</button>
+        {% if err %}<p class="field-error">{{ err }}</p>{% endif %}
+      </li>
+{%- endmacro %}
 {% block title %}{% if job %}Settings · {{ job.name }}{% else %}New Job{% endif %}{% endblock %}
 {% block content %}
 {% if job %}
@@ -18,7 +33,7 @@
     <div class="field {% if errors.get('environment_id') %}has-error{% endif %}">
       <label for="environment_id">Environment</label>
       <select id="environment_id" name="environment_id" form="job-form" data-job-environment>
-        {% for e in environments %}<option value="{{ e.id }}" data-path="{{ env_url(e.project_slug, e.slug) }}" data-git-kind="{{ 'merge' if e.ref_kind == 'branch' else 'release' }}" data-reads-flights="{{ 'yes' if e.reads_flights else 'no' }}" {% if e.id == job_environment %}selected{% endif %}>{{ e.name }}</option>{% endfor %}
+        {% for e in environments %}<option value="{{ e.id }}" data-path="{{ env_url(e.project_slug, e.slug) }}" data-git-kind="{{ 'merge' if e.ref_kind == 'branch' else 'release' }}" data-reads-flights="{{ 'yes' if e.reads_flights else 'no' }}" data-raw="{{ 'yes' if e.raw_database else 'no' }}" data-target="{{ 'yes' if e.target_database else 'no' }}" {% if e.id == job_environment %}selected{% endif %}>{{ e.name }}</option>{% endfor %}
       </select>
       {% if errors.get('environment_id') %}<p class="field-error">{{ errors.environment_id }}</p>{% endif %}
     </div>
@@ -55,7 +70,7 @@
       <label for="defer_environment_id">Defer To</label>
       <select id="defer_environment_id" name="defer_environment_id">
         <option value="">Don't Defer</option>
-        {% for e in environments %}<option value="{{ e.id }}" {% if values.get('defer_environment_id') == e.id %}selected{% endif %}>{{ e.name }}</option>{% endfor %}
+        {% for e in environments if e.target_database %}<option value="{{ e.id }}" {% if values.get('defer_environment_id') == e.id %}selected{% endif %}>{{ e.name }}</option>{% endfor %}
       </select>
       {% if not values.get('defer_environment_id') and values.get('steps') and 'state:' in values.steps|join(' ') %}<p class="field-hint">Needed for this job's <code>state:</code> selector.</p>{% endif %}
       {% if errors.get('defer_environment_id') %}<p class="field-error">{{ errors.defer_environment_id }}</p>{% endif %}
@@ -65,22 +80,18 @@
 
   <fieldset class="steps-editor {% if errors.get('steps') %}has-error{% endif %}" data-steps>
     <legend>Steps</legend>
-    <p class="field-hint" id="steps-help">dbt commands, run in order, e.g. <code>build --select tag:daily</code>.</p>
     {% if errors.get('steps') %}<p class="field-error">{{ errors.steps }}</p>{% endif %}
     <ol class="step-rows" data-step-rows>
-      {% for step in (values.get('steps') or ['']) %}
-      {% set err = (errors.get('step_errors') or {}).get(loop.index0) %}
-      <li class="step-row {% if err %}has-error{% endif %}">
-        <button type="button" class="drag-handle" data-drag-step aria-label="Drag to reorder; or focus and use the arrow keys" title="Drag to Reorder"></button>
-        <label class="step-prefix" for="step-{{ loop.index }}">dbt</label>
-        <input id="step-{{ loop.index }}" name="steps" value="{{ step }}" autocomplete="off" autocapitalize="off"
-               spellcheck="false" placeholder="build --select tag:daily" aria-describedby="steps-help">
-        <button type="button" class="button button-small" data-remove-step aria-label="Remove Step">Remove</button>
-        {% if err %}<p class="field-error">{{ err }}</p>{% endif %}
-      </li>
-      {% endfor %}
+      {% for step in (values.get('steps') or ['']) %}{{ step_row(step, loop.index, (errors.get('step_errors') or {}).get(loop.index0)) }}{% endfor %}
     </ol>
-    <button type="button" class="button" data-add-step>Add Step</button>
+    <template data-step-template="dbt">{{ step_row("") }}</template>
+    {% if job_kind != "ci" %}{% for line, kind in step_kinds.items() %}<template data-step-template="{{ kind }}">{{ step_row(line) }}</template>{% endfor %}{% endif %}
+    <div class="add-steps">
+      <button type="button" class="button" data-add-step="dbt"><i class="fa-solid fa-plus" aria-hidden="true"></i>dbt Step</button>
+      {% if job_kind != "ci" %}{% for line, kind in step_kinds.items() %}
+      <button type="button" class="button" data-add-step="{{ kind }}"><i class="fa-solid fa-plus" aria-hidden="true"></i>{{ step_labels[kind] }}</button>
+      {% endfor %}{% endif %}
+    </div>
   </fieldset>
 
   {#- A job starts one way, set by its type. Any job can also be started by hand. #}
@@ -95,7 +106,7 @@
   {% endif %}
 
   {% if job_kind == 'scheduled' and environments|selectattr('reads_flights')|list %}
-  {#- Only for an environment that reads a flights environment: hidden while another is chosen. #}
+  {#- Only for an environment that reads raw data: hidden while another is chosen. #}
   <fieldset class="landed-options">
     <legend>Flights</legend>
     <label class="check"><input type="checkbox" name="landed_only" aria-describedby="landed-help" {% if values.get('landed_only') %}checked{% endif %}> Build only sources that landed</label>

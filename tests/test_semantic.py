@@ -474,7 +474,7 @@ def test_export_and_import_keep_the_semantic_layer(admin, sql):
         slug="c2",
         name="C2",
     )
-    assert "isn&#39;t a dbt environment in the file" in broken.text
+    assert "isn&#39;t one in the file with a target database" in broken.text
 
 
 def test_keygen_prints_the_semantic_key_pair(capsys, monkeypatch):

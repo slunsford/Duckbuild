@@ -35,6 +35,6 @@
 {% elif environments %}
 <p class="empty-state">No jobs yet.{% if ctx.can("admin") %} Choose an environment above and add one.{% endif %}</p>
 {% else %}
-<p class="empty-state">Each job runs in a dbt environment, and there isn't one yet.{% if ctx.can("admin") %} <a href="{{ ctx.environments_path() }}/new">Create one</a>.{% endif %}</p>
+<p class="empty-state">Each job runs in an environment, and there isn't one yet.{% if ctx.can("admin") %} <a href="{{ ctx.environments_path() }}/new">Create one</a>.{% endif %}</p>
 {% endif %}
 {% endblock %}

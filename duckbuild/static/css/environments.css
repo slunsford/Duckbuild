@@ -38,18 +38,15 @@
   }
 }
 
-/* Each part of the form shows only for the kinds of environment it names: data-for="dbt local". */
+/* Each part of the form shows only for the types of environment it names, data-for="deployed local", and, in a deployed
+   one, once the database it's about is filled in, data-needs="raw_database". */
 .environment-form {
-  /* Five types, narrower than a job's, so they fit on one row. */
-  .type-cards ul { grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); }
-  /* The flights and guides notes read as part of the branch field's hint above them. */
-  .field + .field-hint[data-for="flights"],
-  .field + .field-hint[data-for="flights"] + .field-hint[data-for="guides"] { margin-top: -0.5rem; }
-  &:is([data-kind="dbt"], :has([name="kind"][value="dbt"]:checked)) [data-for]:not([data-for~="dbt"]),
-  &:is([data-kind="flights"], :has([name="kind"][value="flights"]:checked)) [data-for]:not([data-for~="flights"]),
-  &:is([data-kind="local"], :has([name="kind"][value="local"]:checked)) [data-for]:not([data-for~="local"]),
-  &:is([data-kind="guides"], :has([name="kind"][value="guides"]:checked)) [data-for]:not([data-for~="guides"]),
-  &:is([data-kind="dives"], :has([name="kind"][value="dives"]:checked)) [data-for]:not([data-for~="dives"]) { display: none; }
+  &:is([data-kind="deployed"], :has([name="kind"][value="deployed"]:checked)) {
+    [data-for]:not([data-for~="deployed"]) { display: none; }
+    &:has([name="target_database"]:placeholder-shown) [data-needs="target_database"],
+    &:has([name="raw_database"]:placeholder-shown) [data-needs="raw_database"] { display: none; }
+  }
+  &:is([data-kind="local"], :has([name="kind"][value="local"]:checked)) [data-for]:not([data-for~="local"]) { display: none; }
 
   .profile-import {
     margin: 0 0 1rem;
@@ -80,14 +77,14 @@
     .target-foot { display: flex; align-items: center; justify-content: space-between; }
     .check { margin: 0; }
   }
-  /* Source databases: a target's, or a dbt environment's own. */
+  /* Source databases: a target's, or a deployed environment's own. */
   .source-list {
     .field-title { display: block; margin-bottom: 0.3rem; font-weight: 550; font-size: 0.925rem; }
     ol { display: grid; gap: 0.6rem; margin: 0 0 0.6rem; padding: 0; list-style: none; }
     ol:not(:has(li)) { display: none; }
     > .button { justify-self: start; }
   }
-  /* What it reads, then the database or file and its alias below, if it isn't a flights environment. */
+  /* What it reads, then the database or file and its alias below, if it isn't an environment's raw data. */
   .source-row {
     display: grid;
     grid-template-columns: minmax(0, 3fr) minmax(0, 2fr) 2.5rem;

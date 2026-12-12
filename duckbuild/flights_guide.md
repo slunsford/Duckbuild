@@ -4,7 +4,7 @@ Flights are MotherDuck's Python jobs. Duckbuild deploys them from the repository
 
 ## Files
 
-Each flight is a directory in a flights environment's flights directory (`flights` unless the environment sets another). Any directory with a `flight.metadata.json` is a flight.
+Each flight is a directory in the project's flights directory (`flights` unless the project sets another). Any directory with a `flight.metadata.json` is a flight.
 
 ```text
 flights/

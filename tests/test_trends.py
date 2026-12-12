@@ -53,9 +53,9 @@ def test_trends(sql, keys):
 
 def test_run_time_tile_counts_dbt_unless_another_kind_is_picked(sql, keys):
     prod = make_env(sql, keys)
-    guides = make_env(sql, keys, slug="guides", kind="guides", target_database=None)
+    guides = make_env(sql, keys, slug="guides", target_database=None, dbt_target=None)
     finished(sql, make_job(sql, prod), "success", 0, 600)
-    publish = runs.enqueue(sql, environment_id=guides, steps=[], trigger="git", kind="publish")
+    publish = runs.enqueue(sql, environment_id=guides, steps=[{"kind": "publish_guides"}], trigger="git")
     end = datetime.combine(TODAY, datetime.min.time(), UTC) + timedelta(hours=12)
     sql.execute(
         "update runs set status = 'success', started_at = %s, finished_at = %s where id = %s",

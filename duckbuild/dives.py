@@ -1,6 +1,6 @@
 """Dives in a repository, and how they compare with what's published in MotherDuck.
 
-A dives environment publishes every dive under its dives directory: MotherDuck's React data apps. A dive is a folder
+A Publish Dives step publishes every dive under the project's dives directory: MotherDuck's React data apps. A dive is a folder
 in the layout `motherduck dive init` writes, holding index.tsx (a default-exported React component) and
 dive.metadata.json (its title, description and id). The folder's path is its identity. The metadata can also set
 its status and who can open it. A field the metadata leaves out keeps whatever MotherDuck has; a new dive is shared

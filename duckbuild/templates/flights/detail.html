@@ -10,15 +10,15 @@
     <p class="page-subtitle"><code>{{ flight.path }}</code></p>
   </div>
   <div class="header-actions">
-    <a class="button" href="{{ motherduck_url }}" target="_blank" rel="noopener"><i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>Open in MotherDuck</a>
-    {% if ctx.can("operator") %}
+    {% if motherduck_url %}<a class="button" href="{{ motherduck_url }}" target="_blank" rel="noopener"><i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>Open in MotherDuck</a>{% endif %}
+    {% if ctx.can("operator") and flight.flight_id %}
     <form method="post" action="{{ url }}/run">
       <button class="button"><i class="fa-solid fa-play" aria-hidden="true"></i>Run Now</button>
     </form>
     {% endif %}
     {% if flight.missing_since and not flight.delete_requested_by and ctx.can("admin") %}
     <form method="post" action="{{ url }}/delete" data-confirm>
-      <button class="button button-danger" title="Deletes it from MotherDuck, and its run history here"><i class="fa-solid fa-trash" aria-hidden="true"></i><span class="swap"><span>Delete</span><span>Confirm</span></span></button>
+      <button class="button button-danger" title="Deletes it from MotherDuck; its run history here stays"><i class="fa-solid fa-trash" aria-hidden="true"></i><span class="swap"><span>Delete</span><span>Confirm</span></span></button>
     </form>
     {% endif %}
   </div>
@@ -30,7 +30,7 @@
   <dl class="details">
     <dt>Version</dt><dd>{{ flight.version or "—" }}</dd>
     <dt>Deployed</dt><dd>{% if flight.deployed_at %}{{ datetime(flight.deployed_at) }}{% if flight.deployed_sha %} from <code>{{ flight.deployed_sha[:12] }}</code>{% endif %}{% if flight.deployed_run_id %} by <a href="/runs/{{ flight.deployed_run_id }}">run #{{ flight.deployed_run_id }}</a>{% endif %}{% else %}—{% endif %}</dd>
-    <dt>MotherDuck ID</dt><dd><code>{{ flight.flight_id }}</code></dd>
+    <dt>MotherDuck ID</dt><dd>{% if flight.flight_id %}<code>{{ flight.flight_id }}</code>{% else %}Not deployed to {{ flight.environment_name }} yet{% endif %}</dd>
   </dl>
 </section>
 
@@ -112,6 +112,9 @@
     <thead><tr><th>Run</th><th>Status</th><th>Started</th><th>Took</th><th>Version</th></tr></thead>
     <tbody>
       {% for r in runs %}
+      {% if r.move %}
+      <tr><td colspan="5" class="muted card-head">Moved from {{ r.move.from_environment }} to {{ r.move.to_environment }} {{ datetime(r.move.moved_at) }}</td></tr>
+      {% else %}
       <tr>
         <td class="card-head"><a href="{{ url }}/runs/{{ r.id }}">{% if r.run_number %}#{{ r.run_number }}{% else %}Starting{% endif %}</a></td>
         <td class="card-head">{{ flight_status(r.status) }}</td>
@@ -119,6 +122,7 @@
         <td data-label="Took">{% if r.started_at and r.ended_at %}{{ (r.ended_at - r.started_at).total_seconds()|duration }}{% else %}—{% endif %}</td>
         <td data-label="Version">{{ r.flight_version or "—" }}</td>
       </tr>
+      {% endif %}
       {% endfor %}
     </tbody>
   </table>

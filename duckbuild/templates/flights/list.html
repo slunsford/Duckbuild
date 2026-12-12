@@ -3,8 +3,8 @@
 {% from "_status.html" import environment_icon, flight_status, flight_trigger %}
 {% block title %}Flights{% endblock %}
 {% block content %}
-{#- With one flights environment, its flights and their settings are a button away. #}
-{% if environments|length == 1 %}{% set only = environments[0] %}
+{#- With one environment, its flights and their settings are a button away. #}
+{% if environments|length == 1 and not environments[0].gone %}{% set only = environments[0] %}
 {% call deploy_header("/runs/flights") %}<a class="button" href="{{ env_url(ctx.project.slug, only.slug) }}#flights"><i class="fa-solid fa-layer-group" aria-hidden="true"></i>{{ only.name }}</a>{% endcall %}
 {% else %}{{ deploy_header("/runs/flights") }}{% endif %}
 {#- The filter keeps the environment, and the environment links keep the filter. #}
@@ -12,7 +12,7 @@
 <div class="runs-toolbar">
 {% if environments|length > 1 %}
 <nav class="filter-bar" id="flight-runs-environments" aria-label="Filter by Environment">
-  <a href="/flights{% if kept %}?{{ kept|urlencode }}{% endif %}" {% if not environment %}aria-current="page"{% endif %}>All</a>
+  <a href="/runs/flights{% if kept %}?{{ kept|urlencode }}{% endif %}" {% if not environment %}aria-current="page"{% endif %}>All</a>
   {% for e in environments %}<a href="/runs/flights?{{ ([("environment", e.slug)] + kept)|urlencode }}" {% if e.slug == environment %}aria-current="page"{% endif %}>{{ environment_icon(e) }}{{ e.name }}</a>{% endfor %}
 </nav>
 {% endif %}
@@ -36,8 +36,8 @@
 </form>
 </div>
 
-{#- With one flights environment, every run is in it, so there's no Environment column. #}
-{%- set several = ctx.flights_environments > 1 %}
+{#- With one environment, every run is in it, so there's no Environment column. #}
+{%- set several = environments|length > 1 %}
 {#- The list reads itself again while it sits open (live_region), at this same address. #}
 {%- set here = request.url.path ~ ("?" ~ request.url.query if request.url.query else "") %}
 <div {{ live_region("flight-runs-results", here, active, filtered=True) }}>
@@ -46,10 +46,10 @@
   <tbody>
     {% for r in runs %}
     <tr>
-      <td class="card-head"><a href="{{ r.flight_url }}/runs/{{ r.id }}">{% if r.run_number %}#{{ r.run_number }}{% else %}Starting{% endif %}</a></td>
+      <td class="card-head"><a href="{{ r.url }}">{% if r.run_number %}#{{ r.run_number }}{% else %}Starting{% endif %}</a></td>
       <td class="card-head">{{ flight_status(r.status) }}</td>
-      <td data-label="Flight"><a href="{{ r.flight_url }}">{{ r.flight_name }}</a></td>
-      {% if several %}<td data-label="Environment"><a href="{{ env_url(r.project_slug, r.slug) }}">{{ r.environment_name }}</a></td>{% endif %}
+      <td data-label="Flight">{% if r.flight_url %}<a href="{{ r.flight_url }}">{{ r.flight_name }}</a>{% else %}{{ r.flight_name }}{% endif %}</td>
+      {% if several %}<td data-label="Environment">{% if r.slug %}<a href="{{ env_url(r.project_slug, r.slug) }}">{{ r.environment_name }}</a>{% else %}{{ r.environment_name }}{% endif %}</td>{% endif %}
       <td data-label="Started">{{ flight_trigger(r) }} {{ datetime(r.started_at or r.created_at) }}</td>
       <td data-label="Took">{% if r.started_at and r.ended_at %}{{ (r.ended_at - r.started_at).total_seconds()|duration }}{% endif %}</td>
     </tr>

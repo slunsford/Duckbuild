@@ -121,6 +121,11 @@ class FlightAPI:
         verb, preposition = ("REVOKE", "FROM") if revoke else ("GRANT", "TO")
         self._rows(f"{verb} RUN ON FLIGHT {text(str(flight_id))} {preposition} {target}")
 
+    def secret_names(self) -> set[str]:
+        """The names of the secrets stored in the account, never their values."""
+        rows = self._rows("select name from duckdb_secrets() where storage = 'motherduck'")
+        return {r["name"].lower() for r in rows}
+
     def database_exists(self, name: str) -> bool:
         return bool(self._rows(f"select 1 from md_information_schema.databases where name = {text(name)}"))
 

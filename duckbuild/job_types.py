@@ -1,6 +1,7 @@
 """Starting points for the New job form: a type fills in the steps, trigger and defer target.
 
-CI and merge jobs build only what changed, so both start from `state:modified+` and defer to
+A merge or release job ships the whole pipeline: it deploys the environment's flights, builds, and in production
+publishes guides and dives. CI and merge jobs build only what changed, so both start from `state:modified+` and defer to
 their own environment. Its latest successful run, which a pull request never is, supplies the
 state to compare against, and unbuilt models resolve to its normal target database.
 """
@@ -45,10 +46,25 @@ def fitting(kind: str, env: dict[str, Any]) -> str:
     return (git_kind(env) or kind) if kind in (MERGE, RELEASE) else kind
 
 
+def shipping_steps(env: dict[str, Any]) -> list[str]:
+    """What a merge or release job starts with: flights first, so the models that expect their changes build after
+    them, then guides and dives, so they never describe a model that isn't there yet. Those go out from production
+    only, since they're shared with the organization and another environment's would sit beside the real ones."""
+    return [
+        *(["deploy flights"] if env.get("raw_database") else []),
+        *([CHANGED_ONLY] if env.get("target_database") else []),
+        *(["publish guides", "publish dives"] if env.get("production") or not _builds(env) else []),
+    ]
+
+
+def _builds(env: dict[str, Any]) -> bool:
+    return bool(env.get("raw_database") or env.get("target_database"))
+
+
 def starting_values(kind: str, env: dict[str, Any]) -> dict[str, Any]:
     """The New job form's values for a type. An unknown type is a scheduled job."""
     base: dict[str, Any] = {
-        "steps": ["build"],
+        "steps": ["build"] if env.get("target_database") else shipping_steps(env),
         "enabled": True,
         "pr_isolation": "database",
         "diff_samples": 20,
@@ -68,9 +84,9 @@ def starting_values(kind: str, env: dict[str, Any]) -> dict[str, Any]:
         return {
             **base,
             "name": "Merge Job" if fitting(kind, env) == MERGE else "Release Job",
-            "steps": [CHANGED_ONLY],
+            "steps": shipping_steps(env),
             "on_merges_and_releases": True,
-            "defer_environment_id": env["id"],
+            "defer_environment_id": env["id"] if env.get("target_database") else None,
         }
     return base
 

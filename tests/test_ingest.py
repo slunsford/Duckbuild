@@ -1,4 +1,4 @@
-"""Flights environments, and the dbt environments that read the raw data they hold."""
+"""Environments whose flights hold raw data, and the ones that read it."""
 
 from duckbuild import ingest
 from duckbuild.worker import profiles
@@ -6,13 +6,12 @@ from tests.test_environments import ENV, reads
 from tests.test_reconcile import seen_share
 
 FLIGHTS = {
-    "kind": "flights",
     "name": "Ingest",
     "slug": "ingest",
     "ref_kind": "branch",
     "ref_name": "main",
     "connection_id": "2",
-    "target_database": "ingest",
+    "raw_database": "ingest",
     "source_name": "",
 }
 
@@ -36,7 +35,7 @@ def reading(sql, *slugs, project="main"):
     return reads(*(str(env_row(sql, slug, project)["id"]) for slug in slugs or ("ingest",)))
 
 
-def test_a_flights_environment_holds_raw_data_and_keeps_a_share(admin, sql):
+def test_an_environment_with_flights_holds_raw_data_and_keeps_a_share(admin, sql):
     browser, _ = admin
     add_connection(browser)
     created = browser.post("/projects/main/environments", data=FLIGHTS, follow_redirects=False)
@@ -44,7 +43,7 @@ def test_a_flights_environment_holds_raw_data_and_keeps_a_share(admin, sql):
 
     flights = env_row(sql, "ingest")
     # No dbt settings, and the sources' name defaults to the database's.
-    assert (flights["kind"], flights["dbt_target"], flights["source_name"]) == ("flights", None, "ingest")
+    assert (flights["kind"], flights["dbt_target"], flights["source_name"]) == ("deployed", None, "ingest")
     share = sql.execute(
         "select name, database_name, managed, access, visibility from environment_shares"
     ).fetchone()
@@ -58,11 +57,14 @@ def test_a_flights_environment_holds_raw_data_and_keeps_a_share(admin, sql):
     }
 
     page = browser.get("/ingest").text
-    assert "Flights environment" in page and "New Job" not in page
-    # A flights environment has no jobs, and job forms don't offer it.
-    assert browser.get("/ingest/jobs/new").status_code == 404
+    # It has jobs that deploy its flights, and none that run dbt, which has nowhere to build.
+    assert "New Job" in page and "Run Command" not in page
+    refused = browser.post("/ingest/jobs", data={"name": "Build", "steps": ["build"], "enabled": "on"})
+    assert refused.status_code == 422 and "Ingest has no target database" in refused.text
+    ship = {"name": "Deploy", "steps": ["deploy flights"], "enabled": "on", "on_merges_and_releases": "on"}
+    assert browser.post("/ingest/jobs", data=ship, follow_redirects=False).status_code == 303
     browser.post("/projects/main/environments", data=ENV)
-    assert ">Ingest</option>" not in browser.get("/prod/jobs/new").text
+    assert "Production has no raw database" in browser.post("/prod/jobs", data=ship).text
 
     # Duckbuild keeps the share, so it can't be removed or changed by hand. People can still be granted.
     owned = "/ingest/owned"
@@ -75,7 +77,7 @@ def test_a_flights_environment_holds_raw_data_and_keeps_a_share(admin, sql):
     )
 
     # Moving it to another database keeps a share of that one, and the old share's drop waits for a person.
-    browser.post("/ingest", data={**FLIGHTS, "target_database": "raw"})
+    browser.post("/ingest", data={**FLIGHTS, "raw_database": "raw"})
     shares = sql.execute(
         "select name, removed_at is not null as removed from environment_shares order by id"
     ).fetchall()

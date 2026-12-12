@@ -622,7 +622,7 @@ def test_a_token_limited_to_some_projects_sees_nothing_of_the_others(app, admin,
         f"/projects/{other['slug']}/environments", data={**ENV, "slug": "fin", "target_database": "fin_prod"}
     )
     other_job = sql.execute(
-        "insert into jobs (environment_id, name, steps) select id, 'Theirs', '{build}' from environments"
+        'insert into jobs (environment_id, name, steps) select id, \'Theirs\', \'[{"kind": "dbt", "command": "build"}]\' from environments'
         " where slug = 'fin' returning id"
     ).fetchone()["id"]
     main = sql.execute("select id from projects where slug = 'main'").fetchone()["id"]
@@ -829,7 +829,6 @@ def test_every_result_matches_its_output_schema(app, admin, sql, monkeypatch):
     created = browser.post(
         "/projects/main/environments",
         data={
-            "kind": "guides",
             "name": "Guides",
             "slug": "guides",
             "ref_kind": "release",
@@ -845,7 +844,7 @@ def test_every_result_matches_its_output_schema(app, admin, sql, monkeypatch):
     )
     created = browser.post(
         "/projects/main/environments",
-        data={"kind": "dives", "name": "Dives", "slug": "dives", "ref_kind": "release", "connection_id": "1"},
+        data={"name": "Dives", "slug": "dives", "ref_kind": "release", "connection_id": "1"},
         follow_redirects=False,
     )
     assert created.status_code == 303, created.text
@@ -966,7 +965,7 @@ def test_every_result_matches_its_output_schema(app, admin, sql, monkeypatch):
             "import_project",
             {
                 "file": {
-                    "duckbuild": 1,
+                    "duckbuild": 2,
                     "project": {
                         "slug": "empty",
                         "name": "Empty",
@@ -975,6 +974,7 @@ def test_every_result_matches_its_output_schema(app, admin, sql, monkeypatch):
                 }
             },
         ),
+        ("move_to_environment", {"environment": "guides", "what": "guides", "to": "dives"}),
         ("delete_project", {"project": "empty", "confirm": "empty"}),
         ("delete_environment", {"environment": "guides", "confirm": "guides"}),
         ("delete_connection", {"connection": "Spare", "confirm": "Spare"}),
@@ -989,6 +989,13 @@ def test_every_result_matches_its_output_schema(app, admin, sql, monkeypatch):
     answerer = threading.Thread(target=answer_diff_queries, args=(sql.info.dsn, stop), daemon=True)
     answerer.start()
     for name, args in calls:
+        if name == "move_to_environment":
+            # Guides move only within a connection, and not under a publish that's waiting.
+            sql.execute("update runs set status = 'cancelled' where status = 'queued'")
+            sql.execute(
+                "update environments set connection_id = (select connection_id from environments where slug = 'guides')"
+                " where slug = 'dives'"
+            )
         response = call(client, name, **args)
         assert response.status_code == 200, (name, response.text)
         schema = registry.REGISTRY[name].output_schema

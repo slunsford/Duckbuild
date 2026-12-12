@@ -45,7 +45,7 @@
       {% if j.kind == "flight" %}{% set url = env_url(j.project_slug, j.slug) ~ "/flights/" ~ j.name|urlencode %}{% set run_url = url ~ "/runs/" ~ j.since_id %}
       {% else %}{% set url = "/jobs/" ~ j.id %}{% set run_url = "/runs/" ~ j.since_id %}{% endif %}
       <li><span class="status status-danger"><i class="fa-solid fa-circle-xmark" aria-hidden="true"></i>Failing</span> <a href="{{ url }}">{{ j.name }}</a>
-        {#- A flight says which environment it's in only when there's more than one flights environment. #}
+        {#- A flight says which environment it's in only when there's more than one environment with flights. #}
         <span class="muted">{% if j.kind != "flight" %}in {{ j.environment_name }}{% elif ctx.flights_environments > 1 %}flight in {{ j.environment_name }}{% else %}flight{% endif %}</span>
         {% if j.since_id %}<span class="feed-meta">Since <a href="{{ run_url }}">run #{{ j.since_number or j.since_id }}</a></span>{% endif %}</li>
       {% endfor %}

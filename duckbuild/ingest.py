@@ -1,18 +1,19 @@
-"""How dbt environments read what flights write, their project's run history, and other databases and shares.
+"""How environments read what flights write, their project's run history, and other databases and shares.
 
-A flights environment deploys and runs flights, and owns the database they write to, e.g. `ingest`. It names
-what dbt sources call that database, e.g. `database: ingest`, and Duckbuild keeps a share of it.
+An environment with flights has a raw database, which they write to and it owns, e.g. `ingest`. It names what dbt
+sources call that database, e.g. `database: ingest`, and Duckbuild keeps a share of it.
 
-A dbt environment reads a list of source databases, each attached under the name dbt sources use: any number of
-flights environments, in its project or another (each attached under its source name), its project's run history
-(as duckbuild), and other MotherDuck databases and shares (each under an alias). A new one starts reading its
-project's flights environment, when it has exactly one. Every reading environment gets each flights share
-granted to its service account (by reconcile) and attached in its dbt profile, so nobody types those grants or
-attachments. An empty list reads nothing.
+An environment's dbt builds read its own raw database, and a list of source databases, each attached under the name
+dbt sources use: the raw data of any number of other environments, in its project or another (each attached under its
+source name), its project's run history (as duckbuild), and other MotherDuck databases and shares (each under an
+alias). Every reading environment gets each raw database's share granted to its service account (by reconcile) and
+attached in its dbt profile, so nobody types those grants or attachments. An empty list reads only its own raw data.
 
 A local environment, which describes developers' own setup, reads the same way, but each of its targets has its
 own list, which can also name local files. It has no service account, so a share is granted instead to the
 MotherDuck users and roles it names for its developers, and their profile attaches it by its URL.
+
+In code, "flights" is an environment read for its raw data: what `FLIGHTS` selects.
 """
 
 from typing import Any
@@ -20,44 +21,48 @@ from typing import Any
 from duckbuild import history
 from duckbuild.db import Conn
 
-KINDS = {"dbt": "dbt", "flights": "Flights", "guides": "Guides", "dives": "Dives", "local": "Local"}
-# Kinds that only publish to MotherDuck: they own no database, have no jobs, and aren't reconciled.
-PUBLISHING = ("guides", "dives")
-# The kinds that read a list of source databases of their own. A local environment's targets each have one.
-READING = ("dbt",)
+KINDS = {"deployed": "Deployed", "local": "Local"}
 # What a source database row reads. Local files only on a developer's machine.
 SOURCE_KINDS = ("flights", "history", "database", "file")
 
 FLIGHTS = (
-    "select e.id, e.slug, e.name, e.project_id, e.connection_id, e.target_database, e.source_name,"
+    "select e.id, e.slug, e.name, e.project_id, e.connection_id, e.raw_database, e.source_name,"
     " c.username, p.slug as project_slug, p.name as project_name,"
     " (select s.name from environment_shares s where s.environment_id = e.id and s.managed"
-    "  and s.removed_at is null order by s.id desc limit 1) as share_name,"
+    "  and s.database_name = e.raw_database and s.removed_at is null order by s.id desc limit 1) as share_name,"
     " (select s.url from environment_shares s where s.environment_id = e.id and s.managed"
-    "  and s.removed_at is null order by s.id desc limit 1) as share_url"
+    "  and s.database_name = e.raw_database and s.removed_at is null order by s.id desc limit 1) as share_url"
     " from environments e join connections c on c.id = e.connection_id join projects p on p.id = e.project_id"
-    " where e.kind = 'flights'"
+    " where e.raw_database is not null"
 )
 
 
 def flights_environments(conn: Conn) -> list[dict[str, Any]]:
-    """Every flights environment, in any project: what a dbt environment can choose to read from."""
+    """Every environment with raw data, in any project: what another can choose to read from."""
     return conn.execute(FLIGHTS + " order by lower(p.name), lower(e.name)").fetchall()
 
 
 def flights_environment(conn: Conn, env_id: int) -> dict[str, Any] | None:
-    """One flights environment with its project and the name of the share kept of its database."""
+    """One environment with raw data, with its project and the name of the share kept of its raw database."""
     return conn.execute(FLIGHTS + " and e.id = %s", (env_id,)).fetchone()
 
 
 def project_flights(conn: Conn, project_id: int) -> dict[str, Any] | None:
-    """A project's only flights environment, which a new environment starts reading. None if it has several."""
+    """The raw data a new environment or local target starts reading: production's own, or what production reads, or
+    else the project's only raw database. None if there's no telling."""
     found = conn.execute(FLIGHTS + " and e.project_id = %s", (project_id,)).fetchall()
+    production = conn.execute(
+        "select * from environments where project_id = %s and production", (project_id,)
+    ).fetchone()
+    if production:
+        read = all_read(conn, production)
+        if len(read) == 1:
+            return read[0]
     return found[0] if len(found) == 1 else None
 
 
 def sources(conn: Conn, env_id: int) -> list[dict[str, Any]]:
-    """A dbt environment's source databases, in order."""
+    """A deployed environment's source databases, in order, besides its own raw database."""
     return conn.execute(
         "select reads, reads_from_id, source, alias from environment_sources where environment_id = %s"
         " order by position",
@@ -66,7 +71,7 @@ def sources(conn: Conn, env_id: int) -> list[dict[str, Any]]:
 
 
 def save_sources(conn: Conn, env_id: int, rows: list[dict[str, Any]]) -> bool:
-    """Make a dbt environment's source databases exactly these. Returns whether anything changed."""
+    """Make a deployed environment's source databases exactly these. Returns whether anything changed."""
     keys = ("reads", "reads_from_id", "source", "alias")
     if sources(conn, env_id) == [{k: r[k] for k in keys} for r in rows]:
         return False
@@ -81,8 +86,7 @@ def save_sources(conn: Conn, env_id: int, rows: list[dict[str, Any]]) -> bool:
 
 
 def new_sources(conn: Conn, project_id: int) -> list[dict[str, Any]]:
-    """What a new environment, or a new local target, starts reading: its project's flights environment, when it
-    has exactly one."""
+    """What a new environment, or a new local target, starts reading: the raw data production reads."""
     own = project_flights(conn, project_id)
     return [{"reads": "flights", "reads_from_id": own["id"], "source": None, "alias": None}] if own else []
 
@@ -104,25 +108,30 @@ def targets(conn: Conn, env_id: int) -> list[dict[str, Any]]:
 
 
 def source_flights(conn: Conn, project_id: int, source: dict[str, Any]) -> dict[str, Any] | None:
-    """The flights environment a source database is, or None."""
+    """The environment whose raw data a source database is, or None."""
     if source["reads"] != "flights" or not source["reads_from_id"]:
         return None
     return flights_environment(conn, source["reads_from_id"])
 
 
 def all_sources(conn: Conn, env: dict[str, Any]) -> list[dict[str, Any]]:
-    """Every source database an environment reads: its own list, or all its targets' if it's local."""
+    """Every source database an environment reads besides its own raw database: its own list, or all its targets' if
+    it's local."""
     if env["kind"] == "local":
         return [s for t in targets(conn, env["id"]) for s in t["sources"]]
-    if env["kind"] in READING:
-        return sources(conn, env["id"])
-    return []
+    return sources(conn, env["id"])
+
+
+def others_read(conn: Conn, env: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every other environment whose raw data an environment reads, each once."""
+    found = [source_flights(conn, env["project_id"], s) for s in all_sources(conn, env)]
+    return list({f["id"]: f for f in found if f and f["id"] != env["id"]}.values())
 
 
 def all_read(conn: Conn, env: dict[str, Any]) -> list[dict[str, Any]]:
-    """Every flights environment an environment reads from, each once."""
-    found = [source_flights(conn, env["project_id"], s) for s in all_sources(conn, env)]
-    return list({f["id"]: f for f in found if f}.values())
+    """Every environment whose raw data an environment reads, each once: its own first."""
+    own = flights_environment(conn, env["id"]) if env.get("raw_database") else None
+    return [*([own] if own else []), *others_read(conn, env)]
 
 
 def reads_history(conn: Conn, env: dict[str, Any]) -> bool:
@@ -130,7 +139,7 @@ def reads_history(conn: Conn, env: dict[str, Any]) -> bool:
     return any(s["reads"] == "history" for s in all_sources(conn, env))
 
 
-# Readers of a flights environment: a dbt environment's own rows, or a local environment's targets', that name it.
+# Readers of an environment's raw data: a deployed environment's own rows, or a local environment's targets', that name it.
 _READS_FLIGHTS = (
     "exists (select from environment_sources s where s.environment_id = e.id and s.reads_from_id = %(id)s"
     " union all select from environment_targets t join environment_target_sources s on s.target_id = t.id"
@@ -139,7 +148,7 @@ _READS_FLIGHTS = (
 
 
 def readers(conn: Conn, flights: dict[str, Any]) -> list[dict[str, Any]]:
-    """The dbt and local environments, in any project, that read from a flights environment.
+    """The other environments, in any project, that read an environment's raw data.
 
     A local environment has no service account; it lists the developers its share is granted to instead.
     """
@@ -148,7 +157,7 @@ def readers(conn: Conn, flights: dict[str, Any]) -> list[dict[str, Any]]:
         " p.name as project_name"
         " from environments e left join connections c on c.id = e.connection_id"
         " join projects p on p.id = e.project_id"
-        f" where e.kind in ('dbt', 'local') and {_READS_FLIGHTS}"
+        f" where e.id <> %(id)s and {_READS_FLIGHTS}"
         " order by lower(p.name), lower(e.name)",
         {"id": flights["id"], "project": flights["project_id"]},
     ).fetchall()
@@ -167,14 +176,14 @@ def developers(conn: Conn, env_id: int) -> list[dict[str, Any]]:
 
 
 def same_database(conn: Conn, flights: dict[str, Any]) -> list[dict[str, Any]]:
-    """The flights environments, in any project, that write to the same database on the same account.
+    """The environments, in any project, whose flights write to the same database on the same account.
 
     Several projects can run flights as one connection, into one database or each into its own. Those that share
     a database share its kept share too, so its grants have to cover all their readers.
     """
     return conn.execute(
-        FLIGHTS + " and e.connection_id = %s and e.target_database = %s",
-        (flights["connection_id"], flights["target_database"]),
+        FLIGHTS + " and e.connection_id = %s and e.raw_database = %s",
+        (flights["connection_id"], flights["raw_database"]),
     ).fetchall()
 
 
@@ -207,15 +216,14 @@ def reader_grants(owner_connection_id: int, found: list[dict[str, Any]]) -> list
 
 
 def derived_grants(conn: Conn, flights: dict[str, Any]) -> list[dict[str, Any]]:
-    """The grants a flights environment's share needs, for the readers of every flights environment that writes
-    to the same database."""
+    """The grants a raw database's share needs, for the readers of every environment whose flights write to it."""
     found = [r for f in same_database(conn, flights) for r in readers(conn, f)]
     return reader_grants(flights["connection_id"], found)
 
 
 def resolve(conn: Conn, project_id: int, s: dict[str, Any]) -> dict[str, Any] | None:
-    """What a deployed run attaches for one source database, or None if there's nothing to attach: a flights
-    environment's share under its source name, run history as duckbuild, or a database or share by its alias."""
+    """What a deployed run attaches for one source database, or None if there's nothing to attach: another
+    environment's raw data, by its share, under its source name, run history as duckbuild, or a database or share by its alias."""
     if s["reads"] == "database":
         return {"alias": s["alias"], "source": s["source"]}
     if s["reads"] == "history":
@@ -233,35 +241,43 @@ def resolve(conn: Conn, project_id: int, s: dict[str, Any]) -> dict[str, Any] | 
 
 
 def run_attachments(conn: Conn, env: dict[str, Any]) -> list[dict[str, Any]]:
-    """Everything a run's profile attaches: each of its source databases, one per alias. A database or share named
-    by hand wins over a flights environment or run history under the same alias; the form refuses such a pair, but
-    environments from before it read one list can have one."""
+    """Everything a run's profile attaches: the environment's own raw database and each of its source databases, one
+    per alias. A database or share named by hand wins over raw data or run history under the same alias; the form
+    refuses such a pair, but environments from before it read one list can have one."""
     found: dict[str, dict[str, Any]] = {}
-    rows = sources(conn, env["id"]) if env.get("kind", "dbt") in READING else []
+    rows = sources(conn, env["id"]) if env.get("kind") != "local" else []
     for s in sorted(rows, key=lambda r: r["reads"] != "database"):
         a = resolve(conn, env["project_id"], s)
         if a and a["alias"] not in found:
             found[a["alias"]] = {k: a[k] for k in ("alias", "source", "read_only") if k in a}
+    if env.get("raw_database") and env["source_name"] not in found:
+        found[env["source_name"]] = {
+            "alias": env["source_name"],
+            "source": f"md:{env['raw_database']}",
+            "read_only": True,
+        }
     return sorted(found.values(), key=lambda a: a["alias"])
 
 
 def ensure_managed_share(conn: Conn, env: dict[str, Any]) -> None:
-    """Keep a share of a flights environment's database, named after it.
+    """Keep a share of an environment's raw database, named after it.
 
-    When the database changes, the old share is marked removed, so its drop waits on a person like any other.
+    When the database changes or goes, the old share is marked removed, so its drop waits on a person like any other.
     """
-    if env["kind"] != "flights":
-        return
+    raw = env.get("raw_database")
     conn.execute(
         "update environment_shares set removed_at = now()"
-        " where environment_id = %s and managed and removed_at is null and database_name <> %s",
-        (env["id"], env["target_database"]),
+        " where environment_id = %s and managed and removed_at is null and database_name is distinct from %s"
+        " and not for_semantic and not for_history",
+        (env["id"], raw),
     )
+    if not raw:
+        return
     conn.execute(
         "insert into environment_shares (environment_id, name, database_name, managed, visibility)"
         " values (%s, %s, %s, true, 'discoverable')"
         " on conflict (environment_id, name) do update"
         " set managed = true, removed_at = null, database_name = excluded.database_name,"
         " access = 'restricted', visibility = 'discoverable', update_mode = 'automatic'",
-        (env["id"], env["target_database"], env["target_database"]),
+        (env["id"], raw, raw),
     )

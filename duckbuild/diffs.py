@@ -214,7 +214,7 @@ def save_blocker(conn: Conn, run_id: int) -> str | None:
     row = conn.execute(
         "select r.id, r.job_id, r.project_id, r.pr_number, r.status::text as status, d.status as diff_status,"
         " pr.state, (select max(id) from runs x where x.project_id = r.project_id and x.pr_number = r.pr_number"
-        "   and x.job_id = r.job_id and x.kind = 'dbt') as latest"
+        "   and x.job_id = r.job_id and x.kind = 'job') as latest"
         " from runs r join data_diffs d on d.run_id = r.id"
         " left join pull_requests pr on pr.project_id = r.project_id and pr.number = r.pr_number where r.id = %s",
         (run_id,),

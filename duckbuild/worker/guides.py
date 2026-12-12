@@ -1,8 +1,9 @@
-"""Publishing a guides environment's guides to MotherDuck, and checking a pull request's guides."""
+"""Publishing a project's guides to MotherDuck, and checking a pull request's guides."""
 
 import logging
 import shutil
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from psycopg.types.json import Jsonb
@@ -18,58 +19,39 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
-def publish(worker: Worker, conn: Conn, run: dict[str, Any]) -> None:
-    """Check every guide in the environment's guides directory, then publish each one that differs from
-    MotherDuck, and delete the ones a person asked to."""
-    from duckbuild.worker.main import ENVIRONMENT_FOR_RUN
-
-    run_dir = worker.settings.work_dir / "runs" / str(run["id"])
-    log_writer = process.RunLog(conn, run["id"])
-    heartbeat = process.Heartbeat(worker.connect, run["id"], worker.heartbeat_seconds)
-    heartbeat.start()
-    try:
-        env = conn.execute(ENVIRONMENT_FOR_RUN, (run["environment_id"],)).fetchone()
-        assert env is not None
-        project = conn.execute("select repo_url from projects where id = %s", (env["project_id"],)).fetchone()
-        assert project is not None
-        token = worker._open_token(env)
-        log_writer.secrets.append(token)
-        ref, sha, checkout = worker._checkout(conn, run, env, project, log_writer, run_dir)
-        worker._deployment_started(conn, run["id"], log_writer)
-        found, problems = guides.scan(checkout, env["guides_dir"])
-        if problems:
-            for problem in problems:
-                log_writer.write(f"Couldn't read {problem}")
-            log_writer.write(
-                f"Didn't publish anything: every guide in {env['guides_dir']}/ has to be right before any is."
-            )
-            worker._finish(conn, run["id"], "failed", exit_code=1)
-            return
-        if found:
-            log_writer.write(
-                f"Found {len(found)} guide{'s' if len(found) != 1 else ''} in {env['guides_dir']}/: "
-                + ", ".join(g.path for g in found)
-            )
-        else:
-            log_writer.write(f"There are no guides in {env['guides_dir']}/ at {sha[:12]}.")
-        with worker.guide_api(token, worker.settings.work_dir) as api:
-            tag = ref.removeprefix("tags/") if env["ref_kind"] in ("release", "prerelease", "tag") else None
-            ok = _push(conn, api, env, run, sha, guides.change_comment(sha, tag), found, log_writer)
-            ok = _delete(conn, api, env, found, log_writer) and ok
-        _missing(conn, env, found, log_writer)
-        worker._finish(conn, run["id"], "success" if ok else "failed", exit_code=0 if ok else 1)
-    except RunError as e:
-        log_writer.write(f"Run stopped: {e}")
-        worker._finish(conn, run["id"], "error", error=str(e))
-    except Exception as e:
-        log.exception("Publish run %s failed unexpectedly", run["id"])
-        log_writer.write("Run stopped by an internal error; see the worker log.")
-        worker._finish(conn, run["id"], "error", error=f"Internal error: {type(e).__name__}")
-    finally:
-        heartbeat.stop()
-        log_writer.flush()
-        shutil.rmtree(run_dir, ignore_errors=True)
-    worker._alert(conn, run["id"])
+def publish(
+    worker: Worker,
+    conn: Conn,
+    run: dict[str, Any],
+    env: dict[str, Any],
+    checkout: Path,
+    ref: str,
+    sha: str,
+    token: str,
+    log_writer: process.RunLog,
+) -> str:
+    """A Publish Guides step: check every guide in the project's guides directory, then publish each one that differs from
+    MotherDuck. Returns the step's status."""
+    found, problems = guides.scan(checkout, env["guides_dir"])
+    if problems:
+        for problem in problems:
+            log_writer.write(f"Couldn't read {problem}")
+        log_writer.write(
+            f"Didn't publish anything: every guide in {env['guides_dir']}/ has to be right before any is."
+        )
+        return "failed"
+    if found:
+        log_writer.write(
+            f"Found {len(found)} guide{'s' if len(found) != 1 else ''} in {env['guides_dir']}/: "
+            + ", ".join(g.path for g in found)
+        )
+    else:
+        log_writer.write(f"There are no guides in {env['guides_dir']}/ at {sha[:12]}.")
+    with worker.guide_api(token, worker.settings.work_dir) as api:
+        tag = ref.removeprefix("tags/") if env["ref_kind"] in ("release", "prerelease", "tag") else None
+        ok = _push(conn, api, env, run, sha, guides.change_comment(sha, tag), found, log_writer)
+    _missing(conn, env, found, log_writer)
+    return "success" if ok else "failed"
 
 
 def check(worker: Worker, conn: Conn, run: dict[str, Any]) -> None:
@@ -433,16 +415,15 @@ def _who(access: str) -> str:
     return "the organization" if access == "organization" else "its owner only"
 
 
-def _delete(conn: Conn, api: Any, env: dict[str, Any], found: list[guides.Guide], log_writer) -> bool:
+def delete(conn: Conn, api: Any, env: dict[str, Any], log_writer: process.RunLog) -> bool:
     """Delete the guides a person asked to, which are no longer in the repository."""
     ok = True
-    paths = [g.path for g in found]
     for row in conn.execute(
         "select g.*, u.display_name as requested_by_name from guides g"
         " left join users u on u.id = g.delete_requested_by"
         " where g.environment_id = %s and g.missing_since is not null and g.delete_requested_by is not null"
-        " and not (g.path = any(%s)) order by g.path",
-        (env["id"], paths),
+        " order by g.path",
+        (env["id"],),
     ).fetchall():
         try:
             api.delete(row["guide_id"])

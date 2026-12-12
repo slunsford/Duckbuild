@@ -178,8 +178,8 @@
     {% endif %}
     <a href="/account" title="Account" {% if path.startswith('/account') %}aria-current="page"{% endif %}>{% if user.photo_version %}{{ avatar(user, "tab-avatar") }}{% else %}<i class="fa-regular fa-circle-user" aria-hidden="true"></i>{% endif %}<span>Account</span></a>
   </nav>
-  {#- Run Command starts on the dbt environment the page is about, in the palette and the sheet. #}
-  {%- set command_environment = (env.id if env is defined and env and env.kind == "dbt" else job.environment_id if job is defined and job else run.environment_id if run is defined and run and run.environment_id is defined else environment if environment is defined and environment is string else "")|string %}
+  {#- Run Command starts on the environment the page is about, in the palette and the sheet. #}
+  {%- set command_environment = (env.id if env is defined and env and env.target_database else job.environment_id if job is defined and job else run.environment_id if run is defined and run and run.environment_id is defined else environment if environment is defined and environment is string else "")|string %}
   {#- The command palette (⌘K or Ctrl+K): its entries load from /palette the first time it opens. For an operator, `!`
       at the start of the field turns it into a dbt command to run, with the environment picked beside it. #}
   <dialog class="palette" id="palette" aria-label="Command Palette">
@@ -207,7 +207,7 @@
     {%- endif %}
   </dialog>
   {% if ctx.command_environments and not command_page %}
-  {#- Run Command, from a dbt environment's page, the Jobs page or the command palette (#run-command): a popover, so it
+  {#- Run Command, from an environment's page, the Jobs page or the command palette (#run-command): a popover, so it
       opens without script and closes on Escape or a tap outside. -#}
   <div class="sheet" id="run-command" popover>
     <h2>Run Command</h2>

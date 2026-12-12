@@ -1,5 +1,4 @@
-"""A guides environment's guides: publishing them, and deleting from MotherDuck the ones the repository dropped.
-Publishing a dives environment goes through here too; its dives are in routes_dives."""
+"""An environment's guides: publishing them, and deleting from MotherDuck the ones the repository dropped."""
 
 from typing import Any
 
@@ -24,25 +23,22 @@ def environment_guides(conn: Conn, env_id: int) -> list[dict[str, Any]]:
     ).fetchall()
 
 
-def publishing_environment(
-    conn: Conn, project: str, slug: str, kinds: tuple[str, ...] = ("guides",)
-) -> dict[str, Any]:
+def publishing_environment(conn: Conn, project: str, slug: str) -> dict[str, Any]:
     env = conn.execute(
         "select e.*, p.slug as project_slug from environments e join projects p on p.id = e.project_id"
-        " where p.slug = %s and e.slug = %s and e.kind = any(%s)",
-        (project, slug, list(kinds)),
+        " where p.slug = %s and e.slug = %s and e.kind = 'deployed'",
+        (project, slug),
     ).fetchone()
     if env is None:
         raise NotFound()
     return env
 
 
-@scoped.post("/{slug}/publish")
-def publish(project: str, slug: str, ctx: Operator) -> Response:
-    env = publishing_environment(ctx.conn, project, slug, ("guides", "dives"))
+@scoped.post("/{slug}/guides/publish")
+def publish_guides(project: str, slug: str, ctx: Operator) -> Response:
+    env = publishing_environment(ctx.conn, project, slug)
     assert ctx.user is not None
-    publish = operations.publish_dives if env["kind"] == "dives" else operations.publish_guides
-    run_id, _ = publish(ctx.conn, env["id"], "manual", ctx.user["id"])
+    run_id, _ = operations.publish_guides(ctx.conn, env["id"], "manual", ctx.user["id"])
     return RedirectResponse(f"/runs/{run_id}", status_code=303)
 
 
@@ -58,5 +54,5 @@ def delete_guide(project: str, slug: str, guide_id: int, ctx: Admin) -> Response
     if guide is None:
         raise NotFound()
     assert ctx.user is not None
-    run_id = operations.delete_guide(ctx.conn, guide, ctx.user["id"])
-    return RedirectResponse(f"/runs/{run_id}", status_code=303)
+    task_id = operations.delete_guide(ctx.conn, guide, ctx.user["id"])
+    return RedirectResponse(f"/tasks/{task_id}", status_code=303)

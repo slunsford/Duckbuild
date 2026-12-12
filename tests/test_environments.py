@@ -150,7 +150,7 @@ def test_source_databases_are_set_on_the_environment_form(admin, sql):
     share = "md:_share/ingest/0b8a3c9e-6f0f-4d4e-9a52-3f1d0c2b7a11"
     # A flights row names its flights environment.
     unnamed = browser.post("/projects/main/environments", data={**ENV, **reads("")})
-    assert unnamed.status_code == 422 and "needs a flights environment chosen" in unnamed.text
+    assert unnamed.status_code == 422 and "needs an environment chosen for each raw data row" in unnamed.text
     created = browser.post(
         "/projects/main/environments",
         data={**ENV, **reads(("database", "md:lookups", "lookups"), ("database", share, "ingest"))},

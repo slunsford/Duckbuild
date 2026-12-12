@@ -11,7 +11,7 @@ marks it removed, and it shows as a drop waiting for confirmation until then.
 The first time an environment's account is read, the databases and shares it already has are recorded rather
 than recreated. After that, anything in MotherDuck that no environment records is listed for a person to adopt.
 
-Inside a dbt environment's databases, a table or view its dbt project no longer builds is offered as a drop, which
+Inside the databases an environment builds with dbt, a table or view its dbt project no longer builds is offered as a drop, which
 also waits for a person to tick it. What dbt builds comes from the manifest of the environment's latest successful
 run, which lists every node in the project whatever the run selected. Only the schemas that manifest builds into
 are looked at, and a table a person chose to keep is never offered again.
@@ -105,16 +105,17 @@ def is_pr_database(name: str, targets: set[str]) -> bool:
 def load_environments(conn: Conn, project_id: int) -> list[dict[str, Any]]:
     """A project's environments with what each owns: its databases, its shares and their grants.
 
-    A flights environment's kept share also carries a grant for every dbt environment that reads from it, and for
-    the developers of every local environment that does. Local environments themselves have no account to read,
-    and guides and dives environments own nothing, so none of them is listed.
+    A raw database's kept share also carries a grant for every other environment that reads it, and for the
+    developers of every local environment that does. Local environments themselves have no account to read, and one
+    that only publishes guides or dives owns nothing, so neither is listed.
     """
     envs = conn.execute(
-        "select e.id, e.slug, e.name, e.kind, e.project_id, e.target_database, e.imported_at, e.connection_id,"
+        "select e.id, e.slug, e.name, e.kind, e.project_id, e.target_database, e.raw_database,"
+        " e.source_name, e.imported_at, e.connection_id,"
         " c.name as connection_name, c.username, c.token_secret_id is not null as has_token,"
         " exists (select 1 from projects p where p.history_environment_id = e.id) as history"
         " from environments e join connections c on c.id = e.connection_id"
-        " where e.project_id = %s and e.kind not in ('guides', 'dives') order by lower(e.name), e.id",
+        " where e.project_id = %s and num_nonnulls(e.target_database, e.raw_database) > 0 order by lower(e.name), e.id",
         (project_id,),
     ).fetchall()
     for env in envs:
@@ -143,11 +144,11 @@ def load_environments(conn: Conn, project_id: int) -> list[dict[str, Any]]:
                 if share["managed"] and not share["removed"] and share["access"] == "restricted"
                 else []
             )
-        # What a dbt environment's runs attach by name, which its account must have: md:<name> means a database
+        # What an environment's dbt runs attach by name, which its account must have: md:<name> means a database
         # or attached share of that name. Shares given by URL are attached by dbt itself, each run.
         env["attachments"] = (
             [a for a in ingest.run_attachments(conn, env) if ATTACH_BY_NAME.match(a["source"])]
-            if env["kind"] == "dbt"
+            if env["target_database"]
             else []
         )
         env["kept_relations"] = [
@@ -178,15 +179,17 @@ def claims(conn: Conn, connection_ids: list[int]) -> dict[int, dict[str, set[str
         for c in connection_ids
     }
     for row in conn.execute(
-        "select e.connection_id, e.id, e.target_database,"
+        "select e.connection_id, e.id, e.target_database, e.raw_database,"
         " exists (select 1 from projects p where p.history_environment_id = e.id) as history"
-        " from environments e where e.connection_id = any(%s) and e.kind not in ('guides', 'dives')",
+        " from environments e where e.connection_id = any(%s)"
+        " and num_nonnulls(e.target_database, e.raw_database) > 0",
         (connection_ids,),
     ).fetchall():
         c = out[row["connection_id"]]
-        c["targets"].add(row["target_database"])
-        c["databases"].add(row["target_database"])
-        c["kept_databases"].add(row["target_database"])
+        own = {d for d in (row["target_database"], row["raw_database"]) if d}
+        c["targets"] |= own
+        c["databases"] |= own
+        c["kept_databases"] |= own
         c["environments"].add(row["id"])
         if row["history"]:
             c["databases"].add(history.DATABASE)
@@ -213,7 +216,7 @@ def claims(conn: Conn, connection_ids: list[int]) -> dict[int, dict[str, set[str
 
 
 def derived_grants(conn: Conn, env: dict[str, Any], share: dict[str, Any]) -> list[dict[str, Any]]:
-    """The grants a kept share needs: its readers' for a flights environment's, the semantic layer's for its own."""
+    """The grants a kept share needs: its readers' for a raw database's, the semantic layer's for its own."""
     if share.get("for_semantic"):
         return semantic.derived_grants(conn, share)
     if share.get("for_history"):
@@ -235,9 +238,14 @@ def share_sql(share: dict[str, Any], replace: bool = False) -> str:
 
 
 def owned_databases(env: dict[str, Any]) -> set[str]:
-    """The databases an environment owns and keeps: its target database, every one not removed, and duckbuild
+    """The databases an environment owns and keeps: its target and raw databases, every one not removed, and duckbuild
     when its project copies run history as it."""
-    owned = {env["target_database"], *(d["name"] for d in env["databases"] if not d["removed"])}
+    owned = {
+        env["target_database"],
+        env["raw_database"],
+        *(d["name"] for d in env["databases"] if not d["removed"]),
+    }
+    owned.discard(None)
     return owned | {history.DATABASE} if env.get("history") else owned
 
 
@@ -306,7 +314,7 @@ def imports(
     A database is recorded for an environment only when no other environment, in any project, runs as the same
     connection: otherwise whose it is can't be told, and it's listed for a person to adopt. A share is recorded
     for the environment that owns the database it's made from, with its grants. A share recorded before the first
-    read, such as a flights environment's kept share, takes the settings and grants it already has, so the first
+    read, such as a raw database's kept share, takes the settings and grants it already has, so the first
     plan never replaces a share or revokes a grant someone made by hand.
     """
     out: list[dict[str, Any]] = []
@@ -376,13 +384,13 @@ def plan(
     """The operations that make MotherDuck match what's recorded, what differs with no operation, and the
     removed records to forget because what they named is already gone.
 
-    Two environments on one account can keep the same share, when flights environments of several projects write
+    Two environments on one account can keep the same share, when flights of several projects write
     to one database. Their operations are planned once, and a share one of them removed isn't dropped while
     another still keeps it.
 
     `observed` maps each connection id (as a string, as it's stored in JSON) to what its account has:
     {"databases": [name], "shares": [{name, database, access, visibility, update, grants: [[type, name]]}]},
-    or {"error": message} when it couldn't be read. Under "relations" it maps each dbt environment's id to the
+    or {"error": message} when it couldn't be read. Under "relations" it maps each environment's id to the
     tables and views its manifest no longer builds, {"run_id", "leftover": [[database, schema, name, kind]]}, or
     {"unchecked": reason} when they weren't looked for.
     """
@@ -738,7 +746,7 @@ def _planned_share_url(
 def owned(conn: Conn, env: dict[str, Any]) -> dict[str, Any]:
     """An environment's databases and shares for its settings page, with ids to edit them by.
 
-    A flights environment's kept share also lists the grants its readers get, which aren't edited by hand.
+    A raw database's kept share also lists the grants its readers get, which aren't edited by hand.
     """
     shares = conn.execute(
         "select *, removed_at is not null as removed from environment_shares"

@@ -1,6 +1,8 @@
 """Queueing runs. The web app, the scheduler and webhooks all start runs through here."""
 
-from duckbuild import steps
+from typing import Any
+
+from duckbuild import steps as job_steps
 from duckbuild.db import Conn
 
 NOTIFY_CHANNEL = "duckbuild_runs"
@@ -14,7 +16,7 @@ def enqueue_job(conn: Conn, job_id: int, trigger: str, triggered_by: int | None 
     return enqueue(
         conn,
         environment_id=job["environment_id"],
-        steps=[steps.parse(line) for line in job["steps"]],
+        steps=job["steps"],
         trigger=trigger,
         triggered_by=triggered_by,
         job_id=job_id,
@@ -25,11 +27,11 @@ def enqueue(
     conn: Conn,
     *,
     environment_id: int,
-    steps: list[list[str]],
+    steps: list[list[str] | dict[str, Any]],
     trigger: str,
     triggered_by: int | None = None,
     job_id: int | None = None,
-    kind: str = "dbt",
+    kind: str = "job",
     pr_number: int | None = None,
     pr_sha: str | None = None,
     schema_override: str | None = None,
@@ -38,14 +40,14 @@ def enqueue(
     custom: bool = False,
     defer_environment_id: int | None = None,
 ) -> int:
-    """Queue a run of the given steps, each the arguments after `dbt`.
+    """Queue a run of the given steps, each the arguments after `dbt` or a step as a job keeps it.
 
     A pull request run builds `pr_sha` into `database_override` or `schema_override` instead of what the
     environment follows. A cleanup run has no steps: it drops what those name, which for a database is only
-    one Duckbuild recorded making. A custom run is steps a person typed, run without a job, deferring to
+    one Duckbuild recorded making. A custom run is steps a person asked for, run without a job, deferring to
     `defer_environment_id` when it's set.
     """
-    if not steps and kind == "dbt":
+    if not steps and kind == "job":
         raise ValueError("A run needs at least one step.")
     row = conn.execute(
         "insert into runs (environment_id, project_id, job_id, trigger, triggered_by, kind, pr_number, pr_sha,"
@@ -71,12 +73,19 @@ def enqueue(
     assert row is not None
     with conn.cursor() as cur:
         cur.executemany(
-            "insert into run_steps (run_id, position, args) values (%s, %s, %s)",
-            [(row["id"], i, args) for i, args in enumerate(steps, start=1)],
+            "insert into run_steps (run_id, position, kind, args) values (%s, %s, %s, %s)",
+            [(row["id"], i, *_step(step)) for i, step in enumerate(steps, start=1)],
         )
     # Wakes an idle worker; delivered when this transaction commits.
     conn.execute(f"notify {NOTIFY_CHANNEL}")
     return row["id"]
+
+
+def _step(step: list[str] | dict[str, Any]) -> tuple[str, list[str]]:
+    """A step's kind and dbt arguments."""
+    if isinstance(step, list):
+        return job_steps.DBT, step
+    return step["kind"], job_steps.parse(step["command"]) if step["kind"] == job_steps.DBT else []
 
 
 def request_cancel(conn: Conn, run_id: int) -> str | None:

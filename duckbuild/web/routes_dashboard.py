@@ -8,6 +8,7 @@ from fastapi import APIRouter
 from fastapi.responses import Response
 
 from duckbuild import checks, schedules
+from duckbuild import steps as step_sql
 from duckbuild.db import Conn
 from duckbuild.web import health, trends
 from duckbuild.web.context import Viewer
@@ -78,17 +79,17 @@ def step_keys(steps: list[dict[str, Any]]) -> list[str]:
 
 
 def stale_environments(conn: Conn, project_id: int | None, now: datetime) -> list[dict[str, Any]]:
-    """dbt environments whose data hasn't been built for twice the time their schedules allow, which the Needs
+    """Environments whose data hasn't been built for twice the time their schedules allow, which the Needs
     Attention card shows beside failing jobs: a job paused or switched off, or runs cancelled, fails nothing but builds
     nothing either. The schedules running now set the pace; with every one paused, the paused ones still do."""
     rows = conn.execute(
         "select e.id, e.name, e.slug, p.slug as project_slug, s.cron, s.timezone, s.created_at,"
         " s.enabled and j.enabled and not j.schedules_paused as active,"
-        " (select max(finished_at) from runs r where r.environment_id = e.id and r.kind = 'dbt'"
-        "   and r.pr_number is null and r.status = 'success') as last_built"
+        " (select max(finished_at) from runs r where r.environment_id = e.id and r.kind = 'job'"
+        f"   and r.pr_number is null and r.finished_at is not null and {step_sql.BUILT_SQL}) as last_built"
         " from job_schedules s join jobs j on j.id = s.job_id join environments e on e.id = j.environment_id"
         " join projects p on p.id = e.project_id"
-        " where e.project_id = %s and e.kind = 'dbt' order by e.production desc, lower(e.name)",
+        ' where e.project_id = %s and j.steps @> \'[{"kind": "dbt"}]\' order by e.production desc, lower(e.name)',
         (project_id,),
     ).fetchall()
     envs: dict[int, list[dict[str, Any]]] = {}
@@ -119,9 +120,7 @@ def dashboard(ctx: Viewer, range: int = 30, environment: str | None = None) -> R
     active = conn.execute(
         "select r.id, r.kind, r.status::text as status, r.queued_at, r.started_at, e.name as environment_name,"
         " e.slug, j.name as job_name, r.job_id,"
-        " (select array_to_string(s.args, ' ') from run_steps s where s.run_id = r.id"
-        " order by s.args[1] = 'deps', s.position limit 1)"
-        " as first_step"
+        f" {step_sql.FIRST_SQL} as first_step"
         " from runs r join environments e on e.id = r.environment_id left join jobs j on j.id = r.job_id"
         " where r.status in ('queued', 'running') and e.project_id = %(p)s order by r.status desc, r.id",
         pid,
@@ -154,9 +153,7 @@ def dashboard(ctx: Viewer, range: int = 30, environment: str | None = None) -> R
         "select r.id, r.kind, r.status::text as status, r.trigger, r.pr_number, r.finished_at, r.queued_at,"
         " e.name as environment_name, e.slug, p.slug as project_slug, e.ref_kind::text as ref_kind, e.ref_name,"
         " r.git_ref, j.name as job_name, u.display_name as triggered_by_name,"
-        " (select array_to_string(s.args, ' ') from run_steps s where s.run_id = r.id"
-        " order by s.args[1] = 'deps', s.position limit 1)"
-        " as first_step"
+        f" {step_sql.FIRST_SQL} as first_step"
         " from runs r join environments e on e.id = r.environment_id join projects p on p.id = e.project_id"
         " left join jobs j on j.id = r.job_id left join users u on u.id = r.triggered_by"
         " where r.status not in ('queued', 'running') and e.project_id = %(p)s order by r.id desc limit 5",

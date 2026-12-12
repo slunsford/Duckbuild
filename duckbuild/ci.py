@@ -5,13 +5,13 @@ A pull request run builds the PR's head commit into a database of its own, `<tar
 database). Closing the PR queues a cleanup task in the same environment's queue, so it can never drop
 anything under a build.
 
-Each guides environment also checks the pull request's guides, as a publish would, and lists what publishing them
-would change, and each dives environment its dives. That publishes nothing, so it runs for pull requests from forks
-too.
+An environment with a job that publishes guides also checks the pull request's guides, as a publish would, and lists
+what publishing them would change, and one with a job that publishes dives its dives. That publishes nothing, so it
+runs for pull requests from forks too.
 
-Each flights environment checks the pull request's flights the same way, listing what deploying them would change.
+One with a job that deploys flights checks the pull request's flights the same way, listing what deploying them would change.
 For a branch in this repository it also runs each changed flight once, as a flight of the pull request's own that
-writes to a zero-copy clone of the environment's database, `<database>_pr_<number>`. A fork's flights aren't run,
+writes to a zero-copy clone of the environment's raw database, `<raw database>_pr_<number>`. A fork's flights aren't run,
 since they'd run with the account's secrets.
 """
 
@@ -19,7 +19,7 @@ import logging
 from collections.abc import Iterable
 from typing import Any
 
-from duckbuild import diffs, flight_checks, flights, guides, runs, steps, tasks
+from duckbuild import diffs, flight_checks, flights, guides, runs, tasks
 from duckbuild.db import Conn
 from duckbuild.github import GitHubApp, GitHubError
 
@@ -35,10 +35,18 @@ COMMENT_MODELS = 15
 COMMENT_GUIDES = 15
 CHECK_GUIDES = 50
 # The kinds of run a pull request starts.
-PR_KINDS = ["dbt", "guides_check", "flights_check", "dives_check"]
+PR_KINDS = ["job", "guides_check", "flights_check", "dives_check"]
 # The check each kind of environment runs on a pull request.
-CHECK_KINDS = {"guides": "guides_check", "flights": "flights_check", "dives": "dives_check"}
-# Flights listed per flights environment in the comment, and in a check run's summary.
+CHECKS = {"flights_check": "Flights", "guides_check": "Guides", "dives_check": "Dives"}
+# What each environment checks on a pull request: whatever an enabled merge or release job of its would ship.
+CHECKING = (
+    "select e.id, e.project_id, e.raw_database, c.kind from environments e cross join"
+    " (values ('flights_check', 'deploy_flights'), ('guides_check', 'publish_guides'),"
+    " ('dives_check', 'publish_dives')) c (kind, step) where exists (select 1 from jobs j"
+    " where j.environment_id = e.id and j.enabled and j.on_merges_and_releases"
+    " and j.steps @> jsonb_build_array(jsonb_build_object('kind', c.step)))"
+)
+# Flights listed per check in the comment, and in a check run's summary.
 COMMENT_FLIGHTS = 15
 CHECK_FLIGHTS = 50
 # GitHub takes up to 65,535 characters of a check run's text.
@@ -89,6 +97,16 @@ def check_name(job_name: str) -> str:
     return f"Duckbuild: {job_name}"
 
 
+def check_label(conn: Conn, run: dict[str, Any]) -> str:
+    """What a check is called: what it checks, and its environment when another checks the same."""
+    other = conn.execute(
+        f"{CHECKING} and e.project_id = %s and c.kind = %s and e.id <> %s limit 1",
+        (run["project_id"], run["kind"], run["environment_id"]),
+    ).fetchone()
+    label = CHECKS[run["kind"]]
+    return f"{label} ({run['environment_name']})" if other else label
+
+
 def enqueue_build(
     conn: Conn,
     job_id: int,
@@ -108,7 +126,7 @@ def enqueue_build(
     return runs.enqueue(
         conn,
         environment_id=job["environment_id"],
-        steps=[steps.parse(line) for line in job["steps"]],
+        steps=job["steps"],
         trigger="ci",
         triggered_by=triggered_by,
         job_id=job_id,
@@ -171,21 +189,20 @@ class Dispatcher:
             (self.project_id,),
         ).fetchall()
         checks = self.conn.execute(
-            "select id, name, kind, target_database from environments where kind in ('guides', 'flights', 'dives')"
-            " and project_id = %s order by id",
+            f"{CHECKING} and e.project_id = %s order by e.id, c.kind",
             (self.project_id,),
         ).fetchall()
         if not jobs and not checks:
             return (
                 "ignored",
-                "No enabled job runs on pull requests, and there are no guides, flights or dives to check.",
+                "No enabled job runs on pull requests, or ships flights, guides or dives to check.",
             )
         sha = pr["head"]["sha"]
         head_repo = ((pr["head"].get("repo") or {}).get("full_name") or "").lower()
         # Code from a fork would run with the environment's token. Only branches in this repository
         # build; whoever can push one already has write access.
         from_fork = head_repo != self.repo
-        checked = self._check_guides(number, sha, installation, checks, from_fork)
+        checked = self._check_shipped(number, sha, installation, checks, from_fork)
         started = 0
         for job in jobs:
             self._supersede(number, job["id"])
@@ -196,7 +213,7 @@ class Dispatcher:
             self._report(run_id, lambda reporter, run_id=run_id: reporter.queued(run_id))
             started += 1
         guides_note = (
-            f" Checking its guides, flights or dives in {checked} environment{'s' if checked != 1 else ''}."
+            f" Queued {checked} check{'s' if checked != 1 else ''} of its flights, guides or dives."
             if checked
             else ""
         )
@@ -207,19 +224,19 @@ class Dispatcher:
             )
         return "done", f"Queued {started} run{'s' if started != 1 else ''} for #{number}.{guides_note}"
 
-    def _check_guides(
+    def _check_shipped(
         self,
         number: int,
         sha: str,
         installation: int | None,
-        environments: list[dict[str, Any]],
+        checks: list[dict[str, Any]],
         from_fork: bool,
     ) -> int:
-        """Queue a check of the pull request's guides in each guides environment, its dives in each dives
-        environment, and its flights in each flights environment, replacing an older one. A flights check from this repository runs changed flights against a
-        clone named in its database_override; a fork's only plans."""
-        for env in environments:
-            kind = CHECK_KINDS[env["kind"]]
+        """Queue each check of the pull request's flights, guides and dives, replacing an older one. A flights check
+        from this repository runs changed flights against a clone named in its database_override; a fork's only
+        plans."""
+        for env in checks:
+            kind = env["kind"]
             for old in self.conn.execute(
                 "select id from runs where project_id = %s and pr_number = %s and environment_id = %s"
                 " and kind = %s and status in ('queued', 'running')",
@@ -229,7 +246,7 @@ class Dispatcher:
                     self._report(old["id"], lambda reporter, run_id=old["id"]: reporter.finished(run_id))
             clone = None
             if kind == "flights_check" and not from_fork:
-                clone = pr_database(env["target_database"], number)
+                clone = pr_database(env["raw_database"], number)
             run_id = runs.enqueue(
                 self.conn,
                 environment_id=env["id"],
@@ -242,12 +259,12 @@ class Dispatcher:
                 installation_id=installation,
             )
             self._report(run_id, lambda reporter, run_id=run_id: reporter.queued(run_id))
-        return len(environments)
+        return len(checks)
 
     def _supersede(self, number: int, job_id: int) -> None:
         """A newer commit replaces older runs of the same job: queued ones are dropped, running ones stopped."""
         for old in self.conn.execute(
-            "select id from runs where project_id = %s and pr_number = %s and job_id = %s and kind = 'dbt'"
+            "select id from runs where project_id = %s and pr_number = %s and job_id = %s and kind = 'job'"
             " and status in ('queued', 'running')",
             (self.project_id, number, job_id),
         ).fetchall():
@@ -263,20 +280,22 @@ class Dispatcher:
         ).fetchall():
             if runs.request_cancel(self.conn, active["id"]) == "cancelled":
                 self._report(active["id"], lambda reporter, run_id=active["id"]: reporter.finished(run_id))
-        # What each environment's runs made, so cleanup touches exactly that and nothing else.
-        environments = self.conn.execute(
+        # What each environment's runs made, so cleanup touches exactly that and nothing else: a database its builds
+        # went into, one its flights loaded, or schemas.
+        made = self.conn.execute(
             "select environment_id, bool_or(schema_override is not null) as schemas,"
-            " max(database_override) as database from runs"
-            " where project_id = %s and pr_number = %s and kind in ('dbt', 'flights_check')"
-            " group by environment_id",
+            " database_override as database from runs"
+            " where project_id = %s and pr_number = %s and kind in ('job', 'flights_check')"
+            " group by environment_id, database_override order by environment_id, database_override nulls first",
             (self.project_id, number),
         ).fetchall()
         queued = 0
-        for env in environments:
+        for env in made:
             pending = self.conn.execute(
                 "select 1 from tasks where project_id = %s and pr_number = %s and environment_id = %s"
+                " and database_override is not distinct from %s"
                 " and kind = 'cleanup' and status in ('queued', 'running')",
-                (self.project_id, number, env["environment_id"]),
+                (self.project_id, number, env["environment_id"], env["database"]),
             ).fetchone()
             if pending:
                 continue
@@ -290,11 +309,11 @@ class Dispatcher:
                 database_override=env["database"],
             )
             queued += 1
-        if not environments:
+        if not made:
             return "ignored", f"#{number} never ran here, so there's nothing to clean up."
         return (
             "done",
-            f"Queued cleanup of #{number} in {queued} environment{'s' if queued != 1 else ''}.",
+            f"Queued {queued} cleanup{'s' if queued != 1 else ''} of #{number}.",
         )
 
     def _skipped_check(self, installation: int | None, job_name: str, sha: str) -> None:
@@ -383,15 +402,16 @@ class Reporter:
         run = self.conn.execute(
             "select r.id, r.kind, r.status::text as status, r.pr_number, r.pr_sha, r.installation_id,"
             " r.check_run_id, r.error, r.started_at, r.finished_at, r.schema_override, r.database_override,"
-            " r.guides_report, r.flights_report, r.dives_report, coalesce(j.name, e.name) as job_name,"
+            " r.guides_report, r.flights_report, r.dives_report, j.name as job_name, e.project_id, e.id as environment_id,"
             " e.name as environment_name"
             " from runs r left join jobs j on j.id = r.job_id join environments e on e.id = r.environment_id"
             " where r.id = %s and (r.kind in ('guides_check', 'flights_check', 'dives_check')"
-            " or r.kind = 'dbt' and r.job_id is not null)",
+            " or r.kind = 'job' and r.job_id is not null)",
             (run_id,),
         ).fetchone()
         if run is None or run["pr_number"] is None or run["installation_id"] is None:
             return None
+        run["job_name"] = run["job_name"] or check_label(self.conn, run)
         return run
 
     def queued(self, run_id: int) -> None:
@@ -503,18 +523,20 @@ class Reporter:
         latest = self.conn.execute(
             "select distinct on (r.job_id) r.id, r.status::text as status, r.pr_sha, j.name as job_name"
             " from runs r join jobs j on j.id = r.job_id"
-            " where r.project_id = %s and r.pr_number = %s and r.kind = 'dbt' order by r.job_id, r.id desc",
+            " where r.project_id = %s and r.pr_number = %s and r.kind = 'job' order by r.job_id, r.id desc",
             (self.project_id, number),
         ).fetchall()
-        # Each guides, flights and dives environment's latest check, beside the jobs.
+        # Each environment's latest check of its flights, guides and dives, beside the jobs.
         checks = self.conn.execute(
-            "select distinct on (r.environment_id) r.id, r.kind, r.status::text as status, r.pr_sha,"
-            " r.guides_report, r.flights_report, r.dives_report, e.name as job_name"
+            "select distinct on (r.environment_id, r.kind) r.id, r.kind, e.project_id, r.environment_id, r.status::text as status, r.pr_sha,"
+            " r.guides_report, r.flights_report, r.dives_report, e.name as environment_name"
             " from runs r join environments e on e.id = r.environment_id"
             " where r.project_id = %s and r.pr_number = %s and r.kind in ('guides_check', 'flights_check', 'dives_check')"
-            " order by r.environment_id, r.id desc",
+            " order by r.environment_id, r.kind, r.id desc",
             (self.project_id, number),
         ).fetchall()
+        for check in checks:
+            check["job_name"] = check_label(self.conn, check)
         rows = [
             f"| {r['job_name']} | {LABELS.get(r['status'], r['status'])} | `{(r['pr_sha'] or '')[:7]}` |"
             f" [Run #{r['id']}]({self.base_url}/runs/{r['id']}) |"
@@ -608,15 +630,15 @@ def diff_section(conn: Conn, base_url: str, run: dict[str, Any]) -> list[str]:
 # Guides and dives checks: the same report of what publishing would change, each in its own words.
 
 
-def _published(run: dict[str, Any]) -> tuple[dict[str, Any] | None, str, str]:
-    """A guides or dives check's report, what it's a check of (guide or dive), and its section's heading."""
+def _published(run: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
+    """A guides or dives check's report, and what it's a check of (guide or dive)."""
     if run["kind"] == "dives_check":
-        return run["dives_report"], "dive", "Dives"
-    return run["guides_report"], "guide", "Guides"
+        return run["dives_report"], "dive"
+    return run["guides_report"], "guide"
 
 
 def _published_title(run: dict[str, Any]) -> str:
-    report, noun, _ = _published(run)
+    report, noun = _published(run)
     if report is None:
         return {"queued": "Queued", "running": "Running", "cancelled": "Cancelled"}.get(
             run["status"], "Couldn't finish"
@@ -646,7 +668,7 @@ def _change_rows(changes: list[dict[str, Any]], limit: int, link: str, noun: str
 def summarize_published(base_url: str, run: dict[str, Any]) -> tuple[str, str, str]:
     """A guides or dives check's title, summary (what publishing would change) and text (its problems, then what
     it notes)."""
-    report, noun, _ = _published(run)
+    report, noun = _published(run)
     link = f"{base_url}/runs/{run['id']}"
     lines = [f"**{LABELS.get(run['status'], run['status'])}**"]
     if run["error"]:
@@ -681,14 +703,14 @@ def summarize_published(base_url: str, run: dict[str, Any]) -> tuple[str, str, s
 
 
 def published_section(base_url: str, run: dict[str, Any]) -> list[str]:
-    """The comment's section for one guides or dives environment's check: its problems, then what would change."""
-    report, noun, heading = _published(run)
+    """The comment's section for one guides or dives check: its problems, then what would change."""
+    report, noun = _published(run)
     if report is None:
         return []
     link = f"{base_url}/runs/{run['id']}"
     out = [
         "",
-        f"#### {heading}: {_cell(run['job_name'])}",
+        f"#### {_cell(run['job_name'])}",
         "",
         f"{_published_title(run)} · [Run #{run['id']}]({link})",
     ]
@@ -806,14 +828,14 @@ def summarize_flights(base_url: str, run: dict[str, Any]) -> tuple[str, str, str
 
 
 def flights_section(base_url: str, run: dict[str, Any]) -> list[str]:
-    """The comment's section for one flights environment's check."""
+    """The comment's section for one flights check."""
     report = run["flights_report"]
     if report is None:
         return []
     link = f"{base_url}/runs/{run['id']}"
     out = [
         "",
-        f"#### Flights: {_cell(run['job_name'])}",
+        f"#### {_cell(run['job_name'])}",
         "",
         f"{_flights_title(run)} · [Run #{run['id']}]({link})",
     ]

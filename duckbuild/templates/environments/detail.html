@@ -5,13 +5,49 @@
 {% block content %}
 {% include "environments/_header.html" %}
 
-{% if env.kind == "flights" %}
+{% if env.kind == "local" %}
+{% include "environments/_profile.html" %}
+{% else %}
+{#- Each job's last run, and the runs and tasks below, read themselves again while the page sits open
+    (live_region). #}
+<section class="panel" {{ live_region("jobs", env_url(env.project_slug, env.slug), jobs|selectattr("last_status", "in", ["queued", "running"])|list) }}>
+  <header class="panel-header">
+    <h2>Jobs</h2>
+    {% if ctx.can("operator") %}<div class="header-actions">
+      {% if env.target_database %}<button class="button" type="button" popovertarget="run-command"><i class="fa-solid fa-terminal" aria-hidden="true"></i>Run Command</button>{% endif %}
+      {% if ctx.can("admin") %}<a class="button" href="{{ env_url(env.project_slug, env.slug) }}/jobs/new"><i class="fa-solid fa-plus" aria-hidden="true"></i>New Job</a>{% endif %}
+    </div>{% endif %}
+  </header>
+  {% if jobs %}
+  <table class="data-table">
+    <thead><tr><th>Job</th><th>Steps</th><th>Defers To</th><th>Last Run</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+    <tbody>
+      {% for j in jobs %}
+      <tr {% if not j.enabled %}class="is-disabled"{% endif %}>
+        <td class="card-head"><a href="/jobs/{{ j.id }}">{{ j.name }}</a>{% if not j.enabled %} <span class="status status-muted"><i class="fa-solid fa-pause" aria-hidden="true"></i>Disabled</span>{% endif %}</td>
+        <td data-label="Steps">{% if j.steps[0].startswith("dbt ") %}<code>{{ j.steps[0] }}</code>{% else %}{{ j.steps[0] }}{% endif %}{% if j.steps|length > 1 %} <span class="muted">+ {{ j.steps|length - 1 }} more</span>{% endif %}</td>
+        <td data-label="Defers To">{{ j.defer_name or "—" }}</td>
+        <td data-label="Last Run">{% if j.last_status %}{{ run_status(j.last_status) }}{% else %}<span class="muted">Never</span>{% endif %}</td>
+        <td class="row-actions">
+          {% if ctx.can("operator") %}<form method="post" action="/jobs/{{ j.id }}/run"><button class="button button-small button-icon" aria-label="Run Now" title="Run Now"><i class="fa-solid fa-play" aria-hidden="true"></i></button></form>{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">No jobs yet.</p>
+  {% endif %}
+</section>
+
+{% if env.raw_database or env_flights %}
 <section class="panel" id="flights" {% if env_flights|selectattr("delete_requested_by")|list %}hx-get="{{ env_url(env.project_slug, env.slug) }}" hx-trigger="every 5s" hx-select="#flights" hx-target="this" hx-swap="outerHTML"{% endif %}>
   <header class="panel-header">
     <h2>Flights</h2>
     {% if ctx.can("operator") %}<div class="header-actions">
-      <form method="post" action="{{ env_url(env.project_slug, env.slug) }}/preview"><button class="button"><i class="fa-solid fa-eye" aria-hidden="true"></i>Preview</button></form>
-      <form method="post" action="{{ env_url(env.project_slug, env.slug) }}/deploy"><button class="button"><i class="fa-solid fa-cloud-arrow-up" aria-hidden="true"></i>Deploy</button></form>
+      {% if ctx.can("admin") and env_flights %}<a class="button" href="{{ env_url(env.project_slug, env.slug) }}/move/flights"><i class="fa-solid fa-arrow-right-arrow-left" aria-hidden="true"></i>Move</a>{% endif %}
+      {% if env.raw_database %}<form method="post" action="{{ env_url(env.project_slug, env.slug) }}/preview"><button class="button"><i class="fa-solid fa-eye" aria-hidden="true"></i>Preview</button></form>
+      <form method="post" action="{{ env_url(env.project_slug, env.slug) }}/deploy"><button class="button"><i class="fa-solid fa-cloud-arrow-up" aria-hidden="true"></i>Deploy</button></form>{% endif %}
     </div>{% endif %}
   </header>
   {% set unscheduled = env_flights|selectattr("remind")|list %}
@@ -32,11 +68,11 @@
         <td data-label="Schedule">{% for s in f.schedules %}<span class="flight-schedule{{ ' is-paused' if not s.enabled }}">{{ s.description }} <span class="muted">({{ s.timezone|zone }})</span>{% if not s.enabled %} <span class="status status-muted">Paused</span>{% endif %}</span>{% else %}<span class="status status-warn">No Schedule</span>{% endfor %}</td>
         <td data-label="Last Run">{% if f.last_status %}{{ flight_status(f.last_status) }}{% else %}<span class="muted">Never</span>{% endif %}</td>
         <td data-label="Started">{% if f.last_run_at %}{{ datetime(f.last_run_at) }}{% else %}—{% endif %}</td>
-        <td data-label="Version">{{ f.version or "—" }}</td>
+        <td data-label="Version">{% if f.flight_id %}{{ f.version or "—" }}{% else %}<span class="status status-muted">Not Deployed</span>{% endif %}</td>
         {% if ctx.can("admin") %}
         <td class="row-actions">
           {% if f.delete_requested_by %}<span class="muted">Deleting</span>
-          {% elif f.missing_since %}{{ confirm_button(env_url(env.project_slug, env.slug) ~ "/flights/" ~ f.name|urlencode ~ "/delete", "Delete", title="Deletes it from MotherDuck, and its run history here") }}{% endif %}
+          {% elif f.missing_since %}{{ confirm_button(env_url(env.project_slug, env.slug) ~ "/flights/" ~ f.name|urlencode ~ "/delete", "Delete", title="Deletes it from MotherDuck; its run history here stays") }}{% endif %}
         </td>
         {% endif %}
       </tr>
@@ -44,14 +80,39 @@
     </tbody>
   </table>
   {% else %}
-  <p class="muted">Nothing deployed yet. Deploying reads each directory in <code>{{ env.flights_dir }}/</code> with a <code>flight.metadata.json</code>. A deploy also starts on its own whenever what this environment follows moves.</p>
+  <p class="muted">Nothing deployed yet. Deploying reads each directory in <code>{{ directories.flights_dir }}/</code> with a <code>flight.metadata.json</code>.</p>
   {% endif %}
 </section>
-{% elif env.kind == "guides" %}
+{% endif %}
+{% if left_flights %}
+<section class="panel" id="moved-flights" {% if left_flights|selectattr("delete_requested_by")|list %}hx-get="{{ env_url(env.project_slug, env.slug) }}" hx-trigger="every 5s" hx-select="#moved-flights" hx-target="this" hx-swap="outerHTML"{% endif %}>
+  <h2>Moved Flights</h2>
+  <p class="panel-intro">Still in {{ env.connection_name }}'s account, without a schedule.</p>
+  <table class="data-table">
+    <thead><tr><th>Flight</th><th>Moved To</th><th>Moved</th>{% if ctx.can("admin") %}<th><span class="visually-hidden">Actions</span></th>{% endif %}</tr></thead>
+    <tbody>
+      {% for f in left_flights %}
+      <tr>
+        <td class="card-head">{{ f.name }}{% if f.delete_error %} <span class="status status-danger" title="{{ f.delete_error }}">Delete Failed</span>{% endif %}</td>
+        <td data-label="Moved To">{% if f.moved_to %}<a href="{{ env_url(f.moved_to.project_slug, f.moved_to.slug) }}/flights/{{ f.moved_to.name|urlencode }}">{{ f.moved_to.environment_name }}</a>{% else %}—{% endif %}</td>
+        <td data-label="Moved">{{ datetime(f.moved_at) }}</td>
+        {% if ctx.can("admin") %}
+        <td class="row-actions">{% if f.delete_requested_by %}<span class="muted">Deleting</span>{% else %}{{ confirm_button(env_url(env.project_slug, env.slug) ~ "/left-behind/" ~ f.id ~ "/delete", "Delete", title="Deletes it from MotherDuck; its run history here stays") }}{% endif %}</td>
+        {% endif %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+{% if env_guides or "publish_guides" in ships %}
 <section class="panel" id="guides">
   <header class="panel-header">
     <h2>Guides</h2>
-    {% if ctx.can("operator") %}<form method="post" action="{{ env_url(env.project_slug, env.slug) }}/publish"><button class="button"><i class="fa-solid fa-cloud-arrow-up" aria-hidden="true"></i>Publish</button></form>{% endif %}
+    {% if ctx.can("operator") %}<div class="header-actions">
+      {% if ctx.can("admin") and env_guides %}<a class="button" href="{{ env_url(env.project_slug, env.slug) }}/move/guides"><i class="fa-solid fa-arrow-right-arrow-left" aria-hidden="true"></i>Move</a>{% endif %}
+      <form method="post" action="{{ env_url(env.project_slug, env.slug) }}/guides/publish"><button class="button"><i class="fa-solid fa-cloud-arrow-up" aria-hidden="true"></i>Publish</button></form>
+    </div>{% endif %}
   </header>
   {% if env_guides %}
   <table class="data-table">
@@ -74,14 +135,18 @@
     </tbody>
   </table>
   {% else %}
-  <p class="muted">Nothing published yet. Publishing reads each <code>.md</code> file in <code>{{ env.guides_dir }}/</code>. A publish also starts on its own whenever what this environment follows moves.</p>
+  <p class="muted">Nothing published yet. Publishing reads each <code>.md</code> file in <code>{{ directories.guides_dir }}/</code>.</p>
   {% endif %}
 </section>
-{% elif env.kind == "dives" %}
+{% endif %}
+{% if env_dives or "publish_dives" in ships %}
 <section class="panel" id="dives">
   <header class="panel-header">
     <h2>Dives</h2>
-    {% if ctx.can("operator") %}<form method="post" action="{{ env_url(env.project_slug, env.slug) }}/publish"><button class="button"><i class="fa-solid fa-cloud-arrow-up" aria-hidden="true"></i>Publish</button></form>{% endif %}
+    {% if ctx.can("operator") %}<div class="header-actions">
+      {% if ctx.can("admin") and env_dives %}<a class="button" href="{{ env_url(env.project_slug, env.slug) }}/move/dives"><i class="fa-solid fa-arrow-right-arrow-left" aria-hidden="true"></i>Move</a>{% endif %}
+      <form method="post" action="{{ env_url(env.project_slug, env.slug) }}/dives/publish"><button class="button"><i class="fa-solid fa-cloud-arrow-up" aria-hidden="true"></i>Publish</button></form>
+    </div>{% endif %}
   </header>
   {% if env_dives %}
   <table class="data-table">
@@ -105,44 +170,11 @@
     </tbody>
   </table>
   {% else %}
-  <p class="muted">Nothing published yet. Publishing reads each folder in <code>{{ env.dives_dir }}/</code> with an <code>index.tsx</code> and a <code>dive.metadata.json</code>. A publish also starts on its own whenever what this environment follows moves.</p>
+  <p class="muted">Nothing published yet. Publishing reads each folder in <code>{{ directories.dives_dir }}/</code> with an <code>index.tsx</code> and a <code>dive.metadata.json</code>.</p>
   {% endif %}
 </section>
+{% endif %}
 {% if dive_shares %}{% include "environments/_dive_shares.html" %}{% endif %}
-{% elif env.kind == "local" %}
-{% include "environments/_profile.html" %}
-{% else %}
-{#- Each job's last run, and the runs and tasks below, read themselves again while the page sits open
-    (live_region). #}
-<section class="panel" {{ live_region("jobs", env_url(env.project_slug, env.slug), jobs|selectattr("last_status", "in", ["queued", "running"])|list) }}>
-  <header class="panel-header">
-    <h2>Jobs</h2>
-    {% if ctx.can("operator") %}<div class="header-actions">
-      <button class="button" type="button" popovertarget="run-command"><i class="fa-solid fa-terminal" aria-hidden="true"></i>Run Command</button>
-      {% if ctx.can("admin") %}<a class="button" href="{{ env_url(env.project_slug, env.slug) }}/jobs/new"><i class="fa-solid fa-plus" aria-hidden="true"></i>New Job</a>{% endif %}
-    </div>{% endif %}
-  </header>
-  {% if jobs %}
-  <table class="data-table">
-    <thead><tr><th>Job</th><th>Command</th><th>Defers To</th><th>Last Run</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
-    <tbody>
-      {% for j in jobs %}
-      <tr {% if not j.enabled %}class="is-disabled"{% endif %}>
-        <td class="card-head"><a href="/jobs/{{ j.id }}">{{ j.name }}</a>{% if not j.enabled %} <span class="status status-muted"><i class="fa-solid fa-pause" aria-hidden="true"></i>Disabled</span>{% endif %}</td>
-        <td data-label="Command"><code>dbt {{ j.steps[0] }}</code>{% if j.steps|length > 1 %} <span class="muted">+ {{ j.steps|length - 1 }} more</span>{% endif %}</td>
-        <td data-label="Defers To">{{ j.defer_name or "—" }}</td>
-        <td data-label="Last Run">{% if j.last_status %}{{ run_status(j.last_status) }}{% else %}<span class="muted">Never</span>{% endif %}</td>
-        <td class="row-actions">
-          {% if ctx.can("operator") %}<form method="post" action="/jobs/{{ j.id }}/run"><button class="button button-small button-icon" aria-label="Run Now" title="Run Now"><i class="fa-solid fa-play" aria-hidden="true"></i></button></form>{% endif %}
-        </td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  {% else %}
-  <p class="muted">No jobs yet.</p>
-  {% endif %}
-</section>
 {% endif %}
 
 {%- set going = ["queued", "running"] %}
@@ -170,11 +202,11 @@
 </section>
 {% endif %}
 
-{% if recent_tasks or env.kind == "dbt" %}
+{% if recent_tasks or env.target_database %}
 <section class="panel">
   <header class="panel-header">
     <h2>Maintenance</h2>
-    {% if env.kind == "dbt" %}<div class="header-actions">
+    {% if env.target_database %}<div class="header-actions">
       <form method="post" action="{{ env_url(env.project_slug, env.slug) }}/refresh-docs"><button class="button"><i class="fa-solid fa-rotate" aria-hidden="true"></i>Refresh Docs</button></form>
     </div>{% endif %}
   </header>

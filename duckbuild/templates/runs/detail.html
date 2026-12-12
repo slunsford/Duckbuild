@@ -30,7 +30,7 @@
     {% if run.pr_number %}<dt>Pull Request</dt><dd>{% if run.pr_url %}<a href="{{ run.pr_url }}">#{{ run.pr_number }}</a>{% else %}#{{ run.pr_number }}{% endif %}{% if run.database_override %} · database <code>{{ run.database_override }}</code>{% elif run.schema_override %} · schema <code>{{ run.schema_override }}</code>{% endif %}</dd>{% endif %}
     {% if run.defer_run_id %}<dt>Deferred To</dt><dd><a href="/runs/{{ run.defer_run_id }}">Run #{{ run.defer_run_id }}</a></dd>{% endif %}
     {% if landed %}{{ landed_rows(landed) }}{% endif %}
-    {% if run.kind == "dbt" %}<dt>Versions</dt><dd>{% if run.dbt_version %}dbt {{ run.dbt_version }}, DuckDB {{ run.duckdb_version }}{% else %}—{% endif %}</dd>{% endif %}
+    {% if builds %}<dt>Versions</dt><dd>{% if run.dbt_version %}dbt {{ run.dbt_version }}, DuckDB {{ run.duckdb_version }}{% else %}—{% endif %}</dd>{% endif %}
     <dt>Queued</dt><dd>{{ datetime(run.queued_at, exact=True) }}</dd>
     <dt>Started</dt><dd>{{ datetime(run.started_at, exact=True) }}</dd>
     <dt>Finished</dt><dd>{{ datetime(run.finished_at, exact=True) }}{% if run.exit_code is not none %} · exit code {{ run.exit_code }}{% endif %}</dd>
@@ -49,11 +49,11 @@
     <li>
       {% if s.short %}
       <details class="step-{{ s.status }}">
-        <summary class="step"><code>dbt {{ s.short }}</code>{{ outcome }}</summary>
-        <code class="step-command">dbt {{ s.command }}</code>
+        <summary class="step"><code>{{ s.short }}</code>{{ outcome }}</summary>
+        <code class="step-command">{{ s.name }}</code>
       </details>
       {% else %}
-      <div class="step step-{{ s.status }}"><code>dbt {{ s.command }}</code>{{ outcome }}</div>
+      <div class="step step-{{ s.status }}">{% if s.kind == "dbt" %}<code>{{ s.name }}</code>{% else %}<span class="step-name">{{ s.name }}</span>{% endif %}{{ outcome }}</div>
       {% endif %}
     </li>
     {% endfor %}
@@ -62,7 +62,7 @@
 {% endif %}
 
 {% if flight_runs %}{% include "runs/_flight_runs.html" %}
-{% elif run.kind in ("flights_check", "deploy") and not finished %}
+{% elif (run.kind == "flights_check" or ships_flights) and not finished %}
 {# Where the flights go once the first one starts. #}
 <div id="flight-runs" hidden></div>
 {% endif %}

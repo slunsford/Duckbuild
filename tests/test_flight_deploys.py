@@ -9,7 +9,7 @@ from tests.conftest import git
 from tests.test_api import agent, call, make_token
 from tests.test_ci import deliver, github_setup, hub, pem, pull_request  # noqa: F401 (fixtures)
 from tests.test_flights import FakeAccount, deploy, flights_env, write_flight
-from tests.test_worker import log_text, run_row
+from tests.test_worker import log_text, run_row, shipping_job
 
 # A manifest written for a developer's account, as committed.
 DEV = {"name": "orders", "config": {"TARGET_DATABASE": "ingest_dev", "TARGET_SCHEMA": "raw"}}
@@ -179,11 +179,11 @@ def test_a_deploys_runs_show_on_the_flight_and_the_deploy(app, admin, worker, sq
 
     browser, _ = admin
     flight_page = browser.get("/ingest/flights/orders").text
-    assert "Started by deploy #" in flight_page and "fa-rocket" in flight_page
+    assert f"Started by run #{run_id}" in flight_page and "fa-rocket" in flight_page
     run_page = browser.get(f"/ingest/flights/orders/runs/{row['id']}").text
-    assert f'<a href="/runs/{run_id}">deploy #{run_id}</a>' in run_page
+    assert f'<a href="/runs/{run_id}">run #{run_id}</a>' in run_page
     deploy_page = browser.get(f"/runs/{run_id}").text
-    assert "Flight Runs" in deploy_page and f"/ingest/flights/orders/runs/{row['id']}" in deploy_page
+    assert "Flight Runs" in deploy_page and f"/runs/flights/{row['id']}" in deploy_page
 
 
 def test_a_flight_that_doesnt_match_after_deploying_isnt_run(worker, sql, keys, repo):
@@ -334,6 +334,7 @@ def test_a_failed_pull_request_run_fails_its_check(app, sql, keys, worker, hub, 
     account = FakeAccount()
     worker.flight_api = account.open
     env_id = keyed_env(sql, keys, name="Ingest")
+    shipping_job(sql, env_id, "deploy flights")
     write_flight(repo, "orders", meta=DEV)
     deploy(worker, sql, env_id)
     sha = branch(repo, "broken", DEV, "raise SystemExit(1)\n")
@@ -354,7 +355,7 @@ def test_a_failed_pull_request_run_fails_its_check(app, sql, keys, worker, hub, 
     # The deploy recorded the run it started, so the check compares with it.
     assert "Production's latest run of it succeeded." in done["output"]["text"]
     [comment] = hub.to("/issues/7/comments", "POST")
-    assert "#### Flights: Ingest" in comment["body"]
+    assert "#### Flights" in comment["body"]
 
 
 def reported(sql, run_id: int) -> dict:

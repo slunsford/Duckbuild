@@ -1,6 +1,6 @@
 import re
 
-from duckbuild import job_types, runs
+from duckbuild import job_types, runs, steps
 from tests.authenticator import Authenticator
 from tests.conftest import ORIGIN
 from tests.test_environments import ENV
@@ -32,7 +32,7 @@ def test_jobs_and_runs_ui(app, admin, sql):
     assert response.status_code == 303
     job = sql.execute("select id, steps from jobs").fetchone()
     # Blank rows are dropped, a leading `dbt` is optional, and spacing and quoting are normalized.
-    assert job["steps"] == ["seed", "build --select tag:daily +orders"]
+    assert steps.lines(job["steps"]) == ["seed", "build --select tag:daily +orders"]
     assert "Nightly" in browser.get("/main/prod").text
 
     response = browser.post(f"/jobs/{job['id']}/run", follow_redirects=False)

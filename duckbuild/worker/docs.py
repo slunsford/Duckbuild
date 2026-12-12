@@ -18,6 +18,7 @@ from psycopg.types.json import Jsonb
 
 from duckbuild.db import Conn
 from duckbuild.docs.build import Inputs, build_site
+from duckbuild.steps import HAS_DBT_SQL
 from duckbuild.worker import artifacts
 
 log = logging.getLogger(__name__)
@@ -41,7 +42,7 @@ def latest_results(
         "select distinct on (n.unique_id) n.unique_id, n.status, (n.detail->>'rows')::bigint as rows,"
         " coalesce(r.finished_at, now()) as finished_at, r.id as run_id"
         " from run_nodes n join runs r on r.id = n.run_id"
-        " where r.environment_id = %s and r.kind = 'dbt' and (r.pr_number is null or r.id = %s)"
+        " where r.environment_id = %s and r.kind = 'job' and (r.pr_number is null or r.id = %s)"
         " and n.status <> 'skipped'"
         " order by n.unique_id, (r.id = %s) and %s desc, r.finished_at desc nulls first, r.id desc, n.step desc",
         (environment_id, run_id, run_id, pr_number is not None),
@@ -59,8 +60,8 @@ def latest_catalog(
     candidates = ([run_id] if run_id is not None else []) + [
         r["id"]
         for r in conn.execute(
-            "select id from runs where environment_id = %s and kind = 'dbt' and pr_number is null"
-            " and id is distinct from %s order by id desc limit 50",
+            f"select id from runs r where environment_id = %s and kind = 'job' and {HAS_DBT_SQL}"
+            " and pr_number is null and id is distinct from %s order by id desc limit 50",
             (environment_id, run_id),
         ).fetchall()
     ]

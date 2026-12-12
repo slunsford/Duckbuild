@@ -1,8 +1,9 @@
-"""Publishing a dives environment's dives to MotherDuck, and checking a pull request's dives."""
+"""Publishing a project's dives to MotherDuck, and checking a pull request's dives."""
 
 import logging
 import shutil
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from psycopg.types.json import Jsonb
@@ -18,63 +19,43 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
-def publish(worker: Worker, conn: Conn, run: dict[str, Any]) -> None:
-    """Check every dive in the environment's dives directory, then publish each one that differs from MotherDuck,
-    and delete the ones a person asked to."""
-    from duckbuild.worker.main import ENVIRONMENT_FOR_RUN
-
-    run_dir = worker.settings.work_dir / "runs" / str(run["id"])
-    log_writer = process.RunLog(conn, run["id"])
-    heartbeat = process.Heartbeat(worker.connect, run["id"], worker.heartbeat_seconds)
-    heartbeat.start()
-    try:
-        env = conn.execute(ENVIRONMENT_FOR_RUN, (run["environment_id"],)).fetchone()
-        assert env is not None
-        project = conn.execute("select repo_url from projects where id = %s", (env["project_id"],)).fetchone()
-        assert project is not None
-        token = worker._open_token(env)
-        log_writer.secrets.append(token)
-        ref, sha, checkout = worker._checkout(conn, run, env, project, log_writer, run_dir)
-        worker._deployment_started(conn, run["id"], log_writer)
-        found, problems = dives.scan(checkout, env["dives_dir"])
-        if problems:
-            for problem in problems:
-                log_writer.write(f"Couldn't read {problem}")
-            log_writer.write(
-                f"Didn't publish anything: every dive in {env['dives_dir']}/ has to be right before any is."
-            )
-            worker._finish(conn, run["id"], "failed", exit_code=1)
-            return
-        if found:
-            log_writer.write(
-                f"Found {len(found)} dive{'s' if len(found) != 1 else ''} in {env['dives_dir']}/: "
-                + ", ".join(d.path for d in found)
-            )
-        else:
-            log_writer.write(f"There are no dives in {env['dives_dir']}/ at {sha[:12]}.")
-        # What wants a share, for the run's page, where an admin can share it.
-        conn.execute(
-            "update runs set dives_report = %s where id = %s",
-            (Jsonb({"unshared": _unshared(found)}), run["id"]),
+def publish(
+    worker: Worker,
+    conn: Conn,
+    run: dict[str, Any],
+    env: dict[str, Any],
+    checkout: Path,
+    ref: str,
+    sha: str,
+    token: str,
+    log_writer: process.RunLog,
+) -> str:
+    """A Publish Dives step: check every dive in the project's dives directory, then publish each one that differs from
+    MotherDuck. Returns the step's status."""
+    found, problems = dives.scan(checkout, env["dives_dir"])
+    if problems:
+        for problem in problems:
+            log_writer.write(f"Couldn't read {problem}")
+        log_writer.write(
+            f"Didn't publish anything: every dive in {env['dives_dir']}/ has to be right before any is."
         )
-        with worker.dive_api(token, worker.settings.work_dir) as api:
-            tag = ref.removeprefix("tags/") if env["ref_kind"] in ("release", "prerelease", "tag") else None
-            ok = _push(conn, api, env, run, sha, guides.change_comment(sha, tag), found, log_writer)
-            ok = _delete(conn, api, env, found, log_writer) and ok
-        _missing(conn, env, found, log_writer)
-        worker._finish(conn, run["id"], "success" if ok else "failed", exit_code=0 if ok else 1)
-    except RunError as e:
-        log_writer.write(f"Run stopped: {e}")
-        worker._finish(conn, run["id"], "error", error=str(e))
-    except Exception as e:
-        log.exception("Dives publish %s failed unexpectedly", run["id"])
-        log_writer.write("Run stopped by an internal error; see the worker log.")
-        worker._finish(conn, run["id"], "error", error=f"Internal error: {type(e).__name__}")
-    finally:
-        heartbeat.stop()
-        log_writer.flush()
-        shutil.rmtree(run_dir, ignore_errors=True)
-    worker._alert(conn, run["id"])
+        return "failed"
+    if found:
+        log_writer.write(
+            f"Found {len(found)} dive{'s' if len(found) != 1 else ''} in {env['dives_dir']}/: "
+            + ", ".join(d.path for d in found)
+        )
+    else:
+        log_writer.write(f"There are no dives in {env['dives_dir']}/ at {sha[:12]}.")
+    # What wants a share, for the run's page, where an admin can share it.
+    conn.execute(
+        "update runs set dives_report = %s where id = %s", (Jsonb({"unshared": _unshared(found)}), run["id"])
+    )
+    with worker.dive_api(token, worker.settings.work_dir) as api:
+        tag = ref.removeprefix("tags/") if env["ref_kind"] in ("release", "prerelease", "tag") else None
+        ok = _push(conn, api, env, run, sha, guides.change_comment(sha, tag), found, log_writer)
+    _missing(conn, env, found, log_writer)
+    return "success" if ok else "failed"
 
 
 def check(worker: Worker, conn: Conn, run: dict[str, Any]) -> None:
@@ -406,15 +387,15 @@ def _who(access: str) -> str:
     return "the organization" if access == "organization" else "its owner only"
 
 
-def _delete(conn: Conn, api: Any, env: dict[str, Any], found: list[dives.Dive], log_writer) -> bool:
+def delete(conn: Conn, api: Any, env: dict[str, Any], log_writer: process.RunLog) -> bool:
     """Delete the dives a person asked to, which are no longer in the repository."""
     ok = True
     for row in conn.execute(
         "select d.*, u.display_name as requested_by_name from dives d"
         " left join users u on u.id = d.delete_requested_by"
         " where d.environment_id = %s and d.missing_since is not null and d.delete_requested_by is not null"
-        " and not (d.path = any(%s)) order by d.path",
-        (env["id"], [d.path for d in found]),
+        " order by d.path",
+        (env["id"],),
     ).fetchall():
         try:
             api.delete(row["dive_id"])

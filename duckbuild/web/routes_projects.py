@@ -18,7 +18,17 @@ router = APIRouter()
 SLUG = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
 REPO_URL = re.compile(r"^(https://[^\s]+|ssh://[^\s]+|git@[\w.-]+:[^\s]+|file:///[^\s]+)$")
 PROJECT_DIR = re.compile(r"^(\.|(?!/)(?!.*(^|/)\.\.(/|$))[\w./-]{1,200})$")
-PROJECT_FIELDS = ("slug", "name", "repo_url", "dbt_project_dir", "pages_dir")
+DIRECTORIES = {"flights_dir": "flights", "guides_dir": "guides", "dives_dir": "dives", "pages_dir": "pages"}
+PROJECT_FIELDS = (
+    "slug",
+    "name",
+    "repo_url",
+    "dbt_project_dir",
+    "flights_dir",
+    "guides_dir",
+    "dives_dir",
+    "pages_dir",
+)
 # Pages under /admin/projects/ that a project's own page would hide.
 PROJECT_PAGES = frozenset({"new", "import"})
 # Pages the picker can return to: lists of the current project. A detail page belongs to one project.
@@ -63,7 +73,8 @@ def _project(ctx: Ctx, slug: str) -> dict[str, Any]:
 def validate_project(form: dict[str, str]) -> tuple[dict[str, Any], dict[str, str]]:
     values = {k: (form.get(k) or "").strip() for k in PROJECT_FIELDS}
     values["dbt_project_dir"] = values["dbt_project_dir"].strip("/") or "."
-    values["pages_dir"] = values["pages_dir"].strip("/") or "pages"
+    for key, usual in DIRECTORIES.items():
+        values[key] = values[key].strip("/") or usual
     errs: dict[str, str] = {}
     if not SLUG.match(values["slug"]):
         errs["slug"] = "Lowercase letters, digits, - and _, starting with a letter."
@@ -76,8 +87,9 @@ def validate_project(form: dict[str, str]) -> tuple[dict[str, Any], dict[str, st
     if not PROJECT_DIR.match(values["dbt_project_dir"]):
         errs["dbt_project_dir"] = "A path inside the repository, such as . or transform."
     # The whole repository would publish every file in it.
-    if values["pages_dir"] == "." or not PROJECT_DIR.match(values["pages_dir"]):
-        errs["pages_dir"] = "A folder inside the repository, such as pages or docs/pages."
+    for key, usual in DIRECTORIES.items():
+        if values[key] == "." or not PROJECT_DIR.match(values[key]):
+            errs[key] = f"A folder inside the repository, such as {usual}."
     return values, errs
 
 
@@ -100,7 +112,7 @@ def new_project(ctx: Admin) -> Response:
     return ctx.render(
         "admin/project_form.html",
         project=None,
-        values={"dbt_project_dir": ".", "pages_dir": "pages"},
+        values={"dbt_project_dir": ".", **DIRECTORIES},
         errors={},
     )
 
@@ -113,7 +125,8 @@ async def create_project(ctx: Admin) -> Response:
         try:
             with ctx.conn.transaction():
                 ctx.conn.execute(
-                    "insert into projects (slug, name, repo_url, dbt_project_dir, pages_dir) values (%s, %s, %s, %s, %s)",
+                    f"insert into projects ({', '.join(PROJECT_FIELDS)})"
+                    f" values ({', '.join(['%s'] * len(PROJECT_FIELDS))})",
                     [values[k] for k in PROJECT_FIELDS],
                 )
         except errors.UniqueViolation:
@@ -133,8 +146,7 @@ def show_project(slug: str, ctx: Admin) -> Response:
     ctx.use_project(slug)
     project = _project(ctx, slug)
     counts = ctx.conn.execute(
-        "select count(*) as environments, count(*) filter (where kind = 'dbt') as dbt from environments"
-        " where project_id = %s",
+        "select count(*) as environments from environments where project_id = %s",
         (project["id"],),
     ).fetchone()
     return ctx.render(
@@ -189,8 +201,7 @@ async def update_project(slug: str, ctx: Admin) -> Response:
         try:
             with ctx.conn.transaction():
                 ctx.conn.execute(
-                    "update projects set slug = %s, name = %s, repo_url = %s, dbt_project_dir = %s, pages_dir = %s"
-                    " where id = %s",
+                    f"update projects set {', '.join(f'{k} = %s' for k in PROJECT_FIELDS)} where id = %s",
                     [*(values[k] for k in PROJECT_FIELDS), project["id"]],
                 )
         except errors.UniqueViolation:

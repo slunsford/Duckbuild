@@ -2,23 +2,33 @@
 {% from "_macros.html" import breadcrumbs, datetime with context %}
 {% from "_status.html" import flight_started, flight_status %}
 {% set label = "Run #" ~ run.run_number if run.run_number else "New Run" %}
-{% block title %}{{ label }} · {{ flight.name }}{% endblock %}
+{% block title %}{{ label }} · {{ run.flight_name }}{% endblock %}
 {% block content %}
+{#- A run whose flight, or environment, has been deleted names it without a link. #}
+{% if flight %}
 {{ breadcrumbs([
   ("Environments", "/environments"),
   (flight.environment_name, env_url(flight.project_slug, flight.slug)),
   (flight.name, url),
   (label, None),
 ]) }}
-<div id="flight-run" data-live {% if not finished %}hx-get="{{ url }}/runs/{{ run.id }}" hx-trigger="every 2s" hx-select="#flight-run" hx-target="this" hx-swap="outerHTML"{% endif %}>
+{% else %}
+{{ breadcrumbs([
+  ("Environments", "/environments"),
+  (run.environment_name, env_url(environment_here.project_slug, environment_here.slug) if environment_here else None),
+  (run.flight_name, None),
+  (label, None),
+]) }}
+{% endif %}
+<div id="flight-run" data-live {% if not finished %}hx-get="{{ request.url.path }}" hx-trigger="every 2s" hx-select="#flight-run" hx-target="this" hx-swap="outerHTML"{% endif %}>
 <header class="page-header">
   <div>
     <h1>{{ label }} {{ flight_status(run.status) }}</h1>
-    <p class="page-subtitle">{% if run.trigger == "deploy" and run.deploy_run_id %}Started by <a href="/runs/{{ run.deploy_run_id }}">deploy #{{ run.deploy_run_id }}</a>{% else %}{{ flight_started(run) }}{% endif %}</p>
+    <p class="page-subtitle">{% if run.trigger == "deploy" and run.deploy_run_id %}Started by <a href="/runs/{{ run.deploy_run_id }}">run #{{ run.deploy_run_id }}</a>{% else %}{{ flight_started(run) }}{% endif %}</p>
   </div>
   <div class="header-actions">
     {% if motherduck_url %}<a class="button" href="{{ motherduck_url }}" target="_blank" rel="noopener"><i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>Open in MotherDuck</a>{% endif %}
-    {% if not finished and ctx.can("operator") %}
+    {% if not finished and flight and ctx.can("operator") %}
     <form method="post" action="{{ url }}/runs/{{ run.id }}/cancel">
       <button class="button button-danger" {% if run.cancel_requested %}disabled{% endif %}>{% if run.cancel_requested %}Cancelling…{% else %}<i class="fa-solid fa-stop" aria-hidden="true"></i>Cancel Run{% endif %}</button>
     </form>
@@ -30,6 +40,7 @@
 <section class="panel">
   {% if run.status == "interrupted" %}<p class="panel-intro">The run ended without an exit code, so something outside the flight stopped it, such as its time limit or running out of memory.</p>{% endif %}
   <dl class="details">
+    {% if not flight or flight.environment_name != run.environment_name %}<dt>Environment</dt><dd>{{ run.environment_name }}</dd>{% endif %}
     <dt>Version</dt><dd>{{ run.flight_version or "—" }}</dd>
     <dt>Started</dt><dd>{{ datetime(run.started_at, exact=True) }}</dd>
     <dt>Finished</dt><dd>{{ datetime(run.ended_at, exact=True) }}{% if run.exit_code is not none %} · exit code {{ run.exit_code }}{% endif %}</dd>

@@ -13,6 +13,7 @@ from typing import Any
 
 from markupsafe import Markup, escape
 
+from duckbuild import steps
 from duckbuild.db import Conn
 
 RANGES = (7, 30, 90)
@@ -33,12 +34,13 @@ def build(
     today = today or datetime.now(UTC).date()
     start = today - timedelta(days=days - 1)
     since = datetime.combine(start, datetime.min.time(), UTC)
-    env_id, env_kind = None, None
+    env_id, builds = None, True
     if environment:
         row = conn.execute(
-            "select id, kind from environments where slug = %s and project_id = %s", (environment, project_id)
+            "select id, target_database from environments where slug = %s and project_id = %s",
+            (environment, project_id),
         ).fetchone()
-        env_id, env_kind = (row["id"], row["kind"]) if row else (-1, None)
+        env_id, builds = (row["id"], row["target_database"] is not None) if row else (-1, True)
     params = {"since": since, "env": env_id, "project": project_id}
     scope = (
         " and (%(env)s::bigint is null or r.environment_id = %(env)s)"
@@ -80,7 +82,7 @@ def build(
     durations = conn.execute(
         f"select {key} as entity, (r.finished_at at time zone 'UTC')::date as day,"
         " extract(epoch from r.finished_at - r.started_at)::float as seconds,"
-        " r.kind = 'dbt' and r.environment_id in (select id from environments where kind = 'dbt') as dbt"
+        f" r.kind = 'job' and {steps.HAS_DBT_SQL} as dbt"
         f" from runs r where r.status in {FINISHED} and r.finished_at >= %(since)s"
         f" and r.started_at is not null{scope}",
         params,
@@ -120,8 +122,8 @@ def build(
     failed = sum(int(d["failed"]) for d in per_day)
     total = sum(int(d["success"]) for d in per_day) + failed
     # The run time tile is about dbt: flight deploys and guide and dive publishes take seconds and would pull it
-    # down. A flights, guides or dives environment, picked on its own, has only those to show.
-    all_seconds = sorted(d["seconds"] for d in durations if d["dbt"] or (env_kind and env_kind != "dbt"))
+    # down. An environment without dbt, picked on its own, has only those to show.
+    all_seconds = sorted(d["seconds"] for d in durations if d["dbt"] or not builds)
     return {
         "days": days,
         "start": start.isoformat(),
@@ -177,26 +179,25 @@ def duration(seconds: float | None) -> str:
     return f"{hours}h {minutes}m" if minutes else f"{hours}h"
 
 
+CHECK_NAMES = {
+    "guides_check": "Check Guides",
+    "dives_check": "Check Dives",
+    "flights_check": "Check Flights",
+    "diff_save": "Save Data Diff",
+}
+
+
 def run_name(run) -> str:
-    """What to call a run: its job, a flights deploy or guides or dives publish, else (its job was deleted) the dbt command
-    it ran, passing over the `dbt deps` the worker puts first."""
-    if run.get("kind") == "deploy":
-        return "Deploy Flights"
-    if run.get("kind") == "publish":
-        return "Publish Guides"
-    if run.get("kind") == "guides_check":
-        return "Check Guides"
-    if run.get("kind") == "dives_publish":
-        return "Publish Dives"
-    if run.get("kind") == "dives_check":
-        return "Check Dives"
-    if run.get("kind") == "flights_check":
-        return "Check Flights" if run.get("pr_number") is not None else "Preview Flights Deploy"
-    if run.get("kind") == "diff_save":
-        return "Save Data Diff"
+    """What to call a run: its job, what it checks, or else (it's a custom run, or its job was deleted) its first step,
+    passing over the `dbt deps` the worker puts first."""
+    kind = run.get("kind")
+    if kind == "flights_check" and run.get("pr_number") is None:
+        return "Preview Flights Deploy"
+    if kind in CHECK_NAMES:
+        return CHECK_NAMES[kind]
     if run["job_name"]:
         return run["job_name"]
-    return f"dbt {run['first_step']}" if run["first_step"] else "dbt"
+    return steps.shown(run["first_step"]) if run["first_step"] else "dbt"
 
 
 def run_label(run) -> Markup:

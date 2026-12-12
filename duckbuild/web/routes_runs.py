@@ -50,14 +50,14 @@ STEP_EXAMPLES = (
 
 
 def _environment(conn: Conn, project: str, slug: str, *, for_jobs: bool = False) -> dict[str, Any]:
-    """An environment by its slugs. With for_jobs, only a dbt environment: a flights environment has no jobs."""
+    """An environment by its slugs. With for_jobs, only a deployed one: a local one has no jobs."""
     env = conn.execute(
         "select e.*, p.slug as project_slug, p.name as project_name"
         " from environments e join projects p on p.id = e.project_id"
         " where p.slug = %s and e.slug = %s",
         (project, slug),
     ).fetchone()
-    if env is None or (for_jobs and env["kind"] != "dbt"):
+    if env is None or (for_jobs and env["kind"] == "local"):
         raise NotFound()
     return env
 
@@ -75,24 +75,37 @@ def _job(conn: Conn, job_id: int) -> dict[str, Any]:
     ).fetchone()
     if job is None:
         raise NotFound()
-    return job
+    # Forms and pages show each step as a line.
+    return {**job, "steps": steps.lines(job["steps"])}
 
 
 def _other_environments(conn: Conn, project_id: int) -> list[dict[str, Any]]:
-    """The environments a job can move to or defer to: its own project's dbt environments, since state is per dbt
-    project and a flights environment has no jobs."""
+    """The environments a job can move to: its own project's deployed ones. It can defer to those with a target
+    database, since state is per dbt project."""
     return conn.execute(
-        "select e.id, e.slug, p.slug as project_slug, e.name, e.ref_kind::text as ref_kind, e.ref_name"
+        "select e.id, e.slug, p.slug as project_slug, e.name, e.ref_kind::text as ref_kind, e.ref_name,"
+        " e.target_database, e.raw_database"
         " from environments e join projects p on p.id = e.project_id"
-        " where e.project_id = %s and e.kind = 'dbt' order by e.production desc, e.name",
+        " where e.project_id = %s and e.kind = 'deployed' order by e.production desc, e.name",
         (project_id,),
     ).fetchall()
+
+
+def kept(values: dict[str, Any]) -> dict[str, Any]:
+    """A job's values with its steps as it keeps them."""
+    return {**values, "steps": [steps.record(line) for line in values["steps"]]}
 
 
 def check_job(conn: Conn, project_id: int, values: dict[str, Any], errs: dict[str, Any]) -> None:
     """What validating a job needs the database for."""
     check_same_project(conn, project_id, values, errs)
-    # Building only what landed takes a flights environment to land from.
+    if "environment_id" not in errs and "steps" not in errs:
+        env = conn.execute("select * from environments where id = %s", (values["environment_id"],)).fetchone()
+        if env and (problem := steps.problem(values["steps"], env)):
+            errs["steps"] = problem
+        elif values["on_pull_request"] and any(steps.kind_of(line) for line in values["steps"]):
+            errs["steps"] = "A CI job runs dbt only. Flights, guides and dives are checked apart from it."
+    # Building only what landed takes raw data to land in.
     if values["landed_only"] and (
         "environment_id" in errs or not reads_flights(conn, values["environment_id"])
     ):
@@ -117,14 +130,18 @@ def check_schedules_allowed(
 
 def check_same_project(conn: Conn, project_id: int, values: dict[str, Any], errs: dict[str, Any]) -> None:
     """A job's environment and the one it defers to must be in its project: state and refs are per repository."""
-    for key, message in (
-        ("environment_id", "Choose an environment in this project."),
-        ("defer_environment_id", "Defer to an environment in this project."),
+    for key, message, needs in (
+        ("environment_id", "Choose an environment in this project.", "kind = 'deployed'"),
+        (
+            "defer_environment_id",
+            "Defer to an environment in this project that builds with dbt.",
+            "target_database is not null",
+        ),
     ):
         if (
             values[key] is not None
             and not conn.execute(
-                "select 1 from environments where id = %s and project_id = %s and kind = 'dbt'",
+                f"select 1 from environments where id = %s and project_id = %s and {needs}",
                 (values[key], project_id),
             ).fetchone()
         ):
@@ -132,7 +149,7 @@ def check_same_project(conn: Conn, project_id: int, values: dict[str, Any], errs
 
 
 def reads_flights(conn: Conn, environment_id: int | None) -> bool:
-    """Whether an environment reads from a flights environment, so its scheduled jobs can build what landed."""
+    """Whether an environment reads raw data, so its scheduled jobs can build what landed."""
     env = conn.execute("select * from environments where id = %s", (environment_id,)).fetchone()
     return bool(env and ingest.all_read(conn, env))
 
@@ -219,6 +236,9 @@ def _job_form(
         examples=STEP_EXAMPLES,
         environments=environments,
         job_environment=values.get("environment_id") or env["id"],
+        step_kinds=steps.KIND_OF_LINE,
+        step_labels=steps.LABELS,
+        step_lines=steps.LINES,
         status_code=status,
         **_picker(),
     )
@@ -255,7 +275,7 @@ def list_jobs(ctx: Operator, environment: str | None = None) -> Response:
         {"env": environment, "project": ctx.project_id},
     ).fetchall()
     environments = ctx.conn.execute(
-        "select slug, name, kind, production from environments where project_id = %s and kind = 'dbt' order by production desc, name",
+        "select slug, name, kind, production from environments where project_id = %s and kind = 'deployed' order by production desc, name",
         (ctx.project_id,),
     ).fetchall()
     return ctx.render("jobs/list.html", jobs=rows, environments=environments, environment=environment)
@@ -266,7 +286,7 @@ def new_job_anywhere(ctx: Admin, environment: str | None = None) -> Response:
     """The Deploy page's New job button: the form, starting on the filtered environment, else production, else the
     first one."""
     row = ctx.conn.execute(
-        "select slug from environments where project_id = %s and kind = 'dbt'"
+        "select slug from environments where project_id = %s and kind = 'deployed'"
         " order by (slug = %s) desc, production desc, name limit 1",
         (ctx.project_id, environment),
     ).fetchone()
@@ -321,7 +341,7 @@ async def create_job(project: str, slug: str, ctx: Admin) -> Response:
         try:
             with ctx.conn.transaction():
                 job_id = operations.create_job(
-                    ctx.conn, values, schedule, ctx.user["id"], environment_slug=slug
+                    ctx.conn, kept(values), schedule, ctx.user["id"], environment_slug=slug
                 )
         except errors.UniqueViolation:
             errs["name"] = "This environment already has a job with that name."
@@ -351,7 +371,7 @@ async def update_job(job_id: int, ctx: Admin) -> Response:
         assert ctx.user is not None
         try:
             with ctx.conn.transaction():
-                operations.update_job(ctx.conn, job, values, ctx.user["id"])
+                operations.update_job(ctx.conn, kept(job), kept(values), ctx.user["id"])
         except errors.UniqueViolation:
             errs["name"] = "The environment already has a job with that name."
         except errors.ForeignKeyViolation:
@@ -380,7 +400,7 @@ def run_job(job_id: int, ctx: Operator) -> Response:
 
 @router.post("/runs/command")
 async def run_command(ctx: Operator) -> Response:
-    """Run Command: queue one dbt command in a dbt environment of the project showing, without a job, and go to
+    """Run Command: queue one dbt command in an environment of the project showing, without a job, and go to
     the run. With something wrong, the form again with what to fix."""
     form = await ctx.request.form()
     sent = {k: str(form.get(k, "")).strip() for k in ("command", "environment", "defer_to")}
@@ -389,9 +409,9 @@ async def run_command(ctx: Operator) -> Response:
     defer_to = int(sent["defer_to"]) if sent["defer_to"].isdigit() else None
     error: tuple[str, str] | None = None
     if environment_id not in allowed:
-        error = ("environment", "Choose a dbt environment.")
+        error = ("environment", "Choose an environment that builds with dbt.")
     elif sent["defer_to"] and defer_to not in allowed:
-        error = ("defer_to", "Choose a dbt environment of this project, or don't defer.")
+        error = ("defer_to", "Choose an environment of this project that builds with dbt, or don't defer.")
     else:
         assert ctx.user is not None and environment_id is not None
         try:
@@ -415,9 +435,7 @@ async def run_command(ctx: Operator) -> Response:
 
 RUN_COLUMNS = (
     "r.id, r.status::text as status, r.trigger, r.git_ref, r.git_sha,"
-    " (select array_to_string(s.args, ' ') from run_steps s where s.run_id = r.id"
-    " order by s.args[1] = 'deps', s.position limit 1)"
-    " as first_step,"
+    f" {steps.FIRST_SQL} as first_step,"
     " (select count(*) from run_steps s where s.run_id = r.id) as step_count,"
     " r.queued_at, r.started_at, r.finished_at, r.exit_code, r.error, r.cancel_requested, r.defer_run_id,"
     " r.kind, r.pr_number, r.schema_override, r.database_override,"
@@ -444,12 +462,11 @@ RUN_STATUSES = {
 }
 
 # What the filter on the runs list matches each word against: the run's number (with or without #), its pull
-# request's, its job, environment, first step and kind, the commit it built or its ref, and who started it.
+# request's, its job, environment, steps and kind, the commit it built or its ref, and who started it.
 RUN_MATCHES = (
     "(ltrim(w, '#') in (r.id::text, r.pr_number::text)"
     " or j.name ilike '%%' || w || '%%' or e.name ilike '%%' || w || '%%'"
-    " or (select array_to_string(s.args, ' ') from run_steps s where s.run_id = r.id and s.position = 1)"
-    "  ilike '%%' || w || '%%'"
+    f" or exists (select 1 from run_steps s where s.run_id = r.id and {steps.LINE_SQL} ilike '%%' || w || '%%')"
     " or r.kind ilike '%%' || w || '%%' or r.git_sha ilike w || '%%' or r.git_ref ilike '%%' || w || '%%'"
     " or u.display_name ilike '%%' || w || '%%')"
 )
@@ -474,7 +491,7 @@ def list_runs(
         {"env": environment, "before": before, "project": ctx.project_id, "status": status, "words": words},
     ).fetchall()
     older = rows[-1]["id"] if len(rows) == 50 else None
-    # Every environment that runs: dbt ones, and the flights ones whose runs come later. A local one never runs.
+    # Every environment that runs: a local one never does.
     environments = ctx.conn.execute(
         "select slug, name, kind, production from environments where project_id = %s and kind <> 'local' order by production desc, name",
         (ctx.project_id,),
@@ -499,11 +516,9 @@ def _run(conn: Conn, run_id: int) -> dict[str, Any]:
 
 
 def _dive_shares(ctx: Ctx, run: dict[str, Any]) -> dict[str, Any]:
-    """For a dives publish or check, the databases its dives read as databases, and sharing them."""
-    if run["kind"] not in ("dives_publish", "dives_check"):
-        return {}
+    """For a run that publishes or checks dives, the databases its dives read as databases, and sharing them."""
     row = ctx.conn.execute(
-        "select r.dives_report, e.*, p.slug as project_slug from runs r join environments e on e.id = r.environment_id"
+        "select r.dives_report, e.*, p.slug as project_slug, p.dives_dir from runs r join environments e on e.id = r.environment_id"
         " join projects p on p.id = e.project_id where r.id = %s",
         (run["id"],),
     ).fetchone()
@@ -513,6 +528,7 @@ def _dive_shares(ctx: Ctx, run: dict[str, Any]) -> dict[str, Any]:
     return {
         "dive_shares": routes_dives.share_states(ctx.conn, run["project_id"], unshared),
         "share_env": row,
+        "dives_dir": row["dives_dir"],
         "here": f"/runs/{run['id']}",
     }
 
@@ -533,17 +549,27 @@ def _landed(ctx: Ctx, run_id: int) -> dict[str, Any] | None:
     """What the run took in, with each flight's page for linking."""
     landed = landings.for_run(ctx.conn, run_id)
     for flight in landed["flights"] if landed else []:
-        env_path = ctx.env_path(flight["project_slug"], flight["environment_slug"])
-        flight["url"] = f"{env_path}/flights/{quote(flight['name'], safe='')}"
+        # A flight deleted since has no page, only its runs.
+        flight["url"] = (
+            f"{ctx.env_path(flight['project_slug'], flight['environment_slug'])}"
+            f"/flights/{quote(flight['now'], safe='')}"
+            if flight["now"]
+            else None
+        )
     return landed
 
 
 def _steps(conn: Conn, run_id: int) -> list[dict[str, Any]]:
     return conn.execute(
-        "select position, args, status::text as status, exit_code, started_at, finished_at, node_total"
+        "select position, kind, args, status::text as status, exit_code, started_at, finished_at, node_total"
         " from run_steps where run_id = %s order by position",
         (run_id,),
     ).fetchall()
+
+
+def _command(step: dict[str, Any]) -> str:
+    """A run's step as a line."""
+    return shlex.join(step["args"]) if step["kind"] == steps.DBT else steps.LINES[step["kind"]]
 
 
 def _results(conn: Conn, run_id: int, run_steps: list[dict[str, Any]]) -> dict[str, Any]:
@@ -563,7 +589,7 @@ def _results(conn: Conn, run_id: int, run_steps: list[dict[str, Any]]) -> dict[s
         }
         if running
         else None,
-        "buckets": results.group(nodes, {s["position"]: shlex.join(s["args"]) for s in run_steps}),
+        "buckets": results.group(nodes, {s["position"]: _command(s) for s in run_steps}),
         "result_total": len(nodes),
     }
 
@@ -572,9 +598,8 @@ def _flight_runs(ctx: Ctx, run_id: int) -> list[dict[str, Any]]:
     """The flights a deploy ran, or a flights check ran or found already run, with what its page says about each."""
     conn = ctx.conn
     deployed = conn.execute(
-        "select x.id, x.status, x.error, f.name, e.slug, p.slug as project from flight_runs x"
-        " join flights f on f.id = x.flight_id join environments e on e.id = f.environment_id"
-        " join projects p on p.id = e.project_id where x.deploy_run_id = %s order by x.id",
+        "select x.id, x.status, x.error, x.flight_name as name from flight_runs x"
+        " where x.deploy_run_id = %s order by x.id",
         (run_id,),
     ).fetchall()
     if deployed:
@@ -583,7 +608,7 @@ def _flight_runs(ctx: Ctx, run_id: int) -> list[dict[str, Any]]:
                 "name": r["name"],
                 "run": {"id": r["id"], "status": r["status"]},
                 "notes": [r["error"]] if r["error"] else [],
-                "url": f"{ctx.env_path(r['project'], r['slug'])}/flights/{quote(r['name'], safe='')}/runs/{r['id']}",
+                "url": f"/runs/flights/{r['id']}",
             }
             for r in deployed
         ]
@@ -663,9 +688,15 @@ def show_run(run_id: int, ctx: Viewer) -> Response:
         last_seq=lines[-1]["seq"] if lines else 0,
         **_results(ctx.conn, run_id, run_steps),
         steps=[
-            {**s, "command": shlex.join(s["args"]), "short": " ".join(landings.shortened(s["args"]) or [])}
+            {
+                **s,
+                "name": steps.shown(_command(s)),
+                "short": f"dbt {' '.join(short)}" if (short := landings.shortened(s["args"])) else None,
+            }
             for s in run_steps
         ],
+        builds=any(s["kind"] == steps.DBT for s in run_steps),
+        ships_flights=any(s["kind"] == steps.DEPLOY_FLIGHTS for s in run_steps),
         flight_runs=_flight_runs(ctx, run_id),
         landed=_landed(ctx, run_id),
         # A diff holds rows of the data itself, so it's for operators and admins, not viewers.
@@ -707,11 +738,11 @@ def result_detail(run_id: int, step: int, node: str, ctx: Operator) -> Response:
     if row is None:
         raise NotFound()
     run_steps = ctx.conn.execute(
-        "select position, args from run_steps where run_id = %s order by position", (run_id,)
+        "select position, kind, args from run_steps where run_id = %s order by position", (run_id,)
     ).fetchall()
     here = next((s for s in run_steps if s["position"] == step), None)
     # Only worth saying when there's more than one step to tell apart, and as the command, not a number.
-    step_command = shlex.join(here["args"]) if here and len(run_steps) > 1 else None
+    step_command = _command(here) if here and len(run_steps) > 1 else None
     return ctx.render(
         "runs/_result_detail.html", n=row, step_command=step_command, **results.detail_view(row)
     )
@@ -723,7 +754,7 @@ def download_log(run_id: int, ctx: Operator) -> Response:
     run = _run(ctx.conn, run_id)
     rows = ctx.conn.execute("select line from run_logs where run_id = %s order by seq", (run_id,)).fetchall()
     text = "".join(f"{ansi.strip(row['line'])}\n" for row in rows)
-    name = re.sub(r"[^A-Za-z0-9._-]+", "-", run["job_name"] or "dbt").strip("-") or "dbt"
+    name = re.sub(r"[^A-Za-z0-9._-]+", "-", run["job_name"] or "run").strip("-") or "dbt"
     return PlainTextResponse(
         text,
         headers={
@@ -752,7 +783,7 @@ def run_log(run_id: int, ctx: Operator, after: int = 0, results_seen: int = 0) -
     return ctx.render(
         "runs/_log_update.html",
         run=run,
-        flight_runs=_flight_runs(ctx, run_id) if run["kind"] in ("flights_check", "deploy") else [],
+        flight_runs=_flight_runs(ctx, run_id),
         lines=lines,
         last_seq=lines[-1]["seq"] if lines else after,
         **(panel or {"result_total": total}),

@@ -1,10 +1,10 @@
 """Building what flights loaded: which tables a flight wrote, and what a scheduled job's run builds from them.
 
-A scheduled job can build only what landed. When a flight of a flights environment its environment reads succeeds,
-the worker notes the tables it wrote and publishes the new data to the share's readers: the flight run has landed.
-Each scheduled run of the job takes in the flight runs that landed since its last successful run began, and narrows
+A scheduled job can build only what landed. When a flight whose raw database the job's environment reads succeeds, the
+worker notes the tables it wrote and publishes the new data to the share's readers: the flight run has landed. Each
+scheduled run of the job takes in the flight runs that landed since its last successful build did, and narrows
 its build, run and test steps to the dbt sources reading the tables they loaded, and what's downstream of them. By
-default it also builds every source that doesn't come from a flights environment, since nothing says when that
+default it also builds every source that doesn't come from flights, since nothing says when that
 data changed. When it can't tell which tables were written, or which sources read them, it builds everything.
 """
 
@@ -18,6 +18,7 @@ from typing import Any
 from duckbuild import ingest
 from duckbuild.db import Conn
 from duckbuild.flights import events
+from duckbuild.steps import HAS_DBT_SQL
 
 log = logging.getLogger(__name__)
 
@@ -145,33 +146,40 @@ def in_database(tables: list[str] | None, database: str) -> list[str] | None:
 
 
 def watched(conn: Conn, flights_environment_id: int) -> bool:
-    """Whether an enabled job builds what lands from a flights environment, so its runs are published and noted."""
+    """Whether an enabled job builds what lands in an environment's raw database, so its runs are published and
+    noted."""
     return bool(
         conn.execute(
-            "select 1 from jobs j join environment_sources s on s.environment_id = j.environment_id"
-            " where s.reads_from_id = %s and j.enabled and j.landed_only limit 1",
-            (flights_environment_id,),
+            "select 1 from jobs j where j.enabled and j.landed_only and (j.environment_id = %(id)s"
+            " or exists (select 1 from environment_sources s where s.environment_id = j.environment_id"
+            "   and s.reads_from_id = %(id)s)) limit 1",
+            {"id": flights_environment_id},
         ).fetchone()
     )
 
 
 def last_success(conn: Conn, job_id: int, before: datetime) -> datetime | None:
-    """When the job's latest successful run before `before` began. What landed since then is what's new."""
+    """Up to when the job's latest successful build before `before` took in what landed: what landed since is what's
+    new. A build succeeded when the run's dbt steps did, whatever came of its other steps."""
     row = conn.execute(
-        "select max(started_at) as at from runs where job_id = %s and status = 'success' and pr_number is null"
-        " and started_at < %s",
+        "select max(coalesce(r.landed_until, r.started_at)) as at from runs r where r.job_id = %s"
+        " and r.pr_number is null and r.started_at < %s and r.finished_at is not null and (r.status = 'success' or"
+        f" ({HAS_DBT_SQL} and not exists (select 1 from run_steps s where s.run_id = r.id and s.kind = 'dbt'"
+        "   and s.status <> 'success')))",
         (job_id, before),
     ).fetchone()
     return row["at"] if row else None
 
 
 def _landed(conn: Conn, environment_id: int, since: datetime, until: datetime) -> list[dict[str, Any]]:
-    """The flight runs that landed in a window, from the flights environments an environment reads."""
+    """The flight runs that landed in a window, in the raw databases an environment reads. A run from
+    before its flight moved loaded another database, so it isn't one."""
     env = conn.execute("select * from environments where id = %s", (environment_id,)).fetchone()
     read = [f["id"] for f in ingest.all_read(conn, env)] if env else []
     return conn.execute(
         "select r.id, f.name from flight_runs r join flights f on f.id = r.flight_id"
-        " where f.environment_id = any(%s) and r.landed_at >= %s and r.landed_at < %s order by f.name, r.id",
+        " where f.environment_id = any(%s) and r.landed_at >= %s and r.landed_at < %s"
+        " and (f.raw_since is null or r.created_at >= f.raw_since) order by f.name, r.id",
         (read, since, until),
     ).fetchall()
 
@@ -184,9 +192,10 @@ def anything_landed(conn: Conn, job: dict[str, Any], now: datetime) -> bool:
 
 
 def take(conn: Conn, run: dict[str, Any], until: datetime) -> tuple[list[str], datetime | None]:
-    """Give a run what landed since its job's last successful run began, up to its own start. Returns the flights
+    """Give a run what landed since its job's last successful build took in what had, up to now. Returns the flights
     it came from and when the window began: None when there's no successful run to build since."""
-    since = last_success(conn, run["job_id"], until)
+    since = last_success(conn, run["job_id"], run["started_at"])
+    conn.execute("update runs set landed_until = %s where id = %s", (until, run["id"]))
     if since is None:
         return [], None
     rows = _landed(conn, run["environment_id"], since, until)
@@ -207,10 +216,11 @@ def for_run(conn: Conn, run_id: int) -> dict[str, Any] | None:
     if run is None or run["landed_scope"] is None:
         return None
     rows = conn.execute(
-        "select f.name, e.slug as environment_slug, p.slug as project_slug, r.id as flight_run_id, r.run_number"
-        " from run_landings l join flight_runs r on r.id = l.flight_run_id join flights f on f.id = r.flight_id"
-        " join environments e on e.id = f.environment_id join projects p on p.id = e.project_id where l.run_id = %s"
-        " order by f.name, r.run_number, r.id",
+        "select r.flight_name as name, f.name as now, e.slug as environment_slug,"
+        " p.slug as project_slug, r.id as flight_run_id, r.run_number"
+        " from run_landings l join flight_runs r on r.id = l.flight_run_id join projects p on p.id = r.project_id"
+        " left join flights f on f.id = r.flight_id left join environments e on e.id = f.environment_id"
+        " where l.run_id = %s order by r.flight_name, r.run_number, r.id",
         (run_id,),
     ).fetchall()
     flights: dict[str, dict[str, Any]] = {}
@@ -219,6 +229,8 @@ def for_run(conn: Conn, run_id: int) -> dict[str, Any] | None:
             r["name"],
             {
                 "name": r["name"],
+                # What it's called now, for its page, or None once it's deleted.
+                "now": r["now"],
                 "environment_slug": r["environment_slug"],
                 "project_slug": r["project_slug"],
                 "runs": [],
@@ -277,8 +289,8 @@ def selectors(
     """dbt selectors for the sources that read these tables, and for the sources that don't come from flights at
     all, each with everything downstream of it. None if there's no manifest to read.
 
-    `flights` are the flights environments' databases with the aliases they're attached under. dbt sources name a
-    flights database by its alias, or by the database itself, with the same schema and identifier as the table.
+    `flights` are the raw databases with the aliases they're attached under. dbt sources name a
+    raw database by its alias, or by the database itself, with the same schema and identifier as the table.
     """
     try:
         nodes = json.loads(manifest.read_text()).get("sources", {})

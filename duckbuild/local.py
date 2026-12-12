@@ -2,9 +2,9 @@
 
 Developers build on their own machines with the dbt CLI, each connecting with their own MotherDuck token. A local
 environment describes that setup: its targets and threads. Each target builds into its own database and schema, and
-reads its own source databases: a flights environment's, other MotherDuck databases and shares, and local files. Each
+reads its own source databases: an environment's raw data, other MotherDuck databases and shares, and local files. Each
 is attached under the name dbt sources use, so models run unchanged on any target. The profile is generated on each download from
-the current settings, so a renamed alias or a new flights environment reaches developers the next time they
+the current settings, so a renamed alias or new raw data reaches developers the next time they
 download it.
 
 A MotherDuck database belongs to the account that made it, and names are unique only within an account, so every
@@ -33,7 +33,7 @@ PROFILE_PATH = "~/.dbt/profiles.yml"
 
 def new_targets(conn: Conn, project_id: int) -> list[dict[str, Any]]:
     """What a new local environment's targets start as: one in MotherDuck and one in a file, each reading the
-    project's flights environment when it has exactly one."""
+    project's only environment with a raw database, if it has just one."""
     new = {"database": "dbt_dev", "schema": None}
     return [
         {
@@ -77,13 +77,13 @@ def record_profile(conn: Conn, project_id: int, name: str) -> None:
 
 
 def deployed_versions(conn: Conn, project_id: int) -> list[dict[str, Any]]:
-    """The dbt version each of the project's dbt environments uses: its pin, else what its latest run used."""
+    """The dbt version each of the project's environments that run dbt uses: its pin, else what its latest run used."""
     return conn.execute(
         "select e.name, coalesce(e.dbt_version, r.dbt_version) as version, e.dbt_version is not null as pinned,"
         " e.production"
         " from environments e left join lateral (select dbt_version from runs where environment_id = e.id"
         "   and dbt_version is not null order by id desc limit 1) r on true"
-        " where e.project_id = %s and e.kind = 'dbt' order by lower(e.name)",
+        " where e.project_id = %s and e.target_database is not null order by lower(e.name)",
         (project_id,),
     ).fetchall()
 
@@ -141,7 +141,7 @@ def describe_sources(conn: Conn, project_id: int, rows: list[dict[str, Any]]) ->
 
 
 def parse_sources(given: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Source database rows from describe_sources's form. Each that names a flights environment has it under
+    """Source database rows from describe_sources's form. Each that names an environment's raw data has that under
     `flights`, still to be looked up."""
 
     def text(row: dict[str, Any], key: str) -> str:
@@ -292,7 +292,7 @@ def read_profile(conn: Conn, project_id: int, text: str, name: str = "") -> dict
                 )
                 continue
             alias = _text(a.get("alias")) or default_alias(source)
-            # What a flights environment shares, under its own name, is that environment.
+            # What an environment's raw data is shared as, under its own name, is that environment.
             found = next(
                 (
                     f
@@ -419,7 +419,7 @@ def build(conn: Conn, env: dict[str, Any], target: str | None = None) -> dict[st
     outputs: dict[str, Any] = {}
     for t in rows:
         found = [_source(conn, env, s, notes) for s in t["sources"]]
-        # One per alias, even if a flights environment has since taken a name used here.
+        # One per alias, even if an environment's raw data has since taken a name used here.
         sources = list({s["alias"]: s for s in found if s}.values())
         in_file = t["builds_into"] == "file"
         path = f"{t['database']}.duckdb" if in_file else f"md:{t['database']}"
@@ -485,7 +485,7 @@ def _attached_name(source: str) -> str:
 
 def _source_files(conn: Conn, env: dict[str, Any], targets: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The local files targets read, each with the SQL that fills it from the MotherDuck data of the same alias: what
-    another target attaches, or else the project's flights environment's. No SQL if there's neither."""
+    another target attaches, or else the raw database of the project's only environment with one. No SQL if there's neither."""
     sources = [s for t in targets for s in t["sources"]]
     data = {s["alias"]: s["source"] for s in sources if s["source"].startswith("md:")}
     flights = ingest.project_flights(conn, env["project_id"])

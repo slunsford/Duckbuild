@@ -97,7 +97,10 @@ def test_a_job_cannot_defer_to_another_projects_environment(admin, sql):
         "/main/prod/jobs",
         data={"name": "Nightly", "steps": ["build"], "enabled": "on", "defer_environment_id": str(fin_env)},
     )
-    assert response.status_code == 422 and "Defer to an environment in this project." in response.text
+    assert (
+        response.status_code == 422
+        and "Defer to an environment in this project that builds with dbt." in response.text
+    )
 
 
 def test_merges_and_releases_only_start_the_projects_own_jobs(sql, keys):

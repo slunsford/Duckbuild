@@ -69,7 +69,7 @@ def _actions(ctx: Ctx, environments: list) -> list[tuple[str, str, str, str, str
     mine = [e for e in environments if project and e["project_slug"] == project["slug"]]
     actions = [*command]
     if project:
-        if any(e["kind"] == "dbt" for e in mine):
+        if any(e["kind"] == "deployed" for e in mine):
             actions.append(("/jobs/new", "New Job", "fa-solid fa-plus", hint, "add create schedule"))
         actions.append(
             (f"{ctx.environments_path()}/new", "New Environment", "fa-solid fa-plus", hint, "add create")
@@ -137,7 +137,7 @@ def palette(ctx: Viewer, docs: str = "") -> Response:
     ).fetchall()
     return ctx.render(
         "_palette.html",
-        # Flights only while the project has a flights environment, as on the Deploy page.
+        # Flights only while the project has flights, as on the Deploy page.
         pages=[
             PAGES[0],
             *_docs_pages(ctx),

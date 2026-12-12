@@ -1,8 +1,8 @@
-"""Job runs and flight deploys, reported to GitHub as deployments.
+"""Runs that ship code, reported to GitHub as deployments.
 
 GitHub then shows each environment's latest deployment on the repository, a history per environment, and on
 commits and merged pull requests where they've been deployed. A deployment is a run that ships code: one a
-merge, a release or a person started, a flight deploy, and a scheduled run only when it builds
+merge, a release or a person started, and a scheduled run only when it ships
 a different commit from the environment's last deployment, so refreshing the same code doesn't bury the history.
 Pull request runs report as check runs instead. This needs the GitHub App's Deployments permission; without it,
 the run says so in its log and carries on.
@@ -26,15 +26,20 @@ STATES = {
     "blocked": "error",
 }
 # What a run that isn't a job's is doing, as its deployment says.
-DOING = {"publish": "Publishing guides", "dives_publish": "Publishing dives"}
+DOING = {
+    "deploy_flights": "Deploying flights",
+    "publish_guides": "Publishing guides",
+    "publish_dives": "Publishing dives",
+}
 
 
 def _run(conn: Conn, run_id: int) -> dict[str, Any] | None:
     return conn.execute(
         "select r.id, r.kind, r.trigger, r.status::text as status, r.git_sha, r.git_ref, r.pr_number, r.job_id,"
         " r.environment_id, r.github_deployment_id, r.error, j.name as job_name, e.name as environment_name,"
-        " e.slug, e.kind as environment_kind, e.github_deployments, e.production, p.slug as project_slug,"
+        " e.slug, e.target_database, e.github_deployments, e.production, p.slug as project_slug,"
         " p.name as project_name, p.repo_url,"
+        " (select s.kind from run_steps s where s.run_id = r.id and s.kind <> 'dbt' order by s.position limit 1) as ships,"
         " (select count(*) from projects) as projects,"
         " (select count(*) from projects x where x.repo_url = p.repo_url) as sharing_repo"
         " from runs r join environments e on e.id = r.environment_id join projects p on p.id = e.project_id"
@@ -47,10 +52,10 @@ def reports(conn: Conn, run: dict[str, Any]) -> bool:
     """Whether a run is a deployment."""
     if not run["github_deployments"] or not run["git_sha"] or run["pr_number"] is not None:
         return False
-    if run["kind"] in ("deploy", "publish", "dives_publish"):
-        return True
-    if run["kind"] != "dbt" or run["job_id"] is None:
+    if run["kind"] != "job":
         return False
+    if run["job_id"] is None:
+        return run["ships"] is not None
     if run["trigger"] in SHIPS_CODE:
         return True
     last = conn.execute(
@@ -69,9 +74,9 @@ def environment_name(run: dict[str, Any]) -> str:
 
 
 def environment_url(run: dict[str, Any], base_url: str) -> str:
-    """Where GitHub's View deployment goes: a dbt environment's docs, or another environment's page."""
+    """Where GitHub's View deployment goes: the environment's docs, or its page when it has none."""
     path = run["slug"] if run["projects"] == 1 else f"{run['project_slug']}/{run['slug']}"
-    if run["environment_kind"] == "dbt":
+    if run["target_database"]:
         return f"{base_url}/docs/{path}/"
     return f"{base_url}/{path}"
 
@@ -85,7 +90,7 @@ def started(conn: Conn, app: github.GitHubApp, run_id: int, base_url: str) -> st
     what = (
         f"{run['job_name']}, run #{run['id']}"
         if run["job_name"]
-        else f"{DOING.get(run['kind'], 'Deploying flights')}, run #{run['id']}"
+        else f"{DOING[run['ships']]}, run #{run['id']}"
     )
     try:
         installation = app.repo_installation(repo)

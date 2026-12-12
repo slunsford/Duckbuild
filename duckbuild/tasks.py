@@ -1,15 +1,16 @@
 """Queueing maintenance tasks: the work Duckbuild does for itself, apart from the runs of jobs.
 
 A docs refresh parses an environment's project so its docs match the commit it follows. A cleanup drops what a
-closed pull request's runs made. Tasks go through the same worker as runs, one at a time per environment across
+closed pull request's runs made. A removal deletes the guides and dives an admin said to, once they've left the
+repository. Tasks go through the same worker as runs, one at a time per environment across
 both, but they're numbered on their own and listed on their environment's page, not with the runs.
 """
 
-from duckbuild import runs
+from duckbuild import runs, steps
 from duckbuild.db import Conn
 
 FINISHED = runs.FINISHED
-NAMES = {"docs": "Refresh Docs", "cleanup": "Pull Request Cleanup"}
+NAMES = {"docs": "Refresh Docs", "cleanup": "Pull Request Cleanup", "removal": "Delete Guides and Dives"}
 
 
 def enqueue(
@@ -46,8 +47,8 @@ def docs_waiting(conn: Conn, environment_id: int) -> tuple[str, int] | None:
     if task:
         return "task", task["id"]
     run = conn.execute(
-        "select id from runs where environment_id = %s and status = 'queued' and kind = 'dbt'"
-        " and pr_number is null order by id limit 1",
+        "select r.id from runs r where r.environment_id = %s and r.status = 'queued' and r.kind = 'job'"
+        f" and r.pr_number is null and {steps.HAS_DBT_SQL} order by r.id limit 1",
         (environment_id,),
     ).fetchone()
     return ("run", run["id"]) if run else None

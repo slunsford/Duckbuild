@@ -11,7 +11,7 @@ from duckbuild.worker import flights as flight_work
 from duckbuild.worker.errors import RunError
 from tests.conftest import git
 from tests.test_ingest import FLIGHTS
-from tests.test_worker import TOKEN, log_text, make_env, run_row
+from tests.test_worker import TOKEN, log_text, make_env, run_row, shipping_job
 
 NOW = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)
 
@@ -226,8 +226,8 @@ def write_flight(repo: Path, name: str, source="print('hi')\n", meta=None, requi
 
 def flights_env(sql, keys, slug="ingest", **overrides) -> int:
     values = {
-        "kind": "flights",
-        "target_database": "ingest",
+        "target_database": None,
+        "raw_database": "ingest",
         "source_name": "ingest",
         "dbt_target": None,
         "dbt_version": None,
@@ -400,6 +400,7 @@ def test_flights_gone_from_the_repository_are_deleted(worker, sql, keys, repo, a
     deploy(worker, sql, env_id)
     # A deploy in progress might be bringing one back.
     sql.execute("update runs set status = 'running' where id = (select max(id) from runs)")
+    sql.execute("update run_steps set status = 'running' where run_id = (select max(id) from runs)")
     follow(worker)
     assert "orders" in names()
     sql.execute("update runs set status = 'success' where status = 'running'")
@@ -465,17 +466,22 @@ def test_deploy_takes_over_refuses_and_reports(worker, sql, keys, repo):
     assert "Couldn't deploy new_one: Binder Error: no" in log_text(sql, run_id)
 
 
-def test_a_push_deploys_the_flights_environments_following_it(sql, keys):
+def test_a_push_starts_the_jobs_that_deploy_flights(sql, keys):
     env_id = flights_env(sql, keys)
     project = sql.execute("select project_id from environments where id = %s", (env_id,)).fetchone()[
         "project_id"
     ]
+    shipping_job(sql, env_id, "deploy flights")
     status, message = gitevents.push(sql, project, {"ref": "refs/heads/main", "after": "abc1234"})
-    assert status == "done" and "Deploying the flights of 1 environment." in message
+    assert status == "done" and "queued 1 of 1 job." in message
+    # One still waiting covers the next push too.
     status, message = gitevents.push(sql, project, {"ref": "refs/heads/main", "after": "def5678"})
-    assert "(1 already waiting)" in message
-    deploys = sql.execute("select trigger, kind from runs where environment_id = %s", (env_id,)).fetchall()
-    assert deploys == [{"trigger": "git", "kind": "deploy"}]
+    assert "queued 0 of 1 job." in message
+    deploys = sql.execute(
+        "select r.trigger, r.kind, s.kind as step from runs r join run_steps s on s.run_id = r.id where r.environment_id = %s",
+        (env_id,),
+    ).fetchall()
+    assert deploys == [{"trigger": "git", "kind": "job", "step": "deploy_flights"}]
 
 
 # Following runs
@@ -630,16 +636,28 @@ def test_flight_pages(app, admin, sql, keys, worker, repo):
         "/admin/connections",
         data={"name": "Flights", "username": "ingest_sa", "token": "md_flights_token_1"},
     )
-    response = browser.post("/projects/main/environments", data={**FLIGHTS, "flights_dir": "/pipelines/"})
+    main = sql.execute("select * from projects where slug = 'main'").fetchone()
+    saved = browser.post(
+        "/admin/projects/main",
+        data={
+            **{k: main[k] or "" for k in ("name", "slug", "repo_url", "dbt_project_dir")},
+            "flights_dir": "/pipelines/",
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    response = browser.post("/projects/main/environments", data=FLIGHTS)
     assert response.status_code in (200, 303), response.text
-    env = sql.execute("select id, flights_dir from environments where slug = 'ingest'").fetchone()
+    env = sql.execute(
+        "select e.id, p.flights_dir from environments e join projects p on p.id = e.project_id"
+        " where e.slug = 'ingest'"
+    ).fetchone()
     assert env["flights_dir"] == "pipelines"
     page = browser.get("/main/ingest").text
     assert "Nothing deployed yet" in page and "<code>pipelines/</code>" in page
 
     response = browser.post("/main/ingest/deploy", follow_redirects=False)
     run_id = int(response.headers["location"].rsplit("/", 1)[1])
-    assert run_row(sql, run_id)["kind"] == "deploy"
+    assert run_row(sql, run_id)["kind"] == "job"
     assert "Deploy Flights" in browser.get(f"/runs/{run_id}").text
 
     sql.execute(
@@ -737,7 +755,7 @@ def test_the_flights_tab_lists_every_flight_run(admin, sql, keys):
     assert "No flight runs yet." in page and "<th>Environment</th>" not in page
     assert '<a class="button" href="/ingest#flights">' in page
     events_id = flights_env(
-        sql, keys, slug="events", name="Events", target_database="events", source_name="events"
+        sql, keys, slug="events", name="Events", raw_database="events", source_name="events"
     )
     ids = {}
     for env_id, name in ((ingest_id, "orders"), (events_id, "clicks")):

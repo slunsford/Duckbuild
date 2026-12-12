@@ -18,7 +18,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import quote
 
-from duckbuild import mail, sealing
+from duckbuild import mail, sealing, steps
 from duckbuild.db import Conn
 from duckbuild.settings import Settings
 
@@ -139,11 +139,13 @@ def test_message(conn: Conn, base_url: str) -> mail.Message:
 
 
 def on_run_finished(conn: Conn, run_id: int, base_url: str) -> int | None:
-    """Apply the state-change rule to a finished run. Returns the alert created, if any."""
-    kind = conn.execute("select kind from runs where id = %s", (run_id,)).fetchone()
-    if kind and kind["kind"] in ("deploy", "publish", "dives_publish"):
-        reminded = on_new_flights(conn, run_id, base_url) if kind["kind"] == "deploy" else None
-        return on_deploy_finished(conn, run_id, base_url) or reminded
+    """Remind people of the flights a finished run created, and apply the state-change rule to its job. Returns the
+    alert created, if any."""
+    reminded = on_new_flights(conn, run_id, base_url)
+    return _on_job_finished(conn, run_id, base_url) or reminded
+
+
+def _on_job_finished(conn: Conn, run_id: int, base_url: str) -> int | None:
     run = conn.execute(
         "select r.id, r.status::text as status, r.error, r.git_ref, r.git_sha, r.started_at, r.finished_at,"
         " r.dbt_version, r.job_id, r.environment_id, j.name as job_name, e.name as environment_name"
@@ -182,86 +184,6 @@ def on_run_finished(conn: Conn, run_id: int, base_url: str) -> int | None:
         log.info("%s alert for run %s has no recipients", message.kind, run["id"])
         return None
     return create_alert(conn, message, to=to, job_id=run["job_id"], run_id=run["id"])
-
-
-def on_deploy_finished(conn: Conn, run_id: int, base_url: str) -> int | None:
-    """The state-change rule for a flights environment's deploys and a guides or dives environment's publishes,
-    mailed to the environment's recipients and its project's."""
-    run = conn.execute(
-        "select r.id, r.kind, r.status::text as status, r.error, r.git_ref, r.git_sha, r.started_at, r.finished_at,"
-        " r.environment_id, e.name as environment_name from runs r join environments e on e.id = r.environment_id"
-        " where r.id = %s",
-        (run_id,),
-    ).fetchone()
-    if run is None or run["status"] not in ("success", "failed", "error"):
-        return None
-    run["environment_name"] = environment_label(conn, run["environment_id"], run["environment_name"])
-    if run["status"] == "success":
-        changed = conn.execute(
-            "update environments set deploy_alert_state = 'ok', deploy_failing_since_run_id = null"
-            " where id = %s and deploy_alert_state = 'failing'"
-            " returning old.deploy_failing_since_run_id as since_id,"
-            " (select r.finished_at from runs r where r.id = old.deploy_failing_since_run_id) as since_at",
-            (run["environment_id"],),
-        ).fetchone()
-    else:
-        changed = conn.execute(
-            "update environments set deploy_alert_state = 'failing', deploy_failing_since_run_id = %s"
-            " where id = %s and deploy_alert_state = 'ok' returning id",
-            (run["id"], run["environment_id"]),
-        ).fetchone()
-    if changed is None:
-        return None
-    instance = _instance(conn)
-    publishing = run["kind"] in ("publish", "dives_publish")
-    things = {"publish": "guides", "dives_publish": "dives"}.get(run["kind"], "flights")
-    doing, attempt = ("Publishing", "publish") if publishing else ("Deploying", "deploy")
-    where = f"{doing} {things} in {run['environment_name']}"
-    link = f"{base_url}/runs/{run['id']}"
-    if run["status"] == "success":
-        since = f"run #{changed['since_id']}" if changed["since_id"] else f"an earlier {attempt}"
-        when = f" at {_fmt(changed['since_at'])}" if changed["since_at"] else ""
-        message = mail.Message(
-            kind="recovery",
-            instance_name=instance["name"],
-            accent=instance["accent_color"],
-            subject=f"[{instance['name']}] Recovered: {where}",
-            headline=f"{where} works again",
-            intro=f"Run #{run['id']} {'published' if publishing else 'deployed'} them. It's the first {attempt} to"
-            f" succeed since {since} failed{when}.",
-            facts=_run_facts(run, link),
-            link=link,
-            link_label="View Run",
-        )
-    else:
-        lines = conn.execute(
-            "select line from run_logs where run_id = %s and (line like 'Couldn''t %%' or line like 'Didn''t %%'"
-            " or line like 'Run stopped%%') order by seq limit 10",
-            (run["id"],),
-        ).fetchall()
-        message = mail.Message(
-            kind="failure",
-            instance_name=instance["name"],
-            accent=instance["accent_color"],
-            subject=f"[{instance['name']}] Failed: {where}",
-            headline=f"{where} failed",
-            intro=f"Run #{run['id']} failed. It's the first {attempt} to fail since one last succeeded. "
-            + (
-                f"{things.capitalize()} it couldn't publish keep the version they had."
-                if publishing
-                else "Flights it couldn't push keep the version they had."
-            ),
-            facts=_run_facts(run, link),
-            error="\n".join(r["line"] for r in lines) or run["error"],
-            link=link,
-            link_label="View Run",
-            note=f"You won't get another email about {doing.lower()} these {things} until a {attempt} succeeds"
-            " again.",
-        )
-    to = recipients(conn, environment_id=run["environment_id"])
-    if not to:
-        return None
-    return create_alert(conn, message, to=to, run_id=run["id"])
 
 
 def on_new_flights(conn: Conn, run_id: int, base_url: str) -> int | None:
@@ -439,14 +361,28 @@ def _failure(conn: Conn, run: dict[str, Any], base_url: str) -> mail.Message:
     link = f"{base_url}/runs/{run['id']}"
     facts = _run_facts(run, link)
     step = conn.execute(
-        "select position, array_to_string(args, ' ') as command, (select count(*) from run_steps where run_id = %s)"
-        " as total from run_steps where run_id = %s and status in ('failed', 'error') order by position limit 1",
+        f"select s.position, s.kind, {steps.LINE_SQL} as line, (select count(*) from run_steps where run_id = %s)"
+        " as total from run_steps s where s.run_id = %s and s.status in ('failed', 'error') order by s.position limit 1",
         (run["id"], run["id"]),
     ).fetchone()
     if step:
         facts.insert(
-            1, mail.Fact("Step", f"{step['position']} of {step['total']}: dbt {step['command']}", code=True)
+            1,
+            mail.Fact(
+                "Step",
+                f"{step['position']} of {step['total']}: {steps.shown(step['line'])}",
+                code=step["kind"] == steps.DBT,
+            ),
         )
+    error = run["error"]
+    if step and step["kind"] != steps.DBT:
+        # Its log names what it couldn't deploy or publish, and why.
+        lines = conn.execute(
+            "select line from run_logs where run_id = %s and (line like 'Couldn''t %%' or line like 'Didn''t %%')"
+            " order by seq limit 10",
+            (run["id"],),
+        ).fetchall()
+        error = "\n".join(r["line"] for r in lines) or error
     failing = conn.execute(
         "select unique_id, status, message from run_nodes where run_id = %s"
         " and status in ('error', 'fail', 'runtime error') order by step, unique_id limit 11",
@@ -466,7 +402,7 @@ def _failure(conn: Conn, run: dict[str, Any], base_url: str) -> mail.Message:
         )
         + " It's the first failure since the job last succeeded.",
         facts=facts,
-        error=run["error"],
+        error=error,
         nodes=[mail.Node(n["unique_id"], n["status"], n["message"]) for n in failing[:10]],
         more_nodes=len(failing) > 10,
         link=link,

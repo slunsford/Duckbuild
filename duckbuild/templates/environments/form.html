@@ -13,16 +13,13 @@
 {% endif %}
 
 <form class="form environment-form"{% if env %} data-kind="{{ env.kind }}"{% endif %} method="post" action="{% if env %}{{ env_url(env.project_slug, env.slug) }}{% else %}{{ ctx.environments_path() }}{% endif %}"{% if env %} data-save-bar="{{ env_url(env.project_slug, env.slug) }}/settings" autocomplete="off"{% endif %}>
-  {% set kind = values.get("kind", "dbt") %}
+  {% set kind = values.get("kind", "deployed") %}
   {% if not env %}
   <div class="type-cards" role="radiogroup" aria-labelledby="kind-title">
     <h2 class="type-cards-title" id="kind-title">Type</h2>
     <ul role="presentation">
       {% for value, text in (
-        ("dbt", "Builds models with dbt jobs."),
-        ("flights", "Deploys and runs the project's flights."),
-        ("guides", "Publishes the project's guides to MotherDuck."),
-        ("dives", "Publishes the project's dives to MotherDuck."),
+        ("deployed", "Runs jobs in MotherDuck: dbt, flights, guides and dives."),
         ("local", "Developers' own machines, and the profiles.yml they download."),
       ) %}
       <li role="presentation">
@@ -50,17 +47,17 @@
     {% else %}
     {{ field("slug", "Slug", values, errors, required=True, hint="Used in URLs, and can't be changed later.", attrs='data-slug-from="name"') }}
     {% endif %}
-    <div class="field" data-for="dbt">
+    <div class="field" data-for="deployed">
       <label class="check"><input type="checkbox" name="production" {% if values.get('production') %}checked{% endif %}> Production</label>
       {% if production and (not env or production.id != env.id) %}<p class="field-hint">Replaces {{ production.name }}.</p>{% endif %}
     </div>
-    <div class="field" data-for="dbt">
+    <div class="field" data-for="deployed" data-needs="target_database">
       <label class="check"><input type="checkbox" name="for_viewers" {% if values.get('for_viewers') %}checked{% endif %}> Visible to viewers</label>
       <p class="field-hint">Job health and data freshness only.</p>
     </div>
   </fieldset>
 
-  <fieldset data-for="dbt flights guides dives">
+  <fieldset data-for="deployed">
     <legend>Git</legend>
     <div class="field {% if errors.get('ref_kind') %}has-error{% endif %}">
       <label for="ref_kind">Follows</label>
@@ -77,9 +74,9 @@
     </div>
   </fieldset>
 
-  <fieldset data-for="dbt flights guides dives">
+  <fieldset data-for="deployed">
     <legend>MotherDuck</legend>
-    <div class="field {% if errors.get('connection_id') %}has-error{% endif %}" data-for="dbt flights guides dives">
+    <div class="field {% if errors.get('connection_id') %}has-error{% endif %}" data-for="deployed">
       <label for="connection_id">Connection</label>
       <select id="connection_id" name="connection_id">
         {% for c in connections %}
@@ -90,16 +87,14 @@
       <p class="field-hint"><a href="/admin/connections">Manage Connections</a></p>
       {% if errors.get('connection_id') %}<p class="field-error">{{ errors.connection_id }}</p>{% endif %}
     </div>
-    <div class="new-connection" data-for="dbt flights guides dives">
+    <div class="new-connection" data-for="deployed">
       {{ field("new_name", "Connection Name", values, errors) }}
       {{ field("new_organization", "Organization", values, errors, hint="Optional") }}
       {{ field("new_username", "Username", values, errors) }}
       {{ field("new_token", "Token", {}, errors, type="password", hint="Runs can't start until it's set.", attrs='autocomplete="off"') }}
     </div>
-    {#- Not marked required: it's hidden for a guides or dives environment, which has none, and the server checks it. #}
-    <div data-for="dbt flights">
-    {{ field("target_database", "Database", values, errors, hint="Created if it doesn't exist.") }}
-    </div>
+    {{ field("target_database", "Target Database", values, errors, hint="Where dbt builds. Created if it doesn't exist.", attrs='autocomplete="off" spellcheck="false" placeholder="None"') }}
+    {{ field("raw_database", "Raw Database", values, errors, hint="Where flights write. Created if it doesn't exist.", attrs='autocomplete="off" spellcheck="false" placeholder="None"') }}
   </fieldset>
 
   <fieldset data-for="local">
@@ -107,33 +102,19 @@
     {% include "environments/_targets.html" %}
   </fieldset>
 
-  <fieldset data-for="flights">
+  <fieldset data-for="deployed" data-needs="raw_database">
     <legend>Flights</legend>
-    {{ field("flights_dir", "Flights Directory", values, errors) }}
-    {{ field("flight_database_key", "Database Config Key", values, errors, hint="Set to the database above in each flight's config.", attrs='autocomplete="off" spellcheck="false" placeholder="TARGET_DATABASE"') }}
-  </fieldset>
-
-  <fieldset data-for="flights">
-    <legend>Deploys</legend>
+    {{ field("source_name", "dbt Source Name", values, errors, hint="What dbt sources call the raw database. Defaults to its name.", attrs='autocomplete="off" spellcheck="false"') }}
+    {{ field("flight_database_key", "Database Config Key", values, errors, hint="Set to the raw database in each flight's config.", attrs='autocomplete="off" spellcheck="false" placeholder="TARGET_DATABASE"') }}
+    {{ field("pr_flight_minutes", "Pull Request Run Limit (Minutes)", values, errors, type="number", attrs='min="1" max="240"') }}
     {{ field("snapshot_keep_days", "Snapshot Retention (Days)", values, errors, type="number", attrs='min="1" max="3650"') }}
     <div class="field">
       <label class="check"><input type="checkbox" name="deploy_without_snapshot" {% if values.get('deploy_without_snapshot') %}checked{% endif %}> Allow deploys without a snapshot</label>
       <p class="field-hint">For MotherDuck plans without named snapshots.</p>
     </div>
-    {{ field("pr_flight_minutes", "Pull Request Run Limit (Minutes)", values, errors, type="number", attrs='min="1" max="240"') }}
   </fieldset>
 
-  <fieldset data-for="guides">
-    <legend>Guides</legend>
-    {{ field("guides_dir", "Guides Directory", values, errors) }}
-  </fieldset>
-
-  <fieldset data-for="dives">
-    <legend>Dives</legend>
-    {{ field("dives_dir", "Dives Directory", values, errors) }}
-  </fieldset>
-
-  <fieldset data-for="flights">
+  <fieldset data-for="deployed" data-needs="raw_database">
     <legend>Flight Config</legend>
     {% set rows = values.get('flight_config') or [] %}
     <div class="field pair-rows {% if errors.get('flight_config') %}has-error{% endif %}" data-rows>
@@ -153,17 +134,12 @@
     </div>
   </fieldset>
 
-  <fieldset data-for="flights">
-    <legend>Sharing with dbt</legend>
-    {{ field("source_name", "dbt Source Name", values, errors, hint="Defaults to the database's name.") }}
-  </fieldset>
-
-  <fieldset data-for="dbt local">
+  <fieldset data-for="deployed local" data-needs="target_database">
     <legend>dbt</legend>
-    <div data-for="dbt">{{ field("dbt_target", "Target Name", values, errors) }}</div>
+    <div data-for="deployed">{{ field("dbt_target", "Target Name", values, errors) }}</div>
     {% include "environments/_profile_fields.html" %}
-    <div data-for="dbt">{{ field("dbt_schema", "Schema", values, errors, hint="Defaults to main.") }}</div>
-    <div data-for="dbt">
+    <div data-for="deployed">{{ field("dbt_schema", "Schema", values, errors, hint="Defaults to main.") }}</div>
+    <div data-for="deployed">
     {% set pin = values.get("dbt_version") or "" %}
     {% set other = pin and pin not in dbt.versions %}
     <div class="field {% if errors.get('dbt_version') %}has-error{% endif %}">
@@ -185,7 +161,7 @@
     </div>
   </fieldset>
 
-  <fieldset data-for="dbt">
+  <fieldset data-for="deployed" data-needs="target_database">
     <legend>Reads Data From</legend>
     {% from "environments/_source_row.html" import source_row with context %}
     <div class="field source-list {% if errors.get('sources') %}has-error{% endif %}" data-rows>

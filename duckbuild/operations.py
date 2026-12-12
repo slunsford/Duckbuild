@@ -7,7 +7,9 @@ e.g. {"via": "api", "token": "Claude Code", "tool": "run_job"}, so an agent's ch
 from datetime import UTC, datetime
 from typing import Any
 
-from duckbuild import audit, diffs, job_types, reruns, runs, schedules, steps
+from psycopg.types.json import Jsonb
+
+from duckbuild import audit, diffs, job_types, reruns, runs, schedules, steps, tasks
 from duckbuild.db import Conn
 
 
@@ -47,20 +49,23 @@ def run_command(
     actor_id: int,
     via: dict[str, Any] | None = None,
 ) -> int:
-    """Queue a custom run: one dbt command, typed as it would be after `dbt`, run once in a dbt environment without
-    a job. It defers to another dbt environment of the same project when one is given. Raises CantRunCommand."""
+    """Queue a custom run: one dbt command, typed as it would be after `dbt`, run once in an environment without
+    a job. It defers to another environment of the same project when one is given. Raises CantRunCommand."""
     env = conn.execute(
-        "select project_id, kind from environments where id = %s", (environment_id,)
+        "select project_id, target_database from environments where id = %s", (environment_id,)
     ).fetchone()
-    if env is None or env["kind"] != "dbt":
-        raise CantRunCommand("environment", "Choose a dbt environment.")
+    if env is None or not env["target_database"]:
+        raise CantRunCommand("environment", "Choose an environment with a target database.")
     if defer_environment_id is not None:
         defer = conn.execute(
-            "select 1 from environments where id = %s and project_id = %s and kind = 'dbt'",
+            "select 1 from environments where id = %s and project_id = %s and target_database is not null",
             (defer_environment_id, env["project_id"]),
         ).fetchone()
         if defer is None:
-            raise CantRunCommand("defer_to", "Choose a dbt environment of the same project, or don't defer.")
+            raise CantRunCommand(
+                "defer_to",
+                "Choose another environment of the same project with a target database, or don't defer.",
+            )
     try:
         args = steps.parse(command)
     except steps.StepError as e:
@@ -292,6 +297,10 @@ JOB_FIELDS = (
 )
 
 
+def _job_values(values: dict[str, Any]) -> tuple[Any, ...]:
+    return tuple(Jsonb(values[k]) if k == "steps" else values[k] for k in JOB_FIELDS)
+
+
 def create_job(
     conn: Conn,
     values: dict[str, Any],
@@ -304,7 +313,7 @@ def create_job(
     already has a job of that name, so call it inside a transaction."""
     job = conn.execute(
         f"insert into jobs ({', '.join(JOB_FIELDS)}) values ({', '.join(['%s'] * len(JOB_FIELDS))}) returning id",
-        tuple(values[k] for k in JOB_FIELDS),
+        _job_values(values),
     ).fetchone()
     assert job is not None
     if schedule is not None:
@@ -321,6 +330,7 @@ def create_job(
         {
             **({"environment": environment_slug} if environment_slug else {}),
             **values,
+            "steps": steps.lines(values["steps"]),
             **({"schedule": schedule[0]} if schedule else {}),
         },
         via,
@@ -343,41 +353,76 @@ def update_job(
         values["defer_environment_id"] = values["environment_id"]
     conn.execute(
         f"update jobs set {', '.join(f'{k} = %s' for k in JOB_FIELDS)}, updated_at = now() where id = %s",
-        (*(values[k] for k in JOB_FIELDS), job["id"]),
+        (*_job_values(values), job["id"]),
     )
     changed = {k: {"from": job[k], "to": values[k]} for k in JOB_FIELDS if job[k] != values[k]}
+    if "steps" in changed:
+        changed["steps"] = {way: steps.lines(kept) for way, kept in changed["steps"].items()}
     if changed:
         record(conn, actor_id, "job.update", "job", job["id"], changed, via)
     return changed
 
 
-# Flights
+# Deploying flights, and publishing guides and dives, without a job
+
+
+def _run_step(
+    conn: Conn,
+    environment_id: int,
+    kind: str,
+    trigger: str,
+    actor_id: int | None,
+    action: str,
+    via: dict[str, Any] | None,
+) -> tuple[int, bool]:
+    """Queue a run of one step that isn't a dbt command. One still waiting already covers the newest commit, so it's
+    returned instead of queueing another. Returns the run and whether it's new."""
+    waiting = conn.execute(
+        "select r.id from runs r where r.environment_id = %s and r.custom and r.status = 'queued'"
+        " and exists (select 1 from run_steps s where s.run_id = r.id and s.kind = %s) order by r.id limit 1",
+        (environment_id, kind),
+    ).fetchone()
+    if waiting:
+        return waiting["id"], False
+    run_id = runs.enqueue(
+        conn,
+        environment_id=environment_id,
+        steps=[{"kind": kind}],
+        trigger=trigger,
+        triggered_by=actor_id,
+        custom=True,
+    )
+    if actor_id is not None:
+        record(conn, actor_id, action, "run", run_id, {"environment": environment_id}, via)
+    return run_id, True
 
 
 def deploy_flights(
     conn: Conn, environment_id: int, trigger: str, actor_id: int | None, via: dict[str, Any] | None = None
 ) -> tuple[int, bool]:
-    """Queue a deploy of a flights environment's flights. A deploy still waiting already covers the newest
-    commit, so it's returned instead of queueing another. Returns the run and whether it's new."""
-    waiting = conn.execute(
-        "select id from runs where environment_id = %s and kind = 'deploy' and status = 'queued' order by id limit 1",
-        (environment_id,),
-    ).fetchone()
-    if waiting:
-        return waiting["id"], False
-    run_id = runs.enqueue(
-        conn, environment_id=environment_id, steps=[], trigger=trigger, triggered_by=actor_id, kind="deploy"
-    )
-    if actor_id is not None:
-        record(conn, actor_id, "flights.deploy", "run", run_id, {"environment": environment_id}, via)
-    return run_id, True
+    """Queue a deploy of an environment's flights, as a run of its own."""
+    return _run_step(conn, environment_id, steps.DEPLOY_FLIGHTS, trigger, actor_id, "flights.deploy", via)
+
+
+def publish_guides(
+    conn: Conn, environment_id: int, trigger: str, actor_id: int | None, via: dict[str, Any] | None = None
+) -> tuple[int, bool]:
+    """Queue a publish of the project's guides from an environment, as a run of its own."""
+    return _run_step(conn, environment_id, steps.PUBLISH_GUIDES, trigger, actor_id, "guides.publish", via)
+
+
+def publish_dives(
+    conn: Conn, environment_id: int, trigger: str, actor_id: int | None, via: dict[str, Any] | None = None
+) -> tuple[int, bool]:
+    """Queue a publish of the project's dives from an environment, as a run of its own."""
+    return _run_step(conn, environment_id, steps.PUBLISH_DIVES, trigger, actor_id, "dives.publish", via)
 
 
 def preview_flights(
     conn: Conn, environment_id: int, actor_id: int | None, via: dict[str, Any] | None = None
 ) -> int:
-    """Queue a preview of a flights environment's deploy: what deploying what it follows would change, flight by
-    flight. It changes nothing in MotherDuck."""
+    """Queue a preview of an environment's deploy: what deploying what it follows would change, flight by flight.
+    It changes nothing in MotherDuck."""
     run_id = runs.enqueue(
         conn,
         environment_id=environment_id,
@@ -391,31 +436,22 @@ def preview_flights(
     return run_id
 
 
-# Guides
-
-
-def publish_guides(
-    conn: Conn, environment_id: int, trigger: str, actor_id: int | None, via: dict[str, Any] | None = None
-) -> tuple[int, bool]:
-    """Queue a publish of a guides environment's guides. A publish still waiting already covers the newest commit,
-    so it's returned instead of queueing another. Returns the run and whether it's new."""
+def _remove_published(conn: Conn, environment_id: int, actor_id: int) -> int:
+    """Queue the task that deletes the guides and dives people asked to, since only the worker holds the token."""
     waiting = conn.execute(
-        "select id from runs where environment_id = %s and kind = 'publish' and status = 'queued' order by id limit 1",
+        "select id from tasks where environment_id = %s and kind = 'removal' and status = 'queued' limit 1",
         (environment_id,),
     ).fetchone()
     if waiting:
-        return waiting["id"], False
-    run_id = runs.enqueue(
-        conn, environment_id=environment_id, steps=[], trigger=trigger, triggered_by=actor_id, kind="publish"
+        return waiting["id"]
+    return tasks.enqueue(
+        conn, environment_id=environment_id, kind="removal", trigger="manual", triggered_by=actor_id
     )
-    if actor_id is not None:
-        record(conn, actor_id, "guides.publish", "run", run_id, {"environment": environment_id}, via)
-    return run_id, True
 
 
 def delete_guide(conn: Conn, guide: dict[str, Any], actor_id: int, via: dict[str, Any] | None = None) -> int:
-    """Ask for a guide that's no longer in the repository to be deleted from MotherDuck. Only the worker holds the
-    token, so the deleting happens in a publish, which this queues. Returns that run."""
+    """Ask for a guide that's no longer in the repository to be deleted from MotherDuck. Returns the task that
+    does it."""
     conn.execute("update guides set delete_requested_by = %s where id = %s", (actor_id, guide["id"]))
     record(
         conn,
@@ -426,40 +462,12 @@ def delete_guide(conn: Conn, guide: dict[str, Any], actor_id: int, via: dict[str
         {"environment": guide["environment_id"], "title": guide["title"], "guide_id": str(guide["guide_id"])},
         via,
     )
-    return publish_guides(conn, guide["environment_id"], "manual", actor_id, via)[0]
-
-
-# Dives
-
-
-def publish_dives(
-    conn: Conn, environment_id: int, trigger: str, actor_id: int | None, via: dict[str, Any] | None = None
-) -> tuple[int, bool]:
-    """Queue a publish of a dives environment's dives. A publish still waiting already covers the newest commit,
-    so it's returned instead of queueing another. Returns the run and whether it's new."""
-    waiting = conn.execute(
-        "select id from runs where environment_id = %s and kind = 'dives_publish' and status = 'queued'"
-        " order by id limit 1",
-        (environment_id,),
-    ).fetchone()
-    if waiting:
-        return waiting["id"], False
-    run_id = runs.enqueue(
-        conn,
-        environment_id=environment_id,
-        steps=[],
-        trigger=trigger,
-        triggered_by=actor_id,
-        kind="dives_publish",
-    )
-    if actor_id is not None:
-        record(conn, actor_id, "dives.publish", "run", run_id, {"environment": environment_id}, via)
-    return run_id, True
+    return _remove_published(conn, guide["environment_id"], actor_id)
 
 
 def delete_dive(conn: Conn, dive: dict[str, Any], actor_id: int, via: dict[str, Any] | None = None) -> int:
-    """Ask for a dive that's no longer in the repository to be deleted from MotherDuck. Only the worker holds the
-    token, so the deleting happens in a publish, which this queues. Returns that run."""
+    """Ask for a dive that's no longer in the repository to be deleted from MotherDuck. Returns the task that
+    does it."""
     conn.execute("update dives set delete_requested_by = %s where id = %s", (actor_id, dive["id"]))
     record(
         conn,
@@ -470,7 +478,10 @@ def delete_dive(conn: Conn, dive: dict[str, Any], actor_id: int, via: dict[str, 
         {"environment": dive["environment_id"], "title": dive["title"], "dive_id": str(dive["dive_id"])},
         via,
     )
-    return publish_dives(conn, dive["environment_id"], "manual", actor_id, via)[0]
+    return _remove_published(conn, dive["environment_id"], actor_id)
+
+
+# Flights
 
 
 def delete_flight(

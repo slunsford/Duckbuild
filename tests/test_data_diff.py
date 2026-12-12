@@ -668,11 +668,11 @@ def test_an_operator_saves_a_diff_through_the_queue(app, admin, sql, keys, worke
     # A newer run of the job replaces the tables it compared, and a closed pull request has been cleaned up.
     sql.execute(
         "insert into runs (environment_id, project_id, job_id, trigger, kind, pr_number, status)"
-        " select environment_id, project_id, job_id, 'ci', 'dbt', 7, 'success' from runs where id = %s",
+        " select environment_id, project_id, job_id, 'ci', 'job', 7, 'success' from runs where id = %s",
         (run,),
     )
     assert "newer run" in operator.post(f"/runs/{run}/diff/save").text
-    sql.execute("delete from runs where id > %s and kind = 'dbt'", (save_run,))
+    sql.execute("delete from runs where id > %s and kind = 'job'", (save_run,))
     sql.execute("update pull_requests set state = 'closed'")
     assert "closed" in operator.post(f"/runs/{run}/diff/save").text
 

@@ -99,11 +99,11 @@ RUN_STATUS = field(
 SOURCE_DATABASE = obj(
     source=field(
         "string?",
-        'A flights environment, "run history", a MotherDuck database or share (md:), or a local .duckdb file.',
+        'An environment\'s raw data, as its slug, "run history", a MotherDuck database or share (md:), or a local .duckdb file.',
     ),
     alias=field(
         "string?",
-        "The name dbt sources use. Null for a flights environment or run history, which name their own.",
+        "The name dbt sources use. Null for raw data or run history, which have their own.",
     ),
 )
 
@@ -111,27 +111,27 @@ ENVIRONMENT = obj(
     name=field("string"),
     slug=field("string"),
     project=field("string", "The project's slug."),
-    kind=field("string", "dbt, flights, local, guides or dives."),
+    kind=field("string", "deployed or local."),
     follows=field(
         "string?", "The git ref it follows, e.g. latest release or branch main. Null for a local environment."
     ),
     database=field(
         "string?",
-        "Where it builds, or where its flights write. Null for a local environment, whose targets each have their"
-        " own, and for a guides or dives environment, which owns none.",
+        "The target database, where dbt builds. Null if it runs no dbt, and for a local environment, whose targets"
+        " each have their own.",
     ),
+    raw_database=field("string?", "Where its flights write. Null if it has none."),
     schema=field("string?", "The schema dbt builds into. Null for dbt's default, main."),
     production=field(
         "boolean",
-        "dbt environments only: whether it's the project's production, of which there is at most one.",
+        "Deployed environments only: whether it's the project's production, of which there is at most one.",
     ),
     for_viewers=field(
-        "boolean", "dbt environments only: whether viewers see its jobs' health and freshness."
+        "boolean", "Deployed environments only: whether viewers see its jobs' health and freshness."
     ),
     github_deployments=field(
         "boolean",
-        "dbt, flights, guides and dives environments: whether runs that ship code are reported to GitHub as"
-        " deployments.",
+        "Deployed environments only: whether runs that ship code are reported to GitHub as deployments.",
     ),
     connection=obj(
         "The MotherDuck account it runs as. Not on a local environment, whose developers use their own.",
@@ -139,28 +139,24 @@ ENVIRONMENT = obj(
         username=field("string"),
         token=field("string?", "The token's last four characters, never the token. Null if none is set."),
     ),
-    dbt_target=field("string", "dbt environments only."),
+    dbt_target=field("string", "With a target database only."),
     dbt_version=field(
         "string?",
-        "dbt environments only: the pinned version, or what it uses unpinned.",
+        "With a target database only: the pinned version, or what it uses unpinned.",
     ),
-    dbt_sources_call_it=field(
-        "string", "Flights environments only: the name dbt sources use for its database."
-    ),
-    guides_dir=field("string", "Guides environments only: where its guides are in the repository."),
-    dives_dir=field("string", "Dives environments only: where its dives are in the repository."),
+    source_name=field("string", "With a raw database only: the name dbt sources use for it."),
     flight_database_key=field(
         "string?",
-        "Flights environments only: the config key every deploy sets to its database, or null if none.",
+        "With a raw database only: the config key every deploy sets to it, or null if none.",
     ),
     snapshot_keep_days=field(
-        "integer", "Flights environments only: how many days a deploy's named snapshot keeps its name."
+        "integer", "With a raw database only: how many days a deploy's named snapshot keeps its name."
     ),
     deploy_without_snapshot=field(
-        "boolean", "Flights environments only: whether a deploy goes ahead when it can't take a snapshot."
+        "boolean", "With a raw database only: whether a deploy goes ahead when it can't take a snapshot."
     ),
     pr_flight_minutes=field(
-        "integer", "Flights environments only: the longest a pull request's run of a changed flight may take."
+        "integer", "With a raw database only: the longest a pull request's run of a changed flight may take."
     ),
     targets=items(
         obj(
@@ -179,7 +175,9 @@ ENVIRONMENT = obj(
         obj(type=field("string", "user or role."), name=field("string")),
         "Local environments only: the MotherDuck users and roles granted the raw data it reads.",
     ),
-    source_databases=items(SOURCE_DATABASE, "dbt environments only: what it reads, in order."),
+    source_databases=items(
+        SOURCE_DATABASE, "With a target database only: what it reads, in order, besides its own raw database."
+    ),
     alert_recipients=items(field("string"), "Who hears about every job's failures and recoveries."),
     webhooks=items(
         obj(
@@ -238,7 +236,7 @@ JOB = obj(
     project=field("string"),
     type=field("string", "CI, Merge, Release or Custom."),
     enabled=field("boolean", "False while it's paused: nothing starts it."),
-    steps=items(field("string"), "Its dbt commands, in order."),
+    steps=items(field("string"), "In order: dbt commands, deploy flights, publish guides or publish dives."),
     defers_to=field("string?", "The environment whose latest successful build it defers to."),
     triggers=obj(
         pull_requests=field("boolean"),
@@ -332,6 +330,7 @@ FLIGHT_RUN_STATUS = field(
 FLIGHT_RUN = obj(
     id=field("integer", "Duckbuild's id for the run."),
     run_number=field("integer?", "MotherDuck's number for it, once it has started."),
+    environment=field("string", "The environment it ran in, which may have been deleted since."),
     pull_request=field("integer?", "The pull request whose flights check ran it; null for any other run."),
     status=FLIGHT_RUN_STATUS,
     scheduled=field("boolean", "Whether MotherDuck's schedule started it."),
@@ -369,14 +368,17 @@ OUTPUTS: dict[str, dict[str, Any]] = {
             obj(
                 name=field("string"),
                 slug=field("string"),
-                kind=field("string", "dbt, flights, local, guides or dives."),
+                kind=field("string", "deployed or local."),
                 follows=field("string?"),
-                database=field("string?", "Null for a local, guides or dives environment."),
+                database=field("string?", "Where dbt builds, if it does."),
+                raw_database=field("string?", "Where its flights write, if it has any."),
                 schema=field("string?"),
                 connection=field("string?", "Null for a local environment."),
                 username=field("string?"),
                 token_set=field("boolean?", "Null for a local environment."),
-                reads_flights_from=items(field("string"), "The flights environments it reads, by slug."),
+                reads_raw_data_from=items(
+                    field("string"), "The other environments whose raw data it reads, by slug."
+                ),
                 url=URL,
             )
         ),
@@ -419,7 +421,7 @@ OUTPUTS: dict[str, dict[str, Any]] = {
                 pinned=field("boolean"),
                 production=field("boolean"),
             ),
-            "What the project's dbt environments use.",
+            "What the project's environments that build use.",
         ),
         notes=items(
             field("string"), "Anything the profile couldn't settle, such as a share URL not read yet."
@@ -684,7 +686,9 @@ OUTPUTS: dict[str, dict[str, Any]] = {
             obj(
                 name=field("string"),
                 path=field("string", "Its directory in the repository."),
-                motherduck_id=field("string", "The flight's id in MotherDuck."),
+                motherduck_id=field(
+                    "string?", "The flight's id in MotherDuck. Null until it's deployed, after moving here."
+                ),
                 version=field("integer?", "The version deployed."),
                 deployed_sha=field("string?", "The commit that last changed it."),
                 deployed_at=field("date-time?"),
@@ -802,11 +806,20 @@ OUTPUTS: dict[str, dict[str, Any]] = {
         connections_added=items(
             field("string"), "Connections the file named that didn't exist, added without a token."
         ),
-        warnings=items(
-            field("string"), "What was left out, such as a flights environment of another project."
-        ),
+        warnings=items(field("string"), "What was left out, such as another project's environment."),
         result=RESULT,
         url=URL,
+    ),
+    "move_to_environment": obj(
+        **{
+            "project": field("string"),
+            "what": field("string"),
+            "from": field("string", "The slug of the environment they were in."),
+            "to": field("string", "The slug of the environment they're in now."),
+            "moved": items(field("string"), "What moved, by name or title."),
+            "result": RESULT,
+            "url": URL,
+        }
     ),
     "delete_environment": obj(project=field("string"), environment=field("string"), result=RESULT),
     "delete_project": obj(project=field("string"), result=RESULT),

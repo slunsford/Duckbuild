@@ -1,11 +1,12 @@
 import uuid
 from datetime import timedelta
 
+from duckbuild import runs
 from duckbuild.scheduler import Scheduler
 from duckbuild.worker import flights as flight_work
 from tests.test_flights import FakeAccount, deploy, flights_env, write_flight
 from tests.test_ingest import FLIGHTS, add_connection
-from tests.test_worker import log_text, run_row
+from tests.test_worker import log_text, run_row, shipping_job
 
 
 def test_deploys_alert_when_they_start_failing_and_recover(worker, sql, keys, repo):
@@ -15,19 +16,24 @@ def test_deploys_alert_when_they_start_failing_and_recover(worker, sql, keys, re
     sql.execute(
         "insert into alert_recipients (environment_id, email) values (%s, 'ops@example.com')", (env_id,)
     )
+    job_id = shipping_job(sql, env_id, "deploy flights")
+
+    def run_job():
+        run_id = runs.enqueue_job(sql, job_id, "git")
+        assert worker.run_once()
+        return run_id
+
     write_flight(repo, "orders")
     account.fail_create = "Binder Error: no"
-    failed = deploy(worker, sql, env_id)
+    failed = run_job()
     assert run_row(sql, failed)["status"] == "failed"
     alert = sql.execute("select kind, subject, body from alerts").fetchone()
-    assert alert["kind"] == "failure" and alert["subject"].endswith(
-        "Failed: Deploying flights in Main › Ingest"
-    )
+    assert alert["kind"] == "failure" and alert["subject"].endswith("Failed: Deploy Flights in Main › Ingest")
     assert "Couldn't deploy orders: Binder Error: no" in alert["body"]
-    deploy(worker, sql, env_id)  # Still failing: no more email.
+    run_job()  # Still failing: no more email.
     assert sql.execute("select count(*) as n from alerts").fetchone()["n"] == 1
     account.fail_create = None
-    deploy(worker, sql, env_id)
+    run_job()
     assert sql.execute("select kind from alerts order by id desc").fetchone()["kind"] == "recovery"
 
 
@@ -80,9 +86,9 @@ def test_the_form_sets_flight_config_and_redeploys(app, admin, sql):
         (env["id"], str(uuid.uuid4())),
     )
     browser.post("/main/ingest", data={**FLIGHTS, "config_name": ["TARGET"], "config_value": ["ingest_dev"]})
-    assert sql.execute("select kind, trigger from runs").fetchall() == [
-        {"kind": "deploy", "trigger": "manual"}
-    ]
+    assert sql.execute(
+        "select s.kind, r.trigger from runs r join run_steps s on s.run_id = r.id"
+    ).fetchall() == [{"kind": "deploy_flights", "trigger": "manual"}]
 
 
 def test_flight_schedules_start_runs(app, admin, sql, settings):

@@ -13,6 +13,9 @@
   {{ field("slug", "Slug", values, errors, required=True, hint="Used in URLs, so changing it changes them.", attrs='data-slug-from="name"') }}
   {{ field("repo_url", "Repository URL", values, errors, required=True, hint="e.g. https://github.com/acme/analytics.git") }}
   {{ field("dbt_project_dir", "dbt Project Directory", values, errors, required=True) }}
+  {{ field("flights_dir", "Flights Directory", values, errors, required=True) }}
+  {{ field("guides_dir", "Guides Directory", values, errors, required=True) }}
+  {{ field("dives_dir", "Dives Directory", values, errors, required=True) }}
   {{ field("pages_dir", "Docs Pages Directory", values, errors, required=True) }}
   {% if project %}
   <fieldset>
@@ -25,7 +28,7 @@
         {% for e in semantic_environments %}<option value="{{ e.id }}" {% if values.get('semantic_environment_id') == e.id %}selected{% endif %}>{{ e.name }}{% if e.production %} (production){% endif %}</option>{% endfor %}
       </select>
       {% if errors.get('semantic_environment_id') %}<p class="field-error">{{ errors.semantic_environment_id }}</p>
-      {% elif not semantic_environments %}<p class="field-hint">This project has no dbt environment yet.</p>{% endif %}
+      {% elif not semantic_environments %}<p class="field-hint">This project has no environment with a target database yet.</p>{% endif %}
     </div>
     <div class="field {% if errors.get('semantic_connection_id') %}has-error{% endif %}">
       <label for="semantic_connection_id">Connection</label>

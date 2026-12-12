@@ -42,6 +42,7 @@ TABLES: dict[str, list[tuple[str, str]]] = {
     "run_steps": [
         ("run_id", "BIGINT"),
         ("position", "INTEGER"),
+        ("kind", "VARCHAR"),
         ("command", "VARCHAR"),
         ("status", "VARCHAR"),
         ("exit_code", "INTEGER"),
@@ -168,8 +169,7 @@ def copy_pending(worker: Any) -> int:
             f" and (p.history_error_at is null or p.history_error_at < now() - interval '{history.RETRY_AFTER}')"
             " and (exists (select 1 from runs r where r.project_id = p.id and r.finished_at is not null"
             "              and r.history_copied_to is distinct from e.connection_id)"
-            "  or exists (select 1 from flight_runs fr join flights f on f.id = fr.flight_id"
-            "             join environments fe on fe.id = f.environment_id where fe.project_id = p.id"
+            "  or exists (select 1 from flight_runs fr where fr.project_id = p.id"
             f"            and fr.status in {history.FINISHED_FLIGHT_RUNS}"
             "             and fr.history_copied_to is distinct from e.connection_id)"
             "  or exists (select 1 from semantic_queries q where q.project_id = p.id"

@@ -16,6 +16,9 @@
   <dl class="details">
     <dt>Repository</dt><dd><code>{{ project.repo_url }}</code></dd>
     <dt>dbt Project Directory</dt><dd><code>{{ project.dbt_project_dir }}</code></dd>
+    <dt>Flights Directory</dt><dd><code>{{ project.flights_dir }}</code></dd>
+    <dt>Guides Directory</dt><dd><code>{{ project.guides_dir }}</code></dd>
+    <dt>Dives Directory</dt><dd><code>{{ project.dives_dir }}</code></dd>
     <dt>Docs Pages Directory</dt><dd><code>{{ project.pages_dir }}</code></dd>
     <dt>Environments</dt><dd>{% if counts.environments %}<a href="{{ ctx.environments_path(project.slug) }}">{{ counts.environments }} environment{{ "s" if counts.environments != 1 }}</a>{% else %}None yet. <a href="{{ ctx.environments_path(project.slug) }}/new">Create one</a>{% endif %}</dd>
   </dl>

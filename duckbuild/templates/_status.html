@@ -16,13 +16,10 @@
 <span class="status status-type{% if named %} status-icon{% endif %}"{% if named %} title="{{ label }}"{% endif %}><i class="fa-solid {{ icon }}" aria-hidden="true"></i>{{ label if not named }}</span>
 {%- endmacro %}
 
-{# A label and icon for the project's production environment, and for those that don't build dbt models. #}
+{# A label and icon for the project's production environment, and for local ones. #}
 {% set ENVIRONMENT_TYPES = {
   "production": ("Prod", "fa-crown"),
-  "flights": ("Flights", "fa-paper-plane"),
   "local": ("Local", "fa-laptop-code"),
-  "guides": ("Guides", "fa-book-open"),
-  "dives": ("Dives", "fa-chart-column"),
 } %}
 
 {% macro environment_type(env) -%}
@@ -87,7 +84,7 @@
 {# How a flight run started, in words and as an icon. #}
 {% macro flight_started(run) -%}
 {%- if run.trigger == "schedule" -%}Scheduled
-{%- elif run.trigger == "deploy" -%}Started by {{ "deploy #" ~ run.deploy_run_id if run.deploy_run_id else "a deploy" }}
+{%- elif run.trigger == "deploy" -%}Started by {{ "run #" ~ run.deploy_run_id if run.deploy_run_id else "a deploy" }}
 {%- elif run.is_scheduled -%}Scheduled in MotherDuck
 {%- else -%}Started manually{{ " by " ~ run.started_by if run.started_by }}{%- endif -%}
 {%- endmacro %}
