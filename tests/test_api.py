@@ -13,7 +13,7 @@ from duckbuild.api import http, registry
 from tests.conftest import ORIGIN
 from tests.test_environments import ENV
 from tests.test_ingest import reading
-from tests.test_local import LOCAL, with_raw_data
+from tests.test_local import TAB, with_raw_data
 from tests.test_runs_web import make_viewer
 
 
@@ -434,8 +434,8 @@ def test_a_developers_profile_for_agents(app, admin, sql):
     browser, _ = admin
     with_raw_data(browser, sql)
     client = agent(app, make_token(browser))
-    profile = call(client, "get_local_profile", environment="local").json()
-    assert profile["environment"] == LOCAL["slug"] and profile["token_variable"] == "MOTHERDUCK_TOKEN"
+    profile = call(client, "get_local_profile").json()
+    assert profile["project"] == "main" and profile["token_variable"] == "MOTHERDUCK_TOKEN"
     assert (
         profile["entry"].startswith("main:")
         and profile["create_database"] == "create database if not exists dbt_dev;"
@@ -454,13 +454,24 @@ def test_a_developers_profile_for_agents(app, admin, sql):
         "source_databases": [{"source": "ingest"}],
     }
     admins = agent(app, make_token(browser, "Admin", "admin"))
-    env = call(admins, "update_environment", environment="local", targets=[own, offline]).json()
-    assert [(t["name"], t["default"], t["source_databases"][0]["source"]) for t in env["targets"]] == [
+    role = {"type": "role", "name": "developers"}
+    found = call(admins, "update_local_development", targets=[own, offline], developers=[role]).json()
+    assert [(t["name"], t["default"], t["source_databases"][0]["source"]) for t in found["targets"]] == [
         ("md", True, "ingest"),
         ("offline", False, "raw/ingest.duckdb"),
     ]
-    assert call(admins, "update_environment", environment="local", database="x").status_code == 400
-    assert call(admins, "update_environment", environment="local", targets=[]).status_code == 400
+    assert found["changed"] == ["targets: md, offline", "developers: developers"]
+    # Only what's given changes.
+    found = call(admins, "update_local_development", threads=2).json()
+    assert (found["threads"], len(found["targets"]), found["developers"]) == (2, 2, [role])
+    assert call(client, "get_local_development").json()["threads"] == 2
+    assert call(client, "update_local_development", threads=3).status_code == 403
+    bad = {**own, "source_databases": [{"source": "nowhere"}]}
+    for wrong in ({"targets": [bad]}, {"targets": [own, own]}, {"threads": 99}):
+        assert call(admins, "update_local_development", **wrong).status_code == 400
+    # Without targets it's off.
+    assert call(admins, "update_local_development", targets=[]).json()["targets"] == []
+    assert call(client, "get_local_profile").status_code == 404
 
 
 def test_calls_are_rate_limited_per_token(app, admin, monkeypatch):
@@ -715,7 +726,7 @@ def test_every_result_matches_its_output_schema(app, admin, sql, monkeypatch):
     job = setup(browser, sql)
     browser.post(f"/jobs/{job}/schedules", data={"every": "cron", "cron": "0 6 * * *", "timezone": "UTC"})
     browser.post("/prod/recipients", data={"email": "team@example.com"})
-    browser.post("/local/developers", data={"grantee_type": "role", "grantee": "developers"})
+    browser.post(f"{TAB}/developers", data={"grantee_type": "role", "grantee": "developers"})
     run = runs.enqueue_job(sql, job, "manual")
     sql.execute("insert into run_logs (run_id, seq, line) values (%s, 1, 'hello')", (run,))
     sql.execute(
@@ -811,11 +822,9 @@ def test_every_result_matches_its_output_schema(app, admin, sql, monkeypatch):
         ("get_pages_guide", {}),
         ("get_flights_guide", {}),
         ("list_environments", {}),
-        *[
-            ("get_environment", {"environment": slug})
-            for slug in ("prod", "ingest", "local", "guides", "dives")
-        ],
-        ("get_local_profile", {"environment": "local"}),
+        *[("get_environment", {"environment": slug}) for slug in ("prod", "ingest", "guides", "dives")],
+        ("get_local_development", {}),
+        ("get_local_profile", {}),
         ("list_connections", {}),
         ("list_jobs", {}),
         ("get_job", {"job_id": job}),
@@ -868,6 +877,7 @@ def test_every_result_matches_its_output_schema(app, admin, sql, monkeypatch):
         ("publish_dives", {"environment": "dives"}),
         ("refresh_docs", {"environment": "prod"}),
         ("update_environment", {"environment": "guides", "follows": "branch", "ref_name": "main"}),
+        ("update_local_development", {"threads": 2}),
         # Last, since they take things away.
         (
             "import_project",

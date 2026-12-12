@@ -1,9 +1,9 @@
 {#- One source database: another environment's raw data, run history while
     the project copies it, a MotherDuck database or share, or, on a developer's machine, a local file. Every row
     sends every field, in order, so the ones that don't apply are only hidden. `prefix` names its fields: source_*
-    for a local environment's targets, with the target's key, and read_* for a deployed environment's own list. #}
+    for a local development target, with the target's key, and read_* for an environment's own list. #}
 {% macro source_row(s, prefix, key=none, files=false) -%}
-{% set project_id = env.project_id if env else ctx.project.id %}
+{% set project_id = ctx.project.id %}
 {% set own = flights|selectattr("project_id", "equalto", project_id)|first %}
 {% set reads = s.reads if s.reads != "flights" else (s.reads_from_id or (own.id if own else ""))|string %}
 <li class="source-row">

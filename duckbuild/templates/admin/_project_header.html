@@ -1,0 +1,13 @@
+{#- The top of a project's settings: its name, buttons and tabs. Set `tab`. #}
+<header class="page-header">
+  <h1>{{ project.name }}</h1>
+  <div class="header-actions">
+    <a class="button" href="/admin/projects/{{ project.slug }}/export" download title="Download this project's settings, without tokens, to import here or on another instance"><i class="fa-solid fa-file-export" aria-hidden="true"></i>Export</a>
+    {% if tab == "settings" %}<a class="button" href="/admin/projects/{{ project.slug }}/edit"><i class="fa-solid fa-pen" aria-hidden="true"></i>Edit</a>{% endif %}
+  </div>
+</header>
+{% if reconcile_project %}{% include "environments/_reconcile_prompt.html" %}{% endif %}
+<nav class="tabs" aria-label="Project">
+  <a href="/admin/projects/{{ project.slug }}" {% if tab == "settings" %}aria-current="page"{% endif %}>Settings</a>
+  <a href="/admin/projects/{{ project.slug }}/local" {% if tab == "local" %}aria-current="page"{% endif %}>Local Development</a>
+</nav>

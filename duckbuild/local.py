@@ -1,7 +1,7 @@
-"""Local development: the profiles.yml developers download, generated from a local environment.
+"""Local development: the profiles.yml developers download, generated from a project's settings.
 
-Developers build on their own machines with the dbt CLI, each connecting with their own MotherDuck token. A local
-environment describes that setup: its targets and threads. Each target builds into its own database and schema, and
+Developers build on their own machines with the dbt CLI, each connecting with their own MotherDuck token. A project
+describes that setup: its targets, their threads and the name of the profile. Each target builds into its own database and schema, and
 reads its own source databases: an environment's raw data, other MotherDuck databases and shares, and local files. Each
 is attached under the name dbt sources use, so models run unchanged on any target. The profile is generated on each download from
 the current settings, so a renamed alias or new raw data reaches developers the next time they
@@ -22,9 +22,9 @@ from typing import Any
 
 import yaml
 
-from duckbuild import history, ingest
+from duckbuild import history, ingest, operations
 from duckbuild.db import Conn
-from duckbuild.reconcile import quote
+from duckbuild.reconcile import quote, supersede
 from duckbuild.worker.profiles import output
 
 TOKEN_VARIABLE = "MOTHERDUCK_TOKEN"
@@ -32,7 +32,7 @@ PROFILE_PATH = "~/.dbt/profiles.yml"
 
 
 def new_targets(conn: Conn, project_id: int) -> list[dict[str, Any]]:
-    """What a new local environment's targets start as: one in MotherDuck and one in a file, each reading the
+    """What a project's targets start as: one in MotherDuck and one in a file, each reading the
     project's only environment with a raw database, if it has just one."""
     new = {"database": "dbt_dev", "schema": None}
     return [
@@ -63,16 +63,19 @@ def project_profile(conn: Conn, project_id: int) -> str | None:
     return row["dbt_profile"] if row else None
 
 
+def _read_name(conn: Conn, project_id: int) -> str | None:
+    row = conn.execute(
+        "select dbt_profile from projects where id = %s and dbt_profile_read_at is not null", (project_id,)
+    ).fetchone()
+    return row["dbt_profile"] if row else None
+
+
 def record_profile(conn: Conn, project_id: int, name: str) -> None:
-    """Keep the profile name just read from dbt_project.yml, and give it to the project's local environments in
-    place of what was set there, since dbt looks for that name."""
+    """Keep the profile name just read from dbt_project.yml, in place of one set by hand, since dbt looks for it."""
     conn.execute(
-        "update projects set dbt_profile = %s, dbt_profile_read_at = now() where id = %s", (name, project_id)
-    )
-    conn.execute(
-        "update environments set profile_name = %s, updated_at = now()"
-        " where project_id = %s and kind = 'local' and profile_name is distinct from %s",
-        (name, project_id, name),
+        "update projects set dbt_profile = %(name)s, dbt_profile_read_at = now(), local_updated_at ="
+        " case when dbt_profile is distinct from %(name)s then now() else local_updated_at end where id = %(id)s",
+        {"name": name, "id": project_id},
     )
 
 
@@ -101,21 +104,115 @@ def _share_url(conn: Conn, name: str) -> str | None:
     return urls.pop() if len(urls) == 1 else None
 
 
-def save_targets(conn: Conn, env_id: int, rows: list[dict[str, Any]]) -> bool:
-    """Make a local environment's targets exactly these. Returns whether anything changed."""
-    if ingest.targets(conn, env_id) == rows:
+def settings(conn: Conn, project_id: int) -> dict[str, Any]:
+    """What a project says about local development. Without targets, it isn't set up."""
+    row = conn.execute(
+        "select dbt_profile as profile_name, local_threads as threads from projects where id = %s",
+        (project_id,),
+    ).fetchone()
+    assert row is not None
+    return {**row, "targets": ingest.targets(conn, project_id)}
+
+
+def save(
+    conn: Conn,
+    project: dict[str, Any],
+    values: dict[str, Any],
+    actor_id: int,
+    via: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Save a project's targets, threads and profile name, from the UI or the API. Returns what changed, with `reads`
+    when it's the raw data or run history they read, which decides the grants of their shares."""
+    project_id = project["id"]
+    before = settings(conn, project_id)
+    # Left empty, it's the name dbt_project.yml gives, once a run has read it.
+    values = {**values, "profile_name": values["profile_name"] or _read_name(conn, project_id)}
+    reads = _reads(conn, project_id)
+    changed: dict[str, Any] = {
+        k: {"from": before[k], "to": values[k]} for k in ("profile_name", "threads") if before[k] != values[k]
+    }
+    with conn.transaction():
+        if save_targets(conn, project_id, values["targets"]):
+            changed["targets"] = [t["name"] for t in values["targets"]]
+        if not changed:
+            return {}
+        conn.execute(
+            "update projects set dbt_profile = %s, local_threads = %s, local_updated_at = now() where id = %s",
+            (values["profile_name"], values["threads"], project_id),
+        )
+        operations.record(conn, actor_id, "project.local", "project", project["slug"], changed, via)
+        if "targets" in changed and (after := _reads(conn, project_id)) != reads:
+            changed["reads"] = True
+            grants_changed(conn, project_id, {pid for _, pid in reads ^ after})
+    return changed
+
+
+def _reads(conn: Conn, project_id: int) -> set[tuple[int | str, int]]:
+    """The shares a project's targets read, each with the project whose reconcile grants it."""
+    read: set[tuple[int | str, int]] = {
+        (f["id"], f["project_id"]) for f in ingest.local_read(conn, project_id)
+    }
+    if any(s["reads"] == "history" for t in ingest.targets(conn, project_id) for s in t["sources"]):
+        read.add(("history", project_id))
+    return read
+
+
+def grants_changed(conn: Conn, project_id: int, projects: set[int] | None = None) -> None:
+    """After a change to what developers read, or who they are: the projects that keep the shares need a fresh plan."""
+    for pid in {pid for _, pid in _reads(conn, project_id)} if projects is None else projects:
+        supersede(conn, pid)
+    for pid in history.ensure_shares(conn, project_id):
+        supersede(conn, pid)
+
+
+def save_developers(
+    conn: Conn,
+    project: dict[str, Any],
+    wanted: list[tuple[str, str]],
+    actor_id: int,
+    via: dict[str, Any] | None = None,
+) -> bool:
+    """Make a project's developers exactly these users and roles. Returns whether anything changed."""
+    have = {(d["grantee_type"], d["grantee"]) for d in ingest.developers(conn, project["id"])}
+    if have == set(wanted):
         return False
-    conn.execute("delete from environment_targets where environment_id = %s", (env_id,))
+    for kind, name in have - set(wanted):
+        conn.execute(
+            "delete from local_developers where project_id = %s and grantee_type = %s and grantee = %s",
+            (project["id"], kind, name),
+        )
+    for kind, name in set(wanted) - have:
+        conn.execute(
+            "insert into local_developers (project_id, grantee_type, grantee) values (%s, %s, %s)",
+            (project["id"], kind, name),
+        )
+    detail = {"developers": [f"{kind} {name}" for kind, name in wanted]}
+    operations.record(conn, actor_id, "project.developers", "project", project["slug"], detail, via)
+    grants_changed(conn, project["id"])
+    return True
+
+
+def reconcile_project(conn: Conn, project: dict[str, Any]) -> str:
+    """The project whose plan to offer after such a change: the first whose raw data developers read."""
+    read = ingest.local_read(conn, project["id"])
+    return read[0]["project_slug"] if read else project["slug"]
+
+
+def save_targets(conn: Conn, project_id: int, rows: list[dict[str, Any]]) -> bool:
+    """Make a project's targets exactly these. Returns whether anything changed."""
+    if ingest.targets(conn, project_id) == rows:
+        return False
+    conn.execute("delete from local_targets where project_id = %s", (project_id,))
     for position, t in enumerate(rows):
         target = conn.execute(
-            "insert into environment_targets (environment_id, position, name, builds_into, database, schema,"
+            "insert into local_targets (project_id, position, name, builds_into, database, schema,"
             " is_default) values (%s, %s, %s, %s, %s, %s, %s) returning id",
-            (env_id, position, t["name"], t["builds_into"], t["database"], t["schema"], t["is_default"]),
+            (project_id, position, t["name"], t["builds_into"], t["database"], t["schema"], t["is_default"]),
         ).fetchone()
         assert target is not None
         for place, s in enumerate(t["sources"]):
             conn.execute(
-                "insert into environment_target_sources (target_id, position, reads, reads_from_id, source, alias)"
+                "insert into local_target_sources (target_id, position, reads, reads_from_id, source, alias)"
                 " values (%s, %s, %s, %s, %s, %s)",
                 (target["id"], place, s["reads"], s["reads_from_id"], s["source"], s["alias"]),
             )
@@ -172,15 +269,15 @@ def parse_sources(given: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
-def describe_targets(conn: Conn, env: dict[str, Any]) -> list[dict[str, Any]]:
-    """A local environment's targets as the API and exports give them."""
+def describe_targets(conn: Conn, project_id: int) -> list[dict[str, Any]]:
+    """A project's targets as the API and exports give them."""
     return [
         {
             **{k: t[k] for k in ("name", "builds_into", "database", "schema")},
             "default": t["is_default"],
-            "source_databases": describe_sources(conn, env["project_id"], t["sources"]),
+            "source_databases": describe_sources(conn, project_id, t["sources"]),
         }
-        for t in ingest.targets(conn, env["id"])
+        for t in ingest.targets(conn, project_id)
     ]
 
 
@@ -228,7 +325,7 @@ def _path(value: Any) -> str:
 
 
 def read_profile(conn: Conn, project_id: int, text: str, name: str = "") -> dict[str, Any]:
-    """The profile name, threads and targets a profiles.yml gives, to fill in a local environment's form, with notes on
+    """The profile name, threads and targets a profiles.yml gives, to fill in the form, with notes on
     what was left out. `name` picks one of several profiles. The file can hold tokens and passwords, so it isn't kept,
     and messages quote only the names in it."""
     if len(text) > 100_000:
@@ -339,7 +436,7 @@ def read_profile(conn: Conn, project_id: int, text: str, name: str = "") -> dict
     return {"profile_name": known or picked, "threads": used, "targets": targets, "notes": notes}
 
 
-def _source(conn: Conn, env: dict[str, Any], s: dict[str, Any], notes: list[str]) -> dict[str, Any] | None:
+def _source(conn: Conn, project_id: int, s: dict[str, Any], notes: list[str]) -> dict[str, Any] | None:
     """What a target attaches for one of its source databases, or None if there's nothing to attach yet."""
     if s["reads"] == "file":
         return {"alias": s["alias"], "source": s["source"], "read_only": True, "flights": None}
@@ -357,10 +454,10 @@ def _source(conn: Conn, env: dict[str, Any], s: dict[str, Any], notes: list[str]
                 )
         return {"alias": s["alias"], "source": source, "flights": None}
     if s["reads"] == "history":
-        found = history.source(conn, env["project_id"])
+        found = history.source(conn, project_id)
         if found is None:
             return None
-        url = history.share_url(conn, env["project_id"])
+        url = history.share_url(conn, project_id)
         if not url:
             notes.append(
                 f"The URL of the share of {found['project_name']}'s run history isn't known yet, so"
@@ -373,7 +470,7 @@ def _source(conn: Conn, env: dict[str, Any], s: dict[str, Any], notes: list[str]
             "read_only": True,
             "flights": None,
         }
-    flights = ingest.source_flights(conn, env["project_id"], s)
+    flights = ingest.source_flights(conn, project_id, s)
     if flights is None or not flights["share_name"]:
         return None
     source = flights["share_url"]
@@ -387,11 +484,11 @@ def _source(conn: Conn, env: dict[str, Any], s: dict[str, Any], notes: list[str]
     return {"alias": flights["source_name"], "source": source, "read_only": True, "flights": flights}
 
 
-def changed_at(conn: Conn, env: dict[str, Any]) -> datetime:
-    """When the settings the profile is built from last changed: the environment's own, or those of a flights
-    environment it reads."""
-    times = [env["updated_at"]]
-    for flights in ingest.all_read(conn, env):
+def changed_at(conn: Conn, project: dict[str, Any]) -> datetime:
+    """When the settings the profile is built from last changed: the project's own, or those of an environment whose
+    raw data its targets read."""
+    times = [project["local_updated_at"]]
+    for flights in ingest.local_read(conn, project["id"]):
         row = conn.execute(
             "select e.updated_at, max(s.created_at) as share_at from environments e"
             " left join environment_shares s on s.environment_id = e.id and s.managed and s.removed_at is null"
@@ -403,27 +500,30 @@ def changed_at(conn: Conn, env: dict[str, Any]) -> datetime:
     return max(times)
 
 
-def build(conn: Conn, env: dict[str, Any], target: str | None = None) -> dict[str, Any]:
+def build(conn: Conn, project_id: int, target: str | None = None) -> dict[str, Any] | None:
     """Everything the download and its setup steps need: the whole file, the profile's entry alone for merging
     into an existing profiles.yml, and the steps around it. `target` names the default target to use in place of
-    the environment's own; one the environment doesn't have is ignored."""
+    the project's own; one it doesn't have is ignored. None if the project has no targets."""
     project = conn.execute(
-        "select slug, name, dbt_profile from projects where id = %s", (env["project_id"],)
+        "select id, slug, name, dbt_profile, local_threads, local_updated_at from projects where id = %s",
+        (project_id,),
     ).fetchone()
     assert project is not None
-    known = env["profile_name"] or project["dbt_profile"]
+    rows = ingest.targets(conn, project_id)
+    if not rows:
+        return None
+    known = project["dbt_profile"]
     name = known or project["slug"]
-    rows = ingest.targets(conn, env["id"])
     notes: list[str] = []
     targets: list[dict[str, Any]] = []
     outputs: dict[str, Any] = {}
     for t in rows:
-        found = [_source(conn, env, s, notes) for s in t["sources"]]
+        found = [_source(conn, project_id, s, notes) for s in t["sources"]]
         # One per alias, even if an environment's raw data has since taken a name used here.
         sources = list({s["alias"]: s for s in found if s}.values())
         in_file = t["builds_into"] == "file"
         path = f"{t['database']}.duckdb" if in_file else f"md:{t['database']}"
-        outputs[t["name"]] = output(path, t["schema"], env["threads"], sources)
+        outputs[t["name"]] = output(path, t["schema"], project["local_threads"], sources)
         targets.append(
             {
                 "name": t["name"],
@@ -439,12 +539,11 @@ def build(conn: Conn, env: dict[str, Any], target: str | None = None) -> dict[st
         for t in targets:
             t["default"] = t["name"] == target
     default = next(t["name"] for t in targets if t["default"])
-    deployed = deployed_versions(conn, env["project_id"])
+    deployed = deployed_versions(conn, project_id)
     entry_yaml = yaml.safe_dump({name: {"target": default, "outputs": outputs}}, sort_keys=False)
-    changed = changed_at(conn, env)
+    changed = changed_at(conn, project)
     header = (
-        f"# dbt profile for {_one_line(project['name'])}, from Duckbuild's {_one_line(env['name'])}"
-        " local environment.\n"
+        f"# dbt profile for {_one_line(project['name'])}, from Duckbuild.\n"
         f"# Built from settings last changed {changed:%Y-%m-%d %H:%M %Z}. Download it again when they change.\n"
         f"# It holds no token: DuckDB reads {TOKEN_VARIABLE} from your environment.\n"
     )
@@ -460,7 +559,7 @@ def build(conn: Conn, env: dict[str, Any], target: str | None = None) -> dict[st
         "default_target": default,
         "databases": databases,
         "create_database": "\n".join(f"create database if not exists {_name(d)};" for d in databases) or None,
-        "source_files": _source_files(conn, env, targets),
+        "source_files": _source_files(conn, project_id, targets),
         "file_target": any(
             p.endswith(".duckdb") for t in targets for p in (t["path"], *(s["source"] for s in t["sources"]))
         ),
@@ -483,12 +582,12 @@ def _attached_name(source: str) -> str:
     return source.removeprefix("md:").removeprefix("_share/").split("/")[0]
 
 
-def _source_files(conn: Conn, env: dict[str, Any], targets: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _source_files(conn: Conn, project_id: int, targets: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The local files targets read, each with the SQL that fills it from the MotherDuck data of the same alias: what
     another target attaches, or else the raw database of the project's only environment with one. No SQL if there's neither."""
     sources = [s for t in targets for s in t["sources"]]
     data = {s["alias"]: s["source"] for s in sources if s["source"].startswith("md:")}
-    flights = ingest.project_flights(conn, env["project_id"])
+    flights = ingest.project_flights(conn, project_id)
     if flights and flights["share_url"]:
         data.setdefault(flights["source_name"], flights["share_url"])
     files = {s["source"]: data.get(s["alias"]) for s in sources if s["source"].endswith(".duckdb")}
@@ -502,13 +601,3 @@ def _source_files(conn: Conn, env: dict[str, Any], targets: list[dict[str, Any]]
         }
         for path, source in files.items()
     ]
-
-
-def environments(conn: Conn, project_id: int) -> list[dict[str, Any]]:
-    """A project's local environments, for anyone signed in to download a profile from."""
-    return conn.execute(
-        "select e.*, p.slug as project_slug, p.name as project_name from environments e"
-        " join projects p on p.id = e.project_id where e.project_id = %s and e.kind = 'local'"
-        " order by lower(e.name)",
-        (project_id,),
-    ).fetchall()

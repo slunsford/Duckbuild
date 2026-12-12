@@ -178,8 +178,7 @@ def test_the_api_takes_and_gives_back_the_same_steps(app, admin, sql):
     )
     assert changed.status_code == 200, changed.text
     body = changed.json()
-    assert (body["kind"], body["database"], body["raw_database"], body["source_name"]) == (
-        "deployed",
+    assert (body["database"], body["raw_database"], body["source_name"]) == (
         "analytics_prod",
         "raw_prod",
         "raw",

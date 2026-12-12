@@ -69,7 +69,7 @@ def _actions(ctx: Ctx, environments: list) -> list[tuple[str, str, str, str, str
     mine = [e for e in environments if project and e["project_slug"] == project["slug"]]
     actions = [*command]
     if project:
-        if any(e["kind"] == "deployed" for e in mine):
+        if mine:
             actions.append(("/jobs/new", "New Job", "fa-solid fa-plus", hint, "add create schedule"))
         actions.append(
             (f"{ctx.environments_path()}/new", "New Environment", "fa-solid fa-plus", hint, "add create")
@@ -127,7 +127,7 @@ def palette(ctx: Viewer, docs: str = "") -> Response:
             docs=docs_group,
         )
     environments = ctx.conn.execute(
-        "select e.name, e.slug, e.kind, p.slug as project_slug, p.name as project_name"
+        "select e.name, e.slug, p.slug as project_slug, p.name as project_name"
         " from environments e join projects p on p.id = e.project_id order by p.name, e.name"
     ).fetchall()
     jobs = ctx.conn.execute(

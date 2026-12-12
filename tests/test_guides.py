@@ -437,8 +437,7 @@ def test_an_environment_that_only_publishes_guides(admin, sql, worker, repo):
     created = browser.post("/projects/main/environments", data=data, follow_redirects=False)
     assert created.status_code == 303, created.text
     env = env_row(sql, "guides")
-    assert (env["kind"], env["raw_database"], env["target_database"], env["dbt_target"]) == (
-        "deployed",
+    assert (env["raw_database"], env["target_database"], env["dbt_target"]) == (
         None,
         None,
         None,

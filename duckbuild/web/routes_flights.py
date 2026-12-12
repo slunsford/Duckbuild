@@ -47,7 +47,7 @@ def environment_flights(conn: Conn, env_id: int) -> list[dict[str, Any]]:
 def left_behind(conn: Conn, env: dict[str, Any]) -> list[dict[str, Any]]:
     """The flights moved out of this environment whose old copies are still in its account, each with where the
     flight is now."""
-    found = moves.left_behind(conn, env) if env["kind"] == "deployed" else []
+    found = moves.left_behind(conn, env)
     for left in found:
         left["moved_to"] = conn.execute(
             "select f.name, e.name as environment_name, e.slug, p.slug as project_slug from flights f"
@@ -90,9 +90,9 @@ def list_flight_runs(
         return RedirectResponse("/runs", status_code=303)
     # Those that have flights now, then the deleted ones that have runs.
     environments = ctx.conn.execute(
-        "select slug, name, kind, production, false as gone from environments"
+        "select slug, name, production, false as gone from environments"
         " where project_id = %(p)s and raw_database is not null"
-        " union all select x.environment_slug, max(x.environment_name), coalesce(max(e.kind), 'deployed'),"
+        " union all select x.environment_slug, max(x.environment_name),"
         "  coalesce(bool_or(e.production), false), true"
         " from flight_runs x left join environments e on e.project_id = x.project_id and e.slug = x.environment_slug"
         " where x.project_id = %(p)s and e.raw_database is null group by x.environment_slug"

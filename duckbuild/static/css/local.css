@@ -1,0 +1,82 @@
+/* Local development: the tab of a project's settings, and the profile its developers download. */
+
+.local-form {
+  max-width: none;
+  margin-bottom: 1.5rem;
+
+  .profile-import {
+    margin: 0 0 1rem;
+    .form-actions { margin: 0; }
+    .field { margin-bottom: 0.75rem; }
+    .field-error:empty { display: none; }
+  }
+  .profile-notes { margin: 0 0 1rem; padding-left: 1.1rem; color: var(--text-muted); font-size: 0.9rem; }
+
+  /* A project's targets, each a box of fields. */
+  .target-rows {
+    margin-bottom: 1rem;
+    ol { display: grid; gap: 0.75rem; margin: 0 0 0.75rem; padding: 0; list-style: none; }
+    ol:not(:has(li)) { display: none; }
+    .field-error { margin: 0 0 0.75rem; }
+  }
+  .target-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
+    padding: 0.9rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+
+    label:not(.check) { display: grid; gap: 0.3rem; align-content: start; font-weight: 550; font-size: 0.925rem; }
+    :is(input:not([type="radio"], [type="hidden"]), select) { width: 100%; font-weight: 400; }
+    .target-wide { grid-column: 1 / -1; }
+    .target-foot { display: flex; align-items: center; justify-content: space-between; }
+    .check { margin: 0; }
+  }
+}
+
+/* A project's profiles.yml: the steps to set up a machine, its targets, and the entry to copy. */
+.local-profile {
+  .profile-download {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    label { font-size: 0.9rem; font-weight: 500; }
+    select { width: auto; min-width: 6.5rem; max-width: 14rem; height: 2.25rem; min-height: 0; margin-right: 0.25rem; padding-block: 0; }
+  }
+
+  .notice-line { margin-bottom: 0.75rem; }
+
+  .setup-steps {
+    margin: 1rem 0 1.25rem;
+    padding-left: 1.4rem;
+    li { margin-bottom: 0.75rem; padding-left: 0.25rem; }
+    p { margin: 0; }
+    .code-block { margin-top: 0.5rem; }
+  }
+  .create-database {
+    margin-top: 0.6rem;
+    form { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin: 0; }
+    select { width: auto; max-width: 14rem; height: 2.25rem; min-height: 0; padding-block: 0; }
+    .muted { font-size: 0.9rem; }
+    .field-error { margin-top: 0.4rem; }
+  }
+
+  .profile-targets { margin-bottom: 1.25rem; }
+  .profile-entry-title { margin: 0 0 0.35rem; color: var(--text-muted); font-size: 0.85em; }
+
+  pre {
+    margin: 0;
+    padding: 0.75rem 1rem;
+    overflow-x: auto;
+    font-size: 0.8rem;
+    line-height: 1.5;
+    color: var(--log-fg);
+    background: var(--log-bg);
+    border-radius: var(--radius);
+  }
+}
+
+/* The users and roles a project's developers have, as chips like a share's grants. */
+.developers .grant-list { margin: 0 0 0.75rem; }

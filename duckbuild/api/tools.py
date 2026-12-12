@@ -39,7 +39,7 @@ from duckbuild.api.registry import Call, ToolError, tool
 from duckbuild.docs import content as docs_content
 from duckbuild.schedules import ScheduleError
 from duckbuild.steps import normalize as normalize_step
-from duckbuild.web import ansi, portable, results, routes_projects
+from duckbuild.web import ansi, portable, results, routes_local, routes_projects
 from duckbuild.web import routes_environments as environments
 from duckbuild.web.routes_runs import check_job, check_schedules_allowed, kept, validate_job
 from duckbuild.web.routes_webhooks import job_webhook_names, webhooks_for
@@ -90,7 +90,6 @@ def _project(call: Call, slug: str | None) -> dict[str, Any]:
 NEEDS = {
     "dbt": ("target_database", "has no target database, so dbt doesn't build there"),
     "flights": ("raw_database", "has no raw database, so it has no flights"),
-    "deployed": ("connection_id", "is a local environment, which runs nothing"),
 }
 
 
@@ -100,7 +99,7 @@ def _environment(call: Call, needs: str | None = None) -> dict[str, Any]:
     env = call.conn.execute(
         "select e.*, e.ref_kind::text as ref_kind, p.slug as project_slug, p.name as project_name,"
         " p.flights_dir, p.guides_dir, p.dives_dir, c.name as connection_name, c.username, s.hint as token_hint"
-        " from environments e join projects p on p.id = e.project_id left join connections c on c.id = e.connection_id"
+        " from environments e join projects p on p.id = e.project_id join connections c on c.id = e.connection_id"
         " left join secrets s on s.id = c.token_secret_id where e.project_id = %s and e.slug = %s",
         (project["id"], slug),
     ).fetchone()
@@ -108,8 +107,6 @@ def _environment(call: Call, needs: str | None = None) -> dict[str, Any]:
         raise ToolError(
             "not_found", f"{project['name']} has no environment {slug}. list_environments shows them."
         )
-    if needs == "local" and env["kind"] != "local":
-        raise ToolError("invalid", f"{env['name']} isn't a local environment.")
     if needs in NEEDS and env[NEEDS[needs][0]] is None:
         raise ToolError("invalid", f"{env['name']} {NEEDS[needs][1]}.")
     return env
@@ -160,9 +157,7 @@ def _visible_source(call: Call, source: str | None) -> str | None:
     return source if row and call.identity.sees(row["id"]) else "another project"
 
 
-def _follows(env: dict[str, Any]) -> str | None:
-    if env["kind"] == "local":
-        return None
+def _follows(env: dict[str, Any]) -> str:
     return f"{FOLLOWS[env['ref_kind']]} {env['ref_name']}" if env["ref_name"] else FOLLOWS[env["ref_kind"]]
 
 
@@ -230,9 +225,9 @@ def list_projects(call: Call) -> dict[str, Any]:
     "list_environments",
     "read",
     "List Environments",
-    "A project's environments: deployed ones, whose jobs deploy flights that write to a raw database, build into a"
-    " target database with dbt, and publish guides and dives to MotherDuck, and local ones that describe developers'"
-    " own setup.",
+    "A project's environments, whose jobs deploy flights that write to a raw database, build into a target database"
+    " with dbt, and publish guides and dives to MotherDuck. Where developers build on their own machines is in"
+    " get_local_development.",
     {"project": PROJECT},
     read_only=True,
 )
@@ -241,8 +236,8 @@ def list_environments(call: Call) -> dict[str, Any]:
     rows = call.conn.execute(
         "select e.*, e.ref_kind::text as ref_kind, c.name as connection_name, c.username,"
         " c.token_secret_id is not null as token_set"
-        " from environments e left join connections c on c.id = e.connection_id where e.project_id = %s"
-        " order by e.production desc, e.kind = 'local', lower(e.name)",
+        " from environments e join connections c on c.id = e.connection_id where e.project_id = %s"
+        " order by e.production desc, lower(e.name)",
         (project["id"],),
     ).fetchall()
     out = []
@@ -252,14 +247,13 @@ def list_environments(call: Call) -> dict[str, Any]:
             {
                 "name": e["name"],
                 "slug": e["slug"],
-                "kind": e["kind"],
                 "follows": _follows(e),
                 "database": e["target_database"],
                 "raw_database": e["raw_database"],
                 "schema": e["dbt_schema"],
                 "connection": e["connection_name"],
                 "username": e["username"],
-                "token_set": e["token_set"] if e["kind"] != "local" else None,
+                "token_set": e["token_set"],
                 "reads_raw_data_from": [
                     f["slug"] if call.identity.sees(f["project_id"]) else "another project" for f in reads
                 ],
@@ -286,23 +280,21 @@ def get_environment(call: Call) -> dict[str, Any]:
         "name": env["name"],
         "slug": env["slug"],
         "project": env["project_slug"],
-        "kind": env["kind"],
         "follows": _follows(env),
         "database": env["target_database"],
         "schema": env["dbt_schema"],
         "raw_database": env["raw_database"],
     }
-    if env["kind"] != "local":
-        out["connection"] = {
-            "name": env["connection_name"],
-            "username": env["username"],
-            "token": f"••••{env['token_hint']}" if env["token_hint"] else None,
-        }
-        out |= {
-            "production": env["production"],
-            "for_viewers": env["for_viewers"],
-            "github_deployments": env["github_deployments"],
-        }
+    out["connection"] = {
+        "name": env["connection_name"],
+        "username": env["username"],
+        "token": f"••••{env['token_hint']}" if env["token_hint"] else None,
+    }
+    out |= {
+        "production": env["production"],
+        "for_viewers": env["for_viewers"],
+        "github_deployments": env["github_deployments"],
+    }
     if env["target_database"]:
         out |= {
             "dbt_target": env["dbt_target"],
@@ -315,24 +307,6 @@ def get_environment(call: Call) -> dict[str, Any]:
             "snapshot_keep_days": env["snapshot_keep_days"],
             "deploy_without_snapshot": env["deploy_without_snapshot"],
             "pr_flight_minutes": env["pr_flight_minutes"],
-        }
-    if env["kind"] == "local":
-        out |= {
-            "targets": [
-                {
-                    **t,
-                    "source_databases": [
-                        {**s, "source": _visible_source(call, s["source"])} for s in t["source_databases"]
-                    ],
-                }
-                for t in local.describe_targets(call.conn, env)
-            ],
-            "threads": env["threads"],
-            "profile_name": env["profile_name"],
-            "developers": [
-                {"type": d["grantee_type"], "name": d["grantee"]}
-                for d in ingest.developers(call.conn, env["id"])
-            ],
         }
     if env["target_database"]:
         out["source_databases"] = [
@@ -366,30 +340,61 @@ def get_environment(call: Call) -> dict[str, Any]:
 
 
 @tool(
+    "get_local_development",
+    "read",
+    "Get Local Development Settings",
+    "Where a project's developers build on their own machines: the targets of the profiles.yml they download, the"
+    " source databases each reads, its threads and profile name, and the MotherDuck users and roles granted what the"
+    " targets read. Without targets, it isn't set up. get_local_profile gives the profile itself.",
+    {"project": PROJECT},
+    read_only=True,
+)
+def get_local_development(call: Call) -> dict[str, Any]:
+    project = _project(call, call.text("project"))
+    found = local.settings(call.conn, project["id"])
+    return {
+        "project": project["slug"],
+        "targets": [
+            {
+                **t,
+                "source_databases": [
+                    {**s, "source": _visible_source(call, s["source"])} for s in t["source_databases"]
+                ],
+            }
+            for t in local.describe_targets(call.conn, project["id"])
+        ],
+        "threads": found["threads"],
+        "profile_name": found["profile_name"],
+        "developers": [
+            {"type": d["grantee_type"], "name": d["grantee"]}
+            for d in ingest.developers(call.conn, project["id"])
+        ],
+        "url": _url(call, f"/admin/projects/{project['slug']}/local"),
+    }
+
+
+@tool(
     "get_local_profile",
     "read",
     "Get a Developer's dbt Profile",
-    "The profiles.yml a local environment generates for developing on your own machine, and how to set it up:"
+    "The profiles.yml a project generates for developing on your own machine, and how to set it up:"
     " where the file goes, the MOTHERDUCK_TOKEN variable it reads, the CREATE DATABASE for the MotherDuck target,"
     " the targets and which is the default, and the dbt version to install. `entry` is the profile alone, to merge"
-    " into an existing profiles.yml instead of overwriting one that holds other projects. Holds no secret. Leave"
-    " out environment when the project has one local environment.",
-    {"project": PROJECT, "environment": ENVIRONMENT},
+    " into an existing profiles.yml instead of overwriting one that holds other projects. Holds no secret.",
+    {"project": PROJECT},
     read_only=True,
 )
 def get_local_profile(call: Call) -> dict[str, Any]:
-    if call.text("environment"):
-        env = _environment(call, "local")
-    else:
-        project = _project(call, call.text("project"))
-        found = local.environments(call.conn, project["id"])
-        if len(found) != 1:
-            names = ", ".join(e["slug"] for e in found) or "none"
-            raise ToolError("invalid", f"Name the local environment. {project['name']} has: {names}.")
-        env = found[0]
-    built = local.build(call.conn, env)
+    project = _project(call, call.text("project"))
+    built = local.build(call.conn, project["id"])
+    if built is None:
+        raise ToolError(
+            "not_found",
+            f"Local development isn't set up in {project['name']}. An admin can do it with"
+            " update_local_development or in the project's settings.",
+        )
     return {
-        "environment": env["slug"],
+        "project": project["slug"],
         "profile_name": built["profile_name"],
         "path": built["path"],
         "token_variable": built["token_variable"],
@@ -1562,7 +1567,7 @@ def _schedule_items(call: Call, key: str) -> list[dict[str, Any]]:
     destructive=True,
 )
 def create_job(call: Call) -> dict[str, Any]:
-    env = _environment(call, "deployed")
+    env = _environment(call)
     form = _job_form(call, {}, env["id"], env["project_id"])
     values, errs = validate_job(form, env["id"])
     check_job(call.conn, env["project_id"], values, errs)
@@ -1726,33 +1731,9 @@ ENVIRONMENT_CHANGES = {
         "type": ["string", "null"],
         "description": "With a target database: a pinned version, e.g. 2.0.11, or null.",
     },
-    "threads": {"type": "integer", "description": "A local environment's threads."},
-    "targets": {
-        "type": "array",
-        "items": {
-            "type": "object",
-            "properties": {
-                "name": {"type": "string"},
-                "builds_into": {"type": "string", "enum": ["motherduck", "file"]},
-                "database": {"type": "string"},
-                "schema": {"type": ["string", "null"]},
-                "default": {"type": "boolean"},
-                "source_databases": {
-                    **SOURCE_DATABASES,
-                    "description": "What it reads: what production reads if left out.",
-                },
-            },
-            "required": ["name", "builds_into", "database"],
-        },
-        "description": "A local environment's targets: the whole list, replacing what's there.",
-    },
-    "profile_name": {
-        "type": ["string", "null"],
-        "description": "A local environment's dbt profile name. Each dbt run replaces it with the one in dbt_project.yml.",
-    },
     "source_databases": {
         **SOURCE_DATABASES,
-        "description": "The source databases a deployed environment's dbt builds read, the whole list, replacing what's"
+        "description": "The source databases its dbt builds read, the whole list, replacing what's"
         " there. Its own raw database is always read, and isn't in the list.",
     },
     "production": {
@@ -1793,12 +1774,12 @@ ENVIRONMENT_CHANGES = {
 }
 
 
-def _flights_id(call: Call, env: dict[str, Any], value: str) -> int:
-    project, _, slug = value.rpartition("/")
+def _flights_id(call: Call, project: str, value: str) -> int:
+    elsewhere, _, slug = value.rpartition("/")
     row = call.conn.execute(
         "select e.id, e.project_id from environments e join projects p on p.id = e.project_id"
         " where p.slug = %s and e.slug = %s and e.raw_database is not null",
-        (project or env["project_slug"], slug),
+        (elsewhere or project, slug),
     ).fetchone()
     if row is None or not call.identity.sees(row["project_id"]):
         raise ToolError("invalid", f"There's no environment {value} with raw data.")
@@ -1806,44 +1787,115 @@ def _flights_id(call: Call, env: dict[str, Any], value: str) -> int:
 
 
 def _sources(call: Call, env: dict[str, Any]) -> list[dict[str, Any]] | None:
-    """The source databases to give a deployed environment, or None to leave them."""
+    """The source databases to give an environment, or None to leave them."""
     if "source_databases" not in call.args:
         return None
-    if env["kind"] == "local":
-        raise ToolError("invalid", "source_databases: a local environment's targets each have their own.")
     rows = local.parse_sources(call.args["source_databases"] or [])
     for source in rows:
         if flights := source.pop("flights"):
-            source["reads_from_id"] = _flights_id(call, env, flights)
+            source["reads_from_id"] = _flights_id(call, env["project_slug"], flights)
     if any(r["reads"] == "file" for r in rows):
-        raise ToolError("invalid", "source_databases: only a local environment's targets read local files.")
+        raise ToolError("invalid", "source_databases: only local development targets read local files.")
     return rows
 
 
-def _targets(call: Call, env: dict[str, Any]) -> list[dict[str, Any]] | None:
-    """The targets to give a local environment, or None to leave them."""
-    given = [k for k in ("database", "schema", "raw_database", "source_name") if k in call.args]
-    if env["kind"] == "local" and given:
-        raise ToolError(
-            "invalid",
-            f"{given[0]}: a local environment only has targets, each with its own database and schema.",
-        )
-    if "targets" not in call.args:
-        return None
-    if env["kind"] != "local":
-        raise ToolError("invalid", "targets: only a local environment has them.")
+def _targets(call: Call, project: dict[str, Any]) -> list[dict[str, Any]]:
+    """The local development targets a call gives."""
     rows = []
     for t in call.args["targets"]:
         row = local.parse_target(t)
         for source in row["sources"]:
             if flights := source.pop("flights"):
-                source["reads_from_id"] = _flights_id(call, env, flights)
+                source["reads_from_id"] = _flights_id(call, project["slug"], flights)
         if "source_databases" not in t:
-            row["sources"] = ingest.new_sources(call.conn, env["project_id"])
+            row["sources"] = ingest.new_sources(call.conn, project["id"])
         rows.append(row)
-    if problems := environments.check_targets(rows, environments.flights_namer(call.conn, env["project_id"])):
+    if problems := routes_local.check_targets(rows, environments.flights_namer(call.conn, project["id"])):
         raise ToolError("invalid", "targets: " + " ".join(problems))
     return rows
+
+
+LOCAL_CHANGES = {
+    "targets": {
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string"},
+                "builds_into": {"type": "string", "enum": ["motherduck", "file"]},
+                "database": {"type": "string"},
+                "schema": {"type": ["string", "null"]},
+                "default": {"type": "boolean"},
+                "source_databases": {
+                    **SOURCE_DATABASES,
+                    "description": "What it reads: what production reads if left out.",
+                },
+            },
+            "required": ["name", "builds_into", "database"],
+        },
+        "description": "The profile's targets: the whole list, replacing what's there. An empty list turns local"
+        " development off.",
+    },
+    "threads": {
+        "type": "integer",
+        "description": "How many models a developer's dbt builds at once.",
+        "examples": [8],
+    },
+    "profile_name": {
+        "type": ["string", "null"],
+        "description": "The dbt profile's name. Each dbt run replaces it with the one in dbt_project.yml.",
+    },
+    "developers": {
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": {
+                "type": {"type": "string", "enum": list(reconcile.GRANTEE_TYPES)},
+                "name": {"type": "string"},
+            },
+            "required": ["type", "name"],
+        },
+        "description": "The MotherDuck users and roles to grant what the targets read: the whole list, replacing"
+        " what's there.",
+    },
+}
+
+
+@tool(
+    "update_local_development",
+    "admin",
+    "Change Local Development Settings",
+    "Change where a project's developers build on their own machines: the targets of the profiles.yml they download,"
+    " its threads and profile name, and who is granted what the targets read. Only what's given changes. The grants"
+    " reach MotherDuck once someone applies a reconcile plan. Returns what changed.",
+    {"project": PROJECT, **LOCAL_CHANGES},
+    read_only=False,
+    destructive=True,
+)
+def update_local_development(call: Call) -> dict[str, Any]:
+    project = _project(call, call.text("project"))
+    a = call.args
+    have = local.settings(call.conn, project["id"])
+    values, errs = routes_local.validate({k: a.get(k, have[k]) for k in ("threads", "profile_name")})
+    if errs:
+        raise _form_errors(errs)
+    values["targets"] = _targets(call, project) if "targets" in a else have["targets"]
+    wanted = [(d["type"], str(d["name"]).strip()) for d in a.get("developers") or []]
+    for kind, name in wanted:
+        if kind not in reconcile.GRANTEE_TYPES or not reconcile.GRANTEE.match(name):
+            raise ToolError("invalid", f"developers: {name or '(nobody)'} needs a user or role name.")
+    with call.conn.transaction():
+        changed = local.save(call.conn, project, values, call.actor_id, call.via)
+        changes = [
+            f"{k.replace('_', ' ')}: {changed[k]['from']} → {changed[k]['to']}"
+            for k in ("profile_name", "threads")
+            if k in changed
+        ]
+        if "targets" in changed:
+            changes.append(f"targets: {', '.join(changed['targets']) or 'none'}")
+        if "developers" in a and local.save_developers(call.conn, project, wanted, call.actor_id, call.via):
+            changes.append(f"developers: {', '.join(name for _, name in wanted) or 'none'}")
+    return {"changed": changes or ["Nothing: it already was that way."], **get_local_development(call)}
 
 
 @tool(
@@ -1861,7 +1913,6 @@ def _targets(call: Call, env: dict[str, Any]) -> list[dict[str, Any]] | None:
 def update_environment(call: Call) -> dict[str, Any]:
     env = _environment(call)
     a = call.args
-    targets = _targets(call, env)
     sources = _sources(call, env)
     form = {
         "slug": env["slug"],
@@ -1874,8 +1925,6 @@ def update_environment(call: Call) -> dict[str, Any]:
         "dbt_schema": (a["schema"] or "") if "schema" in a else env["dbt_schema"] or "",
         "dbt_version": (a["dbt_version"] or "") if "dbt_version" in a else env["dbt_version"] or "",
         "source_name": a.get("source_name", env["source_name"]) or "",
-        "threads": str(a.get("threads", env["threads"])),
-        "profile_name": a.get("profile_name", env["profile_name"]) or "",
         "production": "on" if a.get("production", env["production"]) else "",
         "for_viewers": "on" if a.get("for_viewers", env["for_viewers"]) else "",
         "github_deployments": "on" if a.get("github_deployments", env["github_deployments"]) else "",
@@ -1888,24 +1937,22 @@ def update_environment(call: Call) -> dict[str, Any]:
         if a.get("deploy_without_snapshot", env["deploy_without_snapshot"])
         else "",
     }
-    values, errs = environments.validate(form, env["kind"])
+    values, errs = environments.validate(form)
     errs = {**environments.in_use_problems(call.conn, env, values), **errs}
     if errs:
         raise _form_errors(errs)
-    if not values["target_database"] and env["kind"] != "local":
+    if not values["target_database"]:
         if sources:
             raise ToolError(
                 "invalid", "source_databases: it has no target database, so no dbt builds read them."
             )
         sources = []
-    if env["kind"] != "local" and (
-        problems := environments.source_problems(
-            call.conn,
-            values,
-            sources if sources is not None else ingest.sources(call.conn, env["id"]),
-            env["project_id"],
-            env["id"],
-        )
+    if problems := environments.source_problems(
+        call.conn,
+        values,
+        sources if sources is not None else ingest.sources(call.conn, env["id"]),
+        env["project_id"],
+        env["id"],
     ):
         raise ToolError("invalid", "source_databases: " + " ".join(problems))
     changed = {k: {"from": env[k], "to": values[k]} for k in environments.SAVED if env[k] != values[k]}
@@ -1924,20 +1971,6 @@ def update_environment(call: Call) -> dict[str, Any]:
             "environment",
             env["slug"],
             {"to": described},
-            call.via,
-        )
-    if targets is not None and local.save_targets(call.conn, env["id"], targets):
-        names = [t["name"] for t in targets]
-        changes.append(f"targets: {', '.join(names)}")
-        for flights in [*before, *ingest.all_read(call.conn, env)]:
-            reconcile.supersede(call.conn, flights["project_id"])
-        operations.record(
-            call.conn,
-            call.actor_id,
-            "environment.targets",
-            "environment",
-            env["slug"],
-            {"targets": names},
             call.via,
         )
     if changed:
@@ -2090,7 +2123,7 @@ def import_project(call: Call) -> dict[str, Any]:
     destructive=True,
 )
 def move_to_environment(call: Call) -> dict[str, Any]:
-    env = _environment(call, "deployed")
+    env = _environment(call)
     what = call.text("what")
     if what not in moves.KINDS:
         raise ToolError("invalid", f"what is one of {', '.join(moves.KINDS)}.")
@@ -2488,7 +2521,7 @@ def preview_flights_deploy(call: Call) -> dict[str, Any]:
     read_only=True,
 )
 def list_guides(call: Call) -> dict[str, Any]:
-    env = _environment(call, "deployed")
+    env = _environment(call)
     rows = call.conn.execute(
         "select * from guides where environment_id = %s order by topic nulls first, lower(title)",
         (env["id"],),
@@ -2528,7 +2561,7 @@ def list_guides(call: Call) -> dict[str, Any]:
     open_world=True,
 )
 def publish_guides(call: Call) -> dict[str, Any]:
-    env = _environment(call, "deployed")
+    env = _environment(call)
     run_id, new = operations.publish_guides(call.conn, env["id"], "manual", call.actor_id, call.via)
     return {
         "run_id": run_id,
@@ -2551,7 +2584,7 @@ def publish_guides(call: Call) -> dict[str, Any]:
     read_only=True,
 )
 def list_dives(call: Call) -> dict[str, Any]:
-    env = _environment(call, "deployed")
+    env = _environment(call)
     rows = call.conn.execute(
         "select * from dives where environment_id = %s order by lower(title), path", (env["id"],)
     ).fetchall()
@@ -2590,7 +2623,7 @@ def list_dives(call: Call) -> dict[str, Any]:
     open_world=True,
 )
 def publish_dives(call: Call) -> dict[str, Any]:
-    env = _environment(call, "deployed")
+    env = _environment(call)
     run_id, new = operations.publish_dives(call.conn, env["id"], "manual", call.actor_id, call.via)
     return {
         "run_id": run_id,

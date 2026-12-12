@@ -12,29 +12,7 @@
 
 {% endif %}
 
-<form class="form environment-form"{% if env %} data-kind="{{ env.kind }}"{% endif %} method="post" action="{% if env %}{{ env_url(env.project_slug, env.slug) }}{% else %}{{ ctx.environments_path() }}{% endif %}"{% if env %} data-save-bar="{{ env_url(env.project_slug, env.slug) }}/settings" autocomplete="off"{% endif %}>
-  {% set kind = values.get("kind", "deployed") %}
-  {% if not env %}
-  <div class="type-cards" role="radiogroup" aria-labelledby="kind-title">
-    <h2 class="type-cards-title" id="kind-title">Type</h2>
-    <ul role="presentation">
-      {% for value, text in (
-        ("deployed", "Runs jobs in MotherDuck: dbt, flights, guides and dives."),
-        ("local", "Developers' own machines, and the profiles.yml they download."),
-      ) %}
-      <li role="presentation">
-        <label class="type-card">
-          <input class="visually-hidden" type="radio" name="kind" value="{{ value }}" {% if kind == value %}checked{% endif %}>
-          <strong>{{ kinds[value] }}</strong>
-          <span>{{ text }}</span>
-        </label>
-      </li>
-      {% endfor %}
-    </ul>
-    {% if errors.get("kind") %}<p class="field-error">{{ errors.kind }}</p>{% endif %}
-  </div>
-  {% endif %}
-
+<form class="form environment-form" method="post" action="{% if env %}{{ env_url(env.project_slug, env.slug) }}{% else %}{{ ctx.environments_path() }}{% endif %}"{% if env %} data-save-bar="{{ env_url(env.project_slug, env.slug) }}/settings" autocomplete="off"{% endif %}>
   <fieldset>
     <legend>Identity</legend>
     {{ field("name", "Name", values, errors, required=True) }}
@@ -47,17 +25,17 @@
     {% else %}
     {{ field("slug", "Slug", values, errors, required=True, hint="Used in URLs, and can't be changed later.", attrs='data-slug-from="name"') }}
     {% endif %}
-    <div class="field" data-for="deployed">
+    <div class="field">
       <label class="check"><input type="checkbox" name="production" {% if values.get('production') %}checked{% endif %}> Production</label>
       {% if production and (not env or production.id != env.id) %}<p class="field-hint">Replaces {{ production.name }}.</p>{% endif %}
     </div>
-    <div class="field" data-for="deployed" data-needs="target_database">
+    <div class="field" data-needs="target_database">
       <label class="check"><input type="checkbox" name="for_viewers" {% if values.get('for_viewers') %}checked{% endif %}> Visible to viewers</label>
       <p class="field-hint">Job health and data freshness only.</p>
     </div>
   </fieldset>
 
-  <fieldset data-for="deployed">
+  <fieldset>
     <legend>Git</legend>
     <div class="field {% if errors.get('ref_kind') %}has-error{% endif %}">
       <label for="ref_kind">Follows</label>
@@ -74,9 +52,9 @@
     </div>
   </fieldset>
 
-  <fieldset data-for="deployed">
+  <fieldset>
     <legend>MotherDuck</legend>
-    <div class="field {% if errors.get('connection_id') %}has-error{% endif %}" data-for="deployed">
+    <div class="field {% if errors.get('connection_id') %}has-error{% endif %}">
       <label for="connection_id">Connection</label>
       <select id="connection_id" name="connection_id">
         {% for c in connections %}
@@ -87,7 +65,7 @@
       <p class="field-hint"><a href="/admin/connections">Manage Connections</a></p>
       {% if errors.get('connection_id') %}<p class="field-error">{{ errors.connection_id }}</p>{% endif %}
     </div>
-    <div class="new-connection" data-for="deployed">
+    <div class="new-connection">
       {{ field("new_name", "Connection Name", values, errors) }}
       {{ field("new_organization", "Organization", values, errors, hint="Optional") }}
       {{ field("new_username", "Username", values, errors) }}
@@ -97,12 +75,7 @@
     {{ field("raw_database", "Raw Database", values, errors, hint="Where flights write. Created if it doesn't exist.", attrs='autocomplete="off" spellcheck="false" placeholder="None"') }}
   </fieldset>
 
-  <fieldset data-for="local">
-    <legend>Targets</legend>
-    {% include "environments/_targets.html" %}
-  </fieldset>
-
-  <fieldset data-for="deployed" data-needs="raw_database">
+  <fieldset data-needs="raw_database">
     <legend>Flights</legend>
     {{ field("source_name", "dbt Source Name", values, errors, hint="What dbt sources call the raw database. Defaults to its name.", attrs='autocomplete="off" spellcheck="false"') }}
     {{ field("flight_database_key", "Database Config Key", values, errors, hint="Set to the raw database in each flight's config.", attrs='autocomplete="off" spellcheck="false" placeholder="TARGET_DATABASE"') }}
@@ -114,7 +87,7 @@
     </div>
   </fieldset>
 
-  <fieldset data-for="deployed" data-needs="raw_database">
+  <fieldset data-needs="raw_database">
     <legend>Flight Config</legend>
     {% set rows = values.get('flight_config') or [] %}
     <div class="field pair-rows {% if errors.get('flight_config') %}has-error{% endif %}" data-rows>
@@ -134,12 +107,10 @@
     </div>
   </fieldset>
 
-  <fieldset data-for="deployed local" data-needs="target_database">
+  <fieldset data-needs="target_database">
     <legend>dbt</legend>
-    <div data-for="deployed">{{ field("dbt_target", "Target Name", values, errors) }}</div>
-    {% include "environments/_profile_fields.html" %}
-    <div data-for="deployed">{{ field("dbt_schema", "Schema", values, errors, hint="Defaults to main.") }}</div>
-    <div data-for="deployed">
+    {{ field("dbt_target", "Target Name", values, errors) }}
+    {{ field("dbt_schema", "Schema", values, errors, hint="Defaults to main.") }}
     {% set pin = values.get("dbt_version") or "" %}
     {% set other = pin and pin not in dbt.versions %}
     <div class="field {% if errors.get('dbt_version') %}has-error{% endif %}">
@@ -158,10 +129,9 @@
       <label for="dbt_version_other">Pinned Version</label>
       <input id="dbt_version_other" name="dbt_version_other" value="{{ pin if other else '' }}" placeholder="2.0.11" autocomplete="off" data-enabled-when="dbt_version:other" {% if not other %}disabled{% endif %}>
     </div>
-    </div>
   </fieldset>
 
-  <fieldset data-for="deployed" data-needs="target_database">
+  <fieldset data-needs="target_database">
     <legend>Reads Data From</legend>
     {% from "environments/_source_row.html" import source_row with context %}
     <div class="field source-list {% if errors.get('sources') %}has-error{% endif %}" data-rows>
@@ -184,9 +154,6 @@
   </div>
   {% endif %}
 </form>
-{#- What a pasted profiles.yml is sent with: its fields are inside the form above, but aren't saved with it. #}
-<form id="profile-import" hidden method="post" hx-post="{{ ctx.environments_path(env.project_slug if env else None) }}/profile" hx-target="#targets" hx-swap="outerHTML" hx-include="#profile_name, #threads"></form>
-
 {% if env %}
 <section class="panel danger-zone">
   <h2>Delete Environment</h2>

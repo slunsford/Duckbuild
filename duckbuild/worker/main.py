@@ -264,9 +264,7 @@ class DbtSteps:
         profiles_dir = self.run_dir / "profiles"
         profiles_dir.mkdir(parents=True, exist_ok=True)
         attachments = self.worker._run_attachments(self.conn, self.run, self.env)
-        (profiles_dir / "profiles.yml").write_text(
-            profiles.render(self.profile, self.env, attachments, self.env["threads"])
-        )
+        (profiles_dir / "profiles.yml").write_text(profiles.render(self.profile, self.env, attachments))
         return profiles_dir
 
     def run_step(self, position: int, args: list[str]) -> tuple[str, int, str | None]:
@@ -1152,9 +1150,7 @@ class Worker:
             profiles_dir = run_dir / "profiles"
             profiles_dir.mkdir(parents=True)
             (profiles_dir / "profiles.yml").write_text(
-                profiles.render(
-                    profiles.profile_name(project_dir), env, ingest.run_attachments(conn, env), env["threads"]
-                )
+                profiles.render(profiles.profile_name(project_dir), env, ingest.run_attachments(conn, env))
             )
             base = [
                 "--project-dir",

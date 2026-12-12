@@ -319,12 +319,3 @@ def test_a_project_has_one_production_and_marking_another_moves_it(admin, sql):
     browser.post("/main/staging", data={**staging, "production": "on"})
     rows = sql.execute("select slug from environments where production").fetchall()
     assert rows == [{"slug": "staging"}]
-    # Only a dbt environment can be production.
-    browser.post(
-        "/projects/main/environments",
-        data={"kind": "local", "name": "Local", "slug": "local", "production": "on", "ref_kind": "release"},
-    )
-    assert sql.execute("select production from environments where slug = 'local'").fetchone() in (
-        None,
-        {"production": False},
-    )

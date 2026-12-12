@@ -2,13 +2,5 @@
 {% block title %}Databases · {{ env.name }}{% endblock %}
 {% block content %}
 {% include "environments/_header.html" %}
-{% if env.kind == "local" %}
-<section class="panel">
-  <h2>Developers</h2>
-  <p class="panel-intro">MotherDuck users or roles that can read the raw data.</p>
-  {% include "environments/_developers.html" %}
-</section>
-{% else %}
 {% include "environments/_owned.html" %}
-{% endif %}
 {% endblock %}

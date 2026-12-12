@@ -38,8 +38,7 @@ def pinned(conn: Conn) -> dict[str, list[str]]:
     """Each pinned version, with the environments that pin it."""
     out: dict[str, list[str]] = {}
     for row in conn.execute(
-        "select dbt_version, name from environments where dbt_version is not null and kind = 'deployed'"
-        " order by lower(name)"
+        "select dbt_version, name from environments where dbt_version is not null order by lower(name)"
     ).fetchall():
         out.setdefault(row["dbt_version"], []).append(row["name"])
     return out

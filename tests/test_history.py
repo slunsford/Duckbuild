@@ -278,20 +278,20 @@ def test_a_dbt_environment_reads_run_history_through_a_kept_share(admin, sql):
     assert ingest.run_attachments(sql, prod) == []
 
 
-def test_a_local_environment_reads_run_history_through_the_kept_share(admin, sql):
-    from tests.test_local import LOCAL, MD, targets
+def test_developers_read_run_history_through_the_kept_share(admin, sql):
+    from tests.test_local import LOCAL, MD, PROFILE, TAB, targets
 
     browser, _ = admin
     browser.post("/projects/main/environments", data=ENV)
     owner = sql.execute("select * from environments where slug = 'prod'").fetchone()
     sql.execute("update projects set history_environment_id = %s", (owner["id"],))
     created = browser.post(
-        "/projects/main/environments",
+        TAB,
         data=LOCAL | targets({**MD, "sources": [{"reads": "history"}]}),
         follow_redirects=False,
     )
     assert created.status_code == 303, created.text
-    browser.post("/local/developers", data={"grantee_type": "role", "grantee": "developers"})
+    browser.post(f"{TAB}/developers", data={"grantee_type": "role", "grantee": "developers"})
 
     # The share is kept for its developers, who have no account of their own here.
     share = sql.execute("select * from environment_shares where for_history").fetchone()
@@ -301,15 +301,15 @@ def test_a_local_environment_reads_run_history_through_the_kept_share(admin, sql
     assert [(d["grantee_type"], d["grantee"]) for d in kept["derived"]] == [("role", "developers")]
 
     # Until reconcile has read its URL, the profile attaches it by name and says so.
-    page = browser.get("/local").text
+    page = browser.get(TAB).text
     assert "path: md:duckbuild" in page and "Run a reconcile check" in page
     url = "md:_share/duckbuild/6f1c9a2e-1b5d-4c3e-8a7f-2d9e0b4c5a61"
     sql.execute("update environment_shares set url = %s where id = %s", (url, share["id"]))
-    profile = browser.get("/local/profiles.yml").text
+    profile = browser.get(PROFILE).text
     assert f"path: {url}" in profile and "alias: duckbuild" in profile
 
     # A profiles.yml that attaches it fills in run history.
-    filled = browser.post("/projects/main/environments/profile", data={"profile": profile})
+    filled = browser.post(f"{TAB}/profile", data={"profile": profile})
     assert filled.status_code == 200, filled.text
     assert '<option value="history" selected>Run History</option>' in filled.text
 

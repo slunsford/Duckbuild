@@ -26,6 +26,10 @@ def profile_name(project_dir: Path) -> str:
     return name
 
 
+# How many models a run builds at once.
+THREADS = 4
+
+
 def output(path: str, schema: str | None, threads: int, attachments: list[dict[str, Any]]) -> dict[str, Any]:
     """One of a profile's outputs: where dbt builds, and what it attaches under which alias."""
     out: dict[str, Any] = {"type": "duckdb", "path": path, "threads": threads}
@@ -44,8 +48,8 @@ def output(path: str, schema: str | None, threads: int, attachments: list[dict[s
     return out
 
 
-def render(profile: str, env: dict[str, Any], attachments: list[dict[str, Any]], threads: int = 4) -> str:
-    built = output(f"md:{env['target_database']}", env.get("dbt_schema"), threads, attachments)
+def render(profile: str, env: dict[str, Any], attachments: list[dict[str, Any]]) -> str:
+    built = output(f"md:{env['target_database']}", env.get("dbt_schema"), THREADS, attachments)
     return yaml.safe_dump(
         {profile: {"target": env["dbt_target"], "outputs": {env["dbt_target"]: built}}}, sort_keys=False
     )

@@ -176,7 +176,7 @@ def killed_message(exit_code: int) -> str | None:
     if -exit_code == signal.SIGKILL:
         return (
             "dbt was killed by the system (SIGKILL) before it finished, most likely because the host ran out of"
-            " memory. Give the host more memory, or lower the environment's dbt threads."
+            " memory. Give the host more memory."
         )
     try:
         name = signal.Signals(-exit_code).name

@@ -51,7 +51,7 @@ def destinations(conn: Conn, env: dict[str, Any], what: str) -> list[dict[str, A
     """The project's other environments that can take them."""
     can = "e.raw_database is not null" if what == FLIGHTS else "e.connection_id = %(connection)s"
     return conn.execute(
-        "select e.* from environments e where e.project_id = %(project)s and e.id <> %(id)s and e.kind = 'deployed'"
+        "select e.* from environments e where e.project_id = %(project)s and e.id <> %(id)s"
         f" and {can} order by e.production desc, lower(e.name)",
         {"project": env["project_id"], "id": env["id"], "connection": env["connection_id"]},
     ).fetchall()

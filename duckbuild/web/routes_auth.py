@@ -8,8 +8,9 @@ from typing import Annotated
 from fastapi import APIRouter, Form, Request, UploadFile
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
-from duckbuild import audit, auth, branding, local, oidc, passkeys, personal_tokens, push, tokens
+from duckbuild import audit, auth, branding, oidc, passkeys, personal_tokens, push, tokens
 from duckbuild.passkeys import CEREMONY_COOKIE, PasskeyError
+from duckbuild.web import routes_local
 from duckbuild.web.context import Ctx, NotFound, Operator, Public, Viewer
 
 router = APIRouter()
@@ -337,14 +338,9 @@ def _account_page(
         ).fetchone()
         if me and me["oidc_signed_in_at"]:
             passkeys_until = me["oidc_signed_in_at"] + oidc.PASSKEY_WINDOW
-    # The current project's local environments, so a developer can set up their machine from here. Viewers don't
-    # build the project, so they aren't offered one.
-    profiles = []
-    if ctx.project_id and ctx.can("operator"):
-        for env in local.environments(ctx.conn, ctx.project_id):
-            profile = local.build(ctx.conn, env)
-            create = personal_tokens.creation(ctx.conn, ctx.user["id"], profile["databases"], env)
-            profiles.append({"env": env, "profile": profile, "create": create})
+    # The current project's profile, so a developer can set up their machine from here. Viewers don't build the
+    # project, so they aren't offered it.
+    developing = routes_local.profile_for(ctx, ctx.project) if ctx.project and ctx.can("operator") else None
     return ctx.render(
         "account.html",
         passkeys=keys,
@@ -352,7 +348,6 @@ def _account_page(
         passkey_days=oidc.PASSKEY_WINDOW.days,
         renaming=rename,
         photo_errors=list(photo_errors),
-        local_profiles=profiles,
         motherduck_tokens=personal_tokens.for_user(ctx.conn, ctx.user["id"]),
         motherduck_form=motherduck_form or {"reach": "all", "projects": []},
         motherduck_errors=motherduck_errors or {},
@@ -365,6 +360,7 @@ def _account_page(
         token_errors=token_errors or {},
         new_token=new_token,
         status_code=status,
+        **(developing or {}),
     )
 
 

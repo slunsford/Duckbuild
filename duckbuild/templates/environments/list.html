@@ -33,15 +33,10 @@
     {% for env in environments %}
     <tr>
       <td class="card-head"><a href="{{ env_url(env.project_slug, env.slug) }}">{{ env.name }}</a> {{ environment_type(env) }}</td>
-      <td data-label="Follows">{% if env.kind == "local" %}<span class="muted">Whatever a developer has checked out</span>{% else %}{{ ref_kinds[env.ref_kind] }}{% if env.ref_name %} <code>{{ env.ref_name }}</code>{% endif %}{% endif %}</td>
+      <td data-label="Follows">{{ ref_kinds[env.ref_kind] }}{% if env.ref_name %} <code>{{ env.ref_name }}</code>{% endif %}</td>
       <td data-label="Databases">{% for d in env.databases %}<code>{{ d }}</code>{{ ", " if not loop.last }}{% else %}—{% endfor %}{% for r in env.reads %}<br><span class="muted">reads <code>{{ r.source_name }}</code> from {{ r.name }}</span>{% endfor %}</td>
-      {% if env.kind == "local" %}
-      <td data-label="Connection"><span class="muted">Each developer's own</span></td>
-      <td data-label="Token"><span class="muted">Each developer's own</span></td>
-      {% else %}
       <td data-label="Connection">{{ env.connection_name }} <span class="muted"><code>{{ env.username }}</code></span></td>
       <td data-label="Token">{% if env.has_token %}<span class="status status-ok"><i class="fa-solid fa-check" aria-hidden="true"></i>Set</span>{% else %}<span class="status status-warn"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>Missing</span>{% endif %}</td>
-      {% endif %}
     </tr>
     {% endfor %}
   </tbody>

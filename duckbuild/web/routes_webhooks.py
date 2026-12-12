@@ -207,7 +207,7 @@ def edit_environment_webhooks(project: str, slug: str, ctx: Admin) -> Response:
 def _environment_tab(
     ctx: Ctx, project: str, slug: str, *, errors=None, form=None, status: int = 200
 ) -> Response:
-    env = _environment(ctx.conn, project, slug, for_jobs=True)
+    env = _environment(ctx.conn, project, slug)
     path = ctx.env_path(project, slug)
     return ctx.render(
         "environments/webhooks.html",
@@ -231,7 +231,7 @@ def add_environment_webhook(
     url: Annotated[str, Form()] = "",
     fires_on: Annotated[str, Form()] = "success",
 ) -> Response:
-    env = _environment(ctx.conn, project, slug, for_jobs=True)
+    env = _environment(ctx.conn, project, slug)
     form, checked, errs = _check(ctx, env["id"], name, url, fires_on)
     if not errs and _create(ctx, env["id"], form, checked) is None:
         errs = {"name": "This environment already has a webhook with that name."}

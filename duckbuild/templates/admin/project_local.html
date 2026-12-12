@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% from "_macros.html" import field %}
+{% block title %}Local Development · {{ project.name }}{% endblock %}
+{% block content %}
+{% set tab = "local" %}
+{% set path = "/admin/projects/" ~ project.slug ~ "/local" %}
+{% include "admin/_project_header.html" %}
+<form class="form local-form" method="post" action="{{ path }}"{% if set_up %} data-save-bar="{{ path }}" autocomplete="off"{% endif %}>
+  <fieldset>
+    <legend>Targets</legend>
+    {% include "local/_targets.html" %}
+  </fieldset>
+  <fieldset>
+    <legend>dbt</legend>
+    {% include "local/_profile_fields.html" %}
+  </fieldset>
+  {% if set_up %}
+  <noscript><div class="form-actions"><button class="button button-primary">Save</button></div></noscript>
+  {% else %}
+  <div class="form-actions"><button class="button button-primary">Set Up Local Development</button></div>
+  {% endif %}
+</form>
+{#- What a pasted profiles.yml is sent with: its fields are inside the form above, but aren't saved with it. #}
+<form id="profile-import" hidden method="post" hx-post="{{ path }}/profile" hx-target="#targets" hx-swap="outerHTML" hx-include="#profile_name, #threads"></form>
+
+{% if set_up %}
+<section class="panel">
+  <h2>Developers</h2>
+  <p class="panel-intro">MotherDuck users or roles that can read the raw data.</p>
+  {% with reconcile_project = none, error = none, form = {} %}{% include "local/_developers.html" %}{% endwith %}
+</section>
+{% include "local/_profile.html" %}
+{% endif %}
+{% endblock %}

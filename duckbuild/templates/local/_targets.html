@@ -1,4 +1,4 @@
-{#- A local environment's targets, and the profiles.yml they can be filled in from. #}
+{#- A project's local development targets, and the profiles.yml they can be filled in from. #}
 {#- One output of the profile each, with the source databases it reads. A new row's key is made when it's added
     (forms.js): it ties a target to its Default button and its sources. #}
 {% from "environments/_source_row.html" import source_row with context %}
@@ -56,7 +56,7 @@
     <ol data-row-list>
       {% for t in values.get("targets") or [] %}{{ target_row(t, loop.index0) }}{% endfor %}
     </ol>
-    <template data-row-template>{{ target_row({"sources": [{"reads": "flights"}] if flights|selectattr("project_id", "equalto", env.project_id if env else ctx.project.id)|list else []}, "") }}</template>
+    <template data-row-template>{{ target_row({"sources": [{"reads": "flights"}] if flights|selectattr("project_id", "equalto", ctx.project.id)|list else []}, "") }}</template>
     {% if errors.get("targets") %}<p class="field-error">{{ errors.targets }}</p>{% endif %}
     <button type="button" class="button button-small" data-add-row><i class="fa-solid fa-plus" aria-hidden="true"></i>Add a Target</button>
   </div>

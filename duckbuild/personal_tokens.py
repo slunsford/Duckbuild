@@ -1,7 +1,7 @@
 """A person's own MotherDuck tokens, for creating the databases they develop in.
 
 Each is sealed to the worker's public key, used only when its owner asks, and only to sign in and create the databases
-a local environment's targets build into. The worker answers on the thread that answers Validate buttons.
+a project's local development targets build into. The worker answers on the thread that answers Validate buttons.
 """
 
 from typing import Any
@@ -127,42 +127,42 @@ def remove(conn: Conn, user_id: int, token_id: int) -> bool:
 
 
 def create_databases(
-    conn: Conn, user_id: int, token_id: int, databases: list[str], env: dict[str, Any]
+    conn: Conn, user_id: int, token_id: int, databases: list[str], project: dict[str, Any]
 ) -> bool:
-    """Ask the worker to create a local environment's databases in a person's own account. Returns whether the token
+    """Ask the worker to create the databases a project's targets build into, in a person's own account. Returns whether the token
     is theirs and for its project. Asking again while it's being done changes nothing."""
     # Locked, so a double click asks once.
     conn.execute("select 1 from motherduck_tokens where id = %s for update", (token_id,))
-    if token_id not in {t["id"] for t in for_user(conn, user_id, env["project_id"])}:
+    if token_id not in {t["id"] for t in for_user(conn, user_id, project["id"])}:
         return False
     if not conn.execute(
         "select 1 from motherduck_token_requests"
-        " where token_id = %s and environment_id = %s and databases = %s and finished_at is null",
-        (token_id, env["id"], databases),
+        " where token_id = %s and project_id = %s and databases = %s and finished_at is null",
+        (token_id, project["id"], databases),
     ).fetchone():
-        _request(conn, token_id, databases, env["id"])
+        _request(conn, token_id, databases, project["id"])
         detail = {"databases": databases, "token": token_id}
-        audit.record(conn, user_id, "motherduck_token.create_databases", "environment", env["slug"], detail)
+        audit.record(conn, user_id, "motherduck_token.create_databases", "project", project["slug"], detail)
     return True
 
 
-def creation(conn: Conn, user_id: int, databases: list[str], env: dict[str, Any]) -> dict[str, Any]:
-    """What the button that creates a local environment's databases needs: the person's tokens for its project, and
+def creation(conn: Conn, user_id: int, databases: list[str], project_id: int) -> dict[str, Any]:
+    """What the button that creates a project's local databases needs: the person's tokens for its project, and
     how their latest request went."""
     return {
-        "tokens": for_user(conn, user_id, env["project_id"]),
+        "tokens": for_user(conn, user_id, project_id),
         "latest": conn.execute(
             f"select r.token_id, r.signed_in_as, r.error, r.finished_at, {_STATE}"
             " from motherduck_token_requests r join motherduck_tokens t on t.id = r.token_id"
-            " where t.user_id = %s and r.environment_id = %s and r.databases = %s order by r.id desc limit 1",
-            (user_id, env["id"], databases),
+            " where t.user_id = %s and r.project_id = %s and r.databases = %s order by r.id desc limit 1",
+            (user_id, project_id, databases),
         ).fetchone(),
     }
 
 
-def _request(conn: Conn, token_id: int, databases: list[str], environment_id: int | None = None) -> None:
+def _request(conn: Conn, token_id: int, databases: list[str], project_id: int | None = None) -> None:
     conn.execute(
-        "insert into motherduck_token_requests (token_id, databases, environment_id) values (%s, %s, %s)",
-        (token_id, databases, environment_id),
+        "insert into motherduck_token_requests (token_id, databases, project_id) values (%s, %s, %s)",
+        (token_id, databases, project_id),
     )
     conn.execute(f"notify {checks.NOTIFY_CHANNEL}")

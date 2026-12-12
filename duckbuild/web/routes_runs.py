@@ -48,15 +48,15 @@ STEP_EXAMPLES = (
 )
 
 
-def _environment(conn: Conn, project: str, slug: str, *, for_jobs: bool = False) -> dict[str, Any]:
-    """An environment by its slugs. With for_jobs, only a deployed one: a local one has no jobs."""
+def _environment(conn: Conn, project: str, slug: str) -> dict[str, Any]:
+    """An environment by its slugs."""
     env = conn.execute(
         "select e.*, p.slug as project_slug, p.name as project_name"
         " from environments e join projects p on p.id = e.project_id"
         " where p.slug = %s and e.slug = %s",
         (project, slug),
     ).fetchone()
-    if env is None or (for_jobs and env["kind"] == "local"):
+    if env is None:
         raise NotFound()
     return env
 
@@ -85,7 +85,7 @@ def _other_environments(conn: Conn, project_id: int) -> list[dict[str, Any]]:
         "select e.id, e.slug, p.slug as project_slug, e.name, e.ref_kind::text as ref_kind, e.ref_name,"
         " e.target_database, e.raw_database"
         " from environments e join projects p on p.id = e.project_id"
-        " where e.project_id = %s and e.kind = 'deployed' order by e.production desc, e.name",
+        " where e.project_id = %s order by e.production desc, e.name",
         (project_id,),
     ).fetchall()
 
@@ -131,7 +131,7 @@ def check_schedules_allowed(
 def check_same_project(conn: Conn, project_id: int, values: dict[str, Any], errs: dict[str, Any]) -> None:
     """A job's environment and the one it defers to must be in its project: state and refs are per repository."""
     for key, message, needs in (
-        ("environment_id", "Choose an environment in this project.", "kind = 'deployed'"),
+        ("environment_id", "Choose an environment in this project.", "true"),
         (
             "defer_environment_id",
             "Defer to an environment in this project that builds with dbt.",
@@ -290,7 +290,7 @@ def list_jobs(ctx: Operator, environment: str | None = None) -> Response:
         {"env": environment, "project": ctx.project_id},
     ).fetchall()
     environments = ctx.conn.execute(
-        "select slug, name, kind, production from environments where project_id = %s and kind = 'deployed' order by production desc, name",
+        "select slug, name, production from environments where project_id = %s order by production desc, name",
         (ctx.project_id,),
     ).fetchall()
     return ctx.render("jobs/list.html", jobs=rows, environments=environments, environment=environment)
@@ -301,7 +301,7 @@ def new_job_anywhere(ctx: Admin, environment: str | None = None) -> Response:
     """The Deploy page's New job button: the form, starting on the filtered environment, else production, else the
     first one."""
     row = ctx.conn.execute(
-        "select slug from environments where project_id = %s and kind = 'deployed'"
+        "select slug from environments where project_id = %s"
         " order by (slug = %s) desc, production desc, name limit 1",
         (ctx.project_id, environment),
     ).fetchone()
@@ -312,7 +312,7 @@ def new_job_anywhere(ctx: Admin, environment: str | None = None) -> Response:
 
 @scoped.get("/{slug}/jobs/new")
 def new_job(project: str, slug: str, ctx: Admin, type: str | None = None) -> Response:
-    env = _environment(ctx.conn, project, slug, for_jobs=True)
+    env = _environment(ctx.conn, project, slug)
     kind = job_types.fitting(job_types.normalize(type), env)
     values = job_types.starting_values(kind, env)
     return _job_form(ctx, env, None, values, {}, kind=kind, choose=True)
@@ -320,7 +320,7 @@ def new_job(project: str, slug: str, ctx: Admin, type: str | None = None) -> Res
 
 @scoped.post("/{slug}/jobs")
 async def create_job(project: str, slug: str, ctx: Admin) -> Response:
-    env = _environment(ctx.conn, project, slug, for_jobs=True)
+    env = _environment(ctx.conn, project, slug)
     form = await ctx.request.form()
     values, errs = validate_job(form, env["id"])
     check_job(ctx.conn, env["project_id"], values, errs)
@@ -508,7 +508,7 @@ def list_runs(
     older = rows[-1]["id"] if len(rows) == 50 else None
     # Every environment that runs: a local one never does.
     environments = ctx.conn.execute(
-        "select slug, name, kind, production from environments where project_id = %s and kind <> 'local' order by production desc, name",
+        "select slug, name, production from environments where project_id = %s order by production desc, name",
         (ctx.project_id,),
     ).fetchall()
     return ctx.render(

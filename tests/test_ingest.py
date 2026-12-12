@@ -43,7 +43,7 @@ def test_an_environment_with_flights_holds_raw_data_and_keeps_a_share(admin, sql
 
     flights = env_row(sql, "ingest")
     # No dbt settings, and the sources' name defaults to the database's.
-    assert (flights["kind"], flights["dbt_target"], flights["source_name"]) == ("deployed", None, "ingest")
+    assert (flights["dbt_target"], flights["source_name"]) == (None, "ingest")
     share = sql.execute(
         "select name, database_name, managed, access, visibility from environment_shares"
     ).fetchone()

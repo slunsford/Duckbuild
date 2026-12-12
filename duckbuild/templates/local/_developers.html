@@ -1,5 +1,5 @@
-{#- The MotherDuck users and roles a local environment's developers have. Swapped in place by htmx. #}
-{% set base = env_url(env.project_slug, env.slug) ~ "/developers" %}
+{#- The MotherDuck users and roles a project's developers have. Swapped in place by htmx. #}
+{% set base = "/admin/projects/" ~ project.slug ~ "/local/developers" %}
 <div id="developers" class="owned developers">
   {% if reconcile_project %}{% include "environments/_reconcile_prompt.html" %}{% endif %}
   {% if developers %}

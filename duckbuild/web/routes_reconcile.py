@@ -196,15 +196,6 @@ def keep(project: str, plan_id: int, ctx: Admin, operation: Annotated[int, Form(
 # out of date, since it was computed from what was recorded before.
 
 
-def _owning(ctx: Ctx, project: str, slug: str) -> dict[str, Any]:
-    """An environment that owns databases and shares in MotherDuck. A local one owns nothing there: each
-    developer's database is in their own account."""
-    env = load_environment(ctx.conn, project, slug)
-    if env["kind"] == "local":
-        raise NotFound()
-    return env
-
-
 def _owned_partial(
     ctx: Ctx,
     env: dict[str, Any],
@@ -257,7 +248,7 @@ def _share(ctx: Ctx, env: dict[str, Any], share_id: int) -> dict[str, Any]:
 
 @scoped.post("/databases")
 def add_database(project: str, slug: str, ctx: Admin, name: Annotated[str, Form()]) -> Response:
-    env = _owning(ctx, project, slug)
+    env = load_environment(ctx.conn, project, slug)
     name = name.strip()
     form = {"database_name": name}
     if not reconcile.IDENTIFIER.match(name):
@@ -283,7 +274,7 @@ def add_database(project: str, slug: str, ctx: Admin, name: Annotated[str, Form(
 
 @scoped.post("/databases/{database_id}/remove")
 def remove_database(project: str, slug: str, database_id: int, ctx: Admin) -> Response:
-    env = _owning(ctx, project, slug)
+    env = load_environment(ctx.conn, project, slug)
     row = ctx.conn.execute(
         "update environment_databases set removed_at = now() where id = %s and environment_id = %s"
         " and removed_at is null returning name",
@@ -302,7 +293,7 @@ def remove_database(project: str, slug: str, database_id: int, ctx: Admin) -> Re
 
 @scoped.post("/databases/{database_id}/restore")
 def restore_database(project: str, slug: str, database_id: int, ctx: Admin) -> Response:
-    env = _owning(ctx, project, slug)
+    env = load_environment(ctx.conn, project, slug)
     row = ctx.conn.execute(
         "update environment_databases set removed_at = null where id = %s and environment_id = %s returning name",
         (database_id, env["id"]),
@@ -315,7 +306,7 @@ def restore_database(project: str, slug: str, database_id: int, ctx: Admin) -> R
 @scoped.post("/kept/{kept_id}/remove")
 def stop_keeping(project: str, slug: str, kept_id: int, ctx: Admin) -> Response:
     """The next check offers to drop it again, if the dbt project still doesn't build it."""
-    env = _owning(ctx, project, slug)
+    env = load_environment(ctx.conn, project, slug)
     row = ctx.conn.execute(
         "delete from kept_relations where id = %s and environment_id = %s"
         " returning database_name || '.' || schema_name || '.' || name as name",
@@ -333,7 +324,7 @@ def _share_settings(form: dict[str, str]) -> tuple[dict[str, str], str | None]:
 
 @scoped.post("/shares")
 async def add_share(project: str, slug: str, ctx: Admin) -> Response:
-    env = _owning(ctx, project, slug)
+    env = load_environment(ctx.conn, project, slug)
     form = {k: str(v) for k, v in (await ctx.request.form()).items()}
     values, problem = _share_settings(form)
     database = form.get("database", "").strip()
@@ -366,7 +357,7 @@ async def add_share(project: str, slug: str, ctx: Admin) -> Response:
 
 @scoped.post("/shares/{share_id}")
 async def update_share(project: str, slug: str, share_id: int, ctx: Admin) -> Response:
-    env = _owning(ctx, project, slug)
+    env = load_environment(ctx.conn, project, slug)
     share = _share(ctx, env, share_id)
     if share["managed"]:
         return _owned_partial(ctx, env, KEPT_FOR_HISTORY if share["for_history"] else KEPT)
@@ -394,7 +385,7 @@ async def update_share(project: str, slug: str, share_id: int, ctx: Admin) -> Re
 
 @scoped.post("/shares/{share_id}/remove")
 def remove_share(project: str, slug: str, share_id: int, ctx: Admin) -> Response:
-    env = _owning(ctx, project, slug)
+    env = load_environment(ctx.conn, project, slug)
     share = _share(ctx, env, share_id)
     if share["managed"]:
         return _owned_partial(ctx, env, KEPT_FOR_HISTORY if share["for_history"] else KEPT)
@@ -404,7 +395,7 @@ def remove_share(project: str, slug: str, share_id: int, ctx: Admin) -> Response
 
 @scoped.post("/shares/{share_id}/restore")
 def restore_share(project: str, slug: str, share_id: int, ctx: Admin) -> Response:
-    env = _owning(ctx, project, slug)
+    env = load_environment(ctx.conn, project, slug)
     share = _share(ctx, env, share_id)
     removed_database = ctx.conn.execute(
         "select 1 from environment_databases where environment_id = %s and name = %s and removed_at is not null",
@@ -425,7 +416,7 @@ def add_grant(
     grantee_type: Annotated[str, Form()],
     grantee: Annotated[str, Form()],
 ) -> Response:
-    env = _owning(ctx, project, slug)
+    env = load_environment(ctx.conn, project, slug)
     share = _share(ctx, env, share_id)
     grantee = grantee.strip()
     form = {"grant_share": share_id, "grantee_type": grantee_type, "grantee": grantee}
@@ -449,7 +440,7 @@ def add_grant(
 
 @scoped.post("/shares/{share_id}/grants/{grant_id}/delete")
 def remove_grant(project: str, slug: str, share_id: int, grant_id: int, ctx: Admin) -> Response:
-    env = _owning(ctx, project, slug)
+    env = load_environment(ctx.conn, project, slug)
     share = _share(ctx, env, share_id)
     row = ctx.conn.execute(
         "delete from share_grants where id = %s and share_id = %s returning grantee_type, grantee",

@@ -5,9 +5,6 @@
 {% block content %}
 {% include "environments/_header.html" %}
 
-{% if env.kind == "local" %}
-{% include "environments/_profile.html" %}
-{% else %}
 {#- Each job's last run, and the runs and tasks below, read themselves again while the page sits open
     (live_region). #}
 <section class="panel" {{ live_region("jobs", env_url(env.project_slug, env.slug), jobs|selectattr("last_status", "in", ["queued", "running"])|list) }}>
@@ -177,7 +174,6 @@
 </section>
 {% endif %}
 {% if dive_shares %}{% include "environments/_dive_shares.html" %}{% endif %}
-{% endif %}
 
 {%- set going = ["queued", "running"] %}
 <div {{ live_region("environment-activity", env_url(env.project_slug, env.slug), recent_runs|selectattr("status", "in", going)|list or recent_tasks|selectattr("status", "in", going)|list) }}>

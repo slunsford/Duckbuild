@@ -25,7 +25,7 @@ RETRY_AFTER = "5 minutes"
 def environment_choices(conn: Conn, project_id: int) -> list[dict[str, Any]]:
     """The environments a project's history can be copied as: those with an account of their own to own it in."""
     return conn.execute(
-        "select e.id, e.slug, e.name, e.kind, c.name as connection_name from environments e"
+        "select e.id, e.slug, e.name, c.name as connection_name from environments e"
         " join connections c on c.id = e.connection_id"
         " where e.project_id = %s and num_nonnulls(e.target_database, e.raw_database) > 0 order by e.production desc, lower(e.name)",
         (project_id,),
@@ -181,7 +181,7 @@ def mark_failed(conn: Conn, project_id: int, error: str) -> None:
 
 
 # Reading run history. An environment that lists it among its source databases attaches duckbuild by name, as
-# does a local environment's target. One that runs as another account than the history environment, and every
+# does a local development target. One that runs as another account than the history environment, and every
 # developer, reads it through a share of duckbuild, which Duckbuild keeps and grants to them.
 
 
@@ -211,36 +211,26 @@ def share_url(conn: Conn, project_id: int) -> str | None:
     return row["url"] if row else None
 
 
-# Environments that list run history: a deployed environment's own rows or a local environment's targets'.
-_READS_HISTORY = (
-    "exists (select from environment_sources s where s.environment_id = r.id and s.reads = 'history'"
-    " union all select from environment_targets t join environment_target_sources s on s.target_id = t.id"
-    " where t.environment_id = r.id and s.reads = 'history')"
-)
-
-
 def readers(conn: Conn, connection_id: int) -> list[dict[str, Any]]:
-    """The environments, in any project, that read the duckbuild of this account through its share: deployed
-    environments that run as another account, and local environments, with their developers."""
-    found = conn.execute(
-        "select r.id, r.name, r.kind, r.connection_id, c.username from environments r"
-        " left join connections c on c.id = r.connection_id join projects p on p.id = r.project_id"
+    """Who reads the duckbuild of this account through its share, in any project: the environments that run as another
+    account, and the projects' developers."""
+    from duckbuild.ingest import local_reader
+
+    environments = conn.execute(
+        "select r.name, r.connection_id, c.username from environments r"
+        " join connections c on c.id = r.connection_id join projects p on p.id = r.project_id"
         " join environments h on h.id = p.history_environment_id"
-        f" where h.connection_id = %s and {_READS_HISTORY}"
-        " and (r.kind = 'local' or r.connection_id <> %s) order by lower(r.name)",
+        " where h.connection_id = %s and r.connection_id <> %s and exists (select from environment_sources s"
+        "  where s.environment_id = r.id and s.reads = 'history') order by lower(r.name)",
         (connection_id, connection_id),
     ).fetchall()
-    for reader in found:
-        reader["developers"] = (
-            conn.execute(
-                "select grantee_type, grantee from environment_developers where environment_id = %s"
-                " order by grantee_type, grantee",
-                (reader["id"],),
-            ).fetchall()
-            if reader["kind"] == "local"
-            else []
-        )
-    return found
+    projects = conn.execute(
+        "select p.id from projects p join environments h on h.id = p.history_environment_id"
+        " where h.connection_id = %s and exists (select from local_targets t join local_target_sources s"
+        "  on s.target_id = t.id where t.project_id = p.id and s.reads = 'history') order by lower(p.name)",
+        (connection_id,),
+    ).fetchall()
+    return [*environments, *(local_reader(conn, p["id"]) for p in projects)]
 
 
 def derived_grants(conn: Conn, share: dict[str, Any]) -> list[dict[str, Any]]:
@@ -259,7 +249,7 @@ def derived_grants(conn: Conn, share: dict[str, Any]) -> list[dict[str, Any]]:
 
 def ensure_shares(conn: Conn, project_id: int) -> list[int]:
     """Keep a share of duckbuild for each history environment on this project's history account, while an
-    environment reads it from another account; otherwise let it go. Returns the projects whose shares it checked.
+    environment reads it from another account, or a project's developers do; otherwise let it go. Returns the projects whose shares it checked.
 
     A kept share no longer wanted, because history was turned off or moved, or nobody reads it from another
     account, is marked removed, so its drop waits on a person like any other.

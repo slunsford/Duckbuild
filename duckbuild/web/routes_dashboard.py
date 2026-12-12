@@ -172,7 +172,7 @@ def dashboard(ctx: Viewer, range: int = 30, environment: str | None = None) -> R
         trend_ranges=trends.RANGES,
         trend_environment=environment or "",
         environment_options=conn.execute(
-            "select slug, name, kind, production from environments where project_id = %s and kind <> 'local' order by production desc, name",
+            "select slug, name, production from environments where project_id = %s order by production desc, name",
             (ctx.project_id,),
         ).fetchall(),
         setup=setup if left else [],

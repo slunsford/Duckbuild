@@ -106,11 +106,11 @@ def load_environments(conn: Conn, project_id: int) -> list[dict[str, Any]]:
     """A project's environments with what each owns: its databases, its shares and their grants.
 
     A raw database's kept share also carries a grant for every other environment that reads it, and for the
-    developers of every local environment that does. Local environments themselves have no account to read, and one
-    that only publishes guides or dives owns nothing, so neither is listed.
+    developers of every project that does. An environment that only publishes guides or dives owns nothing, so it
+    isn't listed.
     """
     envs = conn.execute(
-        "select e.id, e.slug, e.name, e.kind, e.project_id, e.target_database, e.raw_database,"
+        "select e.id, e.slug, e.name, e.project_id, e.target_database, e.raw_database,"
         " e.source_name, e.imported_at, e.connection_id,"
         " c.name as connection_name, c.username, c.token_secret_id is not null as has_token,"
         " exists (select 1 from projects p where p.history_environment_id = e.id) as history"
@@ -800,7 +800,7 @@ def reader_grants(
 
     A reader whose own account is in a role the share is granted to, like a `builder` role every dbt account
     holds, reads the share through that role. Its roles come from reading its account; when they couldn't be
-    read, it gets a grant of its own, which is harmless. A local environment's developers have no account to read,
+    read, it gets a grant of its own, which is harmless. A project's developers have no account to read,
     so a grant they need is always made, unless it's a role that's granted already.
     """
     roles = {grantee for kind, grantee in want if kind == "role"}

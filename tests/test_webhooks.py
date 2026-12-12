@@ -279,25 +279,3 @@ def test_webhooks_on_the_job_and_environment(app, admin, sql, keys):
     )
     assert removed.headers["location"] == f"/jobs/{merge}/settings/webhooks"
     assert linked() == []
-
-
-def test_only_a_deployed_environment_has_a_webhooks_tab(app, admin, sql):
-    """Only a dbt environment has jobs to call webhooks."""
-    from tests.test_environments import ENV
-    from tests.test_ingest import FLIGHTS, add_connection
-    from tests.test_local import LOCAL, named
-
-    browser, _ = admin
-    add_connection(browser)
-    browser.post("/projects/main/environments", data=ENV)
-    browser.post("/projects/main/environments", data=FLIGHTS)
-    browser.post("/projects/main/environments", data=named(sql, LOCAL))
-    envs = sql.execute("select slug, kind::text as kind from environments order by id").fetchall()
-    assert sorted(e["kind"] for e in envs) == ["deployed", "deployed", "local"]
-    for slug, kind in ((e["slug"], e["kind"]) for e in envs):
-        alerts = browser.get(f"/main/{slug}/settings/alerts")
-        assert alerts.status_code == 200, (slug, alerts.text[:500])
-        assert ("/settings/webhooks" in alerts.text) == (kind == "deployed")
-        assert browser.get(f"/main/{slug}/settings/webhooks").status_code == (
-            200 if kind == "deployed" else 404
-        )

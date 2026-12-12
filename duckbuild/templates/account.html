@@ -187,10 +187,6 @@
 </section>
 {% endif %}
 
-{#- Developing the current project on your own machine: the profiles.yml its local environments generate. #}
-{% for item in local_profiles %}
-{% with env = item.env, profile = item.profile, create = item.create, heading = "Develop " ~ item.env.project_name ~ " Locally" ~ (": " ~ item.env.name if local_profiles|length > 1 else "") %}
-{% include "environments/_profile.html" %}
-{% endwith %}
-{% endfor %}
+{#- Developing the current project on your own machine: the profiles.yml its settings generate. #}
+{% if local_project %}{% with heading = "Develop " ~ local_project.name ~ " Locally" %}{% include "local/_profile.html" %}{% endwith %}{% endif %}
 {% endblock %}

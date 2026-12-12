@@ -144,3 +144,93 @@ where e.raw_database is not null and e.flight_database_key is not null
 alter table data_diff_models
     add column raw boolean not null default false,
     add column head_read text;
+
+-- Local development is a project's setting rather than an environment: its targets, the MotherDuck users and roles its
+-- developers have, and their threads. A project with several local environments keeps all their targets, the first
+-- one's default and threads, and a number on a name two of them used.
+alter table projects
+    add column local_threads integer not null default 4 check (local_threads between 1 and 64),
+    add column local_updated_at timestamptz not null default now();
+
+create temp table local_environments on commit drop as
+select id, project_id, profile_name, threads, updated_at, row_number() over (partition by project_id order by id) as place
+from environments where kind = 'local';
+
+update projects p set
+    local_threads = l.threads,
+    local_updated_at = (select max(updated_at) from local_environments where project_id = p.id),
+    -- The name a run read from dbt_project.yml wins over one set by hand, as it did there.
+    dbt_profile = coalesce(p.dbt_profile, l.profile_name)
+from local_environments l where l.project_id = p.id and l.place = 1;
+
+create table local_targets (
+    id          bigint generated always as identity primary key,
+    project_id  bigint not null references projects on delete cascade,
+    position    integer not null,
+    name        text not null check (name ~ '^[a-z][a-z0-9_-]{0,39}$'),
+    builds_into text not null check (builds_into in ('motherduck', 'file')),
+    database    text not null,
+    schema      text,
+    is_default  boolean not null default false,
+    unique (project_id, name)
+);
+create unique index local_targets_default on local_targets (project_id) where is_default;
+
+create temp table moved_targets on commit drop as
+select
+    t.id as old_id, l.project_id, t.builds_into, t.database, t.schema,
+    row_number() over (partition by l.project_id order by l.place, t.position) - 1 as position,
+    t.is_default and l.place = 1 as is_default,
+    case when row_number() over same > 1 then left(t.name, 36) || '_' || row_number() over same else t.name end as name
+from environment_targets t join local_environments l on l.id = t.environment_id
+window same as (partition by l.project_id, t.name order by l.place, t.position);
+
+insert into local_targets (project_id, position, name, builds_into, database, schema, is_default)
+select project_id, position, name, builds_into, database, schema, is_default from moved_targets order by old_id;
+
+-- What each target reads, in order: another environment's raw data, run history, a MotherDuck database or share, or a file.
+create table local_target_sources (
+    id            bigint generated always as identity primary key,
+    target_id     bigint not null references local_targets on delete cascade,
+    position      integer not null,
+    reads         text not null check (reads in ('flights', 'history', 'database', 'file')),
+    reads_from_id bigint references environments on delete cascade,
+    source        text,
+    alias         text check (alias ~ '^[a-z_][a-z0-9_]{0,62}$'),
+    unique (target_id, alias),
+    check ((reads_from_id is not null) = (reads = 'flights')),
+    check ((source is null) = (reads in ('flights', 'history'))),
+    check ((alias is null) = (reads in ('flights', 'history')))
+);
+insert into local_target_sources (target_id, position, reads, reads_from_id, source, alias)
+select t.id, s.position, s.reads, s.reads_from_id, s.source, s.alias
+from environment_target_sources s
+join moved_targets m on m.old_id = s.target_id
+join local_targets t on t.project_id = m.project_id and t.name = m.name
+order by s.id;
+
+create table local_developers (
+    id           bigint generated always as identity primary key,
+    project_id   bigint not null references projects on delete cascade,
+    grantee_type text not null check (grantee_type in ('user', 'role')),
+    grantee      text not null,
+    unique (project_id, grantee_type, grantee)
+);
+insert into local_developers (project_id, grantee_type, grantee)
+select distinct l.project_id, d.grantee_type, d.grantee
+from environment_developers d join local_environments l on l.id = d.environment_id;
+
+-- A request to create a person's own databases is for a project's targets.
+alter table motherduck_token_requests add column project_id bigint references projects on delete cascade;
+update motherduck_token_requests r set project_id = e.project_id from environments e where e.id = r.environment_id;
+alter table motherduck_token_requests drop column environment_id;
+
+drop table environment_target_sources, environment_targets, environment_developers;
+delete from environments where kind = 'local';
+
+-- Every environment left is one Duckbuild runs jobs in.
+alter table environments
+    drop column kind,
+    drop column profile_name,
+    drop column threads,
+    alter column connection_id set not null;

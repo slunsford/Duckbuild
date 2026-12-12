@@ -1,17 +1,18 @@
-{#- A local environment's profiles.yml and the steps to set up a machine with it. Needs `env` and `profile`
-    (local.build). Shown on the environment's page and on everyone's Account page. #}
+{#- A project's profiles.yml and the steps to set up a machine with it. Needs `local_project`, `profile`
+    (local.build) and `create`. Shown in the project's settings and on its developers' Account page. #}
 {% from "_macros.html" import copy_button, datetime %}
-{% set download = env_url(env.project_slug, env.slug) ~ "/profiles.yml" %}
-<section class="panel local-profile" id="profile-{{ env.slug }}">
+{% set developing = "/projects/" ~ local_project.slug %}
+{% set download = developing ~ "/profiles.yml" %}
+<section class="panel local-profile" id="local-profile">
   <header class="panel-header">
     <h2>{{ heading or "Local Setup" }}</h2>
-    {#- Choosing a target redraws what depends on it below, from the environment's page. #}
+    {#- Choosing a target redraws what depends on it below. #}
     <form class="profile-download" action="{{ download }}">
       {% if profile.targets|length > 1 %}
-      <label for="target-{{ env.slug }}">Default Target</label>
-      <select id="target-{{ env.slug }}" name="target" autocomplete="off"
-              hx-get="{{ env_url(env.project_slug, env.slug) }}" hx-trigger="change" hx-sync="this:replace"
-              hx-target="#profile-output-{{ env.slug }}" hx-select="#profile-output-{{ env.slug }}" hx-swap="outerHTML">
+      <label for="default-target">Default Target</label>
+      <select id="default-target" name="target" autocomplete="off"
+              hx-get="{{ developing }}/local-setup" hx-trigger="change" hx-sync="this:replace"
+              hx-target="#profile-output" hx-select="#profile-output" hx-swap="outerHTML">
         {% for t in profile.targets %}<option {% if t.default %}selected{% endif %}>{{ t.name }}</option>{% endfor %}
       </select>
       {% endif %}
@@ -30,7 +31,7 @@
         {%- if profile.dbt_version %} <code>{{ profile.dbt_version }}</code>, the version production uses.
         {%- else %} v2, the open-source build.
         {%- set used = profile.deployed|selectattr("version")|list %}
-        {%- if used %} The deployed environments use
+        {%- if used %} The project's environments use
           {% for d in used %}<code>{{ d.version }}</code> in {{ d.name }}{% if d.pinned %} (pinned){% endif %}{{ ", " if not loop.last }}{% endfor %}.
         {%- endif %}
         {%- endif %}</p>
@@ -45,7 +46,7 @@
         <div class="code-actions">{{ copy_button("Copy SQL", "pre") }}</div>
         <pre><code>{{ profile.create_database }}</code></pre>
       </div>
-      {% with several = profile.databases|length > 1 %}{% include "environments/_create_database.html" %}{% endwith %}
+      {% with several = profile.databases|length > 1 %}{% include "local/_create_database.html" %}{% endwith %}
     </li>
     {% endif %}
     <li>
@@ -74,7 +75,7 @@
     </li>
   </ol>
 
-  <div id="profile-output-{{ env.slug }}">
+  <div id="profile-output">
   <table class="data-table profile-targets">
     <thead><tr><th>Target</th><th>Builds Into</th><th>Source Databases</th></tr></thead>
     <tbody>

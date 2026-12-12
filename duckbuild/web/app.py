@@ -34,6 +34,7 @@ from duckbuild.web import (
     routes_flights,
     routes_github,
     routes_guides,
+    routes_local,
     routes_palette,
     routes_portable,
     routes_projects,
@@ -219,6 +220,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(routes_docs.router)
     app.include_router(routes_environments.router)
     app.include_router(routes_environments.legacy)
+    app.include_router(routes_local.router)
+    app.include_router(routes_local.developing)
     # Before the runs' own pages, or /runs/{run_id} would take /runs/flights.
     app.include_router(routes_flights.router)
     app.include_router(routes_runs.router)

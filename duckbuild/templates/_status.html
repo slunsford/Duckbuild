@@ -16,21 +16,14 @@
 <span class="status status-type{% if named %} status-icon{% endif %}"{% if named %} title="{{ label }}"{% endif %}><i class="fa-solid {{ icon }}" aria-hidden="true"></i>{{ label if not named }}</span>
 {%- endmacro %}
 
-{# A label and icon for the project's production environment, and for local ones. #}
-{% set ENVIRONMENT_TYPES = {
-  "production": ("Prod", "fa-crown"),
-  "local": ("Local", "fa-laptop-code"),
-} %}
-
+{# Marks the project's production environment. #}
 {% macro environment_type(env) -%}
-{%- set type = "production" if env.production else env.kind -%}
-{%- if type in ENVIRONMENT_TYPES %}{% set label, icon = ENVIRONMENT_TYPES[type] %}{{ type_chip(label, icon, env.name|trim|lower in (label|lower, type)) }}{% endif -%}
+{%- if env.production %}{{ type_chip("Prod", "fa-crown", env.name|trim|lower in ("prod", "production")) }}{% endif -%}
 {%- endmacro %}
 
 {# The icon alone, for an environment's filter chip. #}
 {% macro environment_icon(env) -%}
-{%- set type = "production" if env.production else env.kind -%}
-{%- if type in ENVIRONMENT_TYPES %}<i class="fa-solid {{ ENVIRONMENT_TYPES[type][1] }}" aria-hidden="true"></i>{% endif -%}
+{%- if env.production %}<i class="fa-solid fa-crown" aria-hidden="true"></i>{% endif -%}
 {%- endmacro %}
 
 {# Marks a CI, merge or release job; a scheduled job gets nothing. #}

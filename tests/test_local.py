@@ -1,4 +1,4 @@
-"""Local environments: developers' own setup, and the profiles.yml they download."""
+"""Local development: developers' own setup, and the profiles.yml they download."""
 
 import re
 
@@ -45,10 +45,9 @@ def targets(*rows, default=0):
 
 MD = {"name": "md"}
 FILE = {"name": "local", "builds": "file"}
+TAB = "/admin/projects/main/local"
+PROFILE = "/projects/main/profiles.yml"
 LOCAL = {
-    "kind": "local",
-    "name": "Local development",
-    "slug": "local",
     "threads": "8",
     **targets(MD, FILE),
 }
@@ -56,29 +55,31 @@ SHARE_URL = "md:_share/ingest/6f1c9a2e-1b5d-4c3e-8a7f-2d9e0b4c5a61"
 
 
 def with_raw_data(browser, sql):
-    """A flights environment whose share's URL reconcile has read, and a local environment reading it."""
+    """A flights environment whose share's URL reconcile has read, and a project's targets reading it. Returns the
+    project's id."""
     add_connection(browser)
     browser.post("/projects/main/environments", data=FLIGHTS)
-    created = browser.post("/projects/main/environments", data=named(sql, LOCAL), follow_redirects=False)
+    created = browser.post(TAB, data=named(sql, LOCAL), follow_redirects=False)
     assert created.status_code == 303, created.text
     sql.execute("update environment_shares set url = %s where name = 'ingest'", (SHARE_URL,))
-    return env_row(sql, "local")
+    return env_row(sql, "ingest")["project_id"]
 
 
-def test_a_local_environment_has_no_connection_and_generates_the_developers_profile(admin, sql):
+def test_a_projects_settings_generate_the_developers_profile(admin, sql):
     browser, _ = admin
-    env = with_raw_data(browser, sql)
-    assert (env["kind"], env["connection_id"], env["threads"]) == ("local", None, 8)
-    assert [(t["name"], t["is_default"]) for t in ingest.targets(sql, env["id"])] == [
+    assert "Set Up Local Development" in browser.get(TAB).text and browser.get(PROFILE).status_code == 404
+    project_id = with_raw_data(browser, sql)
+    assert local.settings(sql, project_id)["threads"] == 8
+    assert [(t["name"], t["is_default"]) for t in ingest.targets(sql, project_id)] == [
         ("md", True),
         ("local", False),
     ]
 
-    response = browser.get("/local/profiles.yml")
+    response = browser.get(PROFILE)
     assert response.status_code == 200
     assert response.headers["content-disposition"] == 'attachment; filename="profiles.yml"'
     text = response.text
-    assert text.startswith("# dbt profile for Main, from Duckbuild's Local development local environment.")
+    assert text.startswith("# dbt profile for Main, from Duckbuild.")
     assert "MOTHERDUCK_TOKEN" in text and "token" not in yaml.safe_load(text)["main"]
     # Named for the project until a run reads dbt_project.yml.
     profile = yaml.safe_load(text)
@@ -93,25 +94,21 @@ def test_a_local_environment_has_no_connection_and_generates_the_developers_prof
         }
     }
 
-    page = browser.get("/local").text
-    assert "Local environment" in page and "create database if not exists dbt_dev;" in page
-    assert "<code>*.duckdb</code> and <code>*.duckdb.wal</code>" in page and "New Job" not in page
-    # It's listed in its project, and has no jobs or runs.
-    assert "Each developer's own" in browser.get("/environments").text
-    assert browser.get("/local/jobs/new").status_code == 404
-    assert "Local Development" not in browser.get("/").text
+    page = browser.get(TAB).text
+    assert "Set Up Local" not in page and "create database if not exists dbt_dev;" in page
+    assert "<code>*.duckdb</code> and <code>*.duckdb.wal</code>" in page
 
 
 def test_the_profile_follows_the_settings(admin, sql, worker, keys):
     browser, _ = admin
-    env = with_raw_data(browser, sql)
-    built = local.build(sql, env)
+    project_id = with_raw_data(browser, sql)
+    built = local.build(sql, project_id)
     assert not built["profile_known"] and built["profile_name"] == "main"
     # A name set by hand is used until then.
-    browser.post("/local", data=named(sql, {**LOCAL, "profile_name": "warehouse"}))
-    built = local.build(sql, env_row(sql, "local"))
+    browser.post(TAB, data=named(sql, {**LOCAL, "profile_name": "warehouse"}))
+    built = local.build(sql, project_id)
     assert built["profile_known"] and list(yaml.safe_load(built["entry"])) == ["warehouse"]
-    assert 'name="profile_name" type="text" value="warehouse"' in browser.get("/local/settings").text
+    assert 'name="profile_name" type="text" value="warehouse"' in browser.get(TAB).text
 
     # A run reads the profile name dbt_project.yml gives, and the download uses it from then on.
     runs.enqueue_job(sql, make_job(sql, make_env(sql, keys, slug="ci")), "manual")
@@ -119,41 +116,39 @@ def test_the_profile_follows_the_settings(admin, sql, worker, keys):
     assert sql.execute("select dbt_profile from projects where slug = 'main'").fetchone()["dbt_profile"] == (
         "analytics"
     )
-    built = local.build(sql, env_row(sql, "local"))
+    built = local.build(sql, project_id)
     assert built["profile_known"] and list(yaml.safe_load(built["entry"])) == ["analytics"]
-    assert 'name="profile_name" type="text" value="analytics"' in browser.get("/local/settings").text
-    new = browser.get("/projects/main/environments/new?kind=local").text
-    assert 'name="profile_name" type="text" value="analytics"' in new
+    assert 'name="profile_name" type="text" value="analytics"' in browser.get(TAB).text
     # Developers install the dbt version production uses. Without one, they see what each environment uses.
     assert [d["version"] for d in built["deployed"]] == ["2.0.0"] and built["dbt_version"] is None
-    assert "The deployed environments use" in browser.get("/local").text
+    assert "The project's environments use" in browser.get(TAB).text
     sql.execute("update environments set production = true where slug = 'ci'")
-    assert local.build(sql, env_row(sql, "local"))["dbt_version"] == "2.0.0"
-    assert "<code>2.0.0</code>, the version production uses." in browser.get("/local").text
+    assert local.build(sql, project_id)["dbt_version"] == "2.0.0"
+    assert "<code>2.0.0</code>, the version production uses." in browser.get(TAB).text
 
     # Only a DuckDB file target, with a schema; and a share added by name, beside the raw data.
     lookups = {"reads": "database", "db": "md:ingest", "alias": "lookups"}
     browser.post(
-        "/local", data=named(sql, {**LOCAL, **targets({**FILE, "schema": "dev", "sources": [{}, lookups]})})
+        TAB, data=named(sql, {**LOCAL, **targets({**FILE, "schema": "dev", "sources": [{}, lookups]})})
     )
-    env = env_row(sql, "local")
-    built = local.build(sql, env)
+    built = local.build(sql, project_id)
     outputs = yaml.safe_load(built["entry"])["analytics"]
     assert outputs["target"] == "local" and list(outputs["outputs"]) == ["local"]
     out = outputs["outputs"]["local"]
     assert out["schema"] == "dev" and [a["path"] for a in out["attach"]] == [SHARE_URL, SHARE_URL]
-    assert built["create_database"] is None and env["dbt_version"] is None
+    assert built["create_database"] is None
 
-    # Without a target, or with two of one name, it won't save.
-    off = browser.post("/local", data={k: v for k, v in LOCAL.items() if not k.startswith("target_")})
-    assert off.status_code == 422 and "Add at least one target." in off.text
-    same = browser.post("/local", data=named(sql, {**LOCAL, **targets(MD, {**FILE, "name": "md"})}))
+    same = browser.post(TAB, data=named(sql, {**LOCAL, **targets(MD, {**FILE, "name": "md"})}))
     assert same.status_code == 422 and "md is used twice." in same.text
+
+    # Without targets, it's off, as it was before it was set up.
+    browser.post(TAB, data={"threads": "8"})
+    assert local.build(sql, project_id) is None and "Set Up Local Development" in browser.get(TAB).text
 
 
 def test_each_target_reads_its_own_sources_under_the_same_names(admin, sql):
     browser, _ = admin
-    with_raw_data(browser, sql)
+    project_id = with_raw_data(browser, sql)
     sample = {"reads": "database", "db": "md:ingest_sample", "alias": "ingest"}
     files = [{"reads": "file", "file": f"raw/{name}.duckdb"} for name in ("ingest", "lookups")]
     rows = targets(
@@ -163,10 +158,10 @@ def test_each_target_reads_its_own_sources_under_the_same_names(admin, sql):
         {"name": "bare", "builds": "file", "db": "bare", "sources": []},
         default=2,
     )
-    saved = browser.post("/local", data=named(sql, {**LOCAL, **rows}), follow_redirects=False)
+    saved = browser.post(TAB, data=named(sql, {**LOCAL, **rows}), follow_redirects=False)
     # It reads the same flights environment as before, so there's nothing to reconcile.
     assert saved.status_code == 303 and "reconcile" not in saved.headers["location"]
-    built = local.build(sql, env_row(sql, "local"))
+    built = local.build(sql, project_id)
     profile = yaml.safe_load(built["entry"])["main"]
     attached = {
         name: [(a["alias"], a["path"]) for a in o.get("attach", [])] for name, o in profile["outputs"].items()
@@ -181,16 +176,14 @@ def test_each_target_reads_its_own_sources_under_the_same_names(admin, sql):
     # Each file is filled from the MotherDuck data of the same name.
     assert [f["path"] for f in built["source_files"]] == ["raw/ingest.duckdb", "raw/lookups.duckdb"]
     assert "attach 'md:lookups';" in built["source_files"][1]["sql"]
-    page = browser.get("/local").text
+    page = browser.get(TAB).text
     assert "copy from database ingest_sample to local_copy;" in page and "your databases" in page
-    assert 'value="raw/ingest.duckdb"' in browser.get("/local/settings").text
+    assert 'value="raw/ingest.duckdb"' in browser.get(TAB).text
 
     # Reading no flights environment, its developers need no grant.
-    none = browser.post(
-        "/local", data={**LOCAL, **targets({**MD, "sources": [sample]})}, follow_redirects=False
-    )
+    none = browser.post(TAB, data={**LOCAL, **targets({**MD, "sources": [sample]})}, follow_redirects=False)
     assert "reconcile=1" in none.headers["location"]
-    browser.post("/local/developers", data={"grantee_type": "role", "grantee": "developers"})
+    browser.post(f"{TAB}/developers", data={"grantee_type": "role", "grantee": "developers"})
     flights = ingest.flights_environment(sql, env_row(sql, "ingest")["id"])
     assert ingest.derived_grants(sql, flights) == []
 
@@ -203,15 +196,15 @@ def test_each_target_reads_its_own_sources_under_the_same_names(admin, sql):
             "builds into the file it reads",
         ),
     ):
-        page = browser.post("/local", data=named(sql, {**LOCAL, **targets({**MD, **bad})}))
+        page = browser.post(TAB, data=named(sql, {**LOCAL, **targets({**MD, **bad})}))
         assert page.status_code == 422 and message in page.text
 
     # An export keeps them.
-    browser.post("/local", data=named(sql, {**LOCAL, **rows}))
+    browser.post(TAB, data=named(sql, {**LOCAL, **rows}))
     doc = export(browser)
     assert upload(browser, doc, slug="copy", name="Copy").status_code == 200
-    copied = next(e for e in export(browser, "copy")["environments"] if e["slug"] == "local")
-    assert copied["targets"] == next(e for e in doc["environments"] if e["slug"] == "local")["targets"]
+    copied = export(browser, "copy")["local_development"]
+    assert copied["targets"] == doc["local_development"]["targets"]
     assert [[s["source"] for s in t["source_databases"]] for t in copied["targets"]] == [
         ["ingest", "md:lookups"],
         ["md:ingest_sample"],
@@ -225,28 +218,28 @@ def test_a_developer_chooses_the_default_target_before_downloading(admin, sql):
     with_raw_data(browser, sql)
 
     def default(query=""):
-        return yaml.safe_load(browser.get(f"/local/profiles.yml{query}").text)["main"]["target"]
+        return yaml.safe_load(browser.get(f"{PROFILE}{query}").text)["main"]["target"]
 
-    # The choice is for that download only, and a target the environment doesn't have leaves its own default.
+    # The choice is for that download only, and a target the project doesn't have leaves its own default.
     assert default("?target=local") == "local"
     assert default() == default("?target=gone") == "md"
 
-    page = browser.get("/local").text
+    page = browser.get(TAB).text
     assert "<option selected>md</option>" in page and "\n  target: md\n" in page
-    page = browser.get("/local?target=local").text
+    page = browser.get("/projects/main/local-setup?target=local").text
     assert "<option selected>local</option>" in page and "\n  target: local\n" in page
-    assert 'href="/local/profiles.yml?target=local"' in page
+    assert 'href="/projects/main/profiles.yml?target=local"' in page
 
     # With one target there's nothing to choose.
-    browser.post("/local", data=named(sql, {**LOCAL, **targets(MD)}))
-    assert 'name="target"' not in browser.get("/local").text
+    browser.post(TAB, data=named(sql, {**LOCAL, **targets(MD)}))
+    assert 'name="target"' not in browser.get(TAB).text
 
 
 def test_without_a_share_url_the_profile_says_what_to_do(admin, sql):
     browser, _ = admin
-    env = with_raw_data(browser, sql)
+    project_id = with_raw_data(browser, sql)
     sql.execute("update environment_shares set url = null")
-    built = local.build(sql, env)
+    built = local.build(sql, project_id)
     assert "md:ingest" in built["entry"]
     assert any("Run a reconcile check on Main" in n for n in built["notes"])
 
@@ -255,10 +248,10 @@ def test_developers_are_granted_the_raw_data(admin, sql, worker):
     browser, _ = admin
     with_raw_data(browser, sql)
     browser.post("/projects/main/environments", data=ENV | reading(sql))
-    added = browser.post("/local/developers", data={"grantee_type": "role", "grantee": "developers"})
+    added = browser.post(f"{TAB}/developers", data={"grantee_type": "role", "grantee": "developers"})
     assert added.status_code == 200 and "developers" in added.text
     assert (
-        browser.post("/local/developers", data={"grantee_type": "role", "grantee": "developers"}).status_code
+        browser.post(f"{TAB}/developers", data={"grantee_type": "role", "grantee": "developers"}).status_code
         == 422
     )
 
@@ -299,8 +292,8 @@ def test_developers_are_granted_the_raw_data(admin, sql, worker):
         ["role", "developers"],
         ["user", "prod_sa"],
     ]
-    developer = sql.execute("select id from environment_developers").fetchone()["id"]
-    browser.post(f"/local/developers/{developer}/delete")
+    developer = sql.execute("select id from local_developers").fetchone()["id"]
+    browser.post(f"{TAB}/developers/{developer}/delete")
     browser.post("/projects/main/environments/reconcile")
     worker.process_reconcile()
     plan = sql.execute("select * from reconcile_plans order by id desc").fetchone()
@@ -315,46 +308,28 @@ def test_operators_can_download_the_profile_and_viewers_are_not_offered_it(app, 
     viewer = app.browser()
     app.register(viewer, f"{path}/options", {"display_name": "Grace"}, Authenticator(ORIGIN))
 
-    # The environment's page, its profile and the account page's setup are for developers; editing is for admins.
-    page = viewer.get("/local")
-    assert (
-        page.status_code == 200
-        and "Download profiles.yml" in page.text
-        and 'href="/local/settings"' not in page.text
-    )
-    assert viewer.get("/local/settings").status_code == 403
-    assert viewer.get("/local/profiles.yml").status_code == 200
+    # The profile and the account page's setup are for developers; the settings are for admins.
+    assert viewer.get(TAB).status_code == 403
+    assert viewer.get(PROFILE).status_code == 200
     account = viewer.get("/account").text
-    assert "Develop Main Locally" in account and 'action="/local/profiles.yml"' in account
+    assert "Develop Main Locally" in account and f'action="{PROFILE}"' in account
     # Viewers don't build the project, so they get neither.
     page = browser.post("/admin/users/invite", data={"email": "lin@example.com", "role": "viewer"})
     path = re.search(r'value="(http://testserver/invite/[^"]+)"', page.text).group(1).removeprefix(ORIGIN)
     reader = app.browser()
     app.register(reader, f"{path}/options", {"display_name": "Lin"}, Authenticator(ORIGIN))
-    assert reader.get("/local/profiles.yml").status_code == 403
+    assert reader.get(PROFILE).status_code == 403
     assert "Develop Main Locally" not in reader.get("/account").text
-    # Only a local environment has a profile to download.
-    assert browser.get("/ingest/profiles.yml").status_code == 404
-    assert app.browser().get("/local/profiles.yml", follow_redirects=False).status_code in (302, 303)
+    assert app.browser().get(PROFILE, follow_redirects=False).status_code in (302, 303)
 
 
-def test_owned_databases_cant_be_added_to_a_local_environment(admin, sql):
+def test_export_and_import_keep_local_development(admin, sql):
     browser, _ = admin
     with_raw_data(browser, sql)
-    assert browser.post("/local/owned/databases", data={"name": "extra"}).status_code == 404
-    page = browser.get("/local/settings/databases").text
-    assert "Developers" in page and "Owned Databases" not in page
-
-
-def test_export_and_import_keep_a_local_environment(admin, sql):
-    browser, _ = admin
-    with_raw_data(browser, sql)
-    browser.post("/local/developers", data={"grantee_type": "user", "grantee": "ada@example.com"})
+    browser.post(f"{TAB}/developers", data={"grantee_type": "user", "grantee": "ada@example.com"})
     doc = export(browser)
-    exported = next(e for e in doc["environments"] if e["slug"] == "local")
-    assert exported["connection"] is None and exported["developers"] == [
-        {"type": "user", "grantee": "ada@example.com"}
-    ]
+    exported = doc["local_development"]
+    assert exported["developers"] == [{"type": "user", "grantee": "ada@example.com"}]
     assert [t["name"] for t in exported["targets"]] == ["md", "local"] and exported["threads"] == 8
     response = upload(browser, doc, slug="copy", name="Copy")
     assert response.status_code == 200, response.text
@@ -366,12 +341,12 @@ def test_export_and_import_keep_a_local_environment(admin, sql):
 
 def test_a_profiles_yml_fills_in_the_form(admin, sql):
     browser, _ = admin
-    env = with_raw_data(browser, sql)
-    fill = "/projects/main/environments/profile"
+    project_id = with_raw_data(browser, sql)
+    fill = f"{TAB}/profile"
 
     # A profile Duckbuild made reads back as the targets it was made from.
-    read = local.read_profile(sql, env["project_id"], local.build(sql, env)["file"])
-    assert read["targets"] == ingest.targets(sql, env["id"])
+    read = local.read_profile(sql, project_id, local.build(sql, project_id)["file"])
+    assert read["targets"] == ingest.targets(sql, project_id)
     assert (read["profile_name"], read["threads"], read["notes"]) == ("main", 8, [])
 
     text = """
@@ -395,7 +370,7 @@ analytics:
     assert page.status_code == 200 and "hunter2" not in page.text
     assert 'value="analytics"' in page.text and 'name="threads" type="number" value="6"' in page.text
     assert "prod was left out" in page.text and "Left out of dev: settings." in page.text
-    read = local.read_profile(sql, env["project_id"], text)
+    read = local.read_profile(sql, project_id, text)
     file, dev = read["targets"]
     assert (file["builds_into"], file["database"], file["is_default"]) == ("file", "dev", False)
     assert (dev["builds_into"], dev["database"], dev["schema"], dev["is_default"]) == (
@@ -409,7 +384,7 @@ analytics:
         ("database", "md:crm", "sales"),
     ]
     # Nothing is saved until the form is.
-    assert [t["name"] for t in ingest.targets(sql, env["id"])] == ["md", "local"]
+    assert [t["name"] for t in ingest.targets(sql, project_id)] == ["md", "local"]
 
     # With several profiles, the one named in the form is used.
     both = text + "other:\n  outputs:\n    ci: {type: duckdb, path: 'md:ci'}\n"
@@ -425,7 +400,7 @@ analytics:
 def test_people_create_their_databases_with_their_own_tokens(app, admin, worker, sql):
     browser, _ = admin
     with_raw_data(browser, sql)
-    assert "add a MotherDuck token" in browser.get("/local").text
+    assert "add a MotherDuck token" in browser.get(TAB).text
     ran = []
     worker.check_account = lambda token, work_dir: {"user": "ada", "databases": 0, "shares": 0}
     worker.run_statements = lambda token, statements, work_dir: ran.append((token, statements))
@@ -442,7 +417,7 @@ def test_people_create_their_databases_with_their_own_tokens(app, admin, worker,
     assert "<code>ada</code>" in browser.get("/account").text
 
     token_id = sql.execute("select id from motherduck_tokens").fetchone()["id"]
-    create = "/main/local/create-database"
+    create = "/projects/main/create-database"
     for _ in range(2):  # A double click asks once.
         asked = browser.post(create, data={"token": token_id}, headers={"HX-Request": "true"})
         assert "Creating" in asked.text and 'hx-trigger="every 2s"' in asked.text
@@ -457,7 +432,7 @@ def test_people_create_their_databases_with_their_own_tokens(app, admin, worker,
     worker.run_statements = refused
     browser.post(create, data={"token": token_id})
     check_work.answer_pending(worker)
-    assert "No permission to create databases." in browser.get("/local").text
+    assert "No permission to create databases." in browser.get(TAB).text
 
     # Limited to another project, it's offered there instead.
     other_id = sql.execute(
@@ -468,19 +443,13 @@ def test_people_create_their_databases_with_their_own_tokens(app, admin, worker,
     assert "at least one project" in browser.post(edit, data={"name": "Work", "reach": "some"}).text
     browser.post(edit, data={"name": "Job", "reach": "some", "projects": [other_id]})
     assert browser.post(create, data={"token": token_id}).status_code == 404
-    assert "add a MotherDuck token" in browser.get("/main/local").text
-    sql.execute(
-        "insert into environments (project_id, slug, name, kind, ref_kind, threads)"
-        " values (%s, 'laptop', 'Laptop', 'local', 'release', 4)",
-        (other_id,),
-    )
-    laptop = sql.execute("select id, project_id from environments where slug = 'laptop'").fetchone()
-    local.save_targets(sql, laptop["id"], local.new_targets(sql, laptop["project_id"]))
+    assert "add a MotherDuck token" in browser.get(TAB).text
+    local.save_targets(sql, other_id, local.new_targets(sql, other_id))
     # The same database name in another project hasn't been created yet.
-    page = browser.get("/other/laptop").text
+    page = browser.get("/admin/projects/other/local").text
     assert "Create Database" in page and "No permission" not in page
     browser.post(edit, data={"name": "Job", "reach": "all"})
-    assert "Create Database" in browser.get("/main/local").text
+    assert "Create Database" in browser.get(TAB).text
 
     # Nobody else can use it or remove it, and viewers have no use for one.
     other = make_viewer(app, browser, "operator")
@@ -494,4 +463,4 @@ def test_people_create_their_databases_with_their_own_tokens(app, admin, worker,
     assert (
         sql.execute("select 1 from secrets where purpose like 'motherduck_token:user:%'").fetchone() is None
     )
-    assert "add a MotherDuck token" in browser.get("/local").text
+    assert "add a MotherDuck token" in browser.get(TAB).text

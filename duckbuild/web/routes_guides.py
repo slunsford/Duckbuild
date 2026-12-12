@@ -26,7 +26,7 @@ def environment_guides(conn: Conn, env_id: int) -> list[dict[str, Any]]:
 def publishing_environment(conn: Conn, project: str, slug: str) -> dict[str, Any]:
     env = conn.execute(
         "select e.*, p.slug as project_slug from environments e join projects p on p.id = e.project_id"
-        " where p.slug = %s and e.slug = %s and e.kind = 'deployed'",
+        " where p.slug = %s and e.slug = %s",
         (project, slug),
     ).fetchone()
     if env is None:

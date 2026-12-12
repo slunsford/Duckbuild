@@ -4,6 +4,7 @@ from importlib import resources
 
 from psycopg.rows import dict_row
 
+from duckbuild import ingest
 from duckbuild.db import Conn
 
 
@@ -116,3 +117,49 @@ def test_a_pull_requests_flights_still_run(postgresql):
             {"environment_id": 1, "name": "CI", "steps": [changed, {"kind": "dbt", "command": "build"}]},
             {"environment_id": 2, "name": "CI Job", "steps": [changed]},
         ]
+
+
+def test_local_environments_become_the_projects_settings(postgresql):
+    conn, migration = before(postgresql)
+    with conn:
+        conn.execute("insert into projects (slug, name, repo_url) values ('other', 'Other', 'r')")
+        conn.execute(
+            "insert into environments (project_id, connection_id, slug, name, kind, ref_kind, raw_database, source_name,"
+            " profile_name, threads) values"
+            " (1, 1, 'prod', 'Production', 'deployed', 'release', 'raw', 'raw', null, 4),"
+            " (1, null, 'local', 'Local', 'local', 'release', null, null, 'analytics', 8),"
+            " (1, null, 'laptop', 'Laptop', 'local', 'release', null, null, 'analytics', 2)"
+        )
+        conn.execute(
+            "insert into environment_targets (environment_id, position, name, builds_into, database, schema, is_default)"
+            " values (2, 0, 'md', 'motherduck', 'dbt_dev', null, false), (2, 1, 'local', 'file', 'dbt_dev', 'dev', true),"
+            " (3, 0, 'md', 'motherduck', 'dbt_laptop', null, true)"
+        )
+        conn.execute(
+            "insert into environment_target_sources (target_id, position, reads, reads_from_id, source, alias) values"
+            " (1, 0, 'flights', 1, null, null), (1, 1, 'database', null, 'md:lookups', 'lookups'),"
+            " (3, 0, 'file', null, 'raw.duckdb', 'raw')"
+        )
+        conn.execute(
+            "insert into environment_developers (environment_id, grantee_type, grantee) values"
+            " (2, 'role', 'developers'), (3, 'role', 'developers'), (3, 'user', 'ada')"
+        )
+        with conn.transaction():
+            conn.execute(migration)
+
+        assert conn.execute("select slug from environments").fetchall() == [{"slug": "prod"}]
+        assert conn.execute(
+            "select slug, dbt_profile, local_threads from projects order by id"
+        ).fetchall() == [
+            {"slug": "main", "dbt_profile": "analytics", "local_threads": 8},
+            {"slug": "other", "dbt_profile": None, "local_threads": 4},
+        ]
+        assert [
+            (t["name"], t["database"], t["schema"], t["is_default"], [s["reads"] for s in t["sources"]])
+            for t in ingest.targets(conn, 1)
+        ] == [
+            ("md", "dbt_dev", None, False, ["flights", "database"]),
+            ("local", "dbt_dev", "dev", True, []),
+            ("md_2", "dbt_laptop", None, False, ["file"]),
+        ]
+        assert [d["grantee"] for d in ingest.developers(conn, 1)] == ["developers", "ada"]

@@ -494,7 +494,7 @@ def test_an_environment_that_only_publishes_dives(admin, sql, worker, repo):
     assert created.status_code == 303, created.text
     assert created.headers["location"].endswith("/dives")
     env = env_row(sql, "dives")
-    assert (env["kind"], env["raw_database"], env["target_database"]) == ("deployed", None, None)
+    assert (env["raw_database"], env["target_database"]) == (None, None)
     assert browser.get("/dives/settings/databases").status_code == 404
     made = browser.post(
         "/dives/jobs",

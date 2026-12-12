@@ -108,34 +108,50 @@ SOURCE_DATABASE = obj(
     ),
 )
 
+LOCAL_DEVELOPMENT = obj(
+    project=field("string", "The project's slug."),
+    targets=items(
+        obj(
+            name=field("string"),
+            builds_into=field("string", "motherduck or file."),
+            database=field("string", "The database's name, or the file's without .duckdb."),
+            schema=field("string?", "Null for dbt's default, main."),
+            default=field("boolean"),
+            source_databases=items(SOURCE_DATABASE, "What it reads."),
+        ),
+        "The profile's targets. Empty when local development isn't set up.",
+    ),
+    threads=field("integer"),
+    profile_name=field("string?", "The dbt profile's name, if one is set or read."),
+    developers=items(
+        obj(type=field("string", "user or role."), name=field("string")),
+        "The MotherDuck users and roles granted what the targets read.",
+    ),
+    url=URL,
+)
+
 ENVIRONMENT = obj(
     name=field("string"),
     slug=field("string"),
     project=field("string", "The project's slug."),
-    kind=field("string", "deployed or local."),
-    follows=field(
-        "string?", "The git ref it follows, e.g. latest release or branch main. Null for a local environment."
-    ),
+    follows=field("string", "The git ref it follows, e.g. latest release or branch main."),
     database=field(
         "string?",
-        "The target database, where dbt builds. Null if it runs no dbt, and for a local environment, whose targets"
-        " each have their own.",
+        "The target database, where dbt builds. Null if it runs no dbt.",
     ),
     raw_database=field("string?", "Where its flights write. Null if it has none."),
     schema=field("string?", "The schema dbt builds into. Null for dbt's default, main."),
     production=field(
         "boolean",
-        "Deployed environments only: whether it's the project's production, of which there is at most one.",
+        "Whether it's the project's production, of which there is at most one.",
     ),
-    for_viewers=field(
-        "boolean", "Deployed environments only: whether viewers see its jobs' health and freshness."
-    ),
+    for_viewers=field("boolean", "Whether viewers see its jobs' health and freshness."),
     github_deployments=field(
         "boolean",
-        "Deployed environments only: whether runs that ship code are reported to GitHub as deployments.",
+        "Whether runs that ship code are reported to GitHub as deployments.",
     ),
     connection=obj(
-        "The MotherDuck account it runs as. Not on a local environment, whose developers use their own.",
+        "The MotherDuck account it runs as.",
         name=field("string"),
         username=field("string"),
         token=field("string?", "The token's last four characters, never the token. Null if none is set."),
@@ -158,23 +174,6 @@ ENVIRONMENT = obj(
     ),
     pr_flight_minutes=field(
         "integer", "With a raw database only: the longest a pull request's run of a changed flight may take."
-    ),
-    targets=items(
-        obj(
-            name=field("string"),
-            builds_into=field("string", "motherduck or file."),
-            database=field("string", "The database's name, or the file's without .duckdb."),
-            schema=field("string?", "Null for dbt's default, main."),
-            default=field("boolean"),
-            source_databases=items(SOURCE_DATABASE, "What it reads."),
-        ),
-        "Local environments only: the profile's targets.",
-    ),
-    threads=field("integer", "Local environments only."),
-    profile_name=field("string?", "Local environments only: the dbt profile's name, if one is set or read."),
-    developers=items(
-        obj(type=field("string", "user or role."), name=field("string")),
-        "Local environments only: the MotherDuck users and roles granted the raw data it reads.",
     ),
     source_databases=items(
         SOURCE_DATABASE, "With a target database only: what it reads, in order, besides its own raw database."
@@ -358,14 +357,13 @@ OUTPUTS: dict[str, dict[str, Any]] = {
             obj(
                 name=field("string"),
                 slug=field("string"),
-                kind=field("string", "deployed or local."),
-                follows=field("string?"),
+                follows=field("string"),
                 database=field("string?", "Where dbt builds, if it does."),
                 raw_database=field("string?", "Where its flights write, if it has any."),
                 schema=field("string?"),
-                connection=field("string?", "Null for a local environment."),
-                username=field("string?"),
-                token_set=field("boolean?", "Null for a local environment."),
+                connection=field("string"),
+                username=field("string"),
+                token_set=field("boolean"),
                 reads_raw_data_from=items(
                     field("string"), "The other environments whose raw data it reads, by slug."
                 ),
@@ -375,10 +373,11 @@ OUTPUTS: dict[str, dict[str, Any]] = {
         total=TOTAL,
     ),
     "get_environment": ENVIRONMENT,
+    "get_local_development": LOCAL_DEVELOPMENT,
     "get_local_profile": obj(
-        environment=field("string"),
+        project=field("string"),
         profile_name=field(
-            "string", "The name dbt_project.yml gives or the environment sets, else the project's slug."
+            "string", "The name dbt_project.yml gives or the project sets, else the project's slug."
         ),
         path=field("string", "Where the file goes."),
         token_variable=field("string", "The environment variable DuckDB reads the developer's token from."),
@@ -801,6 +800,8 @@ OUTPUTS: dict[str, dict[str, Any]] = {
     "cancel_flight_run": obj(flight_run_id=field("integer"), result=RESULT),
     "create_job": JOB | {"properties": {"changed": CHANGED, **JOB["properties"]}},
     "update_job": JOB | {"properties": {"changed": CHANGED, **JOB["properties"]}},
+    "update_local_development": LOCAL_DEVELOPMENT
+    | {"properties": {"changed": CHANGED, **LOCAL_DEVELOPMENT["properties"]}},
     "update_environment": ENVIRONMENT | {"properties": {"changed": CHANGED, **ENVIRONMENT["properties"]}},
     "import_project": obj(
         project=field("string", "The new project's slug."),
