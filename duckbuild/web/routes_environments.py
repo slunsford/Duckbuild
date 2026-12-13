@@ -81,6 +81,8 @@ FLIGHT_DEFAULTS = {
 # Fields whose change reconcile has to carry to MotherDuck: what an environment owns and runs as.
 # What it reads, which decides shares' grants, is its source databases.
 RECONCILED = ("target_database", "raw_database", "connection_id")
+# What decides where dbt builds.
+BUILDS_INTO = ("connection_id", "target_database", "dbt_schema", "dbt_target")
 
 SLUG = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
 IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
@@ -785,6 +787,7 @@ async def update_environment(project: str, slug: str, ctx: Admin) -> Response:
                         ctx.conn, {**env, **values}, values["flight_config"], ctx.user["id"]
                     )
                     redeploy_flights(ctx.conn, env, values, ctx.user["id"], config_changed)
+                    forget_build(ctx.conn, env, values)
                     for flights in before:
                         reconcile.supersede(ctx.conn, flights["project_id"])
         except errors.UniqueViolation:
@@ -824,6 +827,13 @@ def _jobs_with(conn: Conn, env_id: int, kind: str) -> str:
         (env_id, Jsonb([{"kind": kind}])),
     ).fetchall()
     return ", ".join(r["name"] for r in rows)
+
+
+def forget_build(conn: Conn, env: dict[str, Any], values: dict[str, Any]) -> None:
+    """After an environment is saved: once dbt builds somewhere else, none of its last build is there, so the next one
+    has nothing to compare with or defer to."""
+    if any(k in values and env[k] != values[k] for k in BUILDS_INTO):
+        conn.execute("delete from environment_state where environment_id = %s", (env["id"],))
 
 
 def redeploy_flights(

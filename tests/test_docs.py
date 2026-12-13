@@ -389,6 +389,19 @@ def test_a_run_renders_its_environments_docs(worker, sql, keys, repo):
     assert kept == sorted(builds[-2:]) and first not in kept
 
 
+def test_a_query_leaves_the_docs_alone(worker, sql, keys, repo):
+    env_id, _ = run_with_manifest(worker, sql, keys, repo)
+    before = sql.execute("select build from docs_sites where environment_id = %s", (env_id,)).fetchone()
+    run_id = runs.enqueue_job(
+        sql, make_job(sql, env_id, name="Query", steps=["compile --inline 'select 1'"]), "manual"
+    )
+    assert worker.run_once()
+    assert run_row(sql, run_id)["status"] == "success"
+    assert "Updated the docs" not in log_text(sql, run_id)
+    after = sql.execute("select build from docs_sites where environment_id = %s", (env_id,)).fetchone()
+    assert after == before
+
+
 def test_a_docs_refresh_task_renders_the_docs_without_a_run(worker, sql, keys, repo):
     """A push to what an environment follows, with no job building it, refreshes its docs as a maintenance task:
     parsed from the new commit, and numbered apart from the runs."""

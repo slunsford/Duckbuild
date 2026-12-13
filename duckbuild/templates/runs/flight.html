@@ -31,10 +31,10 @@
 <section class="panel">
   <h2>Tables</h2>
   <table class="data-table">
-    <thead><tr><th>Table</th><th>Rows</th><th>Production</th></tr></thead>
+    <thead><tr><th>Table</th><th>Rows</th><th>{{ beside }}</th></tr></thead>
     <tbody>
       {% for t in f.run.tables %}
-      <tr><td class="card-head"><code>{{ t.name }}</code></td><td data-label="Rows">{{ t.rows }}</td><td data-label="Production">{{ t.production }}</td></tr>
+      <tr><td class="card-head"><code>{{ t.name }}</code></td><td data-label="Rows">{{ t.rows }}</td><td data-label="{{ beside }}">{{ t.production }}</td></tr>
       {% endfor %}
     </tbody>
   </table>

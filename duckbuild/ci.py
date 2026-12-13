@@ -802,7 +802,7 @@ def _flight_run_details(base_url: str, f: dict[str, Any]) -> list[str]:
     out += [f"- ⚠️ {_cell(w)}" for w in run.get("warnings") or []]
     tables = run.get("tables") or []
     if tables:
-        out += ["", "| Table | Rows | Production |", "| --- | --- | --- |"]
+        out += ["", f"| Table | Rows | {_cell(flight_checks.beside(run))} |", "| --- | --- | --- |"]
         out += [
             f"| {_cell(t['name'])} | {t['rows']} | {t['production']} |" for t in tables[: flight_checks.SHOWN]
         ]

@@ -664,12 +664,14 @@ def show_pr_flight_run(run_id: int, flight_run_id: int, ctx: Operator) -> Respon
     ).fetchone()
     if row is None:
         raise NotFound()
+    f = next((f for f in _flight_runs(ctx, run_id) if f["run"].get("id") == flight_run_id), None)
     return ctx.render(
         "runs/flight.html",
         run={**_run(ctx.conn, run_id), "log": row["log"], "log_truncated": row["log_truncated"]},
         flight_run=row,
         status=flight_checks.shown_status(row),
-        f=next((f for f in _flight_runs(ctx, run_id) if f["run"].get("id") == flight_run_id), None),
+        f=f,
+        beside=flight_checks.beside(f["run"] if f else {}),
         # Closing the pull request deletes its flights, and their pages with them.
         motherduck_url=flights.app_url(row["flight_id"], row["run_number"]) if row["deployed"] else None,
         finished=row["status"] in flights.FINISHED,

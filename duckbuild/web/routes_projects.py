@@ -318,6 +318,13 @@ async def update_connection(connection_id: int, ctx: Admin) -> Response:
                     " updated_at = now() where id = %s",
                     [*(values[k] for k in connections.FIELDS), connection_id],
                 )
+                if values["username"] != connection["username"]:
+                    # Another account, where nothing its environments have built is.
+                    ctx.conn.execute(
+                        "delete from environment_state s using environments e"
+                        " where e.id = s.environment_id and e.connection_id = %s",
+                        (connection_id,),
+                    )
         except errors.UniqueViolation:
             errs["name"] = "Another connection uses this name."
     if errs:

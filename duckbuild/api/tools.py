@@ -1965,6 +1965,7 @@ def update_environment(call: Call) -> dict[str, Any]:
         )
         environments.saved(call.conn, {**env, **values}, env["project_id"])
         environments.redeploy_flights(call.conn, env, values, call.actor_id, via=call.via)
+        environments.forget_build(call.conn, env, values)
         for flights in before:
             reconcile.supersede(call.conn, flights["project_id"])
         operations.record(

@@ -308,6 +308,34 @@ def test_a_pull_request_runs_its_changed_flights_against_a_clone(worker, sql, ke
     assert sql.execute("select count(*) as n from pull_request_flights").fetchone()["n"] == 0
 
 
+def test_a_pull_request_runs_flights_another_environment_on_the_account_deploys(worker, sql, keys, repo):
+    account = FakeAccount()
+    worker.flight_api = account.open
+    prod = keyed_env(sql, keys)
+    for name in ("orders", "untouched"):
+        write_flight(repo, name, meta={**DEV, "name": name})
+    deploy(worker, sql, prod)
+    deployed = dict(account.flights)
+    staging = keyed_env(sql, keys, slug="staging", raw_database="ingest_staging")
+    sql.execute(
+        "update environments set connection_id = (select connection_id from environments where id = %s)"
+        " where id = %s",
+        (prod, staging),
+    )
+    sha = branch(repo, "faster", {**DEV, "name": "orders"}, "print('faster')\n")
+    run_id = pr_run(sql, staging, sha)
+    assert worker.run_once()
+    log = log_text(sql, run_id)
+    assert run_row(sql, run_id)["status"] == "success", log
+    # Only the one the pull request changes: the environments' own databases don't count as a change.
+    assert list(reported(sql, run_id)) == ["orders"]
+    trial = account.versions[account.flights["pr-7-orders"]][-1]
+    assert trial["source_code"] == "print('faster')\n"
+    assert trial["config"]["TARGET_DATABASE"] == "ingest_staging_pr_7"
+    assert {k: v for k, v in account.flights.items() if k in deployed} == deployed
+    assert account.versions[deployed["orders"]][-1]["source_code"] == "print('hi')\n"
+
+
 def test_a_check_plans_and_runs_nothing(worker, sql, keys, repo):
     account = FakeAccount()
     worker.flight_api = account.open
@@ -358,7 +386,7 @@ def test_a_failed_pull_request_flight_fails_its_job(app, sql, keys, worker, hub,
         f" [Failed](http://testserver/runs/{run['id']}/flights/{kept}) |" in done["output"]["summary"]
     )
     # The job recorded the run it started, so the check compares with it.
-    assert "Production's latest run of it succeeded." in done["output"]["text"]
+    assert "Ingest's latest run of it succeeded." in done["output"]["text"]
     report = ci.Reporter(sql, None, run["project_id"], "acme/analytics", "http://testserver").comment_body(7)
     assert "#### Flights: CI" in report and "#### Flights\n" in report
 
@@ -466,10 +494,12 @@ def test_a_pull_request_run_says_what_each_flight_loaded_beside_production(
     ]
     log = log_text(sql, run_id)
     assert f"http://testserver/runs/{run_id}/flights/{run['id']}" in log
-    assert "main.orders rows: 12 (production: 1,000)" in log
+    assert "main.orders rows: 12 (Ingest: 1,000)" in log
+    assert "Ingest's last successful run: 1m 10s" in log
 
     browser, _ = admin
     page = browser.get(f"/runs/{run_id}/flights/{run['id']}")
+    assert "<th>Ingest</th>" in page.text
     assert page.status_code == 200 and "1,000" in page.text and "Open in MotherDuck" in page.text
     assert f"/runs/{run_id}/flights/{run['id']}" in browser.get(f"/runs/{run_id}").text
     assert browser.get(f"/runs/{run_id + 1}/flights/{run['id']}").status_code == 404

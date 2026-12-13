@@ -10,7 +10,7 @@ import json
 import shutil
 import textwrap
 import time
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -25,14 +25,51 @@ ARTIFACT_FILES = (
     "sources.json",
     "catalog.json",
 )
+MANIFEST_PARTS = (
+    "nodes",
+    "sources",
+    "macros",
+    "unit_tests",
+    "docs",
+    "semantic_models",
+    "saved_queries",
+    "exposures",
+    "metrics",
+    "functions",
+    "child_map",
+    "parent_map",
+    "group_map",
+    "disabled",
+    "selectors",
+    "groups",
+)
 
 
 def run_artifacts_dir(artifacts_dir: Path, run_id: int) -> Path:
     return artifacts_dir / "runs" / str(run_id)
 
 
-def collect(target_dir: Path, dest: Path, step: int = 1) -> list[str]:
-    """Copy dbt's artifacts, including v2's Parquet metadata, from target/. Returns what was kept."""
+def write_empty_manifest(directory: Path, dbt_version: str) -> None:
+    """The manifest of a project with nothing in it, for `--state` to find everything new next to."""
+    directory.mkdir(parents=True, exist_ok=True)
+    metadata = {
+        "dbt_schema_version": "https://schemas.getdbt.com/dbt/manifest/v12.json",
+        "dbt_version": dbt_version,
+        "generated_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+        "invocation_id": "",
+        "env": {},
+        "project_name": "",
+        "adapter_type": "duckdb",
+    }
+    (directory / "manifest.json").write_text(
+        json.dumps({"metadata": metadata, **{part: {} for part in MANIFEST_PARTS}})
+    )
+
+
+def collect(target_dir: Path, dest: Path, step: int = 1, project: bool = True) -> list[str]:
+    """Copy dbt's artifacts, including v2's Parquet metadata, from target/. Returns what was kept.
+
+    With `project` false, for a step whose manifest has more in it than the project, an earlier step's stays."""
     kept: list[str] = []
     if not target_dir.is_dir():
         return kept
@@ -41,7 +78,7 @@ def collect(target_dir: Path, dest: Path, step: int = 1) -> list[str]:
         (dest / "steps" / str(step)).mkdir(parents=True, exist_ok=True)
         shutil.copy2(target_dir / "run_results.json", dest / "steps" / str(step) / "run_results.json")
     for name in ARTIFACT_FILES:
-        if (target_dir / name).is_file():
+        if (target_dir / name).is_file() and (project or not (dest / name).exists()):
             shutil.copy2(target_dir / name, dest / name)
             kept.append(name)
     for parquet in sorted(target_dir.rglob("*.parquet")):

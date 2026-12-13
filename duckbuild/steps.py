@@ -141,6 +141,11 @@ def compares(args: list[str]) -> bool:
     )
 
 
+def queries(args: list[str]) -> bool:
+    """Whether a dbt command is a query typed in, which dbt puts in its manifest as if the project had it."""
+    return any(arg.split("=", 1)[0] == "--inline" for arg in args)
+
+
 def normalize(line: str) -> str:
     """A valid step's line: without the leading `dbt`, quoted only where needed."""
     kind = kind_of(line)

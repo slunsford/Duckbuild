@@ -132,8 +132,26 @@ def _setup(
     return Setup(sha, found, problems, overrides, [*overrides, *([key] if key else [])])
 
 
-def _plan(conn: Conn, api: Any, env: dict[str, Any], setup: Setup) -> list[Plan]:
-    """What deploying each flight would send, from what MotherDuck has now. Reads only."""
+def _theirs(api: Any, flight: flights.Flight, deployed: dict[str, Any], keys: set[str]) -> Plan:
+    """What a pull request changes in a flight another environment on the account deploys. `keys` are the config either
+    environment sets, which differs between them whatever the pull request does."""
+    existing = api.version(deployed["flight_id"], deployed["current_version"])
+    own = flight.config or {}
+    config = {k: v for k, v in (existing.get("config") or {}).items() if k not in keys}
+    existing = {**existing, "config": {**config, **{k: own[k] for k in keys if k in own}}}
+    return Plan(
+        flight,
+        "record",
+        flight_id=str(deployed["flight_id"]),
+        version=deployed["current_version"],
+        existing=existing,
+        wanted=flights.changes(flight, existing),
+    )
+
+
+def _plan(conn: Conn, api: Any, env: dict[str, Any], setup: Setup, trial: bool = False) -> list[Plan]:
+    """What deploying each flight would send, from what MotherDuck has now. Reads only. With `trial`, for a pull
+    request's runs, which have names of their own, a name another environment has is no clash."""
     deployed = {f["flight_name"]: f for f in api.list_flights()} if setup.found else {}
     by_id = {str(f["flight_id"]): f for f in deployed.values()}
     ours = {
@@ -142,21 +160,27 @@ def _plan(conn: Conn, api: Any, env: dict[str, Any], setup: Setup) -> list[Plan]
     }
     # Flight names are per account: another environment deploying as the same account owns its names.
     taken = {
-        r["name"]: r["environment_name"]
+        r["name"]: r
         for r in conn.execute(
-            "select f.name, e.name as environment_name from flights f join environments e on e.id = f.environment_id"
+            "select f.name, f.override_keys, e.flight_database_key, e.name as environment_name"
+            " from flights f join environments e on e.id = f.environment_id"
             " where e.connection_id = %s and e.id <> %s",
             (env["connection_id"], env["id"]),
         ).fetchall()
     }
     plans: list[Plan] = []
     for flight in setup.found:
-        if flight.name in taken:
+        if trial and flight.name in taken and flight.name in deployed:
+            other = taken[flight.name]
+            keys = {*setup.keys, *other["override_keys"], other["flight_database_key"]}
+            plans.append(_theirs(api, flight, deployed[flight.name], keys))
+            continue
+        if flight.name in taken and not trial:
             plans.append(
                 Plan(
                     flight,
                     "refused",
-                    refused=f"{taken[flight.name]} already deploys a flight by that name as {env['username']}.",
+                    refused=f"{taken[flight.name]['environment_name']} already deploys a flight by that name as {env['username']}.",
                 )
             )
             continue
@@ -885,7 +909,7 @@ def run_pull_request(
         return "failed"
     key = env["flight_database_key"]
     with worker.flight_api(token, worker.settings.work_dir) as api:
-        plans = [p for p in _plan(conn, api, env, setup) if p.how != "refused" and p.runs]
+        plans = [p for p in _plan(conn, api, env, setup, trial=True) if p.runs]
         report = _report(env, setup, plans)
         entries = {e["name"]: e for e in report["flights"]}
         plans = [p for p in plans if p.flight.name in entries]
@@ -1097,7 +1121,9 @@ def _write_outcome(worker: Worker, name: str, outcome: dict[str, Any], log_write
     for note in flight_checks.notes(outcome):
         log_writer.write(f"  {note}")
     for table in outcome["tables"]:
-        log_writer.write(f"  {table['name']} rows: {table['rows']} (production: {table['production']})")
+        log_writer.write(
+            f"  {table['name']} rows: {table['rows']} ({outcome['environment']}: {table['production']})"
+        )
     for warning in outcome["warnings"]:
         log_writer.write(f"  Warning: {warning}")
 

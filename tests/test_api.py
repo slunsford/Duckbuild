@@ -1089,3 +1089,38 @@ def test_run_artifacts_are_listed_queried_by_node_and_downloaded(app, admin, sql
     assert f'href="/runs/{run}/artifacts/metadata/nodes.parquet"' in page
     viewer = make_viewer(app, browser, "viewer")
     assert viewer.get(f"/runs/{run}/artifacts/manifest.json").status_code in (403, 404)
+
+
+def test_an_environment_that_builds_elsewhere_forgets_its_last_build(app, admin, sql):
+    browser, _ = admin
+    browser.post("/projects/main/environments", data=ENV)
+    browser.post("/admin/connections", data={"name": "Other", "username": "other_sa"})
+    other = sql.execute("select id from connections where name = 'Other'").fetchone()["id"]
+
+    def remembered(send) -> bool:
+        """Whether a build recorded just before is still there after."""
+        sql.execute(
+            "with r as (insert into runs (project_id, environment_id, trigger, status)"
+            " select project_id, id, 'manual', 'success' from environments returning id, environment_id)"
+            " insert into environment_state (environment_id, run_id) select environment_id, id from r"
+            " on conflict (environment_id) do update set run_id = excluded.run_id"
+        )
+        response = send()
+        assert response.status_code in (200, 303), response.text
+        return sql.execute("select 1 from environment_state").fetchone() is not None
+
+    def save(**values):
+        return browser.post("/main/prod", data={**ENV, **values}, follow_redirects=False)
+
+    assert remembered(lambda: save(name="Live"))
+    assert not remembered(lambda: save(connection_id=str(other)))
+    assert not remembered(lambda: save(connection_id=str(other), target_database="analytics_live"))
+    client = agent(app, make_token(browser, scope="admin"))
+    assert remembered(lambda: call(client, "update_environment", environment="prod", for_viewers=True))
+    assert not remembered(lambda: call(client, "update_environment", environment="prod", schema="live"))
+
+    def rename(**values):
+        return browser.post(f"/admin/connections/{other}", data=values, follow_redirects=False)
+
+    assert remembered(lambda: rename(name="Another", username="other_sa"))
+    assert not remembered(lambda: rename(name="Another", username="new_sa"))

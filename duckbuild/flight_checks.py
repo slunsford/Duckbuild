@@ -147,6 +147,7 @@ def outcome(
         "no_rows": [_short(t) for t in row["empty"] or []],
         "tables": _tables(row, good, clone, database),
         "builds": _builds(conn, artifacts_dir, env, row) if status == "succeeded" else [],
+        "environment": env["name"],
         "production": {"status": latest["status"], **(_size(good) if good else {})} if latest else None,
         "external": None if row["passed"] else external("\n".join(filter(None, [log, row["error"]]))),
         "warnings": warnings(log, row["log_truncated"], chart, status == "succeeded"),
@@ -255,6 +256,11 @@ def status_words(run: dict[str, Any]) -> str:
     return words
 
 
+def beside(run: dict[str, Any]) -> str:
+    """The environment whose runs a pull request run is compared with: its CI job's."""
+    return run.get("environment") or "Production"
+
+
 def notes(run: dict[str, Any]) -> list[str]:
     """What else there is to say about a pull request run, a sentence each."""
     if "id" not in run:
@@ -271,13 +277,13 @@ def notes(run: dict[str, Any]) -> list[str]:
             out.append(f"This looks like {article} {run['external']}, which may not come from the change.")
         if production:
             out.append(
-                "Production's latest run of it succeeded."
+                f"{beside(run)}'s latest run of it succeeded."
                 if production["status"] == "succeeded"
-                else "Production's latest run of it failed too."
+                else f"{beside(run)}'s latest run of it failed too."
             )
     size = _size_words(run)
     if production and "lines" in production:
-        size += f". Production's last successful run: {_size_words(production)}"
+        size += f". {beside(run)}'s last successful run: {_size_words(production)}"
     out.append(size + ".")
     if run["status"] == "succeeded" and not run["known"]:
         out.append("Duckbuild couldn't tell which tables it wrote.")
