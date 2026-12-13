@@ -74,7 +74,8 @@ document.addEventListener("click", (event) => {
   }
 });
 
-// Dragging a row by its handle. Pointer events, so mouse, pen and touch all work.
+// Dragging a row by its handle. Pointer events, so mouse, pen and touch all work. The other rows move around the one
+// held, which stays in the page: a touch ends once the element it started on is taken out, even to be put back.
 document.addEventListener("pointerdown", (event) => {
   const handle = event.target.closest("[data-drag-step]");
   if (!handle || event.button !== 0) return;
@@ -85,24 +86,28 @@ document.addEventListener("pointerdown", (event) => {
   row.classList.add("is-dragging");
 
   const move = (e) => {
-    const over = [...rows.children].find((other) => {
+    // It goes before the first row whose middle is below the pointer, or last.
+    const next = [...rows.children].find((other) => {
       if (other === row) return false;
       const box = other.getBoundingClientRect();
-      return e.clientY >= box.top && e.clientY <= box.bottom;
-    });
-    if (!over) return;
-    const box = over.getBoundingClientRect();
-    if (e.clientY < box.top + box.height / 2) over.before(row);
-    else over.after(row);
+      return e.clientY < box.top + box.height / 2;
+    }) ?? null;
+    const down = !next || row.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING;
+    while (row.nextElementSibling !== next) {
+      if (down) row.before(row.nextElementSibling);
+      else row.after(row.previousElementSibling);
+    }
   };
   const end = () => {
     row.classList.remove("is-dragging");
     handle.removeEventListener("pointermove", move);
+    handle.removeEventListener("pointerup", end);
+    handle.removeEventListener("pointercancel", end);
     renumber(rows);
   };
   handle.addEventListener("pointermove", move);
-  handle.addEventListener("pointerup", end, { once: true });
-  handle.addEventListener("pointercancel", end, { once: true });
+  handle.addEventListener("pointerup", end);
+  handle.addEventListener("pointercancel", end);
 });
 
 // From the keyboard, the focused handle moves its row with the arrow keys.
