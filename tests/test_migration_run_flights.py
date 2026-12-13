@@ -98,15 +98,17 @@ def test_a_pull_requests_flights_still_run(postgresql):
     conn, migration = before(postgresql)
     with conn:
         conn.execute(
-            "insert into environments (project_id, connection_id, slug, name, kind, ref_kind, raw_database, source_name,"
-            " flight_database_key) select 1, 1, s, s, 'deployed', 'release', s, s, k from"
-            " (values ('with_ci', 'TARGET_DATABASE'), ('without_ci', 'TARGET_DATABASE'), ('no_key', null)) v (s, k)"
+            "insert into environments (project_id, connection_id, slug, name, kind, ref_kind, ref_name, raw_database, source_name,"
+            " flight_database_key) select 1, 1, s, s, 'deployed', r::ref_kind, b, s, s, k from"
+            " (values ('with_ci', 'branch', 'main', 'TARGET_DATABASE'), ('without_ci', 'branch', 'main', 'TARGET_DATABASE'),"
+            " ('no_key', 'branch', 'main', null), ('releases', 'release', null, 'TARGET_DATABASE')) v (s, r, b, k)"
         )
         conn.execute(
             """insert into jobs (environment_id, name, steps, on_pull_request, on_merges_and_releases) values
                (1, 'CI', '[{"kind": "dbt", "command": "build"}]', true, false),
                (2, 'Release', '[{"kind": "deploy_flights"}]', false, true),
-               (3, 'Release', '[{"kind": "deploy_flights"}]', false, true)"""
+               (3, 'Release', '[{"kind": "deploy_flights"}]', false, true),
+               (4, 'Release', '[{"kind": "deploy_flights"}]', false, true)"""
         )
         with conn.transaction():
             conn.execute(migration)

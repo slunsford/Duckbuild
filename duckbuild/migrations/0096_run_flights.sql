@@ -120,7 +120,8 @@ alter table pull_request_databases add column flights_run_id bigint references r
 update runs set database_override = null where kind = 'flights_check' and status = 'queued';
 
 -- So that a pull request's flights still run: CI jobs run them first, where the environment can keep them out of its
--- raw database, and an environment whose flights were checked gets a CI job if it has none.
+-- raw database, and an environment whose flights were checked gets a CI job if it has none. Only one that follows a
+-- branch does: that's what pull requests merge into, and a release's environment isn't where they're tried.
 update jobs j set steps = '[{"kind": "run_flights", "which": "changed"}]'::jsonb || j.steps
 from environments e
 where e.id = j.environment_id and j.on_pull_request and e.raw_database is not null and e.flight_database_key is not null;
@@ -132,7 +133,7 @@ select
     '[{"kind": "run_flights", "which": "changed"}]'::jsonb,
     true
 from environments e
-where e.raw_database is not null and e.flight_database_key is not null
+where e.raw_database is not null and e.flight_database_key is not null and e.ref_kind = 'branch'
     and not exists (select 1 from jobs j where j.environment_id = e.id and j.on_pull_request)
     and exists (
         select 1 from jobs j where j.environment_id = e.id and j.enabled and j.on_merges_and_releases
