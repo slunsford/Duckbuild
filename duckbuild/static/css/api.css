@@ -33,9 +33,12 @@
   .details + .reference-lead { margin-top: 1.25rem; }
   .reference-list { margin: 0; padding-left: 1.2rem; li { margin-bottom: 0.35rem; } }
   .details code { overflow-wrap: anywhere; }
-  /* A field's path can break at its dots and brackets, never inside a name. */
-  .data-table td.card-head code { white-space: nowrap; }
-  .data-table td[data-label="Type"] { white-space: nowrap; }
+  /* Where the tables are tables, a name stays whole and a type has room for a few words. A type that lists its
+     values wraps, and on a phone's cards so does anything too long. */
+  @media (width >= 48rem) {
+    .data-table td.card-head code { white-space: nowrap; }
+    .data-table td[data-label="Type"] { min-width: 7.5rem; }
+  }
 
   .code-block pre {
     margin: 0;
