@@ -6,7 +6,7 @@ it starts under, and when it differs from the last one it records the move and s
 - A passkey works only on the host it was made for, so everyone who had one gets a link to add one for the new host,
   emailed when Resend is set up. An admin can also make one on the People page, and `duckbuild use-passkeys` prints
   one for each admin.
-- The worker points the GitHub App's webhook at the new host.
+- The worker points the GitHub App's webhook at the new host, if it pointed at one the instance moved from.
 - Under single sign-on, the provider needs the new redirect URI, which only an admin can add there.
 - Caddy keeps answering at the old host while its DNS still points here, redirecting to the new one (see the
   Caddyfile and `old_host` below).
@@ -17,6 +17,7 @@ Settings shows what's left until it's all done or an admin dismisses it.
 import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from urllib.parse import urlsplit
 
 from duckbuild import alerts, audit, auth, invites, mail, sealing
 from duckbuild.db import Conn
@@ -138,7 +139,11 @@ def old_host(conn: Conn, host: str, current: str) -> bool:
 
 def point_github_hook(conn: Conn, settings: Settings, app) -> None:
     """Point the GitHub App's webhook at this host, once after a move. `app` is the GitHubApp, or None when it isn't
-    set up or its key can't be opened."""
+    set up or its key can't be opened.
+
+    Two instances can share an app, such as a deployed one and a development server, and its webhook goes to one of
+    them. So it's only taken from a host this instance had, never from another's.
+    """
     change = conn.execute(
         "select id from host_changes where github_status = 'pending' and new_host = %s order by id desc limit 1",
         (settings.rp_id,),
@@ -149,8 +154,12 @@ def point_github_hook(conn: Conn, settings: Settings, app) -> None:
         status, error = "failed", "The GitHub App's key couldn't be opened."
     else:
         try:
-            app.set_hook_url(f"{settings.base_url}/webhooks/github")
-            status, error = "done", None
+            now_at = (urlsplit(app.hook_config().get("url") or "").hostname or "").lower()
+            if now_at and now_at != settings.rp_id.lower() and not old_host(conn, now_at, settings.rp_id):
+                status, error = "failed", f"it sends events to {now_at}, which isn't a host this instance had"
+            else:
+                app.set_hook_url(f"{settings.base_url}/webhooks/github")
+                status, error = "done", None
         except Exception as e:
             status, error = "failed", str(e)
     conn.execute(

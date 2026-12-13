@@ -147,9 +147,13 @@ def test_the_last_passkey_that_works_here_cant_be_removed(app, admin, sql, setti
 
 
 class FakeApp:
-    def __init__(self, error: Exception | None = None):
+    def __init__(self, error: Exception | None = None, url: str = f"https://{OLD}/webhooks/github"):
         self.error = error
+        self.url = url
         self.urls = []
+
+    def hook_config(self):
+        return {"url": self.url}
 
     def set_hook_url(self, url):
         if self.error:
@@ -166,6 +170,17 @@ def test_the_worker_points_the_github_apps_webhook_at_the_new_host(app, admin, s
     assert sql.execute("select github_status from host_changes").fetchone()["github_status"] == "done"
     hosts.point_github_hook(sql, settings, github)
     assert len(github.urls) == 1
+
+
+def test_a_webhook_that_goes_to_another_instance_is_left_alone(app, admin, sql, settings):
+    browser, _ = admin
+    sql.execute("update instance set github_app_id = '1'")
+    move_here(sql, settings)
+    github = FakeApp(url="https://other.example.com/webhooks/github")
+    hosts.point_github_hook(sql, settings, github)
+    assert github.urls == []
+    page = browser.get("/admin/projects").text
+    assert "couldn't be pointed here: it sends events to other.example.com" in page
 
 
 def test_a_failed_webhook_update_is_shown(app, admin, sql, settings):
