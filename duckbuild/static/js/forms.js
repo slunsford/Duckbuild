@@ -74,53 +74,96 @@ document.addEventListener("click", (event) => {
   }
 });
 
-// Dragging a row by its handle. Pointer events, so mouse, pen and touch all work. The other rows move around the one
-// held, which stays in the page: a touch ends once the element it started on is taken out, even to be put back.
-document.addEventListener("pointerdown", (event) => {
-  const handle = event.target.closest("[data-drag-step]");
-  if (!handle || event.button !== 0) return;
-  const row = handle.closest("li");
-  const rows = row.parentElement;
-  event.preventDefault();
-  handle.setPointerCapture(event.pointerId);
-  row.classList.add("is-dragging");
+// Dragging a row by its handle. Pointer events, so mouse, pen and touch all work. The row follows the pointer and the
+// others slide around it. It stays in the page throughout: a touch ends once the element it started on is taken out,
+// even to be put back. From the keyboard, the focused handle moves its row with the arrow keys.
+(() => {
+  const still = matchMedia("(prefers-reduced-motion: reduce)");
 
-  const move = (e) => {
-    // It goes before the first row whose middle is below the pointer, or last.
-    const next = [...rows.children].find((other) => {
-      if (other === row) return false;
-      const box = other.getBoundingClientRect();
-      return e.clientY < box.top + box.height / 2;
-    }) ?? null;
+  // Slide a row to where it now is from `offset` pixels away.
+  const slide = (row, offset) =>
+    offset && !still.matches
+      ? row.animate([{ transform: `translateY(${offset}px)` }, { transform: "none" }], { duration: 180, easing: "ease-out" })
+      : null;
+  // Have a row where it is at once: a slide or a landing it was in the middle of is over.
+  const settle = (row) => {
+    for (const animation of row.getAnimations()) animation.cancel();
+    row.classList.remove("is-dragging");
+  };
+
+  // Put a row before `next`, or last if that's null, by moving the rows in between past it.
+  const place = (row, next) => {
+    if (row.nextElementSibling === next) return;
+    const others = [...row.parentElement.children].filter((other) => other !== row);
+    const tops = others.map((other) => other.getBoundingClientRect().top);
     const down = !next || row.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING;
     while (row.nextElementSibling !== next) {
       if (down) row.before(row.nextElementSibling);
       else row.after(row.previousElementSibling);
     }
+    others.forEach((other, i) => {
+      settle(other);
+      slide(other, tops[i] - other.getBoundingClientRect().top);
+    });
   };
-  const end = () => {
-    row.classList.remove("is-dragging");
-    handle.removeEventListener("pointermove", move);
-    handle.removeEventListener("pointerup", end);
-    handle.removeEventListener("pointercancel", end);
-    renumber(rows);
-  };
-  handle.addEventListener("pointermove", move);
-  handle.addEventListener("pointerup", end);
-  handle.addEventListener("pointercancel", end);
-});
 
-// From the keyboard, the focused handle moves its row with the arrow keys.
-document.addEventListener("keydown", (event) => {
-  const handle = event.target.closest?.("[data-drag-step]");
-  if (!handle || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
-  event.preventDefault();
-  const row = handle.closest("li");
-  if (event.key === "ArrowUp" && row.previousElementSibling) row.previousElementSibling.before(row);
-  if (event.key === "ArrowDown" && row.nextElementSibling) row.nextElementSibling.after(row);
-  renumber(row.parentElement);
-  handle.focus();
-});
+  document.addEventListener("pointerdown", (event) => {
+    const handle = event.target.closest("[data-drag-step]");
+    if (!handle || event.button !== 0) return;
+    const row = handle.closest("li");
+    const rows = row.parentElement;
+    // Where a row is in the list, whatever it's sliding through.
+    const top = (other) => other.offsetTop - rows.firstElementChild.offsetTop;
+    event.preventDefault();
+    handle.setPointerCapture(event.pointerId);
+    settle(row);
+    row.classList.add("is-dragging");
+    const grip = event.clientY - rows.getBoundingClientRect().top - top(row);
+    let offset = 0;
+
+    const move = (e) => {
+      const list = rows.getBoundingClientRect();
+      const from = Math.min(Math.max(e.clientY - list.top - grip, 0), list.height - row.offsetHeight);
+      const to = from + row.offsetHeight;
+      // It passes another row once its edge is over that row's middle.
+      const next = [...rows.children].find((other) => {
+        if (other === row) return false;
+        const above = other.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING;
+        return (above ? from : to) < top(other) + other.offsetHeight / 2;
+      }) ?? null;
+      place(row, next);
+      offset = from - top(row);
+      row.style.transform = `translateY(${offset}px)`;
+    };
+    const end = () => {
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", end);
+      handle.removeEventListener("pointercancel", end);
+      row.style.transform = "";
+      const landing = slide(row, offset);
+      if (landing) landing.onfinish = () => row.classList.remove("is-dragging");
+      else row.classList.remove("is-dragging");
+      renumber(rows);
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", end);
+    handle.addEventListener("pointercancel", end);
+  });
+
+  document.addEventListener("keydown", (event) => {
+    const handle = event.target.closest?.("[data-drag-step]");
+    if (!handle || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
+    event.preventDefault();
+    const row = handle.closest("li");
+    const past = event.key === "ArrowUp" ? row.previousElementSibling : row.nextElementSibling;
+    if (!past) return;
+    const before = row.getBoundingClientRect().top;
+    place(row, event.key === "ArrowUp" ? past : past.nextElementSibling);
+    settle(row);
+    slide(row, before - row.getBoundingClientRect().top);
+    renumber(row.parentElement);
+  });
+})();
 
 // A field whose placeholder shows the value of another, as a share's name shows the database it's made from
 // until one is typed: <input data-placeholder-from="database">.
