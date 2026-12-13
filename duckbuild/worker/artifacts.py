@@ -10,7 +10,7 @@ import json
 import shutil
 import textwrap
 import time
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -25,45 +25,10 @@ ARTIFACT_FILES = (
     "sources.json",
     "catalog.json",
 )
-MANIFEST_PARTS = (
-    "nodes",
-    "sources",
-    "macros",
-    "unit_tests",
-    "docs",
-    "semantic_models",
-    "saved_queries",
-    "exposures",
-    "metrics",
-    "functions",
-    "child_map",
-    "parent_map",
-    "group_map",
-    "disabled",
-    "selectors",
-    "groups",
-)
 
 
 def run_artifacts_dir(artifacts_dir: Path, run_id: int) -> Path:
     return artifacts_dir / "runs" / str(run_id)
-
-
-def write_empty_manifest(directory: Path, dbt_version: str) -> None:
-    """The manifest of a project with nothing in it, for `--state` to find everything new next to."""
-    directory.mkdir(parents=True, exist_ok=True)
-    metadata = {
-        "dbt_schema_version": "https://schemas.getdbt.com/dbt/manifest/v12.json",
-        "dbt_version": dbt_version,
-        "generated_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
-        "invocation_id": "",
-        "env": {},
-        "project_name": "",
-        "adapter_type": "duckdb",
-    }
-    (directory / "manifest.json").write_text(
-        json.dumps({"metadata": metadata, **{part: {} for part in MANIFEST_PARTS}})
-    )
 
 
 def collect(target_dir: Path, dest: Path, step: int = 1, project: bool = True) -> list[str]:

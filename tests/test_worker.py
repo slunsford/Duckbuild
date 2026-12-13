@@ -7,7 +7,6 @@ import yaml
 from psycopg.types.json import Jsonb
 
 from duckbuild import runs, sealing, steps
-from duckbuild.worker import artifacts
 from tests.conftest import git, install_dbt
 
 TOKEN = "md_service_token_9f8e7d6c"
@@ -186,27 +185,12 @@ def printed_attachments(sql, run_id):
     return output["attach"]
 
 
-def test_without_an_earlier_build_everything_is_new(worker, sql, keys):
+def test_defer_without_state_runs_without_it(worker, sql, keys):
     job = make_job(sql, make_env(sql, keys), steps=["build --select state:modified+"])
     run_id = runs.enqueue_job(sql, job, "git")
     worker.run_once()
     assert run_row(sql, run_id)["status"] == "success"
-    log = log_text(sql, run_id)
-    assert "Prod has no successful build to compare with yet, so everything is new." in log
-    assert "$ dbt build --select state:modified+ --target prod --state <nothing>\n" in log + "\n"
-    [ran] = [x for x in log.splitlines() if x.startswith("fake dbt build")]
-    assert ran.endswith("/no-state") and "--defer" not in ran
-
-    # The next one compares with it.
-    again = runs.enqueue_job(sql, job, "git")
-    worker.run_once()
-    assert f"--state <run {run_id}> --defer" in log_text(sql, again)
-
-
-def test_an_empty_manifest_has_what_dbt_reads(tmp_path):
-    artifacts.write_empty_manifest(tmp_path / "none", "2.0.19")
-    manifest = json.loads((tmp_path / "none" / "manifest.json").read_text())
-    assert manifest["metadata"]["dbt_version"] == "2.0.19" and manifest["nodes"] == {}
+    assert "has no successful run to defer to yet" in log_text(sql, run_id)
 
 
 def test_a_build_that_ends_after_its_environment_moved_isnt_its_state(worker, sql, keys):

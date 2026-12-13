@@ -96,8 +96,7 @@ ENVIRONMENT_FOR_RUN = (
     " from environments e join connections c on c.id = e.connection_id join projects p on p.id = e.project_id"
     " left join secrets s on s.id = c.token_secret_id where e.id = %s"
 )
-# The folder, in a run's scratch directory, of the empty build one with nothing to compare with compares with.
-NO_STATE = "no-state"
+# Commands that write to MotherDuck and so need a token and a matching DuckDB version.
 
 
 def shown_command(args: list[str], target: str, state_args: list[str]) -> str:
@@ -108,9 +107,9 @@ def shown_command(args: list[str], target: str, state_args: list[str]) -> str:
     """
     shown = ["dbt", *args, "--target", target]
     if state_args:
-        state = Path(state_args[1]).name
-        shown += ["--state", "<nothing>" if state == NO_STATE else f"<run {state}>", *state_args[2:]]
-    return shlex.join(shown).replace("'<", "<").replace(">'", ">")
+        run_dir = Path(state_args[1])
+        shown += ["--state", f"<run {run_dir.name}>", "--defer"]
+    return shlex.join(shown).replace("'<run ", "<run ").replace(">'", ">")
 
 
 def kept_summary(kept: list[str]) -> str:
@@ -1839,22 +1838,8 @@ class Worker:
             return []
         state_dir = artifacts.run_artifacts_dir(self.settings.artifacts_dir, row["run_id"] or 0)
         if row["run_id"] is None or not (state_dir / "manifest.json").is_file():
-            commands = conn.execute(
-                "select args from run_steps where run_id = %s and kind = 'dbt'", (run["id"],)
-            ).fetchall()
-            if not any(steps.compares(c["args"]) for c in commands):
-                log_writer.write(
-                    f"{row['name']} has no successful run to defer to yet; running without --defer."
-                )
-                return []
-            # dbt fails a state: selector without a manifest to compare with. Next to an empty one, everything is new.
-            log_writer.write(
-                f"{row['name']} has no successful build to compare with yet, so everything is new."
-            )
-            version = conn.execute("select dbt_version from runs where id = %s", (run["id"],)).fetchone()
-            empty = self.settings.work_dir / "runs" / str(run["id"]) / NO_STATE
-            artifacts.write_empty_manifest(empty, str(version["dbt_version"] or "") if version else "")
-            return ["--state", str(empty)]
+            log_writer.write(f"{row['name']} has no successful run to defer to yet; running without --defer.")
+            return []
         conn.execute("update runs set defer_run_id = %s where id = %s", (row["run_id"], run["id"]))
         log_writer.write(f"Deferring to {row['name']}, run {row['run_id']}")
         return ["--state", str(state_dir), "--defer"]
