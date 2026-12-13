@@ -33,6 +33,7 @@ from duckbuild import (
     schedules,
     steps,
     tasks,
+    updates,
 )
 from duckbuild import flights as flights_module
 from duckbuild.api.registry import Call, ToolError, tool
@@ -2275,6 +2276,88 @@ def delete_connection(call: Call) -> dict[str, Any]:
         "connection": connection["name"],
         "result": f"Deleted {connection['name']}. Nothing in MotherDuck changed.",
     }
+
+
+# Updates
+
+
+def _instance(call: Call) -> dict[str, Any]:
+    row = call.conn.execute("select * from instance").fetchone()
+    assert row is not None
+    return row
+
+
+@tool(
+    "get_updates",
+    "read",
+    "Get Updates",
+    "The Duckbuild version this instance runs, the newest one its updater has found, and how an update going now or"
+    " the last one went. After install_update, poll this until status is idle: the API stops answering for a"
+    " moment while the services restart, so try again when a call fails.",
+    read_only=True,
+)
+def get_updates(call: Call) -> dict[str, Any]:
+    instance = _instance(call)
+    active = updates.active(call.conn)
+    last = next(iter(updates.history(call.conn, 1)), None)
+    if active:
+        status = active["status"]
+    elif instance["update_check_requested_at"]:
+        status = "checking"
+    else:
+        status = "starting" if instance["update_install_requested_at"] else "idle"
+    found = updates.available(instance)
+    return {
+        "running_version": instance["update_running_version"]
+        or updates.describe(call.settings.version, call.settings.revision),
+        "available_version": instance["update_available_version"] if found else None,
+        "blocked": instance["update_blocked"] if found else None,
+        "status": status,
+        "waiting_on_runs": updates.running_runs(call.conn) if status == "waiting" else 0,
+        "track": updates.track(instance),
+        "mode": instance["update_mode"],
+        "updater_running": updates.updater_running(instance),
+        "checked_at": instance["update_checked_at"],
+        "check_error": instance["update_check_error"],
+        "last_update": {
+            "from_version": last["from_version"],
+            "to_version": last["to_version"],
+            "status": last["status"],
+            # What follows the first line is the services' own log, which stays in the UI.
+            "error": last["error"].split("\n", 1)[0] if last["error"] else None,
+            "requested_by": last["requested_by_name"],
+            "started_at": last["started_at"],
+            "finished_at": last["finished_at"],
+        }
+        if last
+        else None,
+    }
+
+
+@tool(
+    "install_update",
+    "admin",
+    "Install an Update",
+    "Check for a new version of Duckbuild on the track set in Settings › Updates and install it if there is one,"
+    " whatever the update window. New runs wait while running ones finish, then every service restarts, so the API"
+    " is away for a moment. get_updates follows it. A token limited to some projects can't install one.",
+    read_only=False,
+    destructive=True,
+    idempotent=True,
+    open_world=True,
+)
+def install_update(call: Call) -> dict[str, Any]:
+    _unlimited(call, "install an update")
+    if not updates.updater_running(_instance(call)):
+        raise ToolError("unavailable", "The updater isn't running, so nothing can be checked or installed.")
+    if active := updates.active(call.conn):
+        raise ToolError(
+            "conflict", f"An update to {active['to_version']} is already going. get_updates follows it."
+        )
+    updates.request_check(call.conn)
+    updates.request_install(call.conn, call.actor_id)
+    operations.record(call.conn, call.actor_id, "instance.update.install", "instance", None, via=call.via)
+    return {"result": "Checking for a new version, to install if there is one. get_updates follows it."}
 
 
 # Flights

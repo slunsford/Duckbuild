@@ -88,6 +88,8 @@ ROUTES = (
     Route("POST", "/projects/{project}/environments/{environment}/moves", "move_to_environment"),
     Route("DELETE", "/projects/{project}/environments/{environment}", "delete_environment"),
     Route("DELETE", "/connections/{connection}", "delete_connection"),
+    Route("GET", "/updates", "get_updates"),
+    Route("POST", "/updates/install", "install_update"),
     Route("GET", "/projects/{project}/environments/{environment}/flights", "list_flights"),
     Route("GET", "/projects/{project}/environments/{environment}/flights/{flight}/runs", "list_flight_runs"),
     Route("GET", "/flight-runs/{flight_run_id}", "get_flight_run"),

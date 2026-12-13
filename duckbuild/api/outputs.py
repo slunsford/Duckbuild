@@ -829,6 +829,37 @@ OUTPUTS: dict[str, dict[str, Any]] = {
     "delete_environment": obj(project=field("string"), environment=field("string"), result=RESULT),
     "delete_project": obj(project=field("string"), result=RESULT),
     "delete_connection": obj(connection=field("string"), result=RESULT),
+    "get_updates": obj(
+        running_version=field("string", "A release's version, or a branch build's name and commit."),
+        available_version=field("string?", "A newer version found. Null when there's none."),
+        blocked=field("string?", "Why the version found can't be installed."),
+        status=field(
+            "string",
+            "idle, checking, starting, waiting (for running runs to finish), installing or rolling_back.",
+        ),
+        waiting_on_runs=field("integer", "Runs and tasks an update is waiting for."),
+        track=field("string", "The builds it follows: stable (releases) or main (every push)."),
+        mode=field(
+            "string", "What happens to a new version: off, notify (tell admins) or auto (install it)."
+        ),
+        updater_running=field("boolean", "Whether the updater has reported in the last two minutes."),
+        checked_at=field("date-time?", "When it last looked for a new version."),
+        check_error=field("string?", "Why the last check failed."),
+        last_update=obj(
+            "The update going now, or the last one.",
+            null=True,
+            from_version=field("string?"),
+            to_version=field("string?"),
+            status=field(
+                "string", "waiting, installing, rolling_back, done, failed, rolled_back or cancelled."
+            ),
+            error=field("string?"),
+            requested_by=field("string?", "Who started it. Null when it was automatic."),
+            started_at=field("date-time"),
+            finished_at=field("date-time?"),
+        ),
+    ),
+    "install_update": obj(result=RESULT),
 }
 
 SERVED_PROJECT = field("string")

@@ -247,6 +247,60 @@ def test_a_waiting_update_can_be_cancelled(up, sql, docker, keys, worker):
     assert instance(sql)["runs_paused_at"] is None
 
 
+def test_an_admin_token_installs_an_update_and_follows_it(app, admin, sql, up, docker):
+    from tests.test_api import agent, call, make_token
+
+    browser, _ = admin
+    client = agent(app, make_token(browser, scope="admin"))
+    reader = agent(app, make_token(browser, label="Reader"))
+    assert call(client, "install_update").status_code == 503  # No updater has reported.
+
+    docker.registry = OLD
+    up.tick(NOON)
+    state = call(reader, "get_updates").json()
+    assert (state["running_version"], state["available_version"]) == ("main · 1111111", None)
+    assert state["status"] == "idle" and state["last_update"] is None
+
+    # With nothing new, the check finds that out and the request ends there.
+    assert call(client, "install_update").status_code == 200
+    assert call(reader, "get_updates").json()["status"] == "checking"
+    up.tick(NOON)
+    assert call(reader, "get_updates").json()["status"] == "idle"
+    assert latest(sql) is None
+
+    # A version pushed since the last check is found and installed without waiting for the next one.
+    docker.registry = NEW
+    assert call(reader, "install_update").status_code == 403
+    assert call(client, "install_update").status_code == 200
+    up.tick(NOON)
+    state = call(reader, "get_updates").json()
+    assert (state["status"], state["available_version"]) == ("installing", "main · 2222222")
+    assert call(client, "install_update").status_code == 409
+    docker.replace(NEW)
+    up.tick(NOON + timedelta(minutes=1))
+    up.tick(NOON + timedelta(minutes=2))  # The new version looks for a newer one first.
+    state = call(reader, "get_updates").json()
+    assert (state["running_version"], state["status"]) == ("main · 2222222", "idle")
+    assert state["last_update"]["status"] == "done" and state["last_update"]["requested_by"]
+    logged = sql.execute("select detail from audit_log where action = 'instance.update.install'").fetchall()
+    assert len(logged) == 2 and all(r["detail"]["tool"] == "install_update" for r in logged)
+
+    # The updates it makes reach every project, so a token limited to some can't start one.
+    project = sql.execute("select id from projects").fetchone()["id"]
+    page = browser.post(
+        "/account/tokens",
+        data={
+            "label": "Main",
+            "control_scope": "admin",
+            "expires": "30",
+            "reach": "some",
+            "projects": [project],
+        },
+    )
+    limited = agent(app, re.search(r'value="(duckbuild_[^"]+)"', page.text).group(1))
+    assert call(limited, "install_update").status_code == 403
+
+
 def test_automatic_updates_wait_for_the_window(up, sql, docker):
     set_mode(sql, "auto", time(2), time(4), "America/Chicago")
     up.tick(NOON)

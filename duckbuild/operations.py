@@ -18,7 +18,7 @@ def record(
     actor_id: int,
     action: str,
     target_type: str,
-    target_id: str | int,
+    target_id: str | int | None,
     detail: dict[str, Any] | None = None,
     via: dict[str, Any] | None = None,
 ) -> None:
