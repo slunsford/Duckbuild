@@ -241,6 +241,9 @@ def test_operating_jobs_and_schedules(app, admin, sql):
     run_id = call(client, "run_job", job_id=job).json()["run_id"]
     assert call(client, "cancel_run", run_id=run_id).json()["result"] == "Cancelled before it started."
     assert "already finished" in call(client, "cancel_run", run_id=run_id).json()["result"]
+    sql.execute("update runs set status = 'running', finished_at = null where id = %s", (run_id,))
+    assert call(client, "cancel_run", run_id=run_id).json()["result"] == "Asked to stop."
+    sql.execute("update runs set status = 'cancelled', finished_at = now() where id = %s", (run_id,))
 
 
 def test_operating_a_flights_schedule(app, admin, sql):

@@ -1249,7 +1249,7 @@ def cancel_run(call: Call) -> dict[str, Any]:
     outcome = operations.cancel_run(call.conn, run["id"], call.actor_id, call.via)
     return {
         "run_id": run["id"],
-        "result": {"cancelled": "Cancelled before it started.", "requested": "Asked to stop."}.get(
+        "result": {"cancelled": "Cancelled before it started.", "running": "Asked to stop."}.get(
             outcome or "", f"Nothing to do: it had already finished ({run['status']})."
         ),
     }
