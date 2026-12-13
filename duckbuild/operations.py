@@ -285,7 +285,6 @@ JOB_FIELDS = (
     "environment_id",
     "name",
     "steps",
-    "defer_environment_id",
     "enabled",
     "on_pull_request",
     "pr_isolation",
@@ -341,16 +340,7 @@ def create_job(
 def update_job(
     conn: Conn, job: dict[str, Any], values: dict[str, Any], actor_id: int, via: dict[str, Any] | None = None
 ) -> dict[str, Any]:
-    """Save a job's settings. Returns what changed, as {field: {from, to}}. Raises UniqueViolation like create_job.
-
-    A job that deferred to the environment it was in keeps deferring to its own environment when it moves.
-    """
-    values = dict(values)
-    if (
-        values["environment_id"] not in (None, job["environment_id"])
-        and values["defer_environment_id"] == job["environment_id"]
-    ):
-        values["defer_environment_id"] = values["environment_id"]
+    """Save a job's settings. Returns what changed, as {field: {from, to}}. Raises UniqueViolation like create_job."""
     conn.execute(
         f"update jobs set {', '.join(f'{k} = %s' for k in JOB_FIELDS)}, updated_at = now() where id = %s",
         (*_job_values(values), job["id"]),
@@ -361,6 +351,12 @@ def update_job(
     if changed:
         record(conn, actor_id, "job.update", "job", job["id"], changed, via)
     return changed
+
+
+def delete_job(conn: Conn, job: dict[str, Any], actor_id: int, via: dict[str, Any] | None = None) -> None:
+    """Delete a job with its schedules, recipients and trigger log. Its runs stay in the run history."""
+    conn.execute("delete from jobs where id = %s", (job["id"],))
+    record(conn, actor_id, "job.delete", "job", job["id"], {"name": job["name"]}, via)
 
 
 # Deploying flights, and publishing guides and dives, without a job

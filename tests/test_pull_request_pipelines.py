@@ -27,9 +27,7 @@ def pipeline(worker, sql, keys, repo, *steps: str):
     )
     write_flight(repo, "orders", meta=DEV)
     deploy(worker, sql, env_id)
-    job_id = make_job(
-        sql, env_id, name="CI", steps=list(steps or STEPS), on_pull_request=True, defer_environment_id=env_id
-    )
+    job_id = make_job(sql, env_id, name="CI", steps=list(steps or STEPS), on_pull_request=True)
     keep_sources(worker, sql, env_id, make_job(sql, env_id, name="Build"))
     profiles = []
     attachments = worker._run_attachments

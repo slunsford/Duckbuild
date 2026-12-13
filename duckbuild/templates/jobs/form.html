@@ -90,18 +90,7 @@
   <fieldset aria-label="Job">
     {{ field("name", "Name", values, errors, required=True) }}
     <label class="check"><input type="checkbox" name="enabled" {% if values.get('enabled') %}checked{% endif %}> Enabled</label>
-    <div class="job-targets">
     {% if not job_choices %}{{ environment_field }}{% endif %}
-    <div class="field {% if errors.get('defer_environment_id') %}has-error{% endif %}">
-      <label for="defer_environment_id">Defer To</label>
-      <select id="defer_environment_id" name="defer_environment_id">
-        <option value="">Don't Defer</option>
-        {% for e in environments if e.target_database %}<option value="{{ e.id }}" {% if values.get('defer_environment_id') == e.id %}selected{% endif %}>{{ e.name }}</option>{% endfor %}
-      </select>
-      {% if not values.get('defer_environment_id') and values.get('steps') and 'state:' in values.steps|join(' ') %}<p class="field-hint">Needed for this job's <code>state:</code> selector.</p>{% endif %}
-      {% if errors.get('defer_environment_id') %}<p class="field-error">{{ errors.defer_environment_id }}</p>{% endif %}
-    </div>
-    </div>
   </fieldset>
 
   <fieldset class="steps-editor {% if errors.get('steps') %}has-error{% endif %}" data-steps>
@@ -189,8 +178,10 @@
 {% if job %}
 <section class="panel danger-zone">
   <h2>Delete Job</h2>
-  <p>Its past runs stay in the run history.</p>
-  <form method="post" action="/jobs/{{ job.id }}/delete"><button class="button button-danger">Delete Job</button></form>
+  <p>Its schedules go with it. Its past runs stay in the run history.</p>
+  <form method="post" action="/jobs/{{ job.id }}/delete" data-confirm>
+    <button class="button button-danger"><i class="fa-solid fa-trash" aria-hidden="true"></i><span class="swap"><span>Delete</span><span>Confirm</span></span></button>
+  </form>
 </section>
 {% endif %}
 {% endblock %}

@@ -65,11 +65,9 @@ def _job(conn: Conn, job_id: int) -> dict[str, Any]:
     job = conn.execute(
         "select j.*, e.slug, e.project_id, p.slug as project_slug, p.name as project_name, e.name as environment_name, e.ref_kind::text as ref_kind,"
         " e.ref_name,"
-        " d.name as defer_name,"
         " (select count(*) from job_schedules s where s.job_id = j.id) as schedule_total"
         " from jobs j join environments e on e.id = j.environment_id"
-        " join projects p on p.id = e.project_id"
-        " left join environments d on d.id = j.defer_environment_id where j.id = %s",
+        " join projects p on p.id = e.project_id where j.id = %s",
         (job_id,),
     ).fetchone()
     if job is None:
@@ -79,8 +77,7 @@ def _job(conn: Conn, job_id: int) -> dict[str, Any]:
 
 
 def _other_environments(conn: Conn, project_id: int) -> list[dict[str, Any]]:
-    """The environments a job can move to: its own project's deployed ones. It can defer to those with a target
-    database, since state is per dbt project."""
+    """The environments a job can move to: its own project's."""
     return conn.execute(
         "select e.id, e.slug, p.slug as project_slug, e.name, e.ref_kind::text as ref_kind, e.ref_name,"
         " e.target_database, e.raw_database"
@@ -95,8 +92,14 @@ def kept(values: dict[str, Any]) -> dict[str, Any]:
     return {**values, "steps": [steps.record(line) for line in values["steps"]]}
 
 
-def check_job(conn: Conn, project_id: int, values: dict[str, Any], errs: dict[str, Any]) -> None:
-    """What validating a job needs the database for."""
+def check_job(
+    conn: Conn,
+    project_id: int,
+    values: dict[str, Any],
+    errs: dict[str, Any],
+    job: dict[str, Any] | None = None,
+) -> None:
+    """What validating a job needs the database for. `job` is the saved one, when it's being changed."""
     check_same_project(conn, project_id, values, errs)
     if "environment_id" not in errs and "steps" not in errs:
         env = conn.execute("select * from environments where id = %s", (values["environment_id"],)).fetchone()
@@ -105,6 +108,10 @@ def check_job(conn: Conn, project_id: int, values: dict[str, Any], errs: dict[st
             problem = steps.pull_request_problem(values["steps"])
         if problem:
             errs["steps"] = problem
+        # One that already is a CI job there can still be changed, or moved to where it belongs.
+        was = job is not None and job["on_pull_request"] and job["environment_id"] == values["environment_id"]
+        if env and values["on_pull_request"] and not was and not job_types.takes_pull_requests(env):
+            errs["environment_id"] = "A CI job needs an environment that follows a branch."
     # Building only what landed takes raw data to land in.
     if values["landed_only"] and (
         "environment_id" in errs or not reads_flights(conn, values["environment_id"])
@@ -129,23 +136,15 @@ def check_schedules_allowed(
 
 
 def check_same_project(conn: Conn, project_id: int, values: dict[str, Any], errs: dict[str, Any]) -> None:
-    """A job's environment and the one it defers to must be in its project: state and refs are per repository."""
-    for key, message, needs in (
-        ("environment_id", "Choose an environment in this project.", "true"),
-        (
-            "defer_environment_id",
-            "Defer to an environment in this project that builds with dbt.",
-            "target_database is not null",
-        ),
+    """A job's environment must be in its project."""
+    if (
+        values["environment_id"] is not None
+        and not conn.execute(
+            "select 1 from environments where id = %s and project_id = %s",
+            (values["environment_id"], project_id),
+        ).fetchone()
     ):
-        if (
-            values[key] is not None
-            and not conn.execute(
-                f"select 1 from environments where id = %s and project_id = %s and {needs}",
-                (values[key], project_id),
-            ).fetchone()
-        ):
-            errs[key] = message
+        errs["environment_id"] = "Choose an environment in this project."
 
 
 def reads_flights(conn: Conn, environment_id: int | None) -> bool:
@@ -174,9 +173,6 @@ def validate_job(form, default_environment_id: int) -> tuple[dict[str, Any], dic
         # Only a CI job's form has the checkbox; any other job keeps the default.
         "diff_skip_time_columns": form.get("diff_skip_time_columns") == "on"
         or form.get("on_pull_request") != "on",
-        "defer_environment_id": int(form["defer_environment_id"])
-        if str(form.get("defer_environment_id", "")).isdigit()
-        else None,
     }
     errs: dict[str, Any] = {}
     if values["environment_id"] is None:
@@ -235,7 +231,10 @@ def _job_form(
         errors=errs,
         examples=STEP_EXAMPLES,
         environments=environments,
-        job_environment=values.get("environment_id") or env["id"],
+        # An environment that isn't the project's to choose shows as the one the form is for.
+        job_environment=chosen
+        if (chosen := values.get("environment_id")) in {e["id"] for e in environments}
+        else env["id"],
         step_kind=steps.kind_of,
         step_labels=steps.LABELS,
         # A new step of each kind. What a pull request runs is always what it changes.
@@ -380,7 +379,7 @@ async def update_job(job_id: int, ctx: Admin) -> Response:
     job = _job(ctx.conn, job_id)
     env = _environment(ctx.conn, job["project_slug"], job["slug"])
     values, errs = validate_job(await ctx.request.form(), job["environment_id"])
-    check_job(ctx.conn, env["project_id"], values, errs)
+    check_job(ctx.conn, env["project_id"], values, errs, job)
     check_schedules_allowed(ctx.conn, job["id"], values, errs)
     if not errs:
         assert ctx.user is not None
@@ -399,9 +398,8 @@ async def update_job(job_id: int, ctx: Admin) -> Response:
 @router.post("/jobs/{job_id}/delete")
 def delete_job(job_id: int, ctx: Admin) -> Response:
     job = _job(ctx.conn, job_id)
-    ctx.conn.execute("delete from jobs where id = %s", (job_id,))
     assert ctx.user is not None
-    audit.record(ctx.conn, ctx.user["id"], "job.delete", "job", job_id, {"name": job["name"]})
+    operations.delete_job(ctx.conn, job, ctx.user["id"])
     return RedirectResponse(f"{ctx.env_path(job['project_slug'], job['slug'])}#jobs", status_code=303)
 
 

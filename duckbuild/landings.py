@@ -299,12 +299,13 @@ def own_tables(conn: Conn, run_id: int) -> tuple[list[str], list[str] | None, li
 
 
 def state_run(conn: Conn, job_id: int) -> int | None:
-    """The build whose manifest says which sources read a table: the latest successful one in the job's environment,
-    else in the one it defers to."""
+    (
+        """The build whose manifest says which sources read a table: the latest successful one in the job's environment."""
+        ""
+    )
     state = conn.execute(
         "select s.run_id from environment_state s join jobs j on j.id = %s"
-        " where s.environment_id in (j.environment_id, j.defer_environment_id)"
-        " order by s.environment_id = j.environment_id desc limit 1",
+        " where s.environment_id = j.environment_id",
         (job_id,),
     ).fetchone()
     return state["run_id"] if state else None

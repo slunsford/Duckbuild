@@ -226,7 +226,6 @@ JOB = obj(
     type=field("string", "CI, Merge, Release or Custom."),
     enabled=field("boolean", "False while it's paused: nothing starts it."),
     steps=items(field("string"), "In order: dbt commands, deploy flights, publish guides or publish dives."),
-    defers_to=field("string?", "The environment whose latest successful build it defers to."),
     triggers=obj(
         pull_requests=field("boolean"),
         pull_request_builds_into=field("string?", "database or schema, when it runs on pull requests."),
@@ -826,6 +825,7 @@ OUTPUTS: dict[str, dict[str, Any]] = {
             "url": URL,
         }
     ),
+    "delete_job": obj(job_id=field("integer"), result=RESULT),
     "delete_environment": obj(project=field("string"), environment=field("string"), result=RESULT),
     "delete_project": obj(project=field("string"), result=RESULT),
     "delete_connection": obj(connection=field("string"), result=RESULT),

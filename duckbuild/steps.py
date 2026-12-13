@@ -2,7 +2,7 @@
 and dives.
 
 A dbt step is the part after `dbt`, e.g. `build --select tag:daily --full-refresh`. The worker adds the project,
-profile and target itself, plus --state and --defer when the job defers, so steps may not set those.
+profile and target itself, plus --state and --defer when the run defers, so steps may not set those.
 
 A job keeps each step as a record, `{"kind": "dbt", "command": "build"}` or `{"kind": "deploy_flights"}`. Forms, the
 API and exports write one as a line: the dbt command, or one of the lines in LINES, none of which is a dbt command.
@@ -97,10 +97,10 @@ RESERVED = {
     "-t": "The environment sets the target.",
     "--target-path": "Duckbuild keeps each run's artifacts.",
     "--log-path": "Duckbuild keeps each run's log.",
-    "--state": "Use the Defer To setting.",
-    "--defer-state": "Use the Defer To setting.",
-    "--defer": "Use the Defer To setting.",
-    "--no-defer": "Use the Defer To setting.",
+    "--state": "Duckbuild sets it for a command that needs it.",
+    "--defer-state": "Duckbuild sets it for a command that needs it.",
+    "--defer": "Duckbuild sets it for a command that needs it.",
+    "--no-defer": "Duckbuild sets it for a command that needs it.",
 }
 MAX_STEPS = 20
 MAX_LENGTH = 2000
@@ -131,6 +131,14 @@ def parse(line: str) -> list[str]:
         if arg.startswith("-t") and not arg.startswith("--"):
             raise StepError(f"Remove {arg}: {RESERVED['-t']}")
     return args
+
+
+def compares(args: list[str]) -> bool:
+    """Whether a dbt command picks nodes by comparing with an earlier build, so it needs that build's artifacts. A
+    selector from selectors.yml may."""
+    return any(method in arg for arg in args for method in ("state:", "result:", "source_status:")) or any(
+        arg.split("=", 1)[0] == "--selector" for arg in args
+    )
 
 
 def normalize(line: str) -> str:

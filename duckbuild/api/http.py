@@ -80,6 +80,7 @@ ROUTES = (
     Route("POST", "/schedules/{schedule_id}/resume", "resume_schedule"),
     Route("POST", "/projects/{project}/environments/{environment}/jobs", "create_job"),
     Route("PATCH", "/jobs/{job_id}", "update_job"),
+    Route("DELETE", "/jobs/{job_id}", "delete_job"),
     Route("PATCH", "/projects/{project}/environments/{environment}", "update_environment"),
     Route("PATCH", "/projects/{project}/local-development", "update_local_development"),
     Route("POST", "/projects", "import_project"),

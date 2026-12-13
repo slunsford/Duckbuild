@@ -1,19 +1,20 @@
 // The job form's environment picker: the type cards keep the choice, the hint under a merge or release job's
-// trigger names the chosen environment, and the defer target, if it was the environment the job started in,
-// follows the choice.
+// trigger names the chosen environment, and a new job nobody has filled in yet starts over with the steps that suit it.
 (() => {
   const ready = new WeakSet();
   const init = () => {
     const picker = document.querySelector("[data-job-environment]");
     if (!picker || ready.has(picker)) return;
     ready.add(picker);
-    const defer = document.getElementById("defer_environment_id");
     const kind = document.querySelector('input[name="job_type"]')?.value;
-    let previous = picker.value;
+    // What the form holds apart from the environment, to tell whether anything in it was changed.
+    const held = () => {
+      const pairs = [...new FormData(picker.form)].filter(([name]) => name !== "environment_id");
+      return JSON.stringify(pairs);
+    };
+    const start = location.pathname.endsWith("/jobs/new") ? held() : null;
     picker.addEventListener("change", () => {
       for (const hint of document.querySelectorAll("[data-follows]")) hint.hidden = hint.dataset.follows !== picker.value;
-      if (defer && defer.value === previous) defer.value = picker.value;
-      previous = picker.value;
       // The type cards are links, so they follow the choice to keep it when a type is picked.
       const option = picker.selectedOptions[0].dataset;
       for (const card of document.querySelectorAll(".type-card")) {
@@ -21,9 +22,10 @@
       }
       // Only one of Merge and Release is offered for an environment: a merge or release job moved to an environment
       // that gets the other becomes that one, with its own name and steps.
-      if ((kind === "merge" || kind === "release") && kind !== option.gitKind) {
-        location.href = `${option.path}/jobs/new?type=${option.gitKind}`;
-      }
+      // CI isn't offered where releases go, since no pull request merges there, so a CI job starts over as scheduled.
+      const shipping = kind === "merge" || kind === "release";
+      const fitting = shipping ? option.gitKind : kind === "ci" && option.gitKind === "release" ? "scheduled" : kind;
+      if (fitting !== kind || held() === start) location.href = `${option.path}/jobs/new?type=${fitting}`;
     });
   };
   init();

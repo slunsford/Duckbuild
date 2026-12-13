@@ -9,7 +9,7 @@ import pytest
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
-from duckbuild import ci, github, runs, sealing, steps, tasks
+from duckbuild import ci, github, job_types, runs, sealing, steps, tasks
 from duckbuild.worker import git as worker_git
 from duckbuild.worker import places
 from duckbuild.worker.motherduck import CREATED
@@ -705,10 +705,9 @@ def test_new_job_form_offers_ci_and_merge_types_that_build_only_what_changed(adm
     )
     assert '<input type="hidden" name="on_pull_request" value="on">' in ci_form
     assert 'name="on_merges_and_releases"' not in ci_form
-    # Its environment is the default to defer to, even with another environment to choose from.
-    assert f'<option value="{env_id}" selected>' in ci_form
+    assert "Defer To</label>" not in ci_form.split('id="job-form"')[1].split("</form>")[0]
 
-    # Merge shows only the ref-move settings, and also defers to its own environment.
+    # Merge shows only the ref-move settings.
     merge = browser.get("/main/ci/jobs/new?type=merge").text
     assert 'value="build --select state:modified+"' in merge and 'value="Merge Job"' in merge
     assert _section(merge, "Merges") and not _section(merge, "Pull Requests")
@@ -727,19 +726,12 @@ def test_new_job_form_offers_ci_and_merge_types_that_build_only_what_changed(adm
             "steps": "build --select state:modified+",
             "enabled": "on",
             "on_pull_request": "on",
-            "defer_environment_id": str(env_id),
         },
         follow_redirects=False,
     )
     assert created.status_code == 303
-    job = sql.execute(
-        "select on_pull_request, on_merges_and_releases, defer_environment_id from jobs"
-    ).fetchone()
-    assert (
-        job["on_pull_request"] is True
-        and job["on_merges_and_releases"] is False
-        and job["defer_environment_id"] == env_id
-    )
+    job = sql.execute("select on_pull_request, on_merges_and_releases from jobs").fetchone()
+    assert job["on_pull_request"] is True and job["on_merges_and_releases"] is False
 
     # An unknown type is just a scheduled job.
     assert 'value="build"' in browser.get("/main/ci/jobs/new?type=nonsense").text
@@ -1175,34 +1167,49 @@ def test_merge_and_ci_jobs_are_marked_and_have_no_schedule_tab(admin, sql, keys)
     assert added.status_code == 422 and "starts from git" in added.text
 
 
-def test_moving_a_job_moves_its_deferral_when_it_pointed_at_its_own_environment(admin, sql, keys):
+def test_a_ci_job_goes_only_where_pull_requests_merge(admin, sql, keys):
     browser, _ = admin
-    ci_id = make_env(sql, keys, slug="ci")
-    prod_id = make_env(sql, keys, slug="prod")
-    other_id = make_env(sql, keys, slug="other")
-    base = {"name": "Build", "steps": "build --select state:modified+", "enabled": "on"}
-    browser.post("/main/ci/jobs", data={**base, "defer_environment_id": str(ci_id)})
-    browser.post("/main/ci/jobs", data={**base, "name": "Elsewhere", "defer_environment_id": str(other_id)})
-    ids = {r["name"]: r["id"] for r in sql.execute("select id, name from jobs").fetchall()}
+    dev_id = make_env(sql, keys, slug="dev")
+    prod_id = make_env(sql, keys, slug="prod", ref_kind="release", ref_name=None)
+    data = {"name": "CI", "steps": "build", "enabled": "on", "on_pull_request": "on"}
 
-    browser.post(
-        f"/jobs/{ids['Build']}",
-        data={**base, "environment_id": str(prod_id), "defer_environment_id": str(ci_id)},
+    # Asked for by its address, the form is a scheduled job's.
+    form = browser.get("/main/prod/jobs/new?type=ci").text
+    assert '<input type="hidden" name="job_type" value="scheduled">' in form
+    assert 'name="on_pull_request"' not in form
+    refused = browser.post("/main/prod/jobs", data=data)
+    assert refused.status_code == 422 and "needs an environment that follows a branch" in refused.text
+
+    # One in an environment that follows a branch can't move there.
+    browser.post("/main/dev/jobs", data=data)
+    job_id = sql.execute("select id from jobs").fetchone()["id"]
+    assert browser.post(f"/jobs/{job_id}", data={**data, "environment_id": str(prod_id)}).status_code == 422
+
+    # One that's there from before can be changed, and moved where it belongs.
+    old = make_job(sql, prod_id, name="Old CI", on_pull_request=True)
+    changed = {**data, "name": "Old CI", "steps": "test"}
+    assert browser.post(f"/jobs/{old}", data=changed, follow_redirects=False).status_code == 303
+    moved = browser.post(
+        f"/jobs/{old}", data={**changed, "environment_id": str(dev_id)}, follow_redirects=False
     )
-    browser.post(
-        f"/jobs/{ids['Elsewhere']}",
-        data={
-            **base,
-            "name": "Elsewhere",
-            "environment_id": str(prod_id),
-            "defer_environment_id": str(other_id),
-        },
-    )
-    rows = {
-        r["name"]: r["defer_environment_id"]
-        for r in sql.execute("select name, defer_environment_id from jobs").fetchall()
+    assert moved.status_code == 303
+    assert sql.execute("select environment_id from jobs where id = %s", (old,)).fetchone() == {
+        "environment_id": dev_id
     }
-    assert rows == {"Build": prod_id, "Elsewhere": other_id}
+
+
+def test_each_type_starts_with_the_environments_flights():
+    def start(kind, **env):
+        values = job_types.starting_values(kind, {"id": 1, "ref_kind": "branch", **env})
+        return values["steps"], values["landed_only"]
+
+    both = {"target_database": "analytics", "raw_database": "raw", "flight_database_key": "TARGET_DATABASE"}
+    changed = "build --select state:modified+"
+    assert start("scheduled", **both) == (["run flights", "build"], True)
+    assert start("ci", **both) == (["run flights --changed", changed], False)
+    assert start("merge", **both) == (["deploy flights", "run flights --changed", changed], False)
+    assert start("scheduled", target_database="analytics") == (["build"], False)
+    assert start("scheduled", raw_database="raw") == (["run flights"], False)
 
 
 def test_type_cards_keep_the_environment_chosen_on_the_form(admin, sql, keys):

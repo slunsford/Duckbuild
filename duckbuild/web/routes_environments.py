@@ -595,10 +595,9 @@ def _reconcile_project(ctx: Ctx, env: dict[str, Any]) -> str | None:
 def show_environment(project: str, slug: str, ctx: Operator) -> Response:
     env = _load(ctx.conn, project, slug)
     jobs = ctx.conn.execute(
-        "select j.*, d.name as defer_name,"
+        "select j.*,"
         " (select status::text from runs r where r.job_id = j.id order by r.id desc limit 1) as last_status"
-        " from jobs j left join environments d on d.id = j.defer_environment_id"
-        " where j.environment_id = %s order by j.name",
+        " from jobs j where j.environment_id = %s order by j.name",
         (env["id"],),
     ).fetchall()
     recent = ctx.conn.execute(

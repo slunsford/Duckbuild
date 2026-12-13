@@ -128,49 +128,49 @@ def test_successful_build(worker, sql, keys, repo):
     assert not (worker.settings.work_dir / "runs" / str(run_id)).exists()
 
 
-def test_defer_uses_latest_successful_run(worker, sql, keys):
+def test_a_job_that_compares_defers_to_its_environments_latest_successful_run(worker, sql, keys):
     env_id = make_env(sql, keys)
-    ci_id = make_env(sql, keys, slug="ci")
-    first = runs.enqueue_job(sql, make_job(sql, env_id), "manual")
+    nightly = make_job(sql, env_id)
+    first = runs.enqueue_job(sql, nightly, "manual")
     worker.run_once()
-    second = runs.enqueue_job(
-        sql,
-        make_job(
-            sql, ci_id, name="CI", steps=["build --select state:modified+"], defer_environment_id=env_id
-        ),
-        "ci",
-    )
+    changed = make_job(sql, env_id, name="Merge", steps=["build --select state:modified+"])
+    second = runs.enqueue_job(sql, changed, "git")
     worker.run_once()
 
     run = run_row(sql, second)
     assert run["status"] == "success" and run["defer_run_id"] == first
-    assert f"$ dbt build --select state:modified+ --target ci --state <run {first}> --defer" in log_text(
+    assert f"$ dbt build --select state:modified+ --target prod --state <run {first}> --defer" in log_text(
         sql, second
     )
 
+    # A build that compares nothing reads what's already where it builds.
+    third = runs.enqueue_job(sql, nightly, "manual")
+    worker.run_once()
+    assert run_row(sql, third)["defer_run_id"] is None and "--defer" not in log_text(sql, third)
 
-def test_defer_attaches_the_deferred_to_database(worker, sql, keys):
-    """Unbuilt models resolve to the deferred-to environment's relations, so its database must be attached."""
+
+def test_a_pull_request_defers_and_attaches_its_environments_database(worker, sql, keys):
+    """Unbuilt models resolve to the environment's relations, so its database must be attached."""
     calls = []
     worker.prepare_account = lambda token, target, attachments, work_dir: (
         calls.append([a["alias"] for a in attachments]) or []
     )
     env_id = make_env(sql, keys)
-    ci_id = make_env(sql, keys, slug="ci")
     runs.enqueue_job(sql, make_job(sql, env_id), "manual")
     worker.run_once()
-    # Its own build defers to nothing, so it attaches only what the environment does.
+    # The environment's own build attaches only what the environment does.
     assert calls == [["ingest"]]
 
-    # Another environment's job, deferring to prod.
-    other = runs.enqueue_job(sql, make_job(sql, ci_id, name="CI", defer_environment_id=env_id), "ci")
-    worker.run_once()
-    assert calls[-1] == ["analytics_prod", "ingest"]
-    assert {"path": "md:analytics_prod", "alias": "analytics_prod"} in printed_attachments(sql, other)
-
-    # A pull request's build into a database of its own, deferring to its own environment.
-    pr = runs.enqueue_job(sql, make_job(sql, env_id, name="PR", defer_environment_id=env_id), "ci")
-    sql.execute("update runs set database_override = 'analytics_prod_pr_7' where id = %s", (pr,))
+    # A pull request's build into a database of its own defers, whatever its steps.
+    sql.execute(
+        "insert into pull_requests (project_id, number, title, url, head_sha, state)"
+        " select project_id, 7, 'Faster', 'https://example.com/7', 'abc', 'open' from environments where id = %s",
+        (env_id,),
+    )
+    pr = runs.enqueue_job(sql, make_job(sql, env_id, name="PR"), "ci")
+    sql.execute(
+        "update runs set database_override = 'analytics_prod_pr_7', pr_number = 7 where id = %s", (pr,)
+    )
     worker.run_once()
     assert calls[-1] == ["analytics_prod", "ingest"]
     assert {"path": "md:analytics_prod", "alias": "analytics_prod"} in printed_attachments(sql, pr)
@@ -186,9 +186,8 @@ def printed_attachments(sql, run_id):
 
 
 def test_defer_without_state_runs_without_it(worker, sql, keys):
-    env_id = make_env(sql, keys)
-    ci_id = make_env(sql, keys, slug="ci")
-    run_id = runs.enqueue_job(sql, make_job(sql, ci_id, defer_environment_id=env_id), "ci")
+    job = make_job(sql, make_env(sql, keys), steps=["build --select state:modified+"])
+    run_id = runs.enqueue_job(sql, job, "git")
     worker.run_once()
     assert run_row(sql, run_id)["status"] == "success"
     assert "has no successful run to defer to yet" in log_text(sql, run_id)
@@ -363,12 +362,11 @@ def test_stale_runs_are_reaped(worker, sql, keys):
 
 def test_steps_run_in_order_and_stop_at_the_first_failure(worker, sql, keys, repo):
     env_id = make_env(sql, keys)
-    ci_id = make_env(sql, keys, slug="ci")
     runs.enqueue_job(sql, make_job(sql, env_id), "manual")
-    worker.run_once()  # Gives ci something to defer to.
+    worker.run_once()  # Gives the next run something to defer to.
 
     job = make_job(
-        sql, ci_id, steps=["deps", "source freshness", "build", "test"], defer_environment_id=env_id
+        sql, env_id, name="Changed", steps=["deps", "source freshness", "build -s state:modified+", "test"]
     )
     run_id = runs.enqueue_job(sql, job, "manual")
     set_behaviour(repo, fail_on="build")
@@ -387,8 +385,8 @@ def test_steps_run_in_order_and_stop_at_the_first_failure(worker, sql, keys, rep
     ]
     log = log_text(sql, run_id)
     # Our flags go after nested commands, and only deferrable steps get --state and --defer.
-    assert "$ dbt source freshness --target ci\n" in log + "\n"
-    assert "$ dbt deps --target ci\n" in log + "\n"
+    assert "$ dbt source freshness --target prod\n" in log + "\n"
+    assert "$ dbt deps --target prod\n" in log + "\n"
     defer_lines = [line for line in log.splitlines() if line.startswith("$ ") and "--defer" in line]
     assert len(defer_lines) == 1 and defer_lines[0].startswith("$ dbt build")
     # Results from each step are kept apart, so a model in two steps doesn't collide.

@@ -281,7 +281,6 @@ def test_a_changed_flights_tables_join_the_changed_models(worker, sql, keys, rep
         sql,
         env_id,
         steps=["deploy flights", "run flights --changed", "build --select state:modified+"],
-        defer_environment_id=env_id,
     )
     keep_sources(worker, sql, env_id, job_id)
     says(account, LOADED)

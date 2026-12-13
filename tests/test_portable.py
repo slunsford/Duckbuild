@@ -30,7 +30,6 @@ def build_project(browser, sql) -> None:
         envs["ci"],
         name="PR checks",
         steps=["build --select state:modified+", "test"],
-        defer_environment_id=envs["prod"],
         pr_isolation="schema",
     )
     browser.post(
@@ -98,7 +97,7 @@ def test_export_holds_every_setting_but_no_token(admin, sql):
     assert prod["alert_recipients"] == ["team@example.com"]
     assert doc["alert_recipients"] == ["lead@example.com"]
     (job,) = envs["ci"]["jobs"]
-    assert job["defer_to"] == "prod" and job["pr_isolation"] == "schema"
+    assert "defer_to" not in job and job["pr_isolation"] == "schema"
     assert job["schedules"] == [{"cron": "0 6 * * 1-5", "timezone": "Europe/Paris", "enabled": True}]
     assert job["blackouts"] == [
         {"timezone": "UTC", "days": "weekends", "starts_at": "22:00", "ends_at": "02:00"}

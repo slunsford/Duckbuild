@@ -911,7 +911,7 @@ class Worker:
             others: list[dict[str, Any]] = []
             note = None
             if base_run_id is None:
-                note = "No data diff: the job doesn't defer to an environment with a successful build."
+                note = f"No data diff: {env['name']} has no successful build to compare with."
             else:
                 base = data_diff.load_manifest(
                     artifacts.run_artifacts_dir(self.settings.artifacts_dir, base_run_id) / "manifest.json"
@@ -1766,7 +1766,7 @@ class Worker:
         """What the run's profile attaches: the environment's attachments, and the database it defers to.
 
         With --defer, every model the run doesn't build resolves to the deferred-to environment's relations, by
-        their full name. A pull request builds into a database of its own, and a job can defer to another
+        their full name. A pull request builds into a database of its own, and a custom run can defer to another
         environment, so that database has to be attached too, under its own name (MotherDuck doesn't alias an
         owned database). Only once there's state to defer to, so a database not built yet isn't asked for.
         """
@@ -1796,11 +1796,20 @@ class Worker:
         )
 
     def _defer_environment(self, conn: Conn, run: dict[str, Any]) -> int | None:
-        """The environment a run defers to: its job's, or a custom run's own."""
+        """The environment a run defers to: a job's own, or the one a custom run was told to.
+
+        A job's run needs to only when it's a pull request's, which builds apart from the environment, or when a
+        command picks what to build by comparing with the environment's last build. Any other builds where
+        everything it doesn't build already is.
+        """
         if run["job_id"] is None:
             return run.get("defer_environment_id") if run.get("custom") else None
-        row = conn.execute("select defer_environment_id from jobs where id = %s", (run["job_id"],)).fetchone()
-        return row["defer_environment_id"] if row else None
+        if run["pr_number"] is not None:
+            return run["environment_id"]
+        commands = conn.execute(
+            "select args from run_steps where run_id = %s and kind = 'dbt'", (run["id"],)
+        ).fetchall()
+        return run["environment_id"] if any(steps.compares(c["args"]) for c in commands) else None
 
     def _state_args(self, conn: Conn, run: dict[str, Any], log_writer: process.RunLog) -> list[str]:
         defer_to = self._defer_environment(conn, run)
@@ -2002,8 +2011,7 @@ class Worker:
         its last successful run, and unless the job says not to, the sources that don't come from flights. None when
         there's nothing to build.
 
-        The sources come from the latest successful build's manifest: this environment's, else the one the job
-        defers to. When the tables or the manifest are unknown, the steps run as the job defines them.
+        The sources come from the latest successful build's manifest: this environment's. When the tables or the manifest are unknown, the steps run as the job defines them.
         """
         landed, since = landings.take(conn, run, datetime.now(UTC))
         if since is None:

@@ -87,7 +87,7 @@ def test_picker_shows_with_several_projects_and_pages_follow_it(admin, sql):
     assert "Finance prod" in browser.get("/environments").text
 
 
-def test_a_job_cannot_defer_to_another_projects_environment(admin, sql):
+def test_a_job_cannot_move_to_another_projects_environment(admin, sql):
     browser, _ = admin
     add_project(browser)
     browser.post("/projects/finance/environments", data={**ENV, "slug": "fin", "name": "Fin"})
@@ -95,12 +95,9 @@ def test_a_job_cannot_defer_to_another_projects_environment(admin, sql):
     fin_env = sql.execute("select id from environments where slug = 'fin'").fetchone()["id"]
     response = browser.post(
         "/main/prod/jobs",
-        data={"name": "Nightly", "steps": ["build"], "enabled": "on", "defer_environment_id": str(fin_env)},
+        data={"name": "Nightly", "steps": ["build"], "enabled": "on", "environment_id": str(fin_env)},
     )
-    assert (
-        response.status_code == 422
-        and "Defer to an environment in this project that builds with dbt." in response.text
-    )
+    assert response.status_code == 422 and "Choose an environment in this project." in response.text
 
 
 def test_merges_and_releases_only_start_the_projects_own_jobs(sql, keys):

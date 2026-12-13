@@ -115,9 +115,9 @@ def _environment(call: Call, needs: str | None = None) -> dict[str, Any]:
 def _job(call: Call, job_id: int) -> dict[str, Any]:
     job = call.conn.execute(
         "select j.*, e.slug as environment_slug, e.name as environment_name, e.project_id, e.ref_kind::text as ref_kind,"
-        " p.slug as project_slug, d.slug as defer_slug"
+        " p.slug as project_slug"
         " from jobs j join environments e on e.id = j.environment_id join projects p on p.id = e.project_id"
-        " left join environments d on d.id = j.defer_environment_id where j.id = %s",
+        " where j.id = %s",
         (job_id,),
     ).fetchone()
     if job is None or not call.identity.sees(job["project_id"]):
@@ -560,7 +560,6 @@ def get_job(call: Call) -> dict[str, Any]:
         "type": job_types.label(job) or "Scheduled",
         "enabled": job["enabled"],
         "steps": [_shown_step(line) for line in steps.lines(job["steps"])],
-        "defers_to": job["defer_slug"],
         "triggers": {
             "pull_requests": job["on_pull_request"],
             "pull_request_builds_into": job["pr_isolation"] if job["on_pull_request"] else None,
@@ -1450,13 +1449,9 @@ JOB_PROPERTIES = {
         ],
     },
     "enabled": {"type": "boolean"},
-    "defer_to": {
-        "type": ["string", "null"],
-        "description": "An environment's slug in the same project, or null.",
-    },
     "on_pull_request": {
         "type": "boolean",
-        "description": "Run on pull requests (CI). A job starts one way: on_pull_request and"
+        "description": "Run on pull requests (CI), in an environment that follows a branch. A job starts one way: on_pull_request and"
         " on_merges_and_releases can't both be set, and a job with either has no schedules.",
     },
     "pull_request_builds_into": {"type": "string", "enum": ["database", "schema"]},
@@ -1494,25 +1489,15 @@ SCHEDULE_ITEM = {
 }
 
 
-def _job_form(call: Call, current: dict[str, Any], environment_id: int, project_id: int) -> FormData:
+def _job_form(call: Call, current: dict[str, Any], environment_id: int) -> FormData:
     """The job form, as the UI would post it: current values with the call's changes on top."""
     get = call.args.get
-    defer = get("defer_to", current.get("defer_slug"))
-    defer_id = ""
-    if defer:
-        row = call.conn.execute(
-            "select id from environments where project_id = %s and slug = %s", (project_id, defer)
-        ).fetchone()
-        if row is None:
-            raise ToolError("invalid", f"defer_to: there's no environment {defer} in this project.")
-        defer_id = str(row["id"])
     lines = get("steps", steps.lines(current.get("steps") or []))
     if not isinstance(lines, list) or not all(isinstance(s, str) for s in lines):
         raise ToolError("invalid", "steps should be a list of text.")
     pairs: list[tuple[str, str | UploadFile]] = [
         ("environment_id", str(environment_id)),
         ("name", str(get("name", current.get("name", "")))),
-        ("defer_environment_id", defer_id),
         ("pr_isolation", str(get("pull_request_builds_into", current.get("pr_isolation", "database")))),
         ("diff_samples", str(get("diff_sample_rows", current.get("diff_samples", 20)))),
         *[("steps", s) for s in lines],
@@ -1568,7 +1553,7 @@ def _schedule_items(call: Call, key: str) -> list[dict[str, Any]]:
 )
 def create_job(call: Call) -> dict[str, Any]:
     env = _environment(call)
-    form = _job_form(call, {}, env["id"], env["project_id"])
+    form = _job_form(call, {}, env["id"])
     values, errs = validate_job(form, env["id"])
     check_job(call.conn, env["project_id"], values, errs)
     if errs:
@@ -1599,7 +1584,7 @@ def create_job(call: Call) -> dict[str, Any]:
     "update_job",
     "admin",
     "Change a Job",
-    "Change a job's name, steps, triggers, what it defers to, or which environment it's in (in the same project),"
+    "Change a job's name, steps, triggers, or which environment it's in (in the same project),"
     " and add, change or remove its schedules. Only what's given changes. Returns what changed.",
     {
         "job_id": JOB_ID,
@@ -1633,10 +1618,8 @@ def update_job(call: Call) -> dict[str, Any]:
                 "invalid", f"environment: there's no environment {call.text('environment')} in this project."
             )
         environment_id = row["id"]
-    values, errs = validate_job(
-        _job_form(call, job, environment_id, job["project_id"]), job["environment_id"]
-    )
-    check_job(call.conn, job["project_id"], values, errs)
+    values, errs = validate_job(_job_form(call, job, environment_id), job["environment_id"])
+    check_job(call.conn, job["project_id"], values, errs, job)
     check_schedules_allowed(call.conn, job["id"], values, errs, call.args.get("remove_schedules"))
     if errs:
         raise _form_errors(errs)
@@ -2165,6 +2148,30 @@ def move_to_environment(call: Call) -> dict[str, Any]:
         "moved": moved,
         "result": f"Moved to {to['name']}. They're {then}, from its {_follows(to)}.",
         "url": _url(call, f"/{env['project_slug']}/{to['slug']}"),
+    }
+
+
+@tool(
+    "delete_job",
+    "admin",
+    "Delete a Job",
+    "Delete a job, with its schedules. Its past runs stay in the run history; pause_job stops it and keeps it."
+    " confirm must be the job's name.",
+    {
+        "job_id": JOB_ID,
+        "confirm": {"type": "string", "description": "The job's name again.", "examples": ["Nightly Build"]},
+    },
+    ("job_id", "confirm"),
+    read_only=False,
+    destructive=True,
+)
+def delete_job(call: Call) -> dict[str, Any]:
+    job = _job(call, call.required_number("job_id"))
+    _confirm(call, job["name"], "the job's name")
+    operations.delete_job(call.conn, job, call.actor_id, call.via)
+    return {
+        "job_id": job["id"],
+        "result": f"Deleted {job['name']} from {job['environment_name']}. Its past runs are kept.",
     }
 
 

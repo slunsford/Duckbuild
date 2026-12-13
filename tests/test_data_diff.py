@@ -365,7 +365,6 @@ def local_diff(token, entries, work_dir, should_stop, reads):
 
 def deferred_ci_job(sql, keys, worker):
     env_id, job_id = ci_job(sql, keys)
-    sql.execute("update jobs set defer_environment_id = %s where id = %s", (env_id, job_id))
     base_run = runs.enqueue_job(sql, make_job(sql, env_id), "manual")
     sql.execute("update runs set status = 'success' where id = %s", (base_run,))
     state = artifacts.run_artifacts_dir(worker.settings.artifacts_dir, base_run)
@@ -467,7 +466,7 @@ def test_the_environments_build_is_dated_by_the_last_run_that_built_the_model(
     assert len(seen) == 1 and "skip_time_columns" not in seen[0]
 
 
-def test_a_job_that_does_not_defer_has_no_diff_to_make(app, sql, keys, worker, hub, github_setup, repo):
+def test_an_environment_with_no_build_gives_no_diff_to_make(app, sql, keys, worker, hub, github_setup, repo):
     ci_job(sql, keys)
     called = []
     worker.run_diff = lambda *a: called.append(a) or []
@@ -476,7 +475,11 @@ def test_a_job_that_does_not_defer_has_no_diff_to_make(app, sql, keys, worker, h
     worker.run_once()
     run = sql.execute("select id from runs where pr_number = 7").fetchone()
     diff = diffs.load(sql, run["id"])
-    assert diff["status"] == "skipped" and "doesn't defer" in diff["note"] and not called
+    assert (
+        diff["status"] == "skipped"
+        and "has no successful build to compare with" in diff["note"]
+        and not called
+    )
     assert run_row(sql, run["id"])["status"] == "success"
 
 
@@ -543,7 +546,7 @@ def test_a_job_keeps_as_many_sample_rows_as_it_says(duck):
 
 def test_the_ci_job_form_sets_the_sample_rows(admin, sql):
     browser, _ = admin
-    browser.post("/projects/main/environments", data=ENV)
+    browser.post("/projects/main/environments", data=ENV | {"ref_kind": "branch", "ref_name": "main"})
     form = {
         "name": "PR build",
         "steps": ["build"],
@@ -558,7 +561,7 @@ def test_the_ci_job_form_sets_the_sample_rows(admin, sql):
 
 def test_the_ci_job_form_sets_whether_time_based_columns_are_skipped(admin, sql):
     browser, _ = admin
-    browser.post("/projects/main/environments", data=ENV)
+    browser.post("/projects/main/environments", data=ENV | {"ref_kind": "branch", "ref_name": "main"})
     form = {
         "name": "PR build",
         "steps": ["build"],

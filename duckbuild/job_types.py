@@ -1,9 +1,10 @@
-"""Starting points for the New job form: a type fills in the steps, trigger and defer target.
+"""Starting points for the New job form: a type fills in the steps and trigger.
 
-A merge or release job ships the whole pipeline: it deploys the environment's flights and runs the ones that changed,
-builds, and in production publishes guides and dives. A CI job runs the flights a pull request changes. CI and merge jobs build only what changed, so both start from `state:modified+` and defer to
-their own environment. Its latest successful run, which a pull request never is, supplies the
-state to compare against, and unbuilt models resolve to its normal target database.
+A scheduled job runs the environment's flights, if it has any, and builds. A merge or release job ships the whole
+pipeline: it deploys the environment's flights and runs the ones that changed, builds, and in production publishes
+guides and dives. A CI job runs the flights a pull request changes. CI and merge jobs build only what changed, so both
+start from `state:modified+`. Their environment's latest successful run, which a pull request never is, supplies the
+state to compare against, and unbuilt models resolve to its target database.
 """
 
 import re
@@ -42,8 +43,16 @@ def git_kind(env: dict[str, Any] | None) -> str | None:
 
 
 def fitting(kind: str, env: dict[str, Any]) -> str:
-    """The type to offer: a merge asked for on an environment that gets releases is a release, and the other way."""
+    """The type to offer: a merge asked for on an environment that gets releases is a release, and the other way. One
+    that gets releases has no CI jobs, since no pull request merges into it."""
+    if kind == CI:
+        return CI if takes_pull_requests(env) else SCHEDULED
     return (git_kind(env) or kind) if kind in (MERGE, RELEASE) else kind
+
+
+def takes_pull_requests(env: dict[str, Any]) -> bool:
+    """Whether an environment follows a branch, which is what a pull request merges into."""
+    return git_kind(env) != RELEASE
 
 
 def shipping_steps(env: dict[str, Any]) -> list[str]:
@@ -64,11 +73,11 @@ def _builds(env: dict[str, Any]) -> bool:
 def starting_values(kind: str, env: dict[str, Any]) -> dict[str, Any]:
     """The New job form's values for a type. An unknown type is a scheduled job."""
     base: dict[str, Any] = {
-        "steps": ["build"]
-        if env.get("target_database")
-        else ["run flights"]
-        if env.get("raw_database")
-        else shipping_steps(env),
+        "steps": [
+            *(["run flights"] if env.get("raw_database") else []),
+            *(["build"] if env.get("target_database") else []),
+        ]
+        or shipping_steps(env),
         "enabled": True,
         "pr_isolation": "database",
         "diff_samples": 20,
@@ -90,7 +99,6 @@ def starting_values(kind: str, env: dict[str, Any]) -> dict[str, Any]:
                 CHANGED_ONLY,
             ],
             "on_pull_request": True,
-            "defer_environment_id": env["id"],
         }
     if kind in (MERGE, RELEASE):
         return {
@@ -98,9 +106,9 @@ def starting_values(kind: str, env: dict[str, Any]) -> dict[str, Any]:
             "name": "Merge Job" if fitting(kind, env) == MERGE else "Release Job",
             "steps": shipping_steps(env),
             "on_merges_and_releases": True,
-            "defer_environment_id": env["id"] if env.get("target_database") else None,
         }
-    return base
+    # One that runs flights builds what they loaded.
+    return {**base, "landed_only": bool(env.get("raw_database") and env.get("target_database"))}
 
 
 def label(job: dict[str, Any]) -> str | None:

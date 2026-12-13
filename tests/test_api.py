@@ -317,6 +317,11 @@ def test_an_admin_token_changes_jobs_and_environments(app, admin, sql):
     dup = call(client, "create_job", environment="prod", name="Hourly", steps=["build"])
     assert dup.status_code == 409
 
+    # Pull requests merge into a branch, so a CI job can't be where releases go.
+    refused = call(client, "update_job", job_id=job["id"], on_pull_request=True)
+    assert refused.status_code == 400 and "follows a branch" in refused.json()["error"]["message"]
+    sql.execute("update environments set ref_kind = 'branch', ref_name = 'main' where slug = 'prod'")
+
     changed = call(
         client,
         "update_job",
@@ -327,6 +332,12 @@ def test_an_admin_token_changes_jobs_and_environments(app, admin, sql):
     ).json()
     assert changed["steps"] == ["dbt seed", "dbt build"] and changed["triggers"]["pull_requests"]
     assert changed["schedules"] == [] and any("removed schedule" in c for c in changed["changed"])
+
+    # Deleting a job takes its name again.
+    assert call(client, "delete_job", job_id=job["id"], confirm="Nightly").status_code == 400
+    gone = call(client, "delete_job", job_id=job["id"], confirm="Hourly")
+    assert gone.status_code == 200 and "past runs are kept" in gone.json()["result"]
+    assert call(client, "get_job", job_id=job["id"]).status_code == 404
 
     env = call(
         client,
@@ -894,6 +905,7 @@ def test_every_result_matches_its_output_schema(app, admin, sql, monkeypatch):
         ),
         ("move_to_environment", {"environment": "guides", "what": "guides", "to": "dives"}),
         ("delete_project", {"project": "empty", "confirm": "empty"}),
+        ("delete_job", {"job_id": job, "confirm": "Nightly build"}),
         ("delete_environment", {"environment": "guides", "confirm": "guides"}),
         ("delete_connection", {"connection": "Spare", "confirm": "Spare"}),
     ]

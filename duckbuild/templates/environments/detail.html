@@ -17,13 +17,12 @@
   </header>
   {% if jobs %}
   <table class="data-table">
-    <thead><tr><th>Job</th><th>Steps</th><th>Defers To</th><th>Last Run</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+    <thead><tr><th>Job</th><th>Steps</th><th>Last Run</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
     <tbody>
       {% for j in jobs %}
       <tr {% if not j.enabled %}class="is-disabled"{% endif %}>
         <td class="card-head"><a href="/jobs/{{ j.id }}">{{ j.name }}</a>{% if not j.enabled %} <span class="status status-muted"><i class="fa-solid fa-pause" aria-hidden="true"></i>Disabled</span>{% endif %}</td>
         <td data-label="Steps">{% if j.steps[0].startswith("dbt ") %}<code>{{ j.steps[0] }}</code>{% else %}{{ j.steps[0] }}{% endif %}{% if j.steps|length > 1 %} <span class="muted">+ {{ j.steps|length - 1 }} more</span>{% endif %}</td>
-        <td data-label="Defers To">{{ j.defer_name or "—" }}</td>
         <td data-label="Last Run">{% if j.last_status %}{{ run_status(j.last_status) }}{% else %}<span class="muted">Never</span>{% endif %}</td>
         <td class="row-actions">
           {% if ctx.can("operator") %}<form method="post" action="/jobs/{{ j.id }}/run"><button class="button button-small button-icon" aria-label="Run Now" title="Run Now"><i class="fa-solid fa-play" aria-hidden="true"></i></button></form>{% endif %}

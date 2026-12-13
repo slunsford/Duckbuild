@@ -75,7 +75,6 @@ def export(conn: Conn, project_id: int) -> dict[str, Any]:
         " where e.project_id = %s order by e.production desc, e.slug",
         (project_id,),
     ).fetchall()
-    slugs = {e["id"]: e["slug"] for e in envs}
     layer = semantic.settings_for(conn, project_id)
     history_environment = conn.execute(
         "select e.slug from projects p join environments e on e.id = p.history_environment_id where p.id = %s",
@@ -93,7 +92,7 @@ def export(conn: Conn, project_id: int) -> dict[str, Any]:
             "select name, organization, username from connections where id = any(%s) order by name",
             (used,),
         ).fetchall(),
-        "environments": [_export_environment(conn, e, slugs) for e in envs],
+        "environments": [_export_environment(conn, e) for e in envs],
         "local_development": _export_local(conn, project_id),
         "semantic_layer": {
             "environment": layer["environment_slug"],
@@ -120,7 +119,7 @@ def _export_local(conn: Conn, project_id: int) -> dict[str, Any] | None:
     }
 
 
-def _export_environment(conn: Conn, env: dict[str, Any], slugs: dict[int, str]) -> dict[str, Any]:
+def _export_environment(conn: Conn, env: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {k: env[k] for k in ENVIRONMENT_FIELDS}
     out["production"] = env["production"]
     out["for_viewers"] = env["for_viewers"]
@@ -164,7 +163,6 @@ def _export_environment(conn: Conn, env: dict[str, Any], slugs: dict[int, str]) 
         {
             **{k: j[k] for k in JOB_FIELDS},
             "steps": steps.lines(j["steps"]),
-            "defer_to": slugs.get(j["defer_environment_id"]),
             "schedules": conn.execute(
                 "select cron, timezone, enabled from job_schedules where job_id = %s order by id", (j["id"],)
             ).fetchall(),
@@ -548,7 +546,6 @@ def _check_job(check: _Checker, j: dict[str, Any], env_where: str) -> dict[str, 
         blackouts.append({"timezone": timezone, "days": days, "starts_at": start, "ends_at": end})
     return {
         "values": values,
-        "defer_to": j.get("defer_to"),
         "schedules": found,
         "blackouts": blackouts,
         "recipients": _check_recipients(check, j, where),
@@ -569,17 +566,7 @@ def _check_recipients(check: _Checker, parent: dict[str, Any], where: str) -> li
 def _resolve_references(
     conn: Conn, check: _Checker, env: dict[str, Any], by_slug: dict[str, Any], exported_slug: Any
 ) -> None:
-    """Point defer and reads-from at environments by slug: in the file, or for reads-from, in another project here."""
-    where = f"Environment {env['values']['slug']}"
-    for job in env["jobs"]:
-        target = job["defer_to"]
-        if target is None:
-            continue
-        if target not in by_slug or not by_slug[target]["values"]["target_database"]:
-            check.problem(
-                where,
-                f"job {job['values']['name']} defers to {target}, which isn't an environment in the file with a target database.",
-            )
+    """Point what an environment reads at environments by slug: in the file, or in another project here."""
     env["warning"] = _resolve_sources(
         conn, check, env["values"]["name"], [("it", s) for s in env["sources"]], by_slug, exported_slug
     )
@@ -797,15 +784,14 @@ def _fill_environment(conn: Conn, env: dict[str, Any], env_ids: dict[str, int]) 
     for job in env["jobs"]:
         v = job["values"]
         created = conn.execute(
-            "insert into jobs (environment_id, name, steps, defer_environment_id, enabled, schedules_paused,"
+            "insert into jobs (environment_id, name, steps, enabled, schedules_paused,"
             " on_pull_request, pr_isolation, diff_samples, diff_skip_time_columns, on_merges_and_releases,"
             " landed_only, other_sources)"
-            " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id",
+            " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id",
             (
                 row["id"],
                 v["name"],
                 Jsonb([steps.record(line) for line in v["steps"]]),
-                env_ids.get(job["defer_to"]) if job["defer_to"] else None,
                 v["enabled"],
                 v["schedules_paused"],
                 v["on_pull_request"],
