@@ -222,7 +222,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(routes_environments.legacy)
     app.include_router(routes_local.router)
     app.include_router(routes_local.developing)
-    # Before the runs' own pages, or /runs/{run_id} would take /runs/flights.
+    # Before the runs' own pages, which share /runs/ with a deleted flight's runs.
     app.include_router(routes_flights.router)
     app.include_router(routes_runs.router)
     app.include_router(routes_tasks.router)

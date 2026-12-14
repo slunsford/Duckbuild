@@ -218,8 +218,6 @@ def test_flight_runs_outlive_their_flight_and_environment(worker, sql, keys, rep
     assert sql.execute("select count(*) as n from flights").fetchone()["n"] == 0
     row = sql.execute("select flight_id, flight_name, environment_name from flight_runs").fetchone()
     assert row == {"flight_id": None, "flight_name": "orders", "environment_name": "Ingest"}
-    listed = browser.get("/runs/flights").text
-    assert f"/runs/flights/{run_id}" in listed and "orders" in listed
     page = browser.get(f"/runs/flights/{run_id}").text
     assert "loaded" in page and "orders" in page and "Ingest" in page
 

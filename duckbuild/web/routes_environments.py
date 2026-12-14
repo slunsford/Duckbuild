@@ -112,7 +112,9 @@ def _validate_flight_deploys(values: dict[str, Any], errs: dict[str, str]) -> No
             errs[name] = message
 
 
-def validate(form: dict[str, str]) -> tuple[dict[str, Any], dict[str, str]]:
+def validate(form: dict[str, str], *, existing: bool = False) -> tuple[dict[str, Any], dict[str, str]]:
+    """Check an environment's settings. An existing one's slug can't change, so it's kept even if the app has since
+    taken the word for a page of its own."""
     values: dict[str, Any] = {k: (form.get(k) or "").strip() for k in FIELDS}
     # What BI reads is what dbt builds, so only an environment that builds can be shown to viewers.
     values["for_viewers"] = bool(values["target_database"]) and form.get("for_viewers") in ("on", "true")
@@ -121,7 +123,7 @@ def validate(form: dict[str, str]) -> tuple[dict[str, Any], dict[str, str]]:
     errs: dict[str, str] = {}
     if not SLUG.match(values["slug"]):
         errs["slug"] = "Lowercase letters, digits, - and _, starting with a letter."
-    elif values["slug"] in RESERVED_SLUGS:
+    elif values["slug"] in RESERVED_SLUGS and not existing:
         errs["slug"] = "This word is used by one of the app's own pages, so it can't be a slug."
     if not values["name"]:
         errs["name"] = "Required."
@@ -758,7 +760,7 @@ async def update_environment(project: str, slug: str, ctx: Admin) -> Response:
     data = await ctx.request.form()
     form = {k: str(v) for k, v in data.items()}
     # Its slug is fixed when it's created: too much is named after it.
-    values, errs = validate({**form, "slug": env["slug"]})
+    values, errs = validate({**form, "slug": env["slug"]}, existing=True)
     read_sources(data, ctx.conn, values, env["project_id"], errs, env["id"])
     read_flight_config(data, values, errs)
     for field, problem in in_use_problems(ctx.conn, env, values).items():

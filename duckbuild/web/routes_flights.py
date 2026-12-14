@@ -13,7 +13,7 @@ from duckbuild.web.context import Admin, Ctx, NotFound, Operator
 from duckbuild.web.routes_alerts import recipients_for
 from duckbuild.web.routes_schedules import _posted_schedule
 
-# The Deploy page's Flights tab, at /runs/flights.
+# The Deploy page's Flights tab, and the runs of flights that have been deleted.
 router = APIRouter()
 # At /<project>/<environment>/…; included with the other environment pages.
 scoped = APIRouter(prefix="/{project}")
@@ -57,85 +57,34 @@ def left_behind(conn: Conn, env: dict[str, Any]) -> list[dict[str, Any]]:
     return found
 
 
-# The flight runs list's status choices, as flights/detail.html labels them.
-FLIGHT_RUN_STATUSES = {
-    "requested": "Starting",
-    "pending": "Pending",
-    "running": "Running",
-    "succeeded": "Succeeded",
-    "failed": "Failed",
-    "interrupted": "Interrupted",
-    "cancelled": "Cancelled",
-    "error": "Didn't Start",
-}
-
-# What the filter on the flight runs list matches each word against: the run's number (with or without #), its
-# flight, its environment, and who started it, in MotherDuck or in Duckbuild.
-FLIGHT_RUN_MATCHES = (
-    "(ltrim(w, '#') = r.run_number::text"
-    " or r.flight_name ilike '%%' || w || '%%' or r.environment_name ilike '%%' || w || '%%'"
-    " or r.started_by ilike '%%' || w || '%%' or u.display_name ilike '%%' || w || '%%')"
-)
-
-
-@router.get("/runs/flights")
-def list_flight_runs(
-    ctx: Operator, environment: str | None = None, before: int | None = None, q: str = "", status: str = ""
-) -> Response:
-    """Every run of the project's flights, newest first, 50 at a time: in one environment, with a status, or whose
-    number, flight, environment or starter has every word typed in the filter. A run stays in the environment it ran
-    in, after the flight moves and after either is deleted."""
+@router.get("/flights")
+def list_flights(ctx: Operator, environment: str | None = None) -> Response:
+    """Every flight across the project's environments, with when it runs next and how it last went."""
     if not ctx.has_flights:
-        # The tab is only there while the project has flights or runs of them, e.g. after switching projects.
+        # The tab is only there while the project has flights, e.g. after switching projects.
         return RedirectResponse("/runs", status_code=303)
-    # Those that have flights now, then the deleted ones that have runs.
     environments = ctx.conn.execute(
-        "select slug, name, production, false as gone from environments"
-        " where project_id = %(p)s and raw_database is not null"
-        " union all select x.environment_slug, max(x.environment_name),"
-        "  coalesce(bool_or(e.production), false), true"
-        " from flight_runs x left join environments e on e.project_id = x.project_id and e.slug = x.environment_slug"
-        " where x.project_id = %(p)s and e.raw_database is null group by x.environment_slug"
-        " order by gone, production desc, name",
-        {"p": ctx.project_id},
+        "select id, slug, name, production from environments e where project_id = %s and (raw_database is not null"
+        " or exists (select 1 from flights f where f.environment_id = e.id)) order by production desc, name",
+        (ctx.project_id,),
     ).fetchall()
-    status = status if status in FLIGHT_RUN_STATUSES else ""
-    rows = ctx.conn.execute(
-        "select r.*, f.name as now_name, fe.slug as now_slug, e.slug, p.slug as project_slug"
-        " from flight_runs r join projects p on p.id = r.project_id left join flights f on f.id = r.flight_id"
-        " left join environments fe on fe.id = f.environment_id"
-        " left join environments e on e.project_id = r.project_id and e.slug = r.environment_slug"
-        " left join users u on u.id = r.requested_by"
-        " where r.project_id = %(project)s and (%(env)s::text is null or r.environment_slug = %(env)s)"
-        " and (%(before)s::bigint is null or r.id < %(before)s) and (%(status)s = '' or r.status = %(status)s)"
-        # A run without a number or a starter has nulls there, which must count as no match.
-        f" and not exists (select 1 from unnest(%(words)s::text[]) w where not coalesce({FLIGHT_RUN_MATCHES}, false))"
-        " order by r.id desc limit 50",
-        {
-            "env": environment,
-            "before": before,
-            "project": ctx.project_id,
-            "status": status,
-            "words": q.split(),
-        },
-    ).fetchall()
-    for r in rows:
-        r["flight_url"] = (
-            flight_url({"name": r["now_name"]}, ctx.env_path(r["project_slug"], r["now_slug"]))
-            if r["now_name"]
-            else None
-        )
-        r["url"] = f"{r['flight_url']}/runs/{r['id']}" if r["flight_url"] else f"/runs/flights/{r['id']}"
+    rows = [
+        f
+        for e in sorted(environments, key=lambda e: e["name"].lower())
+        if environment in (None, e["slug"])
+        for f in environment_flights(ctx.conn, e["id"])
+    ]
+    for f in rows:
+        f["url"] = flight_url(f, ctx.env_path(f["project_slug"], f["slug"]))
+    project = ctx.conn.execute("select flights_dir from projects where id = %s", (ctx.project_id,)).fetchone()
+    assert project is not None
     return ctx.render(
         "flights/list.html",
-        runs=rows,
-        environment=environment,
+        flights_dir=project["flights_dir"],
+        flights=rows,
         environments=environments,
-        older=rows[-1]["id"] if len(rows) == 50 else None,
-        active=any(r["status"] in flights.ACTIVE for r in rows),
-        q=q,
-        status=status,
-        statuses=FLIGHT_RUN_STATUSES,
+        environment=environment,
+        active=any(f["last_status"] in flights.ACTIVE for f in rows),
     )
 
 

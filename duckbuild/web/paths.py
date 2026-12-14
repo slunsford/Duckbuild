@@ -19,7 +19,8 @@ from duckbuild.db import Conn
 from duckbuild.web.context import PROJECT_COOKIE, login_url
 
 # The app's own top-level paths. A project's or an environment's slug can't be one of these, or its pages
-# would be shadowed by (or shadow) the app's own.
+# would be shadowed by (or shadow) the app's own. An environment that had its slug before the app did keeps it, at its
+# full path (Ctx.env_path).
 RESERVED_SLUGS = frozenset(
     {
         "account",
@@ -33,6 +34,7 @@ RESERVED_SLUGS = frozenset(
         "docs",
         "environments",
         "favicon",
+        "flights",
         "healthz",
         "internal",
         "invite",

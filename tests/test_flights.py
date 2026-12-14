@@ -752,23 +752,21 @@ def test_a_deploy_reminds_its_recipients_to_schedule_new_flights(worker, sql, ke
     assert alerts.on_new_flights(sql, second, "http://x") is None
 
 
-def test_the_flights_tab_lists_every_flight_run(admin, sql, keys):
+def test_the_flights_tab_lists_flights_as_the_jobs_tab_lists_jobs(admin, sql, keys):
     browser, _ = admin
     make_env(sql, keys)
-    # A project without a flights environment has no Flights tab.
-    assert 'href="/runs/flights"' not in browser.get("/runs").text
-    assert 'href="/runs/flights"' not in browser.get("/palette").text
-    assert browser.get("/runs/flights", follow_redirects=False).headers["location"] == "/runs"
+    # A project without flights has no Flights tab.
+    assert 'href="/flights"' not in browser.get("/runs").text
+    assert 'href="/flights"' not in browser.get("/palette").text
+    assert browser.get("/flights", follow_redirects=False).headers["location"] == "/runs"
     ingest_id = flights_env(sql, keys)
-    # With one flights environment, runs don't say which.
-    page = browser.get("/runs/flights").text
-    assert "No flight runs yet." in page and "<th>Environment</th>" not in page
-    assert '<a class="button" href="/ingest#flights">' in page
+    page = browser.get("/flights").text
+    assert "No flights deployed yet." in page and "Filter by Environment" not in page
     events_id = flights_env(
         sql, keys, slug="events", name="Events", raw_database="events", source_name="events"
     )
     ids = {}
-    for env_id, name in ((ingest_id, "orders"), (events_id, "clicks")):
+    for env_id, name in ((ingest_id, "orders"), (ingest_id, "stock"), (events_id, "clicks")):
         ids[name] = sql.execute(
             "insert into flights (environment_id, name, path, flight_id) values (%s, %s, %s, %s) returning id",
             (env_id, name, f"flights/{name}", str(uuid.uuid4())),
@@ -783,25 +781,29 @@ def test_the_flights_tab_lists_every_flight_run(admin, sql, keys):
         " returning id",
         (ids["clicks"],),
     ).fetchone()["id"]
+    sql.execute("insert into flight_schedules (flight_id, cron) values (%s, '0 6 * * *')", (ids["orders"],))
+    sql.execute(
+        "insert into flight_schedules (flight_id, cron, enabled) values (%s, '0 6 * * *', false)",
+        (ids["stock"],),
+    )
 
-    def listed(query):
-        page = browser.get(f"/runs/flights?{query}").text
-        return {int(n) for n in re.findall(r'/flights/\w+/runs/(\d+)">#', page)}
+    def rows(query=""):
+        page = browser.get(f"/flights{query}").text
+        return {
+            re.search(r"/flights/(\w+)\"", row).group(1): row
+            for row in page.split("<tbody>")[1].split("</tbody>")[0].split("<tr")[1:]
+        }
 
-    page = browser.get("/runs/flights").text
-    assert 'href="/runs/flights" aria-current="page"' in page
-    assert "<th>Environment</th>" in page and '<a class="button" href="/ingest#flights">' not in page
-    assert 'href="/runs" aria-current="page"' not in page
-    assert listed("") == {orders, clicks}
-    assert listed("environment=events") == {clicks}
-    assert listed("status=failed") == {clicks}
-    assert listed("q=orders") == {orders}
-    assert listed("q=%237") == {orders}
-    assert listed("q=ingest_sa") == {orders}
-    assert listed("q=events+orders") == set()
-    assert listed("status=nope") == {orders, clicks}
-    assert "No flight runs match." in browser.get("/runs/flights?q=nothing").text
-    assert 'href="/runs/flights"' in browser.get("/palette").text
+    page = browser.get("/flights").text
+    assert 'href="/flights" aria-current="page"' in page and 'href="/runs" aria-current="page"' not in page
+    listed = rows()
+    assert list(listed) == ["clicks", "orders", "stock"]
+    assert f"/ingest/flights/orders/runs/{orders}" in listed["orders"] and "<time" in listed["orders"]
+    assert "Paused" in listed["stock"] and "Never" in listed["stock"]
+    assert f"/runs/{clicks}" in listed["clicks"] and "Not Scheduled" in listed["clicks"]
+    assert 'action="/events/flights/clicks/run"' in listed["clicks"]
+    assert list(rows("?environment=ingest")) == ["orders", "stock"]
+    assert 'href="/flights"' in browser.get("/palette").text
     # With two, the dashboard says which environment each flight is in.
     sql.execute(
         "update flights set alert_state = 'failing', failing_since_id = %s where id = %s",
@@ -809,3 +811,36 @@ def test_the_flights_tab_lists_every_flight_run(admin, sql, keys):
     )
     page = " ".join(browser.get("/").text.split())
     assert '<span class="muted">flight in Events</span>' in page
+
+
+def test_an_environment_called_flights_keeps_its_pages_beside_the_tab(admin, sql, keys):
+    """Its slug is from before the app had a page at /flights, so its own pages are at the full path."""
+    browser, _ = admin
+    env_id = flights_env(sql, keys, slug="flights", name="Flights")
+    sql.execute(
+        "insert into flights (environment_id, name, path, flight_id) values (%s, 'orders', 'flights/orders', %s)",
+        (env_id, str(uuid.uuid4())),
+    )
+    page = browser.get("/flights").text
+    assert 'href="/main/flights"' in page and 'href="/main/flights/flights/orders"' in page
+    assert "<h1>Flights" in browser.get("/main/flights").text
+    assert "orders" in browser.get("/main/flights/flights/orders").text
+    form = browser.get("/main/flights/settings").text
+    assert 'action="/main/flights"' in form
+    # Its settings still save, though a new environment can't take the word.
+    from tests.test_api import ENV
+
+    data = {
+        **ENV,
+        "slug": "flights",
+        "name": "Old Flights",
+        "raw_database": "ingest",
+        "source_name": "ingest",
+    }
+    saved = browser.post("/main/flights", data=data, follow_redirects=False)
+    assert "own pages, so it can" not in saved.text
+    assert saved.status_code == 303 and saved.headers["location"].startswith("/main/flights/settings")
+    made = browser.post("/projects/main/environments", data={**data, "name": "Another"})
+    assert made.status_code == 422 and "own pages, so it can" in made.text
+    assert browser.post("/main/flights/delete", data={"confirm": "flights"}).status_code == 200
+    assert sql.execute("select count(*) as n from environments where slug = 'flights'").fetchone()["n"] == 0

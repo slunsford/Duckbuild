@@ -1921,7 +1921,7 @@ def update_environment(call: Call) -> dict[str, Any]:
         if a.get("deploy_without_snapshot", env["deploy_without_snapshot"])
         else "",
     }
-    values, errs = environments.validate(form)
+    values, errs = environments.validate(form, existing=True)
     errs = {**environments.in_use_problems(call.conn, env, values), **errs}
     if errs:
         raise _form_errors(errs)

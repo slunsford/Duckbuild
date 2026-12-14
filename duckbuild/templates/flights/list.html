@@ -1,63 +1,38 @@
 {% extends "base.html" %}
 {% from "_macros.html" import datetime, deploy_header, live_region with context %}
-{% from "_status.html" import environment_icon, flight_status, flight_trigger %}
+{% from "_status.html" import environment_icon, flight_status %}
 {% block title %}Flights{% endblock %}
 {% block content %}
-{#- With one environment, its flights and their settings are a button away. #}
-{% if environments|length == 1 and not environments[0].gone %}{% set only = environments[0] %}
-{% call deploy_header("/runs/flights") %}<a class="button" href="{{ env_url(ctx.project.slug, only.slug) }}#flights"><i class="fa-solid fa-layer-group" aria-hidden="true"></i>{{ only.name }}</a>{% endcall %}
-{% else %}{{ deploy_header("/runs/flights") }}{% endif %}
-{#- The filter keeps the environment, and the environment links keep the filter. #}
-{%- set kept = {"q": q, "status": status}|dictsort|selectattr(1)|list %}
-<div class="runs-toolbar">
+{{ deploy_header("/flights") }}
+
 {% if environments|length > 1 %}
-<nav class="filter-bar" id="flight-runs-environments" aria-label="Filter by Environment">
-  <a href="/runs/flights{% if kept %}?{{ kept|urlencode }}{% endif %}" {% if not environment %}aria-current="page"{% endif %}>All</a>
-  {% for e in environments %}<a href="/runs/flights?{{ ([("environment", e.slug)] + kept)|urlencode }}" {% if e.slug == environment %}aria-current="page"{% endif %}>{{ environment_icon(e) }}{{ e.name }}</a>{% endfor %}
+<nav class="filter-bar" aria-label="Filter by Environment">
+  <a href="/flights" {% if not environment %}aria-current="page"{% endif %}>All</a>
+  {% for e in environments %}<a href="/flights?environment={{ e.slug }}" {% if e.slug == environment %}aria-current="page"{% endif %}>{{ environment_icon(e) }}{{ e.name }}</a>{% endfor %}
 </nav>
 {% endif %}
 
-{#- Filters as you type, across every flight run rather than only the 50 shown; without script, Enter sends it. #}
-<form class="runs-filter" method="get" action="/runs/flights" role="search"
-      hx-get="/runs/flights" hx-trigger="input delay:300ms, change, search" hx-target="#flight-runs-results" hx-select="#flight-runs-results" hx-swap="outerHTML" hx-select-oob="#flight-runs-environments" hx-push-url="true" hx-sync="closest main:replace">
-  {% if environment %}<input type="hidden" name="environment" value="{{ environment }}">{% endif %}
-  <select name="status" aria-label="Status">
-    <option value="">Any Status</option>
-    {% for key, label in statuses.items() %}<option value="{{ key }}" {% if key == status %}selected{% endif %}>{{ label }}</option>{% endfor %}
-  </select>
-  <div class="filter-box" data-filter-field>
-    <label class="filter-box-field">
-      <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
-      <input type="search" name="q" value="{{ q }}" placeholder="Filter flight runs" title="By number, flight, environment or who started it" aria-label="Filter Flight Runs" autocomplete="off" spellcheck="false">
-    </label>
-    <kbd class="filter-box-hint" aria-hidden="true" {% if q %}hidden{% endif %}>/</kbd>
-    <button class="filter-box-clear" type="button" aria-label="Clear the Filter" {% if not q %}hidden{% endif %}><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
-  </div>
-</form>
-</div>
-
-{#- With one environment, every run is in it, so there's no Environment column. #}
-{%- set several = environments|length > 1 %}
 {#- The list reads itself again while it sits open (live_region), at this same address. #}
 {%- set here = request.url.path ~ ("?" ~ request.url.query if request.url.query else "") %}
-<div {{ live_region("flight-runs-results", here, active, filtered=True) }}>
+<div {{ live_region("flights", here, active) }}>
+{% if flights %}
 <table class="data-table">
-  <thead><tr><th>Run</th><th>Status</th><th>Flight</th>{% if several %}<th>Environment</th>{% endif %}<th>Started</th><th>Took</th></tr></thead>
+  <thead><tr><th>Flight</th><th>Environment</th><th>Next Run</th><th>Last Run</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
   <tbody>
-    {% for r in runs %}
-    <tr>
-      <td class="card-head"><a href="{{ r.url }}">{% if r.run_number %}#{{ r.run_number }}{% else %}Starting{% endif %}</a></td>
-      <td class="card-head">{{ flight_status(r.status) }}</td>
-      <td data-label="Flight">{% if r.flight_url %}<a href="{{ r.flight_url }}">{{ r.flight_name }}</a>{% else %}{{ r.flight_name }}{% endif %}</td>
-      {% if several %}<td data-label="Environment">{% if r.slug %}<a href="{{ env_url(r.project_slug, r.slug) }}">{{ r.environment_name }}</a>{% else %}{{ r.environment_name }}{% endif %}</td>{% endif %}
-      <td data-label="Started">{{ flight_trigger(r) }} {{ datetime(r.started_at or r.created_at) }}</td>
-      <td data-label="Took">{% if r.started_at and r.ended_at %}{{ (r.ended_at - r.started_at).total_seconds()|duration }}{% endif %}</td>
+    {% for f in flights %}
+    <tr {% if f.missing_since %}class="is-disabled"{% endif %}>
+      <td class="card-head"><a href="{{ f.url }}">{{ f.name }}</a>
+        {% if f.missing_since %} <span class="status status-muted">Not in the Repository</span>{% elif f.alert_state == "failing" %} <span class="status status-danger"><i class="fa-solid fa-circle-xmark" aria-hidden="true"></i>Failing</span>{% endif %}</td>
+      <td data-label="Environment"><a href="{{ env_url(f.project_slug, f.slug) }}">{{ f.environment_name }}</a></td>
+      <td data-label="Next Run">{% if not f.flight_id %}<span class="status status-muted">Not Deployed</span>{% elif f.next_at %}{{ datetime(f.next_at) }}{% elif f.unscheduled %}<span class="status status-warn">Not Scheduled</span>{% else %}<span class="muted">Paused</span>{% endif %}</td>
+      <td data-label="Last Run">{% if f.last_run_id %}<a href="{{ f.url }}/runs/{{ f.last_run_id }}">{{ flight_status(f.last_status) }}</a>{% else %}<span class="muted">Never</span>{% endif %}</td>
+      <td class="row-actions">{% if f.flight_id %}<form method="post" action="{{ f.url }}/run"><button class="button button-small button-icon" aria-label="Run Now" title="Run Now"><i class="fa-solid fa-play" aria-hidden="true"></i></button></form>{% endif %}</td>
     </tr>
-    {% else %}
-    <tr><td colspan="{{ 6 if several else 5 }}" class="muted">{% if q or status %}No flight runs match.{% else %}No flight runs yet.{% endif %}</td></tr>
     {% endfor %}
   </tbody>
 </table>
-{% if older %}<p><a class="button" href="/runs/flights?{{ ([("before", older)] + ([("environment", environment)] if environment else []) + kept)|urlencode }}">Older Runs</a></p>{% endif %}
+{% else %}
+<p class="empty-state">No flights deployed yet. A job's Deploy Flights step deploys each directory in <code>{{ flights_dir }}/</code> with a <code>flight.metadata.json</code>.</p>
+{% endif %}
 </div>
 {% endblock %}

@@ -14,7 +14,7 @@ router = APIRouter()
 PAGES = [
     ("/", "Dashboard", "fa-solid fa-gauge-high", "overview stats trends"),
     ("/runs", "Runs", "fa-solid fa-play", "history logs"),
-    ("/runs/flights", "Flights", "fa-solid fa-paper-plane", "flight runs motherduck"),
+    ("/flights", "Flights", "fa-solid fa-paper-plane", "motherduck ingest"),
     ("/jobs", "Jobs", "fa-solid fa-list-check", "schedules triggers"),
     (
         "/environments",
@@ -151,7 +151,7 @@ def palette(ctx: Viewer, docs: str = "") -> Response:
         pages=[
             PAGES[0],
             *_docs_pages(ctx),
-            *[p for p in PAGES[1:] if p[0] != "/runs/flights" or any(t[0] == p[0] for t in ctx.deploy_tabs)],
+            *[p for p in PAGES[1:] if p[0] != "/flights" or any(t[0] == p[0] for t in ctx.deploy_tabs)],
         ],
         settings=SETTINGS_SECTIONS if admin else [],
         actions=_actions(ctx, environments),

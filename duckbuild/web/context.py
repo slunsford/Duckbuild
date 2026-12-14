@@ -45,8 +45,11 @@ class Ctx:
     flash: list[str] = field(default_factory=list)
 
     def env_path(self, project_slug: str, environment_slug: str) -> str:
-        """An environment's page: /<environment> while there is one project, else /<project>/<environment>."""
-        if len(self.projects) == 1:
+        """An environment's page: /<environment> while there is one project, else /<project>/<environment>. One made
+        before the app took its slug for a page of its own has the full path either way."""
+        from duckbuild.web.paths import RESERVED_SLUGS
+
+        if len(self.projects) == 1 and environment_slug not in RESERVED_SLUGS:
             return f"/{environment_slug}"
         return f"/{project_slug}/{environment_slug}"
 
@@ -87,12 +90,13 @@ class Ctx:
 
     @cached_property
     def has_flights(self) -> bool:
-        """Whether there's a Flights tab: while an environment has flights, and after, while their runs are kept."""
+        """Whether there's a Flights tab: while an environment deploys flights or still has some."""
         if self.project is None:
             return False
         return self.flights_environments > 0 or bool(
             self.conn.execute(
-                "select 1 from flight_runs where project_id = %s limit 1", (self.project["id"],)
+                "select 1 from flights f join environments e on e.id = f.environment_id where e.project_id = %s limit 1",
+                (self.project["id"],),
             ).fetchone()
         )
 
@@ -109,11 +113,11 @@ class Ctx:
 
     @cached_property
     def deploy_tabs(self) -> list[tuple[str, str, str]]:
-        """The Deploy page's tabs, as (path, label, icon). Flights is there only while the project has flights
-        or their runs."""
+        """The Deploy page's tabs, as (path, label, icon). Flights is there only while the project has
+        flights."""
         return [
             ("/runs", "Runs", "fa-solid fa-play"),
-            *([("/runs/flights", "Flights", "fa-solid fa-paper-plane")] if self.has_flights else []),
+            *([("/flights", "Flights", "fa-solid fa-paper-plane")] if self.has_flights else []),
             ("/jobs", "Jobs", "fa-solid fa-list-check"),
             ("/environments", "Environments", "fa-solid fa-layer-group"),
         ]
