@@ -35,4 +35,23 @@
 <p class="empty-state">No flights deployed yet. A job's Deploy Flights step deploys each directory in <code>{{ flights_dir }}/</code> with a <code>flight.metadata.json</code>.</p>
 {% endif %}
 </div>
+
+{% if deleted %}
+<section class="panel deleted-flights">
+  <h2>Deleted Flights</h2>
+  <table class="data-table">
+    <thead><tr><th>Flight</th><th>Environment</th><th>Last Run</th><th>Started</th></tr></thead>
+    <tbody>
+      {% for d in deleted %}
+      <tr>
+        <td class="card-head"><a href="{{ d.url }}">{{ d.flight_name }}</a></td>
+        <td data-label="Environment">{{ d.environment_name }}</td>
+        <td data-label="Last Run"><a href="/runs/flights/{{ d.id }}">{{ flight_status(d.status) }}</a></td>
+        <td data-label="Started">{{ datetime(d.last_run_at) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
 {% endblock %}

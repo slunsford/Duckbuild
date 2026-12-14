@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% from "_macros.html" import breadcrumbs, datetime with context %}
+{% from "_status.html" import flight_status, flight_trigger %}
+{% block title %}{{ flight_name }} · {{ environment_name }}{% endblock %}
+{% block content %}
+{{ breadcrumbs([
+  ("Environments", "/environments"),
+  (environment_name, env_url(environment_here.project_slug, environment_here.slug) if environment_here else None),
+  (flight_name, None),
+]) }}
+<header class="page-header">
+  <h1>{{ flight_name }} <span class="status status-muted">Deleted</span></h1>
+</header>
+
+<section class="panel">
+  <h2>Runs</h2>
+  <table class="data-table">
+    <thead><tr><th>Run</th><th>Status</th><th>Started</th><th>Took</th><th>Version</th></tr></thead>
+    <tbody>
+      {% for r in runs %}
+      <tr>
+        <td class="card-head"><a href="/runs/flights/{{ r.id }}">{% if r.run_number %}#{{ r.run_number }}{% else %}Not Started{% endif %}</a></td>
+        <td class="card-head">{{ flight_status(r.status) }}</td>
+        <td data-label="Started">{{ flight_trigger(r) }} {{ datetime(r.started_at or r.created_at) }}</td>
+        <td data-label="Took">{% if r.started_at and r.ended_at %}{{ (r.ended_at - r.started_at).total_seconds()|duration }}{% else %}—{% endif %}</td>
+        <td data-label="Version">{{ r.flight_version or "—" }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% if older %}<p><a class="button" href="{{ url }}?skip={{ older }}">Older Runs</a></p>{% endif %}
+</section>
+{% endblock %}

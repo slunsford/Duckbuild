@@ -16,7 +16,7 @@
 {{ breadcrumbs([
   ("Environments", "/environments"),
   (run.environment_name, env_url(environment_here.project_slug, environment_here.slug) if environment_here else None),
-  (run.flight_name, None),
+  (run.flight_name, deleted_url),
   (label, None),
 ]) }}
 {% endif %}

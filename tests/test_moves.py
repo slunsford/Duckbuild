@@ -218,8 +218,26 @@ def test_flight_runs_outlive_their_flight_and_environment(worker, sql, keys, rep
     assert sql.execute("select count(*) as n from flights").fetchone()["n"] == 0
     row = sql.execute("select flight_id, flight_name, environment_name from flight_runs").fetchone()
     assert row == {"flight_id": None, "flight_name": "orders", "environment_name": "Ingest"}
+    # The project has no flights left, but its Flights tab lists this one, with its runs a link away.
+    assert 'href="/flights"' in browser.get("/runs").text
+    listed = browser.get("/flights").text
+    assert "Deleted Flights" in listed and 'href="/flights/deleted/ingest/orders"' in listed
+    assert f'href="/runs/flights/{run_id}"' in browser.get("/flights/deleted/ingest/orders").text
+    assert browser.get("/flights/deleted/ingest/events").status_code == 404
     page = browser.get(f"/runs/flights/{run_id}").text
     assert "loaded" in page and "orders" in page and "Ingest" in page
+    assert 'href="/flights/deleted/ingest/orders"' in page
+    # Older runs are a page at a time.
+    sql.execute(
+        "insert into flight_runs (project_id, flight_name, environment_name, environment_slug, run_number, status,"
+        " started_at) select project_id, flight_name, environment_name, environment_slug, 100 + n, 'succeeded',"
+        " now() - interval '1 day' * n from flight_runs, generate_series(1, 55) n"
+    )
+    first = browser.get("/flights/deleted/ingest/orders").text
+    assert "?skip=50" in first and "#155<" not in first
+    last = browser.get("/flights/deleted/ingest/orders?skip=50").text
+    assert "#155<" in last and "Older Runs" not in last
+    assert browser.get("/flights").text.count('href="/flights/deleted/') == 1
 
 
 def test_an_agent_moves_flights_as_the_move_page_does(worker, sql, keys, repo, app, admin):

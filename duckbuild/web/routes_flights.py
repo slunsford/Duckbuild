@@ -76,16 +76,63 @@ def list_flights(ctx: Operator, environment: str | None = None) -> Response:
     ]
     for f in rows:
         f["url"] = flight_url(f, ctx.env_path(f["project_slug"], f["slug"]))
+    deleted = ctx.conn.execute(
+        "select distinct on (lower(flight_name), flight_name, environment_slug) id, status, flight_name,"
+        " environment_slug, environment_name, coalesce(started_at, created_at) as last_run_at"
+        " from flight_runs where project_id = %(p)s and flight_id is null"
+        " and (%(env)s::text is null or environment_slug = %(env)s)"
+        " order by lower(flight_name), flight_name, environment_slug, coalesce(started_at, created_at) desc, id desc",
+        {"p": ctx.project_id, "env": environment},
+    ).fetchall()
+    for d in deleted:
+        d["url"] = deleted_url(d)
     project = ctx.conn.execute("select flights_dir from projects where id = %s", (ctx.project_id,)).fetchone()
     assert project is not None
     return ctx.render(
         "flights/list.html",
         flights_dir=project["flights_dir"],
         flights=rows,
+        deleted=deleted,
         environments=environments,
         environment=environment,
         active=any(f["last_status"] in flights.ACTIVE for f in rows),
     )
+
+
+def deleted_url(run: dict[str, Any]) -> str:
+    """The runs of a flight that has been deleted, by the names it and its environment had."""
+    return f"/flights/deleted/{quote(run['environment_slug'], safe='')}/{quote(run['flight_name'], safe='')}"
+
+
+@router.get("/flights/deleted/{environment}/{name}")
+def show_deleted_flight(environment: str, name: str, ctx: Operator, skip: int = 0) -> Response:
+    """The runs of a flight that's gone, or whose environment is, 50 at a time."""
+    skip = max(skip, 0)
+    rows = ctx.conn.execute(
+        "select * from flight_runs where project_id = %s and flight_id is null and environment_slug = %s"
+        " and flight_name = %s order by coalesce(started_at, created_at) desc, id desc limit 51 offset %s",
+        (ctx.project_id, environment, name, skip),
+    ).fetchall()
+    if not rows:
+        raise NotFound()
+    return ctx.render(
+        "flights/deleted.html",
+        flight_name=name,
+        environment_name=rows[0]["environment_name"],
+        environment_here=_environment_here(ctx.conn, rows[0]),
+        runs=rows[:50],
+        url=deleted_url(rows[0]),
+        older=skip + 50 if len(rows) > 50 else None,
+    )
+
+
+def _environment_here(conn: Conn, run: dict[str, Any]) -> dict[str, Any] | None:
+    """The environment a run was in, if it's still here."""
+    return conn.execute(
+        "select e.name, e.slug, p.slug as project_slug from environments e join projects p on p.id = e.project_id"
+        " where e.project_id = %s and e.slug = %s",
+        (run["project_id"], run["environment_slug"]),
+    ).fetchone()
 
 
 @router.get("/runs/flights/{run_id}")
@@ -103,16 +150,12 @@ def show_past_flight_run(run_id: int, ctx: Operator) -> Response:
     if run["now_name"]:
         url = flight_url({"name": run["now_name"]}, ctx.env_path(run["project_slug"], run["now_slug"]))
         return RedirectResponse(f"{url}/runs/{run_id}", status_code=303)
-    here = ctx.conn.execute(
-        "select e.name, e.slug, p.slug as project_slug from environments e join projects p on p.id = e.project_id"
-        " where e.project_id = %s and e.slug = %s",
-        (run["project_id"], run["environment_slug"]),
-    ).fetchone()
     return ctx.render(
         "flights/run.html",
         workflow=flight_charts.for_run(ctx.conn, "flight_runs", run, run["motherduck_flight_id"]),
         flight=None,
-        environment_here=here,
+        environment_here=_environment_here(ctx.conn, run),
+        deleted_url=deleted_url(run),
         run=run,
         url=None,
         motherduck_url=None,

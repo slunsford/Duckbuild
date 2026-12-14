@@ -156,6 +156,9 @@
   form { margin-left: auto; }
 }
 
+/* Below the Flights tab's list, which has no margin of its own. */
+.deleted-flights { margin-top: 1.5rem; }
+
 /* Each of a flight's schedules on its own line in the flights table. */
 .flight-schedule {
   display: block;

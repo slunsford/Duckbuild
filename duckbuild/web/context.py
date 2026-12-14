@@ -90,13 +90,15 @@ class Ctx:
 
     @cached_property
     def has_flights(self) -> bool:
-        """Whether there's a Flights tab: while an environment deploys flights or still has some."""
+        """Whether there's a Flights tab: while an environment deploys flights or still has some, and while runs of
+        deleted ones are kept."""
         if self.project is None:
             return False
         return self.flights_environments > 0 or bool(
             self.conn.execute(
-                "select 1 from flights f join environments e on e.id = f.environment_id where e.project_id = %s limit 1",
-                (self.project["id"],),
+                "select 1 from flights f join environments e on e.id = f.environment_id where e.project_id = %(p)s"
+                " union all select 1 from flight_runs where project_id = %(p)s and flight_id is null limit 1",
+                {"p": self.project["id"]},
             ).fetchone()
         )
 
