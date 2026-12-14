@@ -1,7 +1,7 @@
 // The command palette: ⌘K (Ctrl+K elsewhere) or the sidebar's search field opens it. Its entries load once from /palette; typing
 // filters and ranks them, the arrow keys move through what's left, and Enter follows the highlighted one. For an
 // operator, `!` at the start runs a command instead, dbt's or flights by name, as in Claude Code: it becomes a chip, the field
-// takes the command, suggesting flights as they're typed, a picker beside it the environment, Enter queues the run and opens it, and Backspace in the empty field goes back to searching.
+// takes the command, suggesting what each word could be (dbt-complete.js), a picker beside it the environment, Enter queues the run and opens it, and Backspace in the empty field goes back to searching.
 (() => {
   const dialog = document.getElementById("palette");
   if (!dialog) return;
@@ -110,6 +110,24 @@
   };
   const options = () => [...suggestions.querySelectorAll(".palette-item")];
 
+  // What each environment's dbt commands can select by, loaded the first time one is typed there.
+  const names = new Map();
+  const namesHere = () => {
+    const id = chosen().value;
+    if (!names.has(id)) {
+      names.set(id, {});
+      fetch(`/runs/command/names?environment=${id}`)
+        .then((response) => (response.ok ? response.json() : {}))
+        .then((loaded) => {
+          names.set(id, loaded);
+          if (commanding && chosen().value === id) suggest();
+        })
+        // Left out, so the next word typed tries again.
+        .catch(() => names.delete(id));
+    }
+    return names.get(id);
+  };
+
   // What the last word could be, each as [word, hint], and whether it's unfinished, so Enter finishes it first.
   const completions = () => {
     const option = chosen();
@@ -120,10 +138,15 @@
     if (words.length === 1) {
       const starts = [...(builds ? [["dbt", "Run a dbt command"]] : []), ...(flights.length ? [["flight", "Run flights"]] : [])];
       const found = starts.filter(([word]) => word.startsWith(last) && word !== last);
-      // No dbt command starts with an f, so what does is the start of `flight`.
-      return { found: found.map(([word, hint]) => [`${word} `, hint]), unfinished: last.startsWith("f") };
+      // A dbt command can leave out its `dbt`.
+      const dbt = builds && last ? window.dbtComplete(words, {}) : { found: [], unfinished: false };
+      const all = [...found.map(([word, hint]) => [`${word} `, hint]), ...dbt.found];
+      return { found: all, unfinished: dbt.unfinished || (found.length > 0 && last !== "") };
     }
-    if (words[0] !== "flight") return { found: [], unfinished: false };
+    if (words[0] !== "flight") {
+      if (!builds) return { found: [], unfinished: false };
+      return window.dbtComplete(words[0] === "dbt" ? words.slice(1) : words, namesHere());
+    }
     const named = words.slice(1, -1).map((word) => word.replace(/\+$/, ""));
     const left = flights.filter((name) => !named.includes(name));
     if (left.includes(last)) {
@@ -136,7 +159,8 @@
   };
   const suggest = () => {
     const { found, unfinished } = completions();
-    suggestions.replaceChildren(...found.map(([word, hint]) => {
+    // Enough to scroll through; typing more narrows them.
+    suggestions.replaceChildren(...found.slice(0, 60).map(([word, hint]) => {
       const item = document.createElement("button");
       item.type = "button";
       item.className = "palette-item";
@@ -161,6 +185,9 @@
   const take = (item) => {
     input.value = input.value.replace(/\S*$/, () => item.dataset.word);
     input.focus();
+    // The end of a long command is what's being typed.
+    input.setSelectionRange(input.value.length, input.value.length);
+    input.scrollLeft = input.scrollWidth;
     showCommand();
   };
 

@@ -221,6 +221,8 @@ kbd {
 .palette-command {
   padding: 0.35rem;
   .palette-label { font-family: var(--font-mono); font-size: 0.9rem; }
+  /* Enter takes the suggestion instead while one is marked. */
+  [data-palette-run]:not(.is-active) .key-enter { visibility: hidden; }
   .palette-item:disabled { cursor: default; background: none; .palette-label { color: var(--text-faint); } i { color: var(--text-faint); } }
 }
 .palette-suggestions { max-height: 40vh; margin: 0; padding: 0; overflow-y: auto; list-style: none;

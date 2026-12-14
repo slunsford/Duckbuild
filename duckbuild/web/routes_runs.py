@@ -6,7 +6,14 @@ from typing import Any
 from urllib.parse import quote
 
 from fastapi import APIRouter
-from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.responses import (
+    FileResponse,
+    HTMLResponse,
+    JSONResponse,
+    PlainTextResponse,
+    RedirectResponse,
+    Response,
+)
 from psycopg import errors
 from psycopg.types.json import Jsonb
 
@@ -25,6 +32,7 @@ from duckbuild import (
     run_artifacts,
     runs,
     schedules,
+    selection,
     steps,
 )
 from duckbuild.db import Conn
@@ -409,6 +417,14 @@ def run_job(job_id: int, ctx: Operator) -> Response:
     assert ctx.user is not None
     run_id = operations.start_job(ctx.conn, job_id, ctx.user["id"])
     return RedirectResponse(f"/runs/{run_id}", status_code=303)
+
+
+@router.get("/runs/command/names")
+def command_names(environment: int, ctx: Operator) -> JSONResponse:
+    """What a dbt command in an environment can select by, for the palette to complete."""
+    if environment not in {e["id"] for e in ctx.command_environments}:
+        raise NotFound()
+    return JSONResponse(selection.for_environment(ctx.conn, ctx.settings.artifacts_dir, environment))
 
 
 @router.post("/runs/command")

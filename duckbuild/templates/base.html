@@ -102,6 +102,7 @@
   <script src="{{ asset('js/dropzone.js') }}" defer></script>
   <script src="{{ asset('js/nav.js') }}" defer></script>
   <script src="{{ asset('js/theme.js') }}" defer></script>
+  <script src="{{ asset('js/dbt-complete.js') }}" defer></script>
   <script src="{{ asset('js/palette.js') }}" defer></script>
   <script src="{{ asset('js/picker.js') }}" defer></script>
   <script src="{{ asset('js/docs.js') }}" defer></script>
@@ -209,7 +210,8 @@
     <div class="palette-command" hidden>
       <button class="palette-item is-active" type="button" data-palette-run><i class="fa-solid fa-terminal" aria-hidden="true"></i><span class="palette-label"></span><span class="palette-hint"><kbd class="key-enter">↵</kbd></span></button>
       <p class="palette-command-error" role="alert" hidden></p>
-      {#- What the word being typed could be: `dbt` or `flight`, then the environment's flights. Tab takes the first. #}
+      {#- What the word being typed could be: `dbt` or `flight`, then the environment's flights, or dbt's commands, options
+          and selectors. Tab takes the first. #}
       <ul class="palette-suggestions" aria-label="Suggestions"></ul>
     </div>
     {%- endif %}
