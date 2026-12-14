@@ -3,6 +3,7 @@
 from fastapi import APIRouter
 from fastapi.responses import Response
 
+from duckbuild import auth
 from duckbuild.web.context import Ctx, Viewer
 from duckbuild.web.routes_docs import docs_title, palette_entries, readable_sites, site_url
 from duckbuild.web.settings_sections import SETTINGS_SECTIONS
@@ -107,6 +108,14 @@ def _actions(ctx: Ctx, environments: list) -> list[tuple[str, str, str, str, str
     ]
 
 
+def _view_as(ctx: Ctx) -> list[str]:
+    """On the dev server, the roles to see the app as: the person's own and those below it, less the one showing."""
+    if not ctx.settings.dev or ctx.user is None:
+        return []
+    own = auth.ROLES.index(ctx.user["own_role"])
+    return [role for role in auth.ROLES[: own + 1] if role != ctx.user["role"]]
+
+
 @router.get("/palette")
 def palette(ctx: Viewer, docs: str = "") -> Response:
     """The menu's entries, as a fragment the dialog loads the first time it opens. On a docs page, `docs` is the
@@ -124,6 +133,7 @@ def palette(ctx: Viewer, docs: str = "") -> Response:
             environments=[],
             jobs=[],
             several=several,
+            view_as=_view_as(ctx),
             docs=docs_group,
         )
     environments = ctx.conn.execute(
@@ -148,5 +158,6 @@ def palette(ctx: Viewer, docs: str = "") -> Response:
         environments=environments,
         jobs=jobs,
         several=several,
+        view_as=_view_as(ctx),
         docs=docs_group,
     )

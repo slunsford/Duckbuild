@@ -1,4 +1,4 @@
-// The command palette: ⌘K (Ctrl+K elsewhere) or the "Go to…" field opens it. Its entries load once from /palette; typing
+// The command palette: ⌘K (Ctrl+K elsewhere) or the sidebar's search field opens it. Its entries load once from /palette; typing
 // filters and ranks them, the arrow keys move through what's left, and Enter follows the highlighted one. For an
 // operator, `!` at the start runs a dbt command instead, as in Claude Code: it becomes a chip, the field takes the
 // command, a picker beside it the environment, Enter queues the run and opens it, and Backspace in the empty field goes back to searching.
@@ -11,10 +11,17 @@
   const command = dialog.querySelector(".palette-command");
   const searchPlaceholder = input.placeholder;
   const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-  document.querySelectorAll(".palette-shortcut").forEach((k) => { k.textContent = mac ? "⌘K" : "Ctrl K"; });
+  // The dev server's palette can show the other platform's hints, kept in this browser; the keys themselves don't change.
+  let hints = localStorage.getItem("duckbuild_dev_hints") ?? (mac ? "mac" : "windows");
+  const showHints = () => {
+    document.querySelectorAll(".palette-shortcut").forEach((k) => { k.textContent = hints === "mac" ? "⌘K" : "Ctrl+K"; });
+  };
+  showHints();
 
   let loaded = null;
   const load = () => {
+    // Said only if they take a moment, so it doesn't flash by.
+    if (!loaded) setTimeout(() => { if (!results.childElementCount) results.innerHTML = '<p class="palette-empty">Loading…</p>'; }, 200);
     loaded ??= fetch(results.dataset.src, { headers: { Accept: "text/html" } })
       .then((r) => (r.ok ? r.text() : Promise.reject(r.status)))
       .then((html) => { results.innerHTML = html; filter(); })
@@ -50,8 +57,9 @@
   const filter = () => {
     const q = input.value.trim().toLowerCase();
     for (const item of items()) {
-      // The theme in use isn't offered.
-      const s = item.dataset.setTheme === document.documentElement.dataset.theme ? 0 : score(item, q);
+      // The theme in use isn't offered, nor are the keyboard hints.
+      const inUse = item.dataset.setTheme === document.documentElement.dataset.theme || item.dataset.setHints === hints;
+      const s = inUse ? 0 : score(item, q);
       const li = item.closest("li");
       li.hidden = s === 0;
       li.style.order = String(4 - s);
@@ -176,6 +184,20 @@
   command?.querySelector("[data-palette-run]").addEventListener("click", run);
   // Choosing an environment hands the field back, ready for Enter.
   environment?.addEventListener("change", () => input.focus());
+  results.addEventListener("click", (e) => {
+    // The dev server's "View as": the server shows every page as that role until the browser closes.
+    const role = e.target.closest("[data-view-as]")?.dataset.viewAs;
+    if (role) {
+      document.cookie = `duckbuild_dev_role=${role}; path=/; samesite=lax`;
+      window.location.reload();
+      return;
+    }
+    const option = e.target.closest("[data-set-hints]");
+    if (!option) return;
+    hints = option.dataset.setHints;
+    localStorage.setItem("duckbuild_dev_hints", hints);
+    showHints();
+  });
   results.addEventListener("mousemove", (e) => {
     const item = e.target.closest(".palette-item");
     if (item && item !== active) highlight(item, false);

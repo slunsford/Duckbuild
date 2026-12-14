@@ -15,6 +15,7 @@ from duckbuild.db import Conn
 from duckbuild.settings import Settings
 
 PROJECT_COOKIE = "duckbuild_project"
+DEV_ROLE_COOKIE = "duckbuild_dev_role"
 
 
 class LoginRequired(Exception):
@@ -165,12 +166,24 @@ def current_project(projects: list[dict[str, Any]], slug: str | None) -> dict[st
     return next((p for p in projects if p["slug"] == slug), projects[0] if projects else None)
 
 
+def view_as(user: dict[str, Any] | None, role: str | None) -> dict[str, Any] | None:
+    """The dev server's "View as": the user with a lower role than their own, picked in the command palette. Never a
+    higher one. `own_role` keeps theirs, to switch back."""
+    if user is None:
+        return None
+    lower = role in auth.ROLES and auth.has_role(user, role)
+    return {**user, "role": role if lower else user["role"], "own_role": user["role"]}
+
+
 def get_ctx(request: Request, conn: Annotated[Conn, Depends(get_conn)]) -> Ctx:
     instance = conn.execute(
         "select instance.*, o.width as og_image_width, o.height as og_image_height from instance"
         " left join brand_images o on o.kind = 'og_image'"
     ).fetchone()
     assert instance is not None
+    user = auth.user_for_session(conn, request.cookies.get(auth.SESSION_COOKIE))
+    if request.app.state.settings.dev:
+        user = view_as(user, request.cookies.get(DEV_ROLE_COOKIE))
     projects = conn.execute("select id, slug, name from projects order by lower(name), id").fetchall()
     return Ctx(
         request=request,
@@ -178,7 +191,7 @@ def get_ctx(request: Request, conn: Annotated[Conn, Depends(get_conn)]) -> Ctx:
         settings=request.app.state.settings,
         templates=request.app.state.templates,
         instance=instance,
-        user=auth.user_for_session(conn, request.cookies.get(auth.SESSION_COOKIE)),
+        user=user,
         projects=projects,
         project=current_project(projects, request.cookies.get(PROJECT_COOKIE)),
     )

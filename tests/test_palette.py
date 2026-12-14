@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 from tests.test_environments import ENV
 from tests.test_projects import add_project
 from tests.test_runs_web import make_viewer
@@ -94,3 +96,38 @@ def test_admins_can_check_for_updates_from_the_menu(app, admin, sql):
     assert response.headers["location"] == "/admin/updates"
     i = sql.execute("select update_check_requested_at, dbt_check_requested_at from instance").fetchone()
     assert i["update_check_requested_at"] is not None and i["dbt_check_requested_at"] is not None
+
+
+def test_only_the_dev_server_offers_the_other_platforms_keyboard_hints(app, admin):
+    browser, _ = admin
+    assert "data-set-hints" not in browser.get("/palette").text
+    state = app.client.app.state
+    state.settings = replace(state.settings, dev=True)
+    menu = browser.get("/palette").text
+    assert 'data-set-hints="mac"' in menu and 'data-set-hints="windows"' in menu
+
+
+def test_the_dev_server_shows_the_app_as_a_lower_role(app, admin):
+    browser, _ = admin
+    operator = make_viewer(app, browser, "operator")
+    browser.cookies.set("duckbuild_dev_role", "viewer")
+    # Anywhere but the dev server, the cookie means nothing.
+    assert browser.get("/admin/users").status_code == 200
+    assert "data-view-as" not in browser.get("/palette").text
+
+    state = app.client.app.state
+    state.settings = replace(state.settings, dev=True)
+    assert browser.get("/admin/users").status_code == 403 and browser.get("/runs").status_code == 403
+    menu = browser.get("/palette").text
+    assert 'data-view-as="admin"' in menu and 'data-view-as="operator"' in menu
+    assert 'data-view-as="viewer"' not in menu and "/admin/" not in menu
+
+    browser.cookies.set("duckbuild_dev_role", "operator")
+    assert browser.get("/admin/users").status_code == 403 and browser.get("/runs").status_code == 200
+    browser.cookies.set("duckbuild_dev_role", "admin")
+    assert browser.get("/admin/users").status_code == 200
+
+    # Never a higher role than their own.
+    operator.cookies.set("duckbuild_dev_role", "admin")
+    assert operator.get("/admin/users").status_code == 403 and operator.get("/runs").status_code == 200
+    assert 'data-view-as="admin"' not in operator.get("/palette").text

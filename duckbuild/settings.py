@@ -40,6 +40,8 @@ class Settings:
     # Baked into published images: a release's version or the branch ("main"), and the commit.
     version: str | None = None
     revision: str | None = None
+    # Set by bin/dev: offers what only someone working on Duckbuild needs.
+    dev: bool = False
 
     @property
     def rp_id(self) -> str:
@@ -72,4 +74,5 @@ def get_settings() -> Settings:
         github_api_url=os.environ.get("DUCKBUILD_GITHUB_API_URL", "https://api.github.com").rstrip("/"),
         version=os.environ.get("DUCKBUILD_VERSION") or None,
         revision=os.environ.get("DUCKBUILD_REVISION") or None,
+        dev=os.environ.get("DUCKBUILD_DEV") == "1",
     )

@@ -88,6 +88,8 @@ if ! grep -q '^DUCKBUILD_SEMANTIC_PUBLIC_KEY=' .env; then
 fi
 grep -q '^DUCKBUILD_SIGN_IN_KEY=' .env || uv run --quiet duckbuild keygen sign-in | grep '=' >> .env
 grep -q '^DUCKBUILD_SEMANTIC_URL=' .env || echo "DUCKBUILD_SEMANTIC_URL=http://localhost:8001" >> .env
+# Turns on what only the dev server has, like switching keyboard hints in the command palette.
+export DUCKBUILD_DEV=1
 mkdir -p .dev/artifacts .dev/work .dev/dbt
 
 uv sync --quiet
