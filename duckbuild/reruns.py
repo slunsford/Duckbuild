@@ -78,6 +78,5 @@ def start(conn: Conn, run_id: int, triggered_by: int | None) -> int:
         database_override=run["database_override"],
         installation_id=run["installation_id"],
         custom=run["custom"],
-        defer_environment_id=run["defer_environment_id"],
         flight_command=run["flight_command"],
     )

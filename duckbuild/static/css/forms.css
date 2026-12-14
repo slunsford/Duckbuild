@@ -632,9 +632,6 @@ details.rotate {
   .sheet { margin-top: calc(1rem + env(safe-area-inset-top)); }
 }
 
-/* Run Command's field: the command after a muted `dbt`, in monospace like a job's steps. */
-input.command-input { font-family: var(--font-mono); }
-
 /* Two things in one place, one showing at a time: the first normally, the second while its row of actions is
    confirming (confirm.js). Both stay in the layout, so the slot is as wide as the wider and nothing moves. */
 .swap {

@@ -1810,14 +1810,12 @@ class Worker:
         )
 
     def _defer_environment(self, conn: Conn, run: dict[str, Any]) -> int | None:
-        """The environment a run defers to: a job's own, or the one a custom run was told to.
+        """The environment a run defers to: its own, or none.
 
-        A job's run needs to only when it's a pull request's, which builds apart from the environment, or when a
-        command picks what to build by comparing with the environment's last build. Any other builds where
-        everything it doesn't build already is.
+        It needs to only when it's a pull request's, which builds apart from the environment, or when a command picks
+        what to build by comparing with the environment's last build. Any other builds where everything it doesn't
+        build already is.
         """
-        if run["job_id"] is None:
-            return run.get("defer_environment_id") if run.get("custom") else None
         if run["pr_number"] is not None:
             return run["environment_id"]
         commands = conn.execute(

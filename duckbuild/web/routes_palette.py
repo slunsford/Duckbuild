@@ -60,23 +60,10 @@ def _actions(ctx: Ctx, environments: list) -> list[tuple[str, str, str, str, str
     and the reconcile check, the project ones in the project showing, which the hint names once there are several."""
     project = ctx.project
     hint = project["name"] if project and len(ctx.projects) > 1 else ""
-    command = (
-        [
-            (
-                "#run-command",
-                "Run Command",
-                "fa-solid fa-terminal",
-                hint,
-                "dbt flight custom ad-hoc one-off job start",
-            )
-        ]
-        if ctx.command_environments
-        else []
-    )
     if not ctx.can("admin"):
-        return [*command, TOKEN]
+        return [TOKEN]
     mine = [e for e in environments if project and e["project_slug"] == project["slug"]]
-    actions = [*command]
+    actions = []
     if project:
         if mine:
             actions.append(("/jobs/new", "New Job", "fa-solid fa-plus", hint, "add create schedule"))

@@ -38,23 +38,22 @@ def enqueue(
     database_override: str | None = None,
     installation_id: int | None = None,
     custom: bool = False,
-    defer_environment_id: int | None = None,
     flight_command: str | None = None,
 ) -> int:
     """Queue a run of the given steps, each the arguments after `dbt` or a step as a job keeps it.
 
     A pull request run builds `pr_sha` into `database_override` or `schema_override` instead of what the
     environment follows. A cleanup run has no steps: it drops what those name, which for a database is only
-    one Duckbuild recorded making. A custom run is steps a person asked for, run without a job, deferring to
-    `defer_environment_id` when it's set. `flight_command` is what one that runs flights was asked for as.
+    one Duckbuild recorded making. A custom run is steps a person asked for, run without a job.
+    `flight_command` is what one that runs flights was asked for as.
     """
     if not steps and kind == "job":
         raise ValueError("A run needs at least one step.")
     row = conn.execute(
         "insert into runs (environment_id, project_id, job_id, trigger, triggered_by, kind, pr_number, pr_sha,"
-        " schema_override, database_override, installation_id, custom, defer_environment_id, flight_command)"
+        " schema_override, database_override, installation_id, custom, flight_command)"
         " select e.id, e.project_id, %s::bigint, %s::text, %s::bigint, %s::text, %s::integer, %s::text,"
-        " %s::text, %s::text, %s::bigint, %s::boolean, %s::bigint, %s::text from environments e where e.id = %s"
+        " %s::text, %s::text, %s::bigint, %s::boolean, %s::text from environments e where e.id = %s"
         " returning id",
         (
             job_id,
@@ -67,7 +66,6 @@ def enqueue(
             database_override,
             installation_id,
             custom,
-            defer_environment_id,
             flight_command,
             environment_id,
         ),

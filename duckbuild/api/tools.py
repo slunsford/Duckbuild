@@ -1186,9 +1186,10 @@ def run_job(call: Call) -> dict[str, Any]:
     "Run a Command",
     "Queue one dbt command (e.g. `dbt build --select my_model+`), or flights by name (e.g. `flight orders+`), to run"
     " once in an environment without a job. A + after a flight builds everything downstream of what it loaded once the"
-    " flights have run; without one, the flights only run. A dbt command builds what the environment follows, waits in its queue like any other run and"
-    " writes to MotherDuck as the environment's MotherDuck account. Duckbuild sets the project, profile and target,"
-    " and --state and --defer from defer_to. Returns the run's id; follow it with get_run.",
+    " flights have run; without one, the flights only run. A dbt command builds what the environment follows, waits in"
+    " its queue like any other run and writes to MotherDuck as the environment's MotherDuck account. Duckbuild sets the"
+    " project, profile and target, and --state and --defer to the environment's last build when the command compares"
+    " with it, as state:modified does. Returns the run's id; follow it with get_run.",
     {
         "project": PROJECT,
         "environment": ENVIRONMENT,
@@ -1197,11 +1198,6 @@ def run_job(call: Call) -> dict[str, Any]:
             "description": "A dbt command, or `flight` and the names of flights from list_flights.",
             "examples": ["dbt build --select my_model+", "flight orders+"],
         },
-        "defer_to": {
-            "type": "string",
-            "description": "The slug of an environment of the same project to defer to, e.g. prod. Left out,"
-            " it doesn't defer.",
-        },
     },
     ("environment", "command"),
     read_only=False,
@@ -1209,20 +1205,9 @@ def run_job(call: Call) -> dict[str, Any]:
 )
 def run_command(call: Call) -> dict[str, Any]:
     env = _environment(call)
-    defer_id = None
-    if defer_slug := call.text("defer_to"):
-        row = call.conn.execute(
-            "select id from environments where project_id = %s and slug = %s and target_database is not null",
-            (env["project_id"], defer_slug),
-        ).fetchone()
-        if row is None:
-            raise ToolError(
-                "invalid", f"defer_to should be an environment of {env['project_name']} that builds with dbt."
-            )
-        defer_id = row["id"]
     try:
         run_id = operations.run_command(
-            call.conn, env["id"], call.text("command") or "", defer_id, call.actor_id, call.via
+            call.conn, env["id"], call.text("command") or "", call.actor_id, call.via
         )
     except operations.CantRunCommand as e:
         raise ToolError("invalid", str(e)) from None

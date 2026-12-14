@@ -184,13 +184,11 @@
     const body = new FormData();
     body.set("command", input.value.trim());
     body.set("environment", chosen().value);
-    body.set("defer_to", "");
     try {
       const response = await fetch("/runs/command", { method: "POST", body, headers: { "HX-Request": "true" } });
       const next = response.headers.get("HX-Redirect");
       if (next) { window.location.assign(next); return; }
-      const sent = new DOMParser().parseFromString(await response.text(), "text/html");
-      showCommand(sent.querySelector(".field-error")?.textContent.trim() || "Couldn’t run the command.");
+      showCommand((response.status === 422 && await response.text()) || "Couldn’t run the command.");
     } catch {
       showCommand("Couldn’t run the command.");
     } finally {
@@ -294,6 +292,13 @@
     if (environment?.open && !environment.contains(e.target)) environment.open = false;
   });
   results.addEventListener("click", (e) => {
+    // Run Command, in the menu, is the same as typing `!`.
+    if (e.target.closest("[data-command-mode]")) {
+      input.value = "";
+      commandMode(true);
+      input.focus();
+      return;
+    }
     // The dev server's "View as": the server shows every page as that role until the browser closes.
     const role = e.target.closest("[data-view-as]")?.dataset.viewAs;
     if (role) {

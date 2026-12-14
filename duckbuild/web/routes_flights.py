@@ -19,8 +19,9 @@ router = APIRouter()
 scoped = APIRouter(prefix="/{project}")
 
 FLIGHT_COLUMNS = (
-    "f.*, e.name as environment_name, e.slug, e.target_database, p.flights_dir, p.slug as project_slug, p.name as project_name,"
+    "f.*, e.name as environment_name, e.slug, p.flights_dir, p.slug as project_slug, p.name as project_name,"
     " e.project_id, p.repo_url,"
+    " exists (select 1 from environment_state s where s.environment_id = e.id) as built,"
     " r.id as last_run_id, r.run_number as last_run_number, r.status as last_status,"
     " coalesce(r.started_at, r.created_at) as last_run_at"
 )

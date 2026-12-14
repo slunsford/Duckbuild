@@ -313,7 +313,7 @@ def command(sql, env_id, text: str) -> int:
         "insert into users (email, display_name, webauthn_id, role) values ('op@example.com', 'Op', 'op', 'operator')"
         " on conflict (email) do update set display_name = excluded.display_name returning id"
     ).fetchone()
-    return operations.run_command(sql, env_id, text, None, user["id"])
+    return operations.run_command(sql, env_id, text, user["id"])
 
 
 def test_a_flight_by_name_runs_alone(worker, sql, keys, repo):
@@ -380,7 +380,6 @@ def test_flights_are_offered_and_checked_before_they_run(worker, sql, keys, repo
     )
     page = browser.get("/jobs").text
     assert """data-flights='["events", "orders"]' data-builds""" in page
-    assert '<option value="flight orders+">' in page
 
     def refused(text, environment):
         sent = {"command": text, "environment": environment}
@@ -394,6 +393,7 @@ def test_flights_are_offered_and_checked_before_they_run(worker, sql, keys, repo
     assert "build with dbt" in refused("flight stock+", ingest)
     assert "target database" in refused("dbt build", ingest)
 
+    assert "Run and Build Downstream" not in browser.get("/main/prod/flights/orders").text
     keep_sources(worker, sql, env_id, make_job(sql, env_id))
     flight = browser.get("/main/prod/flights/orders").text
     assert "Run and Build Downstream" in flight and 'value="flight orders+"' in flight

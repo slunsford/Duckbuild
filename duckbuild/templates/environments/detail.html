@@ -11,7 +11,6 @@
   <header class="panel-header">
     <h2>Jobs</h2>
     {% if ctx.can("operator") %}<div class="header-actions">
-      {% if env.target_database or env.raw_database %}<button class="button" type="button" popovertarget="run-command"><i class="fa-solid fa-terminal" aria-hidden="true"></i>Run Command</button>{% endif %}
       {% if ctx.can("admin") %}<a class="button" href="{{ env_url(env.project_slug, env.slug) }}/jobs/new"><i class="fa-solid fa-plus" aria-hidden="true"></i>New Job</a>{% endif %}
     </div>{% endif %}
   </header>

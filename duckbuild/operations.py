@@ -34,39 +34,24 @@ def start_job(conn: Conn, job_id: int, actor_id: int, via: dict[str, Any] | None
 
 
 class CantRunCommand(ValueError):
-    """Why a custom run can't start, by the field at fault: command, environment or defer_to."""
-
-    def __init__(self, field: str, message: str) -> None:
-        super().__init__(message)
-        self.field = field
+    """Why a custom run can't start."""
 
 
 def run_command(
     conn: Conn,
     environment_id: int,
     command: str,
-    defer_environment_id: int | None,
     actor_id: int,
     via: dict[str, Any] | None = None,
 ) -> int:
     """Queue a custom run: one dbt command, with or without its `dbt`, or flights by name (`flight orders+`), run once
-    in an environment without a job. It defers to another environment of the same project when one is given. Raises CantRunCommand."""
+    in an environment without a job. Raises CantRunCommand."""
     env = conn.execute(
         "select id, name, project_id, target_database from environments where id = %s", (environment_id,)
     ).fetchone()
     flying = steps.is_flight_command(command)
     if env is None or not (env["target_database"] or flying):
-        raise CantRunCommand("environment", "Choose an environment with a target database.")
-    if defer_environment_id is not None:
-        defer = conn.execute(
-            "select 1 from environments where id = %s and project_id = %s and target_database is not null",
-            (defer_environment_id, env["project_id"]),
-        ).fetchone()
-        if defer is None:
-            raise CantRunCommand(
-                "defer_to",
-                "Choose another environment of the same project with a target database, or don't defer.",
-            )
+        raise CantRunCommand("Choose an environment with a target database.")
     try:
         asked: list[list[str] | dict[str, Any]] = (
             [*steps.flight_steps(command)] if flying else [steps.parse(command)]
@@ -74,7 +59,7 @@ def run_command(
         if flying:
             _check_flights(conn, env, *steps.parse_flight_command(command))
     except steps.StepError as e:
-        raise CantRunCommand("command", str(e)) from None
+        raise CantRunCommand(str(e)) from None
     run_id = runs.enqueue(
         conn,
         environment_id=environment_id,
@@ -82,7 +67,6 @@ def run_command(
         trigger="manual",
         triggered_by=actor_id,
         custom=True,
-        defer_environment_id=defer_environment_id,
         flight_command=steps.typed(command) if flying else None,
     )
     said = steps.typed(command) if flying else steps.normalize(command)

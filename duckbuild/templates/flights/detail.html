@@ -15,7 +15,7 @@
     <form method="post" action="{{ url }}/run">
       <button class="button"><i class="fa-solid fa-play" aria-hidden="true"></i>Run Now</button>
     </form>
-    {% if flight.target_database %}
+    {% if flight.built %}
     <form method="post" action="/runs/command">
       <input type="hidden" name="command" value="{{ build_command }}">
       <input type="hidden" name="environment" value="{{ flight.environment_id }}">

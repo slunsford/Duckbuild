@@ -2,6 +2,7 @@ import base64
 import hashlib
 import hmac
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -715,7 +716,7 @@ def test_new_job_form_offers_ci_and_merge_types_that_build_only_what_changed(adm
         '<input type="hidden" name="on_merges_and_releases" value="on">' in merge
         and 'name="on_pull_request"' not in merge
     )
-    assert f'<option value="{env_id}" selected>' in merge
+    assert re.search(rf'<option value="{env_id}" data-path=[^>]* selected>', merge)
 
     # What the form posts makes a working job without further edits.
     created = browser.post(
@@ -808,7 +809,7 @@ def test_a_release_following_environment_names_its_merge_job_a_release_build(adm
         and 'data-kind="release" href="/prod/jobs/new?type=release" aria-current="true"' in page
     )
     assert "<legend>Releases</legend>" in page
-    assert f'<option value="{env_id}" selected>' in page
+    assert re.search(rf'<option value="{env_id}" data-path=[^>]* selected>', page)
 
 
 # Merge and release jobs

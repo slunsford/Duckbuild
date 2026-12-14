@@ -22,8 +22,11 @@
   <section class="palette-group" aria-label="Actions">
     <h2>Actions</h2>
     <ul>
-      {#- Run Command's sheet; typing `!` in the palette runs one right here, which its key cap shows. -#}
-      {% for href, label, glyph, hint, terms in actions %}{{ entry(href, label, glyph, hint, terms, "!" if href == "#run-command" else "") }}{% endfor %}
+      {% if ctx.command_environments %}
+      {#- Typing `!` does the same, which its key cap shows. -#}
+      <li><button class="palette-item" type="button" data-command-mode data-terms="Run Command dbt flight custom ad-hoc one-off job start"><i class="fa-solid fa-terminal" aria-hidden="true"></i><span class="palette-label">Run Command</span><span class="palette-hint"><kbd>!</kbd></span></button></li>
+      {% endif %}
+      {% for href, label, glyph, hint, terms in actions %}{{ entry(href, label, glyph, hint, terms) }}{% endfor %}
       {% if ctx.can("admin") %}
       {#- Asks for both checks, Duckbuild's and dbt's, and opens Settings → Updates to follow them. -#}
       <li><form method="post" action="/admin/updates/check-all"><button class="palette-item" data-terms="Check for Updates update upgrade version release dbt install"><i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i><span class="palette-label">Check for Updates</span></button></form></li>
