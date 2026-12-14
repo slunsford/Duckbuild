@@ -15,6 +15,13 @@
     <form method="post" action="{{ url }}/run">
       <button class="button"><i class="fa-solid fa-play" aria-hidden="true"></i>Run Now</button>
     </form>
+    {% if flight.target_database %}
+    <form method="post" action="/runs/command">
+      <input type="hidden" name="command" value="{{ build_command }}">
+      <input type="hidden" name="environment" value="{{ flight.environment_id }}">
+      <button class="button"><i class="fa-solid fa-diagram-project" aria-hidden="true"></i>Run and Build Downstream</button>
+    </form>
+    {% endif %}
     {% endif %}
     {% if flight.missing_since and not flight.delete_requested_by and ctx.can("admin") %}
     <form method="post" action="{{ url }}/delete" data-confirm>

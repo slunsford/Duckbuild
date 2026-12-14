@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from duckbuild import runs, steps
+from duckbuild import landings, operations, runs, steps
 from duckbuild.worker import flights as flight_work
 from duckbuild.worker import places
 from tests.conftest import git
@@ -289,6 +289,123 @@ def test_a_changed_flights_tables_join_the_changed_models(worker, sql, keys, rep
     log = log_text(sql, run_id)
     assert run_row(sql, run_id)["status"] == "success", log
     assert "$ dbt build --select state:modified+ source:shop.orders+" in log
+
+
+# Flights run by name
+
+
+@pytest.mark.parametrize(
+    ("line", "why"),
+    [
+        ("flight", "Name a flight"),
+        ("flight --changed", "remove --changed"),
+        ("flight +orders", "goes after a name: orders"),
+        ("flight 'orders", "Couldn't read"),
+    ],
+)
+def test_a_wrong_flight_command_says_why(line, why):
+    with pytest.raises(steps.StepError, match=why):
+        steps.parse_flight_command(line)
+
+
+def command(sql, env_id, text: str) -> int:
+    user = sql.execute(
+        "insert into users (email, display_name, webauthn_id, role) values ('op@example.com', 'Op', 'op', 'operator')"
+        " on conflict (email) do update set display_name = excluded.display_name returning id"
+    ).fetchone()
+    return operations.run_command(sql, env_id, text, None, user["id"])
+
+
+def test_a_flight_by_name_runs_alone(worker, sql, keys, repo):
+    account, env_id = pipeline(worker, sql, keys, repo)
+    run_id = command(sql, env_id, "flight  orders")
+    worker.run_once()
+    assert run_row(sql, run_id)["status"] == "success", log_text(sql, run_id)
+    assert (ran(account, "orders"), ran(account, "events")) == (1, 0)
+    assert step_statuses(sql, run_id) == ["success"] and "$ dbt" not in log_text(sql, run_id)
+
+
+def test_a_plus_builds_whats_downstream_of_what_it_loaded(worker, sql, keys, repo):
+    account, env_id = pipeline(worker, sql, keys, repo)
+    follow(worker)
+    keep_sources(worker, sql, env_id, make_job(sql, env_id))
+    says(account, LOADED)
+    run_id = command(sql, env_id, "flight orders+ events")
+    worker.run_once()
+    log = log_text(sql, run_id)
+    assert run_row(sql, run_id)["status"] == "success", log
+    assert (ran(account, "orders"), ran(account, "events")) == (1, 1)
+    assert "$ dbt build --select source:shop.orders+ --target prod" in log
+    landed = landings.for_run(sql, run_id)
+    assert [f["name"] for f in landed["flights"]] == ["orders"] and landed["sources"] == ["shop.orders"]
+
+    # Run again, it starts from what was asked for rather than what that run was narrowed to.
+    again = operations.rerun(sql, run_id, sql.execute("select id from users").fetchone()["id"])
+    row = sql.execute("select flight_command from runs where id = %s", (again,)).fetchone()
+    assert row["flight_command"] == "flight orders+ events"
+    asked = sql.execute("select args from run_steps where run_id = %s order by position", (again,)).fetchall()
+    assert [s["args"] for s in asked] == [["--only", "orders", "events"], ["build"]]
+
+
+def test_nothing_is_built_when_it_cant_tell_whats_downstream(worker, sql, keys, repo):
+    account, env_id = pipeline(worker, sql, keys, repo)
+    follow(worker)
+    # There's no build yet to say what reads what.
+    with pytest.raises(operations.CantRunCommand, match="hasn't been built yet"):
+        command(sql, env_id, "flight orders+")
+    keep_sources(worker, sql, env_id, make_job(sql, env_id))
+    run_id = command(sql, env_id, "flight orders+")
+    worker.run_once()
+    run, log = run_row(sql, run_id), log_text(sql, run_id)
+    assert run["status"] == "error" and "Couldn't tell which tables orders loaded" in run["error"], log
+    assert "$ dbt build" not in log
+
+    # A flight that fails has loaded nothing, so nothing is built and the run fails.
+    finish = account.finish
+    account.finish = lambda name, number, status, exit_code=None, lines=None: finish(
+        name, number, "FAILED", 1, lines or []
+    )
+    failed = command(sql, env_id, "flight orders+")
+    worker.run_once()
+    assert run_row(sql, failed)["status"] == "failed", log_text(sql, failed)
+    assert step_statuses(sql, failed) == ["failed", "skipped"]
+
+
+def test_flights_are_offered_and_checked_before_they_run(worker, sql, keys, repo, admin):
+    browser, _ = admin
+    _account, env_id = pipeline(worker, sql, keys, repo)
+    ingest = flights_env(sql, keys, slug="ingest", name="Ingest", raw_database="other", source_name="other")
+    sql.execute(
+        "insert into flights (environment_id, name, path) values (%s, 'stock', 'flights/stock')", (ingest,)
+    )
+    page = browser.get("/jobs").text
+    assert """data-flights='["events", "orders"]' data-builds""" in page
+    assert '<option value="flight orders+">' in page
+
+    def refused(text, environment):
+        sent = {"command": text, "environment": environment}
+        response = browser.post("/runs/command", data=sent, headers={"HX-Request": "true"})
+        assert response.status_code == 422
+        return response.text
+
+    assert "has no flight named nope" in refused("flight nope", env_id)
+    assert "been deployed to Ingest yet" in refused("flight stock", ingest)
+    sql.execute("update flights set flight_id = gen_random_uuid() where name = 'stock'")
+    assert "build with dbt" in refused("flight stock+", ingest)
+    assert "target database" in refused("dbt build", ingest)
+
+    keep_sources(worker, sql, env_id, make_job(sql, env_id))
+    flight = browser.get("/main/prod/flights/orders").text
+    assert "Run and Build Downstream" in flight and 'value="flight orders+"' in flight
+    assert "Run and Build Downstream" not in browser.get("/main/ingest/flights/stock").text
+    sent = browser.post(
+        "/runs/command",
+        data={"command": "flight orders+", "environment": env_id},
+        follow_redirects=False,
+    )
+    assert sent.status_code == 303
+    run = browser.get(sent.headers["location"]).text
+    assert '<span class="run-command">flight orders+</span>' in run
 
 
 # Alerts

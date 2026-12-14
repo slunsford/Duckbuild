@@ -49,12 +49,13 @@ def run_command(
     actor_id: int,
     via: dict[str, Any] | None = None,
 ) -> int:
-    """Queue a custom run: one dbt command, typed as it would be after `dbt`, run once in an environment without
-    a job. It defers to another environment of the same project when one is given. Raises CantRunCommand."""
+    """Queue a custom run: one dbt command, with or without its `dbt`, or flights by name (`flight orders+`), run once
+    in an environment without a job. It defers to another environment of the same project when one is given. Raises CantRunCommand."""
     env = conn.execute(
-        "select project_id, target_database from environments where id = %s", (environment_id,)
+        "select id, name, project_id, target_database from environments where id = %s", (environment_id,)
     ).fetchone()
-    if env is None or not env["target_database"]:
+    flying = steps.is_flight_command(command)
+    if env is None or not (env["target_database"] or flying):
         raise CantRunCommand("environment", "Choose an environment with a target database.")
     if defer_environment_id is not None:
         defer = conn.execute(
@@ -67,20 +68,49 @@ def run_command(
                 "Choose another environment of the same project with a target database, or don't defer.",
             )
     try:
-        args = steps.parse(command)
+        asked: list[list[str] | dict[str, Any]] = (
+            [*steps.flight_steps(command)] if flying else [steps.parse(command)]
+        )
+        if flying:
+            _check_flights(conn, env, *steps.parse_flight_command(command))
     except steps.StepError as e:
         raise CantRunCommand("command", str(e)) from None
     run_id = runs.enqueue(
         conn,
         environment_id=environment_id,
-        steps=[args],
+        steps=asked,
         trigger="manual",
         triggered_by=actor_id,
         custom=True,
         defer_environment_id=defer_environment_id,
+        flight_command=steps.typed(command) if flying else None,
     )
-    record(conn, actor_id, "run.start", "run", run_id, {"command": steps.normalize(command)}, via)
+    said = steps.typed(command) if flying else steps.normalize(command)
+    record(conn, actor_id, "run.start", "run", run_id, {"command": said}, via)
     return run_id
+
+
+def _check_flights(conn: Conn, env: dict[str, Any], names: list[str], downstream: list[str]) -> None:
+    """Raise StepError when flights can't run in an environment, or there's no telling what's downstream of them."""
+    found = {
+        f["name"]: f
+        for f in conn.execute("select name, flight_id from flights where environment_id = %s", (env["id"],))
+    }
+    for name in names:
+        if name not in found:
+            raise steps.StepError(f"{env['name']} has no flight named {name}.")
+        if found[name]["flight_id"] is None:
+            raise steps.StepError(f"{name} hasn't been deployed to {env['name']} yet.")
+    if not downstream:
+        return
+    if not env["target_database"]:
+        raise steps.StepError(
+            f"{env['name']} doesn't build with dbt, so there's nothing downstream to build. Leave out the +."
+        )
+    if not conn.execute("select 1 from environment_state where environment_id = %s", (env["id"],)).fetchone():
+        raise steps.StepError(
+            f"{env['name']} hasn't been built yet, so there's no telling what's downstream. Run a full build first."
+        )
 
 
 def cancel_run(conn: Conn, run_id: int, actor_id: int, via: dict[str, Any] | None = None) -> str | None:

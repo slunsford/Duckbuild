@@ -1948,6 +1948,8 @@ class Worker:
         """Fit a run's dbt steps, in place, to what flights loaded: a scheduled run builds only what landed when its
         job does, and a step that builds what changed also builds what the run's own flights loaded. Returns whether
         there's anything to build."""
+        if run["flight_command"]:
+            return self._narrow_to_asked(conn, run, env, run_steps, log_writer)
         if run["job_id"] is None:
             return True
         job = conn.execute(
@@ -1963,6 +1965,74 @@ class Worker:
         for step, changed in zip(dbt_steps, narrowed or [], strict=False):
             step["args"] = changed["args"]
         return narrowed is not None
+
+    def _narrow_to_asked(
+        self,
+        conn: Conn,
+        run: dict[str, Any],
+        env: dict[str, Any],
+        run_steps: list[dict[str, Any]],
+        log_writer: process.RunLog,
+    ) -> bool:
+        """Narrow a custom run's build, in place, to what's downstream of the flights it was asked to build from.
+        Returns whether there's anything to build. When there's no telling what they loaded or what reads it, the run
+        stops, since a person who named a flight didn't ask for everything to be built."""
+        _, wanted = steps.parse_flight_command(run["flight_command"])
+        ran, tables, nothing = landings.own_tables(conn, run["id"], wanted)
+        if not ran:
+            log_writer.write(
+                f"{landings.names(wanted)} loaded nothing, so there's nothing downstream to build."
+            )
+            return False
+        conn.execute(
+            "insert into run_landings (run_id, flight_run_id) select w.run_id, w.flight_run_id from run_flight_runs w"
+            " join flight_runs x on x.id = w.flight_run_id where w.run_id = %s and x.flight_name = any(%s)"
+            " on conflict do nothing",
+            (run["id"], ran),
+        )
+        if tables is None:
+            raise RunError(
+                f"Couldn't tell which tables {landings.names(ran)} loaded, so nothing was built downstream. Have the"
+                " flight name them in its @flight-run lines."
+            )
+        state = conn.execute(
+            "select run_id from environment_state where environment_id = %s", (env["id"],)
+        ).fetchone()
+        found = (
+            landings.selectors(
+                artifacts.run_artifacts_dir(self.settings.artifacts_dir, state["run_id"]) / "manifest.json",
+                tables,
+                [(env["raw_database"], env["source_name"])],
+            )
+            if state
+            else None
+        )
+        if found is None:
+            raise RunError(
+                f"{env['name']} has no build to say what's downstream, so nothing was built. Run a full build first."
+            )
+        select = found[0]
+        if nothing:
+            log_writer.write(f"Leaving out {', '.join(nothing)}, which got no rows.")
+        if select:
+            log_writer.write(f"Building what reads {', '.join(tables)}: {' '.join(select)}")
+        elif tables:
+            log_writer.write(f"No dbt source reads {', '.join(tables)}, so there's nothing to build.")
+        self._landed_scope(
+            conn,
+            run["id"],
+            "sources" if select else "no_rows" if not tables and nothing else "no_sources",
+            [s.removeprefix("source:").removesuffix("+") for s in select],
+            nothing,
+        )
+        for step in run_steps:
+            if select and step["kind"] == steps.DBT and (args := landings.narrow(step["args"], select)):
+                conn.execute(
+                    "update run_steps set args = %s where run_id = %s and position = %s",
+                    (args, run["id"], step["position"]),
+                )
+                step["args"] = args
+        return bool(select)
 
     def _widen_to_own(
         self,

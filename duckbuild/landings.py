@@ -278,9 +278,12 @@ def landed_tables(conn: Conn, run_id: int) -> tuple[list[str] | None, list[str]]
     )
 
 
-def own_tables(conn: Conn, run_id: int) -> tuple[list[str], list[str] | None, list[str]]:
+def own_tables(
+    conn: Conn, run_id: int, only: list[str] | None = None
+) -> tuple[list[str], list[str] | None, list[str]]:
     """The flights a run's own steps ran that landed, and the tables they loaded and left empty, as landed_tables
-    has them. For a pull request's, the flights that loaded the clone it reads."""
+    has them, counting just those in `only` when it's given. For a pull request's, the flights that loaded the clone it
+    reads."""
     clone = conn.execute(
         "select x.name as flight_name, x.wrote, x.empty from runs r"
         " join pull_request_databases d on d.environment_id = r.environment_id and d.pr_number = r.pr_number"
@@ -292,8 +295,9 @@ def own_tables(conn: Conn, run_id: int) -> tuple[list[str], list[str] | None, li
         return sorted({r["flight_name"] for r in clone}), *_loaded(clone)
     rows = conn.execute(
         "select r.flight_name, r.wrote, r.empty from run_flight_runs w join flight_runs r on r.id = w.flight_run_id"
-        " where w.run_id = %s and r.status = 'succeeded' and r.landed_at is not null",
-        (run_id,),
+        " where w.run_id = %(run)s and r.status = 'succeeded' and r.landed_at is not null"
+        " and (%(only)s::text[] is null or r.flight_name = any(%(only)s))",
+        {"run": run_id, "only": only},
     ).fetchall()
     return sorted({r["flight_name"] for r in rows}), *_loaded(rows)
 

@@ -6,6 +6,8 @@ request, as a push would, so nobody has to push an empty commit. A job's run use
 a fixed job can be tried again. A custom run runs its command again, deferring where it did.
 """
 
+from typing import Any
+
 from duckbuild import ci, runs
 from duckbuild import steps as job_steps
 from duckbuild.db import Conn
@@ -54,13 +56,19 @@ def start(conn: Conn, run_id: int, triggered_by: int | None) -> int:
         return ci.enqueue_build(
             conn, run["job_id"], run["pr_number"], run["head_sha"], run["installation_id"], triggered_by
         )
-    steps = conn.execute(
+    kept = conn.execute(
         "select kind, args from run_steps where run_id = %s order by position", (run_id,)
     ).fetchall()
+    # A run of flights was narrowed to what they loaded that time, so it starts again from what was asked for.
+    steps: list[Any] = (
+        job_steps.flight_steps(run["flight_command"])
+        if run["flight_command"]
+        else [job_steps.record(job_steps.run_line(s["kind"], s["args"])) for s in kept]
+    )
     return runs.enqueue(
         conn,
         environment_id=run["environment_id"],
-        steps=[job_steps.record(job_steps.run_line(s["kind"], s["args"])) for s in steps],
+        steps=steps,
         trigger="ci" if run["pr_number"] is not None else "manual",
         triggered_by=triggered_by,
         kind=run["kind"],
@@ -71,4 +79,5 @@ def start(conn: Conn, run_id: int, triggered_by: int | None) -> int:
         installation_id=run["installation_id"],
         custom=run["custom"],
         defer_environment_id=run["defer_environment_id"],
+        flight_command=run["flight_command"],
     )

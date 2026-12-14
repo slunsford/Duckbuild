@@ -13,6 +13,9 @@ A Run Flights step's line can go on to say which flights it runs and how:
     run flights --only orders customers  these ones
                 --at-once 3              at most three side by side
                 --if-one-fails stop      or build: go on without it
+
+A custom run can also be asked for flights by name, `flight orders+ customers`: a `+` after one, as in a dbt selector,
+builds what's downstream of what it loaded once they've all run.
 """
 
 import shlex
@@ -48,10 +51,10 @@ LINE_SQL = (
 ALL, CHANGED, CHOSEN = "all", "changed", "chosen"
 BUILD, STOP = "build", "stop"
 MOST_AT_ONCE = 50
-# The step a run `r` is named by: its first, unless that's only installing packages.
+# What a run `r` is named by: the flights typed, or its first step, unless that's only installing packages.
 FIRST_SQL = (
-    f"(select {LINE_SQL} from run_steps s where s.run_id = r.id"
-    " order by coalesce(s.args[1] = 'deps', false), s.position limit 1)"
+    f"coalesce(r.flight_command, (select {LINE_SQL} from run_steps s where s.run_id = r.id"
+    " order by coalesce(s.args[1] = 'deps', false), s.position limit 1))"
 )
 # Whether a run `r` has a dbt step, so it built or checked models rather than only shipping flights, guides or dives.
 HAS_DBT_SQL = "exists (select 1 from run_steps ds where ds.run_id = r.id and ds.kind = 'dbt')"
@@ -252,6 +255,58 @@ def run_flights_line(step: dict[str, Any]) -> str:
     return " ".join(words)
 
 
+FLIGHT = "flight"
+
+
+def is_flight_command(text: str) -> bool:
+    return text.split()[:1] == [FLIGHT]
+
+
+def parse_flight_command(text: str) -> tuple[list[str], list[str]]:
+    """The flights `flight orders+ customers` runs, and those of them to build downstream of. Raises StepError."""
+    if len(text) > MAX_LENGTH:
+        raise StepError(f"Keep a command under {MAX_LENGTH} characters.")
+    try:
+        words = shlex.split(text)[1:]
+    except ValueError as e:
+        raise StepError(f"Couldn't read this command: {e}.") from None
+    if not words:
+        raise StepError(
+            "Name a flight to run, e.g. flight orders, or flight orders+ to build downstream of it too."
+        )
+    names: list[str] = []
+    downstream: list[str] = []
+    for word in words:
+        if word.startswith("-"):
+            raise StepError(f"flight takes only the names of flights, so remove {word}.")
+        name = word.removesuffix("+")
+        if not name or name.startswith("+"):
+            raise StepError(f"{word} isn't a flight. A + goes after a name: {name.strip('+') or 'orders'}+.")
+        if name not in names:
+            names.append(name)
+        if word.endswith("+") and name not in downstream:
+            downstream.append(name)
+    return names, downstream
+
+
+def flight_command(names: list[str], downstream: list[str]) -> str:
+    return " ".join([FLIGHT, *(shlex.quote(n) + ("+" if n in downstream else "") for n in names)])
+
+
+def flight_steps(text: str) -> list[dict[str, Any]]:
+    """The steps of a custom run of flights. The build is narrowed once the flights have loaded something."""
+    names, downstream = parse_flight_command(text)
+    run = {"kind": RUN_FLIGHTS, "which": CHOSEN, "flights": names}
+    return [run, {"kind": DBT, "command": "build"}] if downstream else [run]
+
+
+def typed(text: str) -> str:
+    """A valid command as it's typed in full: dbt build, or flight orders+."""
+    if is_flight_command(text):
+        return flight_command(*parse_flight_command(text))
+    return f"dbt {normalize(text)}"
+
+
 def record(line: str) -> dict[str, Any]:
     """A valid step's line as a job keeps it."""
     kind = kind_of(line)
@@ -285,6 +340,8 @@ def lines(kept: list[dict[str, Any]]) -> list[str]:
 
 def shown(text: str) -> str:
     """A step's line as people see it: Deploy Flights, Run Flights: orders, or dbt build."""
+    if is_flight_command(text):
+        return text
     kind = kind_of(text)
     if kind == RUN_FLIGHTS:
         step = parse_run_flights(text)

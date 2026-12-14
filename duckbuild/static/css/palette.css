@@ -145,30 +145,87 @@ kbd {
     border-radius: 6px;
   }
   .palette-environment {
-    &, &:focus-visible {
-      display: none;
-      flex: none;
-      width: auto;
-      max-width: 40%;
+    display: none;
+    position: relative;
+    flex: none;
+    max-width: 45%;
+    font-size: 0.85rem;
+    summary {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
       height: 2rem;
-      font-size: 0.85rem;
+      padding: 0 0.65rem;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      list-style: none;
+      &::-webkit-details-marker { display: none; }
+      &:hover { border-color: var(--border-strong); }
+      &:focus-visible { outline: none; border-color: var(--accent-mark); box-shadow: var(--focus-ring); }
+      > .fa-chevron-down { flex: none; font-size: 0.65em; color: var(--text-muted); transition: transform 150ms; }
+    }
+    &[open] summary > .fa-chevron-down { transform: rotate(180deg); }
+    .palette-environment-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    ul {
+      position: absolute;
+      top: calc(100% + 0.35rem);
+      right: 0;
+      z-index: 1;
+      width: max-content;
+      min-width: 100%;
+      max-width: min(20rem, 80vw);
+      max-height: 50vh;
+      margin: 0;
+      padding: 0.3rem;
+      overflow-y: auto;
+      list-style: none;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow-lg);
+    }
+    button {
+      display: flex;
+      align-items: baseline;
+      gap: 0.75rem;
+      width: 100%;
+      padding: 0.45rem 0.65rem;
+      font: inherit;
+      color: var(--text);
+      text-align: left;
+      background: none;
+      border: 0;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      &:hover { background: var(--hover); }
+      &:focus-visible { outline: 2px solid var(--accent-mark); outline-offset: -2px; }
+      &[aria-current] { color: var(--accent-strong); background: var(--accent-soft); font-weight: 550; }
     }
   }
 }
 
-/* `!` turns the field into a dbt command: a `!` chip in place of the magnifier, the command in monospace, and the
+/* `!` turns the field into a command, dbt's or flights': a `!` chip in place of the magnifier, the command in monospace, and the
    environment it runs in beside it. */
 .palette.is-command .palette-search {
   > i { display: none; }
   .palette-chip { display: grid; }
   input[type="search"] { &, &:focus, &:focus-visible { font-family: var(--font-mono); font-size: 0.95rem; } }
-  .palette-environment { &, &:focus-visible { display: block; } }
+  .palette-environment { display: block; }
 }
+/* The environment picker's list hangs below the dialog, which is short with little suggested. */
+.palette.is-command { overflow: visible; }
 
 .palette-command {
   padding: 0.35rem;
   .palette-label { font-family: var(--font-mono); font-size: 0.9rem; }
   .palette-item:disabled { cursor: default; background: none; .palette-label { color: var(--text-faint); } i { color: var(--text-faint); } }
+}
+.palette-suggestions { max-height: 40vh; margin: 0; padding: 0; overflow-y: auto; list-style: none;
+  /* In line with the command above, past its icon. */
+  .palette-item { padding-left: 2.45rem; }
 }
 .palette-command-error { margin: 0.25rem 0.65rem 0.5rem; color: var(--danger); font-size: 0.875rem; }
 
@@ -224,6 +281,8 @@ kbd {
     font-size: 0.8rem;
     color: var(--text-faint);
     kbd { font-family: var(--font-mono); }
+    /* The monospace font's ↵ is squeezed into a letter's width. */
+    .key-enter { font-family: var(--font-sans); }
   }
   &:hover { text-decoration: none; }
   &.is-active { background: var(--accent-soft); i { color: var(--accent-strong); } }

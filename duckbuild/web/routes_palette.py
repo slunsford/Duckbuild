@@ -61,7 +61,15 @@ def _actions(ctx: Ctx, environments: list) -> list[tuple[str, str, str, str, str
     project = ctx.project
     hint = project["name"] if project and len(ctx.projects) > 1 else ""
     command = (
-        [("#run-command", "Run Command", "fa-solid fa-terminal", hint, "dbt custom ad-hoc one-off job start")]
+        [
+            (
+                "#run-command",
+                "Run Command",
+                "fa-solid fa-terminal",
+                hint,
+                "dbt flight custom ad-hoc one-off job start",
+            )
+        ]
         if ctx.command_environments
         else []
     )

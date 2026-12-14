@@ -1,5 +1,7 @@
 """Run Command: one dbt command, run once in a dbt environment without a job."""
 
+import re
+
 from duckbuild import operations, runs
 from tests.test_api import agent, call, make_token
 from tests.test_environments import ENV
@@ -87,7 +89,8 @@ def test_viewers_cant_run_a_command_or_see_it_offered(app, admin, sql):
     assert 'href="#run-command"' in operator.get("/palette").text
     # The sheet starts on the environment the page is about, and so does the palette's `!` command mode.
     page = operator.get("/prod").text
-    assert page.count(f'<option value="{env_id}" selected>') == 2
+    assert page.count(f'<option value="{env_id}" selected>') == 1
+    assert re.search(rf'<button type="button" value="{env_id}"[^>]* aria-current="true">', page)
     assert 'class="palette-environment"' in page and 'class="palette-chip"' in page
     # Its key cap in the menu says `!` runs one in the palette.
     assert "<kbd>!</kbd>" in operator.get("/palette").text

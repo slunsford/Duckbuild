@@ -413,8 +413,8 @@ def run_job(job_id: int, ctx: Operator) -> Response:
 
 @router.post("/runs/command")
 async def run_command(ctx: Operator) -> Response:
-    """Run Command: queue one dbt command in an environment of the project showing, without a job, and go to
-    the run. With something wrong, the form again with what to fix."""
+    """Run Command: queue one dbt command, or flights, in an environment of the project showing, without a job, and go
+    to the run. With something wrong, the form again with what to fix."""
     form = await ctx.request.form()
     sent = {k: str(form.get(k, "")).strip() for k in ("command", "environment", "defer_to")}
     allowed = {e["id"] for e in ctx.command_environments}
@@ -422,8 +422,8 @@ async def run_command(ctx: Operator) -> Response:
     defer_to = int(sent["defer_to"]) if sent["defer_to"].isdigit() else None
     error: tuple[str, str] | None = None
     if environment_id not in allowed:
-        error = ("environment", "Choose an environment that builds with dbt.")
-    elif sent["defer_to"] and defer_to not in allowed:
+        error = ("environment", "Choose an environment of this project.")
+    elif sent["defer_to"] and defer_to not in {e["id"] for e in ctx.command_environments if e["builds"]}:
         error = ("defer_to", "Choose an environment of this project that builds with dbt, or don't defer.")
     else:
         assert ctx.user is not None and environment_id is not None

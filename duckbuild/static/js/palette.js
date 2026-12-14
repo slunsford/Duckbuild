@@ -1,13 +1,14 @@
 // The command palette: ⌘K (Ctrl+K elsewhere) or the sidebar's search field opens it. Its entries load once from /palette; typing
 // filters and ranks them, the arrow keys move through what's left, and Enter follows the highlighted one. For an
-// operator, `!` at the start runs a dbt command instead, as in Claude Code: it becomes a chip, the field takes the
-// command, a picker beside it the environment, Enter queues the run and opens it, and Backspace in the empty field goes back to searching.
+// operator, `!` at the start runs a command instead, dbt's or flights by name, as in Claude Code: it becomes a chip, the field
+// takes the command, suggesting flights as they're typed, a picker beside it the environment, Enter queues the run and opens it, and Backspace in the empty field goes back to searching.
 (() => {
   const dialog = document.getElementById("palette");
   if (!dialog) return;
   const input = dialog.querySelector("input");
   const results = dialog.querySelector(".palette-results");
   const environment = dialog.querySelector(".palette-environment");
+  const chosen = () => environment.querySelector("[aria-current]");
   const command = dialog.querySelector(".palette-command");
   const searchPlaceholder = input.placeholder;
   const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
@@ -82,7 +83,9 @@
     [...results.querySelectorAll(".palette-group:not([hidden])")].sort(byOrder).flatMap((g) =>
       [...g.querySelectorAll("li:not([hidden])")].sort(byOrder).map((li) => li.querySelector(".palette-item")));
 
-  // Command mode: the field holds a dbt command, with or without its `dbt`, and the run it would queue shows in place of the entries.
+  // Command mode: the field holds a dbt command, with or without its `dbt`, or `flight` and the names of flights, each
+  // with a `+` to build what's downstream of it too. The run it would queue shows in place of the entries, over what the
+  // word being typed could be.
   let commanding = false;
   let running = false;
   const commandMode = (on) => {
@@ -90,14 +93,84 @@
     dialog.classList.toggle("is-command", on);
     results.hidden = on;
     command.hidden = !on;
-    input.placeholder = on ? "dbt command to run" : searchPlaceholder;
-    input.setAttribute("aria-label", on ? "dbt Command" : "Go To");
+    input.placeholder = on ? "dbt build … or flight …" : searchPlaceholder;
+    input.setAttribute("aria-label", on ? "Command" : "Go To");
     showCommand();
   };
+  const runItem = command?.querySelector("[data-palette-run]");
+  const suggestions = command?.querySelector(".palette-suggestions");
+  // The suggestion Enter takes, or null when Enter runs the command.
+  let picked = null;
+  const pick = (item) => {
+    picked?.classList.remove("is-active");
+    picked = item;
+    runItem.classList.toggle("is-active", !item);
+    item?.classList.add("is-active");
+    item?.scrollIntoView({ block: "nearest" });
+  };
+  const options = () => [...suggestions.querySelectorAll(".palette-item")];
+
+  // What the last word could be, each as [word, hint], and whether it's unfinished, so Enter finishes it first.
+  const completions = () => {
+    const option = chosen();
+    const flights = JSON.parse(option.dataset.flights);
+    const builds = option.dataset.builds !== undefined;
+    const words = input.value.trimStart().split(/\s+/);
+    const last = words.at(-1);
+    if (words.length === 1) {
+      const starts = [...(builds ? [["dbt", "Run a dbt command"]] : []), ...(flights.length ? [["flight", "Run flights"]] : [])];
+      const found = starts.filter(([word]) => word.startsWith(last) && word !== last);
+      // No dbt command starts with an f, so what does is the start of `flight`.
+      return { found: found.map(([word, hint]) => [`${word} `, hint]), unfinished: last.startsWith("f") };
+    }
+    if (words[0] !== "flight") return { found: [], unfinished: false };
+    const named = words.slice(1, -1).map((word) => word.replace(/\+$/, ""));
+    const left = flights.filter((name) => !named.includes(name));
+    if (left.includes(last)) {
+      return { found: builds ? [[`${last}+`, "Build what’s downstream too"]] : [], unfinished: false };
+    }
+    const q = last.toLowerCase();
+    const found = left.filter((name) => name.toLowerCase().includes(q));
+    found.sort((a, b) => b.toLowerCase().startsWith(q) - a.toLowerCase().startsWith(q));
+    return { found: found.map((name) => [name, ""]), unfinished: last !== "" };
+  };
+  const suggest = () => {
+    const { found, unfinished } = completions();
+    suggestions.replaceChildren(...found.map(([word, hint]) => {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.className = "palette-item";
+      item.dataset.word = word;
+      const label = document.createElement("span");
+      label.className = "palette-label";
+      label.textContent = word.trim();
+      item.append(label);
+      if (hint) {
+        const said = document.createElement("span");
+        said.className = "palette-hint";
+        said.textContent = hint;
+        item.append(said);
+      }
+      const li = document.createElement("li");
+      li.append(item);
+      return li;
+    }));
+    picked = null;
+    pick(unfinished ? options()[0] ?? null : null);
+  };
+  const take = (item) => {
+    input.value = input.value.replace(/\S*$/, () => item.dataset.word);
+    input.focus();
+    showCommand();
+  };
+
   const showCommand = (error = "") => {
-    const typed = input.value.trim().replace(/^dbt\s+/, "");
-    command.querySelector(".palette-label").textContent = typed ? `dbt ${typed}` : "Type a dbt command to run";
-    command.querySelector("[data-palette-run]").disabled = !typed;
+    const typed = input.value.trim();
+    const full = /^(dbt|flight)(\s|$)/.test(typed) ? typed : `dbt ${typed}`;
+    const ready = !["dbt", "flight"].some((word) => word.startsWith(typed));
+    runItem.querySelector(".palette-label").textContent = ready ? full : "Type a command to run";
+    runItem.disabled = !ready;
+    suggest();
     const shown = command.querySelector(".palette-command-error");
     shown.textContent = error;
     shown.hidden = !error;
@@ -107,9 +180,10 @@
   const run = async () => {
     if (running || !input.value.trim()) return;
     running = true;
+    pick(null);
     const body = new FormData();
     body.set("command", input.value.trim());
-    body.set("environment", environment.value);
+    body.set("environment", chosen().value);
     body.set("defer_to", "");
     try {
       const response = await fetch("/runs/command", { method: "POST", body, headers: { "HX-Request": "true" } });
@@ -127,7 +201,7 @@
   const open = () => {
     if (dialog.open) return;
     input.value = "";
-    if (command) commandMode(false);
+    if (command) { environment.open = false; commandMode(false); }
     dialog.showModal();
     input.focus();
     load().then(filter);
@@ -154,7 +228,20 @@
     if (commanding) {
       if (e.key === "Enter") {
         e.preventDefault();
-        run();
+        if (picked) take(picked); else run();
+        return;
+      }
+      if (e.key === "Tab" && !e.shiftKey && options().length) {
+        e.preventDefault();
+        take(picked ?? options()[0]);
+        return;
+      }
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        // Round the run itself and the suggestions under it.
+        e.preventDefault();
+        const list = [null, ...options()];
+        const step = e.key === "ArrowDown" ? 1 : -1;
+        pick(list[(list.indexOf(picked) + step + list.length) % list.length]);
         return;
       }
       if (e.key === "Backspace" && input.value === "") {
@@ -181,9 +268,31 @@
       active.click();
     }
   });
-  command?.querySelector("[data-palette-run]").addEventListener("click", run);
-  // Choosing an environment hands the field back, ready for Enter.
-  environment?.addEventListener("change", () => input.focus());
+  runItem?.addEventListener("click", run);
+  suggestions?.addEventListener("click", (e) => {
+    const item = e.target.closest(".palette-item");
+    if (item) take(item);
+  });
+  // Choosing an environment hands the field back, ready for Enter, with that one's flights to suggest. Its keys are
+  // picker.js's, which wants a row focused while it's open, however it was opened.
+  environment?.addEventListener("click", (e) => {
+    const row = e.target.closest("[data-picker-name]");
+    if (!row) return;
+    chosen().removeAttribute("aria-current");
+    row.setAttribute("aria-current", "true");
+    environment.querySelector(".palette-environment-name").textContent = row.dataset.pickerName;
+    environment.querySelector("summary").setAttribute("aria-label", `Environment: ${row.dataset.pickerName}`);
+    environment.open = false;
+    input.focus();
+    showCommand();
+  });
+  environment?.addEventListener("toggle", () => {
+    if (environment.open && !environment.querySelector("ul").contains(document.activeElement)) chosen().focus();
+  });
+  // A press elsewhere in the palette, is done with the picker.
+  dialog.addEventListener("pointerdown", (e) => {
+    if (environment?.open && !environment.contains(e.target)) environment.open = false;
+  });
   results.addEventListener("click", (e) => {
     // The dev server's "View as": the server shows every page as that role until the browser closes.
     const role = e.target.closest("[data-view-as]")?.dataset.viewAs;

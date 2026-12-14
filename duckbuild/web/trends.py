@@ -201,9 +201,9 @@ def run_name(run) -> str:
 
 
 def run_label(run) -> Markup:
-    """A run's name for a page: run_name, with a dbt command (a custom run, or one whose job was deleted) in
-    monospace."""
+    """A run's name for a page: run_name, with a command (a custom run's, or the dbt one of a run whose job was deleted)
+    in monospace."""
     name = run_name(run)
-    if not run["job_name"] and name.startswith("dbt"):
+    if not run["job_name"] and (name.startswith("dbt") or steps.is_flight_command(name)):
         return Markup('<span class="run-command">{}</span>').format(name)
     return escape(name)

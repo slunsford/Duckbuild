@@ -180,9 +180,9 @@
     <a href="/account" title="Account" {% if path.startswith('/account') %}aria-current="page"{% endif %}>{% if user.photo_version %}{{ avatar(user, "tab-avatar") }}{% else %}<i class="fa-regular fa-circle-user" aria-hidden="true"></i>{% endif %}<span>Account</span></a>
   </nav>
   {#- Run Command starts on the environment the page is about, in the palette and the sheet. #}
-  {%- set command_environment = (env.id if env is defined and env and env.target_database else job.environment_id if job is defined and job else run.environment_id if run is defined and run and run.environment_id is defined else environment if environment is defined and environment is string else "")|string %}
+  {%- set command_environment = (env.id if env is defined and env and (env.target_database or env.raw_database) else flight.environment_id if flight is defined and flight and flight.environment_id is defined else job.environment_id if job is defined and job else run.environment_id if run is defined and run and run.environment_id is defined else environment if environment is defined and environment is string else "")|string %}
   {#- The command palette (⌘K or Ctrl+K): its entries load from /palette the first time it opens. For an operator, `!`
-      at the start of the field turns it into a dbt command to run, with the environment picked beside it. #}
+      at the start of the field turns it into a command to run, dbt or flights, with the environment picked beside it. #}
   <dialog class="palette" id="palette" aria-label="Command Palette">
     <div class="palette-search">
       <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
@@ -191,9 +191,14 @@
       {%- endif %}
       <input type="search" placeholder="Go to a page, job or project…" aria-label="Go To" autocomplete="off" autocapitalize="off" spellcheck="false" aria-controls="palette-results">
       {%- if ctx.command_environments %}
-      <select class="palette-environment" aria-label="Environment">
-        {% for e in ctx.command_environments %}<option value="{{ e.id }}" {% if command_environment in (e.id|string, e.slug) %}selected{% endif %}>{{ e.name }}</option>{% endfor %}
-      </select>
+      {%- set chosen = namespace(env=ctx.command_environments[0]) %}
+      {%- for e in ctx.command_environments if command_environment in (e.id|string, e.slug) %}{% set chosen.env = e %}{% endfor %}
+      <details class="palette-environment" data-picker-key="e">
+        <summary aria-label="Environment: {{ chosen.env.name }}"><span class="palette-environment-name">{{ chosen.env.name }}</span><span class="shortcut-hint" data-mac="⇧⌘E" data-windows="Ctrl+Shift+E" aria-hidden="true"></span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></summary>
+        <ul>
+          {% for e in ctx.command_environments %}<li><button type="button" value="{{ e.id }}" data-picker-name="{{ e.name }}" data-flights='{{ e.flights|tojson }}'{% if e.builds %} data-builds{% endif %}{% if e.id == chosen.env.id %} aria-current="true"{% endif %}><span>{{ e.name }}</span>{% if loop.index < 10 %}<span class="picker-number" aria-hidden="true">{{ loop.index }}</span>{% endif %}</button></li>{% endfor %}
+        </ul>
+      </details>
       {%- endif %}
       <button class="palette-close" type="button" data-palette-close aria-label="Close"><kbd>esc</kbd><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
     </div>
@@ -202,8 +207,10 @@
     {%- if ctx.command_environments %}
     {#- In command mode, in place of the entries: the run Enter queues, or what's wrong with it. #}
     <div class="palette-command" hidden>
-      <button class="palette-item is-active" type="button" data-palette-run><i class="fa-solid fa-terminal" aria-hidden="true"></i><span class="palette-label"></span><span class="palette-hint"><kbd>↵</kbd></span></button>
+      <button class="palette-item is-active" type="button" data-palette-run><i class="fa-solid fa-terminal" aria-hidden="true"></i><span class="palette-label"></span><span class="palette-hint"><kbd class="key-enter">↵</kbd></span></button>
       <p class="palette-command-error" role="alert" hidden></p>
+      {#- What the word being typed could be: `dbt` or `flight`, then the environment's flights. Tab takes the first. #}
+      <ul class="palette-suggestions" aria-label="Suggestions"></ul>
     </div>
     {%- endif %}
   </dialog>

@@ -104,12 +104,17 @@ class Ctx:
 
     @cached_property
     def command_environments(self) -> list[dict[str, Any]]:
-        """The project's environments that build with dbt, production first: where the Run Command sheet can run, and defer to."""
+        """Where Run Command can run, production first: the project's environments that build with dbt or have flights,
+        each with whether it `builds`, so it can be deferred to, and the names of its `flights`, to suggest."""
         if self.project is None or not self.can("operator"):
             return []
         return self.conn.execute(
-            "select id, slug, name from environments where project_id = %s and target_database is not null"
-            " order by production desc, name",
+            "select id, slug, name, target_database is not null as builds,"
+            " array(select f.name from flights f where f.environment_id = e.id and f.flight_id is not null"
+            "  order by lower(f.name)) as flights"
+            " from environments e where project_id = %s"
+            " and (target_database is not null or raw_database is not null)"
+            " order by production desc, target_database is null, name",
             (self.project["id"],),
         ).fetchall()
 

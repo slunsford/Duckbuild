@@ -6,7 +6,7 @@ from urllib.parse import quote
 from fastapi import APIRouter
 from fastapi.responses import RedirectResponse, Response
 
-from duckbuild import flight_charts, flight_starts, flights, moves, operations, schedules
+from duckbuild import flight_charts, flight_starts, flights, moves, operations, schedules, steps
 from duckbuild.db import Conn
 from duckbuild.schedules import ScheduleError
 from duckbuild.web.context import Admin, Ctx, NotFound, Operator
@@ -19,7 +19,7 @@ router = APIRouter()
 scoped = APIRouter(prefix="/{project}")
 
 FLIGHT_COLUMNS = (
-    "f.*, e.name as environment_name, e.slug, p.flights_dir, p.slug as project_slug, p.name as project_name,"
+    "f.*, e.name as environment_name, e.slug, e.target_database, p.flights_dir, p.slug as project_slug, p.name as project_name,"
     " e.project_id, p.repo_url,"
     " r.id as last_run_id, r.run_number as last_run_number, r.status as last_status,"
     " coalesce(r.started_at, r.created_at) as last_run_at"
@@ -292,6 +292,7 @@ def _flight_page(
         runs=_with_moves(recent, moved),
         url=flight_url(flight, ctx.env_path(flight["project_slug"], flight["slug"])),
         motherduck_url=flights.app_url(flight["flight_id"]) if flight["flight_id"] else None,
+        build_command=steps.flight_command([flight["name"]], [flight["name"]]),
         active=any(r["status"] in flights.ACTIVE for r in recent),
         recipients=recipients_for(ctx.conn, flight_id=flight["id"]),
         inherited_recipients=recipients_for(ctx.conn, environment_id=flight["environment_id"]),

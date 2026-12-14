@@ -39,7 +39,6 @@ from duckbuild import flights as flights_module
 from duckbuild.api.registry import Call, ToolError, tool
 from duckbuild.docs import content as docs_content
 from duckbuild.schedules import ScheduleError
-from duckbuild.steps import normalize as normalize_step
 from duckbuild.web import ansi, portable, results, routes_local, routes_projects
 from duckbuild.web import routes_environments as environments
 from duckbuild.web.routes_runs import check_job, check_schedules_allowed, kept, validate_job
@@ -1184,9 +1183,10 @@ def run_job(call: Call) -> dict[str, Any]:
 @tool(
     "run_command",
     "operate",
-    "Run a dbt Command",
-    "Queue one dbt command, typed as it would be after `dbt` (e.g. `build --select my_model+`), to run once in an"
-    " environment without a job. It builds what the environment follows, waits in its queue like any other run and"
+    "Run a Command",
+    "Queue one dbt command (e.g. `dbt build --select my_model+`), or flights by name (e.g. `flight orders+`), to run"
+    " once in an environment without a job. A + after a flight builds everything downstream of what it loaded once the"
+    " flights have run; without one, the flights only run. A dbt command builds what the environment follows, waits in its queue like any other run and"
     " writes to MotherDuck as the environment's MotherDuck account. Duckbuild sets the project, profile and target,"
     " and --state and --defer from defer_to. Returns the run's id; follow it with get_run.",
     {
@@ -1194,8 +1194,8 @@ def run_job(call: Call) -> dict[str, Any]:
         "environment": ENVIRONMENT,
         "command": {
             "type": "string",
-            "description": "The dbt command after `dbt`.",
-            "examples": ["build --select my_model+"],
+            "description": "A dbt command, or `flight` and the names of flights from list_flights.",
+            "examples": ["dbt build --select my_model+", "flight orders+"],
         },
         "defer_to": {
             "type": "string",
@@ -1208,7 +1208,7 @@ def run_job(call: Call) -> dict[str, Any]:
     open_world=True,
 )
 def run_command(call: Call) -> dict[str, Any]:
-    env = _environment(call, "dbt")
+    env = _environment(call)
     defer_id = None
     if defer_slug := call.text("defer_to"):
         row = call.conn.execute(
@@ -1229,7 +1229,7 @@ def run_command(call: Call) -> dict[str, Any]:
     return {
         "run_id": run_id,
         "status": "queued",
-        "command": "dbt " + normalize_step(call.text("command") or ""),
+        "command": steps.typed(call.text("command") or ""),
         "url": _url(call, f"/runs/{run_id}"),
     }
 

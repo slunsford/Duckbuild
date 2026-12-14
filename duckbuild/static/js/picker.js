@@ -1,5 +1,5 @@
-// The sidebar's pickers from the keyboard: ⇧⌘ (Ctrl+Shift elsewhere) with a picker's data-picker-key opens and closes it, P
-// for the project and E for a docs site's environment. While it's open, a row's number or its name's first letter goes to
+// The sidebar's pickers, and the one in the command palette's `!` mode, from the keyboard: ⇧⌘ (Ctrl+Shift elsewhere) with a picker's data-picker-key opens and closes it, P
+// for the project and E for a docs site's environment, or the one a command runs in. While it's open, a row's number or its name's first letter goes to
 // it. A letter several share moves through them instead, and Enter picks; so do the arrow keys. Escape closes it.
 (() => {
   const pickers = [...document.querySelectorAll("[data-picker-key]")];
@@ -14,6 +14,12 @@
   const hide = () => {
     revealed = null;
     reveal(false);
+  };
+
+  // Only what's in the topmost dialog can be reached while one is open.
+  const reachable = (picker) => {
+    const modal = [...document.querySelectorAll("dialog:modal")].at(-1);
+    return picker.offsetParent && (!modal || modal.contains(picker));
   };
 
   const focusCurrent = (picker) => {
@@ -37,28 +43,28 @@
     if (revealed === picker) {
       document.activeElement?.blur();
       hide();
-    } else picker.querySelector("summary").focus({ preventScroll: true });
+    } else if (picker.closest("#palette")) document.querySelector("#palette input").focus();
+    else picker.querySelector("summary").focus({ preventScroll: true });
   };
 
   document.addEventListener("keydown", (e) => {
     const key = e.key.toLowerCase();
     if (e.shiftKey && !e.altKey && (mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)) {
       // The sidebar has the project's and so does the phone's top bar; only one of them shows.
-      const picker = pickers.find((p) => p.dataset.pickerKey === key && p.offsetParent);
-      if (!picker) return;
+      const keyed = pickers.filter((p) => p.dataset.pickerKey === key && p.offsetParent);
       const palette = document.getElementById("palette");
-      if (palette?.open) palette.close();
-      // Under any other dialog, the picker couldn't be reached.
-      if (document.querySelector("dialog:modal")) return;
+      if (palette?.open && keyed.length && !keyed.some(reachable)) palette.close();
+      const picker = keyed.find(reachable);
+      if (!picker) return;
       e.preventDefault();
       if (picker.open) close(picker); else open(picker);
       return;
     }
 
     // Opened with a click, the keys work too, unless they're being typed somewhere else.
-    const showing = pickers.filter((p) => p.open && p.offsetParent);
+    const showing = pickers.filter((p) => p.open && reachable(p));
     const picker = showing.find((p) => p.contains(document.activeElement)) ?? showing[0];
-    if (!picker || e.metaKey || e.ctrlKey || e.altKey || document.querySelector("dialog:modal")) return;
+    if (!picker || e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.target.closest?.("input, textarea, select, [contenteditable]")) return;
     const rows = rowsOf(picker);
     const at = rows.indexOf(document.activeElement);
