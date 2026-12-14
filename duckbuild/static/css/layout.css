@@ -117,6 +117,8 @@
      picker reads as one more row of the nav. */
   .sidebar & summary { position: relative; height: 2.5rem; padding-left: calc(0.45rem - 1px); overflow: hidden; background: var(--sidebar-raised); }
   .sidebar & .project-picker-name { padding-left: 0.575rem; }
+  /* In line with the search field's above. */
+  .sidebar & .shortcut-hint { padding: 0 calc(0.2rem - 1px) 0 0.5rem; }
   /* In the sidebar the chevron waits inside the tile: hovering, focusing or opening the picker swaps the letter for
      it. */
   .sidebar & summary > .fa-chevron-down {
@@ -173,6 +175,9 @@
     box-shadow: var(--shadow-lg);
 
     button {
+      display: flex;
+      align-items: baseline;
+      gap: 0.75rem;
       padding: 0.45rem 0.65rem;
       border: 0;
       border-radius: var(--radius-sm);
@@ -182,8 +187,10 @@
       text-align: left;
       cursor: pointer;
 
+      > span:first-child { flex: 1; min-width: 0; }
       &:hover { background: var(--hover); }
       &[aria-current="true"] { color: var(--accent-strong); background: var(--accent-soft); font-weight: 550; }
+      &:focus-visible { outline: 2px solid var(--accent-mark); outline-offset: -2px; }
     }
   }
 
@@ -642,7 +649,7 @@
   .rail-animating {
     .sidebar { transition: width 220ms cubic-bezier(0.3, 0.7, 0.3, 1); }
     .has-sidebar .page { transition: margin 220ms cubic-bezier(0.3, 0.7, 0.3, 1), padding 220ms cubic-bezier(0.3, 0.7, 0.3, 1); }
-    .sidebar :is(.brand-name, .palette-shortcut, .project-picker-name, .site-nav a > span,
+    .sidebar :is(.brand-name, :where(.palette-field, .project-picker) .shortcut-hint, .project-picker-name, .site-nav a > span,
         .sidebar-tools span, .account-name) {
       transition: opacity 160ms, padding 220ms;
     }
@@ -655,7 +662,7 @@
   }
 
   .rail .sidebar {
-    :is(.brand-name, .palette-shortcut, .project-picker-name, .site-nav a > span,
+    :is(.brand-name, :where(.palette-field, .project-picker) .shortcut-hint, .project-picker-name, .site-nav a > span,
         .sidebar-tools span, .account-name) {
       opacity: 0;
       pointer-events: none;
@@ -687,7 +694,7 @@
   .sidebar-tools .rail-toggle { display: none; }
 
   .sidebar {
-    :is(.brand-name, .palette-shortcut, .project-picker-name, .site-nav a > span,
+    :is(.brand-name, :where(.palette-field, .project-picker) .shortcut-hint, .project-picker-name, .site-nav a > span,
         .sidebar-tools span, .account-name) {
       opacity: 0;
       pointer-events: none;

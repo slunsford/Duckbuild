@@ -46,13 +46,15 @@
     box-shadow: var(--shadow-lg);
   }
   a {
-    display: block;
+    display: flex;
+    align-items: baseline;
+    gap: 0.75rem;
     padding: 0.45rem 0.65rem;
-    overflow: hidden;
     color: var(--text);
-    text-overflow: ellipsis;
     white-space: nowrap;
     border-radius: var(--radius-sm);
+    > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    &:focus-visible { outline: 2px solid var(--accent-mark); outline-offset: -2px; }
     &:hover { text-decoration: none; background: var(--hover); }
     &[aria-current] { color: var(--accent-strong); background: var(--accent-soft); font-weight: 550; }
   }

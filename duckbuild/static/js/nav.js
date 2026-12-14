@@ -142,6 +142,12 @@
     clearTimeout(peekTimer);
     if (card !== peeked) peekTimer = setTimeout(setPeek, over.matches(icon) ? 80 : 350, card);
   });
+  // A picker in the section's links, opened from the keyboard, shows them while it's open (picker.js).
+  document.addEventListener("section-links", (event) => {
+    const { open } = event.detail;
+    if (!wide.matches) setDrawer(open);
+    else setPeek(open && root.classList.contains("section-folded") ? document.getElementById("section-nav") : null);
+  });
   document.addEventListener("pointerout", (event) => {
     const from = event.target.closest?.(`${icons}, .section-nav`);
     if (!from || event.relatedTarget?.closest?.(`${icons}, .section-nav`)) return;

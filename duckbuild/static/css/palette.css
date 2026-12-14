@@ -24,7 +24,6 @@
   transition: border-color 120ms, background-color 120ms;
 
   > i { flex: none; width: 1.25rem; text-align: center; font-size: 1.05rem; }
-  .palette-shortcut { flex: none; margin-left: auto; font-size: 0.8rem; }
   &:hover { background: var(--sidebar-raised); border-color: var(--border-strong); }
   &:focus-visible { outline: none; border-color: var(--accent-mark); box-shadow: var(--focus-ring); }
 }
@@ -39,7 +38,27 @@ kbd {
   border-bottom-width: 2px;
   border-radius: 5px;
 }
-.palette-shortcut:empty { display: none; }
+/* A field's keyboard shortcut, at its right: the search field's and the pickers'. palette.js fills it in. */
+.shortcut-hint {
+  flex: none;
+  margin-left: auto;
+  font-size: 0.8rem;
+  font-weight: 400;
+  color: var(--text-faint);
+  &:empty { display: none; }
+}
+/* The key that picks a picker's row (picker.js). */
+.picker-number {
+  flex: none;
+  font-size: 0.8rem;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-faint);
+}
+/* A phone has no keyboard to press them on. */
+@media (width < 40rem), (width < 64rem) and (height < 40rem) {
+  .shortcut-hint, .picker-number { display: none; }
+}
 
 .palette-button {
   display: grid;

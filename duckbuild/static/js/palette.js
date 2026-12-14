@@ -14,7 +14,7 @@
   // The dev server's palette can show the other platform's hints, kept in this browser; the keys themselves don't change.
   let hints = localStorage.getItem("duckbuild_dev_hints") ?? (mac ? "mac" : "windows");
   const showHints = () => {
-    document.querySelectorAll(".palette-shortcut").forEach((k) => { k.textContent = hints === "mac" ? "⌘K" : "Ctrl+K"; });
+    document.querySelectorAll(".shortcut-hint").forEach((k) => { k.textContent = k.dataset[hints]; });
   };
   showHints();
 

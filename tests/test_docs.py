@@ -713,14 +713,14 @@ def test_docs_opens_production_and_the_picker_has_the_rest(served, sql):
     picker = page[
         page.index('class="docs-picker"') : page.index("</details>", page.index('class="docs-picker"'))
     ]
-    assert '<a href="/docs/prod/models/orders/" aria-current="page">Prod</a>' in picker
-    assert '<a href="/docs/staging/models/orders/">Staging</a>' in picker
+    assert '<a href="/docs/prod/models/orders/" aria-current="page" data-picker-name="Prod">' in picker
+    assert '<a href="/docs/staging/models/orders/" data-picker-name="Staging">' in picker
     # An open pull request's preview follows the environments, at the same page.
     assert '<li class="docs-picker-group" role="presentation">Pull Requests</li>' in picker
-    assert 'href="/docs/staging/pr-3/models/orders/" title="Change">#3</a>' in picker
+    assert 'href="/docs/staging/pr-3/models/orders/" title="Change" data-picker-name="#3">' in picker
     preview = served.get("/docs/staging/pr-3/").text
     assert "Main Docs · #3" in preview
-    assert 'aria-current="page" title="Change">#3<' in preview
+    assert 'aria-current="page" title="Change" data-picker-name="#3">' in preview
 
 
 def test_viewers_and_closed_pull_requests_are_left_out_of_the_picker(app, served, sql):

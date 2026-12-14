@@ -22,13 +22,13 @@
 {%- macro drawer_caret(section, way) %}{% if section_nav == section %}<i class="fa-solid fa-caret-{{ way }} drawer-caret" aria-hidden="true"></i>{% endif %}{% endmacro -%}
 {%- macro project_picker(place) %}
 {%- if ctx and ctx.projects|length > 1 %}
-<details class="project-picker {{ place }}">
+<details class="project-picker {{ place }}" data-picker-key="p">
   {#- The project's first letter on a tile, its name, and a chevron: the same everywhere. The phone top bar hides the
       name (it stays for screen readers) and the collapsed rail fades it, leaving the tile and chevron. #}
-  <summary data-tip="{{ ctx.project.name }}"><span class="project-mark" aria-hidden="true">{{ ctx.project.name[:1]|upper }}</span><span class="project-picker-name">{{ ctx.project.name }}</span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></summary>
+  <summary data-tip="{{ ctx.project.name }}"><span class="project-mark" aria-hidden="true">{{ ctx.project.name[:1]|upper }}</span><span class="project-picker-name">{{ ctx.project.name }}</span><span class="shortcut-hint" data-mac="⇧⌘P" data-windows="Ctrl+Shift+P" aria-hidden="true"></span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></summary>
   <form method="post" action="/projects/switch">
     <input type="hidden" name="next" value="{{ path if path in ('/', '/runs', '/flights', '/jobs') else '/' }}">
-    {% for p in ctx.projects %}<button name="project" value="{{ p.slug }}" {% if p.id == ctx.project.id %}aria-current="true"{% endif %}>{{ p.name }}</button>{% endfor %}
+    {% for p in ctx.projects %}<button name="project" value="{{ p.slug }}" data-picker-name="{{ p.name }}" {% if p.id == ctx.project.id %}aria-current="true"{% endif %}><span>{{ p.name }}</span>{% if loop.index < 10 %}<span class="picker-number" aria-hidden="true">{{ loop.index }}</span>{% endif %}</button>{% endfor %}
   </form>
 </details>
 {%- endif %}
@@ -103,6 +103,7 @@
   <script src="{{ asset('js/nav.js') }}" defer></script>
   <script src="{{ asset('js/theme.js') }}" defer></script>
   <script src="{{ asset('js/palette.js') }}" defer></script>
+  <script src="{{ asset('js/picker.js') }}" defer></script>
   <script src="{{ asset('js/docs.js') }}" defer></script>
   <script src="{{ asset('js/relative-time.js') }}" defer></script>
   <script src="{{ asset('js/run-live.js') }}" defer></script>
@@ -122,7 +123,7 @@
     <div class="sidebar-head">
       {{ brand_link() }}
     </div>
-    <button class="palette-field" type="button" data-palette-open data-tip="Go To…" aria-label="Go To…"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><span class="palette-shortcut"></span></button>
+    <button class="palette-field" type="button" data-palette-open data-tip="Go To…" aria-label="Go To…"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><span class="shortcut-hint" data-mac="⌘K" data-windows="Ctrl+K"></span></button>
     {{ project_picker('sidebar-picker') }}
     {#- Between the pinned top (brand, Go to, project) and foot (theme, collapse, account), the rest scrolls. #}
     <div class="sidebar-middle">
