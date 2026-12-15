@@ -17,8 +17,8 @@
 
 .setup-checklist {
   border-color: color-mix(in oklab, var(--accent), transparent 50%);
-
-  background: linear-gradient(to bottom right, var(--accent-soft), transparent 60%), var(--surface);
+  /* A faint, even tint of the accent; the squares (squares.css) carry the rest. */
+  background: color-mix(in oklab, var(--accent), var(--surface) 95%);
 
   summary {
     display: flex;
