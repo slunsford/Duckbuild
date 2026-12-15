@@ -22,21 +22,25 @@ builds what's downstream of what it loaded once they've all run.
 import shlex
 from typing import Any
 
-DBT, DEPLOY_FLIGHTS, RUN_FLIGHTS, PUBLISH_GUIDES, PUBLISH_DIVES = (
+DBT, CHECK_FLIGHTS, DEPLOY_FLIGHTS, RUN_FLIGHTS, PUBLISH_GUIDES, PUBLISH_DIVES = (
     "dbt",
+    "check_flights",
     "deploy_flights",
     "run_flights",
     "publish_guides",
     "publish_dives",
 )
-# The steps that aren't dbt commands, as they're written and as they're shown.
+# The steps that aren't dbt commands, as they're written and as they're shown. Check Flights is a CI job's: it says
+# what deploying a pull request's flights would change, and deploys nothing.
 LINES = {
+    CHECK_FLIGHTS: "check flights",
     DEPLOY_FLIGHTS: "deploy flights",
     RUN_FLIGHTS: "run flights",
     PUBLISH_GUIDES: "publish guides",
     PUBLISH_DIVES: "publish dives",
 }
 LABELS = {
+    CHECK_FLIGHTS: "Check Flights",
     DEPLOY_FLIGHTS: "Deploy Flights",
     RUN_FLIGHTS: "Run Flights",
     PUBLISH_GUIDES: "Publish Guides",

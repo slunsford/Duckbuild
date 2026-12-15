@@ -180,7 +180,7 @@ def duration(seconds: float | None) -> str:
 
 
 CHECK_NAMES = {
-    "flights_check": "Check Flights",
+    "flights_check": "Preview Flights Deploy",
     "diff_save": "Save Data Diff",
 }
 
@@ -189,8 +189,6 @@ def run_name(run) -> str:
     """What to call a run: its job, what it checks, or else (it's a custom run, or its job was deleted) its first step,
     passing over the `dbt deps` the worker puts first."""
     kind = run.get("kind")
-    if kind == "flights_check" and run.get("pr_number") is None:
-        return "Preview Flights Deploy"
     if kind in CHECK_NAMES:
         return CHECK_NAMES[kind]
     if run["job_name"]:

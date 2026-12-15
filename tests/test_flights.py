@@ -41,11 +41,15 @@ class FakeAccount:
         self.clones: list[tuple[str, str]] = []
         self.crons: dict[str, tuple[str, str]] = {}  # flight id -> (cron, ACTIVE or DISABLED)
         self.cron_writes: list[tuple[str, str]] = []
+        self.secrets: set[str] = set()  # lower-case, as MotherDuck lists them
 
     @contextlib.contextmanager
     def open(self, token, work_dir):
         self.tokens.append(token)
         yield self
+
+    def secret_names(self) -> set[str]:
+        return set(self.secrets)
 
     # FlightAPI
 

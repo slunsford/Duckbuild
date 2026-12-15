@@ -134,16 +134,10 @@ def test_a_ci_job_runs_only_dbt(admin, sql):
     assert refused.status_code == 422 and "CI deploys flights here" in refused.text
 
 
-def test_a_pull_request_checks_only_what_a_merge_would_ship(app, worker, sql, keys, repo, hub, github_setup):  # noqa: F811
-    _, _, env_id, job_id = pipeline(worker, sql, keys)
+def test_a_pull_request_runs_only_ci_jobs(app, worker, sql, keys, repo, hub, github_setup):  # noqa: F811
+    pipeline(worker, sql, keys)
+    # A merge job that ships flights, guides and dives checks nothing by itself: a CI job's steps do.
     deliver(app, pull_request("opened", "abc"))
-    worker.process_webhooks()
-    kinds = {r["kind"] for r in sql.execute("select kind from runs where environment_id = %s", (env_id,))}
-    # Its guides aren't checked: a CI job previews them.
-    assert kinds == {"flights_check"}
-    sql.execute("delete from runs")
-    sql.execute("update jobs set enabled = false where id = %s", (job_id,))
-    deliver(app, pull_request("synchronize", "def"))
     worker.process_webhooks()
     assert not sql.execute("select 1 from runs").fetchone()
 

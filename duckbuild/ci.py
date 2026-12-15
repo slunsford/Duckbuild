@@ -9,10 +9,10 @@ A CI job's Publish Guides and Publish Dives steps publish the pull request's gui
 environment, shared with the people its data is shared with, and say what publishing them would change
 (worker/previews.py). Their links go in the comment.
 
-An environment with a merge or release job that deploys flights checks the pull request's flights: it lists what
-deploying them would change, and runs no code, so pull requests from forks are checked too. It runs none: a CI job with a Run
-Flights step does, each changed flight once, as a flight of the pull request's own that writes to a zero-copy clone of
-the environment's raw database, `<raw database>_pr_<number>`, which the job's dbt steps then read.
+A CI job's Check Flights step lists what deploying the pull request's flights would change in the environment that
+deploys them on a merge or release, and fails on a problem (worker/flights.py check_step). Its Run Flights step runs
+each changed flight once, as a flight of the pull request's own that writes to a zero-copy clone of the environment's
+raw database, `<raw database>_pr_<number>`, which the job's dbt steps then read.
 """
 
 import logging
@@ -34,16 +34,7 @@ COMMENT_MODELS = 15
 # Guides or dives listed per CI run in the comment.
 COMMENT_GUIDES = 15
 # The kinds of run a pull request starts.
-PR_KINDS = ["job", "flights_check"]
-# The check each kind of environment runs on a pull request.
-CHECKS = {"flights_check": "Flights"}
-# What each environment checks on a pull request: whatever an enabled merge or release job of its would ship.
-CHECKING = (
-    "select e.id, e.project_id, e.raw_database, c.kind from environments e cross join"
-    " (values ('flights_check', 'deploy_flights')) c (kind, step) where exists (select 1 from jobs j"
-    " where j.environment_id = e.id and j.enabled and j.on_merges_and_releases"
-    " and j.steps @> jsonb_build_array(jsonb_build_object('kind', c.step)))"
-)
+PR_KINDS = ["job"]
 # Flights listed per check in the comment, and in a check run's summary.
 COMMENT_FLIGHTS = 15
 CHECK_FLIGHTS = 50
@@ -93,16 +84,6 @@ def _built_into(run: dict[str, Any]) -> str | None:
 
 def check_name(job_name: str) -> str:
     return f"Duckbuild: {job_name}"
-
-
-def check_label(conn: Conn, run: dict[str, Any]) -> str:
-    """What a check is called: what it checks, and its environment when another checks the same."""
-    other = conn.execute(
-        f"{CHECKING} and e.project_id = %s and c.kind = %s and e.id <> %s limit 1",
-        (run["project_id"], run["kind"], run["environment_id"]),
-    ).fetchone()
-    label = CHECKS[run["kind"]]
-    return f"{label} ({run['environment_name']})" if other else label
 
 
 def enqueue_build(
@@ -186,21 +167,13 @@ class Dispatcher:
             " where j.on_pull_request and j.enabled and e.project_id = %s order by j.id",
             (self.project_id,),
         ).fetchall()
-        checks = self.conn.execute(
-            f"{CHECKING} and e.project_id = %s order by e.id, c.kind",
-            (self.project_id,),
-        ).fetchall()
-        if not jobs and not checks:
-            return (
-                "ignored",
-                "No enabled job runs on pull requests, or deploys flights to check.",
-            )
+        if not jobs:
+            return "ignored", "No enabled job runs on pull requests."
         sha = pr["head"]["sha"]
         head_repo = ((pr["head"].get("repo") or {}).get("full_name") or "").lower()
         # Code from a fork would run with the environment's token. Only branches in this repository
         # build; whoever can push one already has write access.
         from_fork = head_repo != self.repo
-        checked = self._check_shipped(number, sha, installation, checks)
         started = 0
         for job in jobs:
             self._supersede(number, job["id"])
@@ -210,45 +183,9 @@ class Dispatcher:
             run_id = enqueue_build(self.conn, job["id"], number, sha, installation)
             self._report(run_id, lambda reporter, run_id=run_id: reporter.queued(run_id))
             started += 1
-        guides_note = (
-            f" Queued {checked} check{'s' if checked != 1 else ''} of its flights." if checked else ""
-        )
-        if from_fork and jobs:
-            return (
-                "done",
-                "Pull requests from forks don't run: they would use the environment's token." + guides_note,
-            )
-        return "done", f"Queued {started} run{'s' if started != 1 else ''} for #{number}.{guides_note}"
-
-    def _check_shipped(
-        self,
-        number: int,
-        sha: str,
-        installation: int | None,
-        checks: list[dict[str, Any]],
-    ) -> int:
-        """Queue each check of the pull request's flights, replacing an older one."""
-        for env in checks:
-            kind = env["kind"]
-            for old in self.conn.execute(
-                "select id from runs where project_id = %s and pr_number = %s and environment_id = %s"
-                " and kind = %s and status in ('queued', 'running')",
-                (self.project_id, number, env["id"], kind),
-            ).fetchall():
-                if runs.request_cancel(self.conn, old["id"]) == "cancelled":
-                    self._report(old["id"], lambda reporter, run_id=old["id"]: reporter.finished(run_id))
-            run_id = runs.enqueue(
-                self.conn,
-                environment_id=env["id"],
-                steps=[],
-                trigger="ci",
-                kind=kind,
-                pr_number=number,
-                pr_sha=sha,
-                installation_id=installation,
-            )
-            self._report(run_id, lambda reporter, run_id=run_id: reporter.queued(run_id))
-        return len(checks)
+        if from_fork:
+            return "done", "Pull requests from forks don't run: they would use the environment's token."
+        return "done", f"Queued {started} run{'s' if started != 1 else ''} for #{number}."
 
     def _supersede(self, number: int, job_id: int) -> None:
         """A newer commit replaces older runs of the same job: queued ones are dropped, running ones stopped."""
@@ -354,7 +291,9 @@ def summarize(conn: Conn, base_url: str, run: dict[str, Any]) -> tuple[str, str,
         title = "Passed" + (f" with {warnings} warning{'s' if warnings != 1 else ''}" if warnings else "")
     elif status == "failed":
         title = f"{min(len(failing), 20)}{'+' if len(failing) > 20 else ''} failing" if failing else ""
-        title = ", ".join(filter(None, [_failed_runs(run["flights_report"]), title])) or "Failed"
+        deploy = run.get("deploy_report")
+        deploying = _flights_title(deploy) if deploy and _deploy_problems(deploy) else ""
+        title = ", ".join(filter(None, [deploying, _failed_runs(run["flights_report"]), title])) or "Failed"
     elif status == "error":
         title = "Couldn't finish"
     elif status == "blocked":
@@ -370,6 +309,14 @@ def summarize(conn: Conn, base_url: str, run: dict[str, Any]) -> tuple[str, str,
         lines.append(
             f"[View the run]({link}) · commit `{run['pr_sha'][:7]}`" + (f" · {into}" if into else "")
         )
+    deploy = run.get("deploy_report")
+    if deploy and deploy["flights"]:
+        lines.append(
+            f"Compared with what's deployed in {deploy.get('environment')}, deploying its flights would change these."
+        )
+        lines.append("\n".join(_flight_rows(base_url, deploy, CHECK_FLIGHTS, link)))
+    elif deploy and not _deploy_problems(deploy):
+        lines.append(f"Deploying its flights would change nothing in {deploy.get('environment')}.")
     report = run["flights_report"]
     if report and report["flights"]:
         if report["database"]:
@@ -378,7 +325,10 @@ def summarize(conn: Conn, base_url: str, run: dict[str, Any]) -> tuple[str, str,
     diff = diffs.load(conn, run["id"])
     if diff is not None:
         lines.append(f"**Data diff:** {diffs.headline(diff)} · [see the diff]({link}#data-diff)")
-    text = "\n".join(f"- `{n['unique_id']}`: {(n['message'] or '').strip()[:300]}" for n in failing[:20])
+    text = "\n".join(
+        [f"- {_cell(p)}" for p in (_deploy_problems(deploy) if deploy else [])]
+        + [f"- `{n['unique_id']}`: {(n['message'] or '').strip()[:300]}" for n in failing[:20]]
+    )
     if len(failing) > 20:
         text += f"\n- …and more; see [the run]({link})."
     if report:
@@ -400,16 +350,14 @@ class Reporter:
         run = self.conn.execute(
             "select r.id, r.kind, r.status::text as status, r.pr_number, r.pr_sha, r.installation_id,"
             " r.check_run_id, r.error, r.started_at, r.finished_at, r.schema_override, r.database_override,"
-            " r.guides_report, r.flights_report, r.dives_report, j.name as job_name, e.project_id, e.id as environment_id,"
-            " e.name as environment_name"
-            " from runs r left join jobs j on j.id = r.job_id join environments e on e.id = r.environment_id"
-            " where r.id = %s and (r.kind = 'flights_check'"
-            " or r.kind = 'job' and r.job_id is not null)",
+            " r.guides_report, r.flights_report, r.dives_report, r.deploy_report, j.name as job_name, e.project_id,"
+            " e.id as environment_id, e.name as environment_name"
+            " from runs r join jobs j on j.id = r.job_id join environments e on e.id = r.environment_id"
+            " where r.id = %s and r.kind = 'job'",
             (run_id,),
         ).fetchone()
         if run is None or run["pr_number"] is None or run["installation_id"] is None:
             return None
-        run["job_name"] = run["job_name"] or check_label(self.conn, run)
         return run
 
     def queued(self, run_id: int) -> None:
@@ -485,8 +433,6 @@ class Reporter:
             self.comment(run["pr_number"], run["installation_id"])
 
     def summarize(self, run: dict[str, Any]) -> tuple[str, str, str]:
-        if run["kind"] == "flights_check":
-            return summarize_flights(self.base_url, run)
         return summarize(self.conn, self.base_url, run)
 
     def comment(self, number: int, installation: int) -> None:
@@ -518,27 +464,16 @@ class Reporter:
     def comment_body(self, number: int) -> str:
         latest = self.conn.execute(
             "select distinct on (r.job_id) r.id, r.status::text as status, r.pr_sha, r.flights_report,"
-            " r.guides_report, r.dives_report,"
+            " r.guides_report, r.dives_report, r.deploy_report,"
             " j.name as job_name"
             " from runs r join jobs j on j.id = r.job_id"
             " where r.project_id = %s and r.pr_number = %s and r.kind = 'job' order by r.job_id, r.id desc",
             (self.project_id, number),
         ).fetchall()
-        # Each environment's latest check of its flights, beside the jobs.
-        checks = self.conn.execute(
-            "select distinct on (r.environment_id, r.kind) r.id, r.kind, e.project_id, r.environment_id, r.status::text as status, r.pr_sha,"
-            " r.guides_report, r.flights_report, r.dives_report, e.name as environment_name"
-            " from runs r join environments e on e.id = r.environment_id"
-            " where r.project_id = %s and r.pr_number = %s and r.kind = 'flights_check'"
-            " order by r.environment_id, r.kind, r.id desc",
-            (self.project_id, number),
-        ).fetchall()
-        for check in checks:
-            check["job_name"] = check_label(self.conn, check)
         rows = [
             f"| {r['job_name']} | {LABELS.get(r['status'], r['status'])} | `{(r['pr_sha'] or '')[:7]}` |"
             f" [Run #{r['id']}]({self.base_url}/runs/{r['id']}) |"
-            for r in sorted(latest, key=lambda r: r["job_name"]) + sorted(checks, key=lambda r: r["job_name"])
+            for r in sorted(latest, key=lambda r: r["job_name"])
         ]
         lines = [
             COMMENT_MARKER,
@@ -562,12 +497,11 @@ class Reporter:
             )
             lines += ["", f"Docs preview: {links}"]
         for r in sorted(latest, key=lambda r: r["job_name"]):
+            lines += flights_section(self.base_url, r)
             lines += flight_runs_section(self.base_url, r)
             lines += published_section(self.base_url, r, "guide")
             lines += published_section(self.base_url, r, "dive")
             lines += diff_section(self.conn, self.base_url, r)
-        for r in sorted(checks, key=lambda r: r["job_name"]):
-            lines += flights_section(self.base_url, r)
         return "\n".join(lines)
 
 
@@ -683,15 +617,10 @@ def published_section(base_url: str, run: dict[str, Any], noun: str) -> list[str
     return out
 
 
-# Flights checks
+# A CI run's Check Flights step: what deploying the pull request's flights would change.
 
 
-def _flights_title(run: dict[str, Any]) -> str:
-    report = run["flights_report"]
-    if report is None:
-        return {"queued": "Queued", "running": "Running", "cancelled": "Cancelled"}.get(
-            run["status"], "Couldn't finish"
-        )
+def _flights_title(report: dict[str, Any]) -> str:
     problems = len(report["problems"]) + sum(1 for f in report["flights"] if f["change"] == "refused")
     if problems:
         return f"{problems} problem{'s' if problems != 1 else ''} in flights"
@@ -781,45 +710,25 @@ def _flight_details(base_url: str, report: dict[str, Any], link: str, used: int)
     return text
 
 
-def summarize_flights(base_url: str, run: dict[str, Any]) -> tuple[str, str, str]:
-    """A flights check's title, summary (what deploying would change) and text (problems)."""
-    report = run["flights_report"]
-    link = f"{base_url}/runs/{run['id']}"
-    lines = [f"**{LABELS.get(run['status'], run['status'])}**"]
-    if run["error"]:
-        lines.append(run["error"])
-    if run["pr_sha"]:
-        lines.append(f"[View the run]({link}) · commit `{run['pr_sha'][:7]}`")
-    text: list[str] = []
-    if report is not None:
-        problems = report["problems"] + [
-            f"{f['name']}: {f['error']}" for f in report["flights"] if f.get("error")
-        ]
-        text += [f"- {_cell(p)}" for p in problems]
-        if report["flights"]:
-            lines.append(
-                f"Compared with what's deployed in {run['environment_name']}, deploying would change these."
-            )
-            lines.append("\n".join(_flight_rows(base_url, report, CHECK_FLIGHTS, link)))
-        elif not problems:
-            lines.append(f"Deploying would change nothing in {run['environment_name']}.")
-    return _flights_title(run), "\n\n".join(lines), "\n".join(text)
+def _deploy_problems(report: dict[str, Any]) -> list[str]:
+    return report["problems"] + [f"{f['name']}: {f['error']}" for f in report["flights"] if f.get("error")]
 
 
 def flights_section(base_url: str, run: dict[str, Any]) -> list[str]:
-    """The comment's section for one flights check."""
-    report = run["flights_report"]
+    """The comment's section for one CI run's Check Flights step: its problems, then what deploying would change."""
+    report = run.get("deploy_report")
     if report is None:
         return []
     link = f"{base_url}/runs/{run['id']}"
-    out = [
-        "",
-        f"#### {_cell(run['job_name'])}",
-        "",
-        f"{_flights_title(run)} · [Run #{run['id']}]({link})",
-    ]
-    if report["problems"]:
-        out += [""] + [f"- {_cell(p)}" for p in report["problems"][:COMMENT_FLIGHTS]]
+    out = ["", f"#### Flights Deploy: {_cell(run['job_name'])}", "", _flights_title(report)]
+    problems = _deploy_problems(report)
+    if problems:
+        out += [""] + [f"- {_cell(p)}" for p in problems[:COMMENT_FLIGHTS]]
     if report["flights"]:
-        out += ["", *_flight_rows(base_url, report, COMMENT_FLIGHTS, link)]
+        out += [
+            "",
+            f"Compared with what's deployed in {_cell(report.get('environment') or '')}, deploying would change:",
+            "",
+            *_flight_rows(base_url, report, COMMENT_FLIGHTS, link),
+        ]
     return out

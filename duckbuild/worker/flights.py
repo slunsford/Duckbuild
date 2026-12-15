@@ -815,16 +815,14 @@ def _missing(
 
 
 def check(worker: Worker, conn: Conn, run: dict[str, Any]) -> None:
-    """Say what deploying a commit would change, flight by flight: a pull request's, or what the environment follows.
-    It runs no code, so a fork's pull request is checked too."""
+    """Preview an environment's deploy: what deploying what it follows would change, flight by flight. It runs no
+    code. A pull request's flights are checked by its CI job's Check Flights step (check_step)."""
     from duckbuild.worker.main import ENVIRONMENT_FOR_RUN
 
     run_dir = worker.settings.work_dir / "runs" / str(run["id"])
     log_writer = process.RunLog(conn, run["id"])
     heartbeat = process.Heartbeat(worker.connect, run["id"], worker.heartbeat_seconds)
     heartbeat.start()
-    if run["pr_number"] is not None:
-        worker._report_ci(conn, run["id"], "started")
     try:
         env = conn.execute(ENVIRONMENT_FOR_RUN, (run["environment_id"],)).fetchone()
         assert env is not None
@@ -833,17 +831,9 @@ def check(worker: Worker, conn: Conn, run: dict[str, Any]) -> None:
         project = conn.execute("select repo_url from projects where id = %s", (env["project_id"],)).fetchone()
         assert project is not None
         _, sha, checkout = worker._checkout(conn, run, env, project, log_writer, run_dir)
-        setup = _setup(conn, run, env, checkout, sha, log_writer)
-        with worker.flight_api(token, worker.settings.work_dir) as api:
-            plans = _plan(conn, api, env, setup)
-            secrets = _missing_secrets(api, env, setup.found)
-            report = _report(env, setup, plans)
-            report["problems"] = [*report["problems"], *secrets]
-            for line in secrets:
-                log_writer.write(line)
-            _write_plan(report, env, log_writer)
+        report = _deploy_report(worker, conn, run, env, checkout, sha, token, log_writer)
         conn.execute("update runs set flights_report = %s where id = %s", (Jsonb(report), run["id"]))
-        failed = bool(report["problems"]) or any(f["change"] == "refused" for f in report["flights"])
+        failed = _fails(report)
         worker._finish(conn, run["id"], "failed" if failed else "success", exit_code=1 if failed else 0)
     except Cancelled:
         log_writer.write("Cancelled.")
@@ -860,6 +850,85 @@ def check(worker: Worker, conn: Conn, run: dict[str, Any]) -> None:
         log_writer.flush()
         shutil.rmtree(run_dir, ignore_errors=True)
     worker._alert(conn, run["id"])
+
+
+def _deploy_report(
+    worker: Worker,
+    conn: Conn,
+    run: dict[str, Any],
+    env: dict[str, Any],
+    checkout: Path,
+    sha: str,
+    token: str,
+    log_writer: process.RunLog,
+) -> dict[str, Any]:
+    """What deploying a commit's flights to an environment would change, with the secrets its account is missing."""
+    setup = _setup(conn, run, env, checkout, sha, log_writer)
+    with worker.flight_api(token, worker.settings.work_dir) as api:
+        plans = _plan(conn, api, env, setup)
+        secrets = _missing_secrets(api, env, setup.found)
+    report = _report(env, setup, plans)
+    report["problems"] = [*report["problems"], *secrets]
+    report["environment"] = env["name"]
+    for line in secrets:
+        log_writer.write(line)
+    _write_plan(report, env, log_writer)
+    return report
+
+
+def _fails(report: dict[str, Any]) -> bool:
+    return bool(report["problems"]) or any(f["change"] == "refused" for f in report["flights"])
+
+
+def _deploying(conn: Conn, env: dict[str, Any]) -> dict[str, Any] | None:
+    """The environment a pull request's flights deploy to once it merges, to compare with: the CI job's own if a merge
+    or release job of its deploys flights, otherwise production's, otherwise the first that does."""
+    from duckbuild.worker.main import ENVIRONMENT_FOR_RUN
+
+    row = conn.execute(
+        "select e.id from environments e where e.project_id = %s and e.raw_database is not null"
+        " and exists (select 1 from jobs j where j.environment_id = e.id and j.enabled and j.on_merges_and_releases"
+        " and j.steps @> jsonb_build_array(jsonb_build_object('kind', 'deploy_flights')))"
+        " order by e.id = %s desc, e.production desc, e.id limit 1",
+        (env["project_id"], env["id"]),
+    ).fetchone()
+    return conn.execute(ENVIRONMENT_FOR_RUN, (row["id"],)).fetchone() if row else None
+
+
+def check_step(
+    worker: Worker,
+    conn: Conn,
+    run: dict[str, Any],
+    env: dict[str, Any],
+    checkout: Path,
+    sha: str,
+    token: str,
+    log_writer: process.RunLog,
+) -> str:
+    """A CI job's Check Flights step: what deploying the pull request's flights would change in the environment that
+    deploys them once it merges, failing on a problem, such as a secret its account doesn't have. It deploys and runs
+    nothing. Returns the step's status."""
+    target = _deploying(conn, env)
+    if target is None:
+        if not env["raw_database"]:
+            log_writer.write(
+                "No environment deploys flights on a merge or release, so there's nothing to check."
+            )
+            return "success"
+        target = env
+    if target["id"] != env["id"]:
+        try:
+            token = worker._open_token(target)
+        except RunError as e:
+            raise RunError(f"Couldn't read {target['name']}'s flights: {e}") from e
+        log_writer.secrets.append(token)
+    log_writer.write(f"Checking what deploying this pull request's flights to {target['name']} would change.")
+    # Read as a deploy would, with the environment's own raw database as the key's value.
+    report = _deploy_report(
+        worker, conn, {**run, "kind": "flights_check"}, target, checkout, sha, token, log_writer
+    )
+    conn.execute("update runs set deploy_report = %s where id = %s", (Jsonb(report), run["id"]))
+    return "failed" if _fails(report) else "success"
 
 
 def _report(env: dict[str, Any], setup: Setup, plans: list[Plan]) -> dict[str, Any]:

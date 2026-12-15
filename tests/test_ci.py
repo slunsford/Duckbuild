@@ -453,23 +453,6 @@ def test_github_re_run_buttons_rerun_checks(app, sql, keys, worker, hub, github_
     assert deliver(app, rerequest(sha=sha, action="completed"), event="check_suite").status_code == 204
 
 
-def test_flights_checks_can_be_rerun(sql, keys, admin):
-    browser, _ = admin
-    env_id = make_env(sql, keys)
-    sql.execute(
-        "insert into pull_requests (project_id, number, title, url, head_sha, state)"
-        " select project_id, 7, 't', 'u', 'abc', 'open' from environments where id = %s",
-        (env_id,),
-    )
-    run_id = runs.enqueue(
-        sql, environment_id=env_id, steps=[], trigger="ci", kind="flights_check", pr_number=7, pr_sha="abc"
-    )
-    sql.execute("update runs set status = 'failed' where id = %s", (run_id,))
-    browser.post(f"/runs/{run_id}/rerun")
-    new = sql.execute("select kind, pr_number, pr_sha from runs order by id desc limit 1").fetchone()
-    assert new == {"kind": "flights_check", "pr_number": 7, "pr_sha": "abc"}
-
-
 def test_pull_requests_from_forks_do_not_run(app, sql, keys, worker, hub, github_setup, repo):
     ci_job(sql, keys)
     deliver(app, pull_request("opened", branch(repo, "forked"), head_repo="stranger/analytics"))
@@ -1214,7 +1197,7 @@ def test_each_type_starts_with_the_environments_flights():
     both = {"target_database": "analytics", "raw_database": "raw", "flight_database_key": "TARGET_DATABASE"}
     changed = "build --select state:modified+"
     assert start("scheduled", **both) == (["run flights", "build"], True)
-    assert start("ci", **both) == (["run flights --changed", changed], False)
+    assert start("ci", **both) == (["check flights", "run flights --changed", changed], False)
     assert start("merge", **both) == (["deploy flights", "run flights --changed", changed], False)
     assert start("scheduled", target_database="analytics") == (["build"], False)
     assert start("scheduled", raw_database="raw") == (["run flights"], False)

@@ -3,7 +3,7 @@
 import json
 from datetime import UTC, datetime, timedelta
 
-from duckbuild import ci, flights, operations, runs, tasks
+from duckbuild import ci, flights, operations, tasks
 from duckbuild.worker import flights as flight_work
 from tests.conftest import git
 from tests.test_api import agent, call, make_token
@@ -336,26 +336,62 @@ def test_a_pull_request_runs_flights_another_environment_on_the_account_deploys(
     assert account.versions[deployed["orders"]][-1]["source_code"] == "print('hi')\n"
 
 
-def test_a_check_plans_and_runs_nothing(worker, sql, keys, repo):
+def test_a_ci_jobs_check_flights_plans_and_runs_nothing(worker, sql, keys, repo):
     account = FakeAccount()
     worker.flight_api = account.open
     env_id = keyed_env(sql, keys)
     write_flight(repo, "orders", meta=DEV)
     deploy(worker, sql, env_id)
-    sha = branch(repo, "forked", DEV, "print('fork')\n")
+    sha = branch(repo, "changed", DEV, "print('changed')\n")
     sql.execute(
         "insert into pull_requests (project_id, number, title, url, head_sha, state)"
         " select project_id, 7, 't', 'u', %s, 'open' from environments where id = %s",
         (sha, env_id),
     )
-    run_id = runs.enqueue(
-        sql, environment_id=env_id, steps=[], trigger="ci", kind="flights_check", pr_number=7, pr_sha=sha
-    )
+    job_id = make_job(sql, env_id, name="CI", steps=["check flights"], on_pull_request=True)
+    run_id = ci.enqueue_build(sql, job_id, 7, sha, None)
     assert worker.run_once()
     log = log_text(sql, run_id)
     assert run_row(sql, run_id)["status"] == "success", log
     assert "orders: Changes main.py; runs once deployed" in log
     assert account.clones == [] and "pr-7-orders" not in account.flights
+    report = sql.execute("select deploy_report from runs where id = %s", (run_id,)).fetchone()[
+        "deploy_report"
+    ]
+    assert report["environment"] == "Ingest" and [f["name"] for f in report["flights"]] == ["orders"]
+
+    # A secret the account doesn't have fails it, before anything deploys.
+    sha = branch(repo, "secret", {**DEV, "flight_secret_names": ["STRIPE_KEY"]}, "print('x')\n")
+    run_id = ci.enqueue_build(sql, job_id, 7, sha, None)
+    assert worker.run_once()
+    assert run_row(sql, run_id)["status"] == "failed", log_text(sql, run_id)
+    assert "STRIPE_KEY" in log_text(sql, run_id)
+
+
+def test_check_flights_compares_with_the_environment_that_deploys_them(worker, sql, keys, repo):
+    account = FakeAccount()
+    worker.flight_api = account.open
+    prod = keyed_env(sql, keys, name="Ingest")
+    shipping_job(sql, prod, "deploy flights")
+    write_flight(repo, "orders", meta=DEV)
+    deploy(worker, sql, prod)
+    # A CI environment of its own, with no raw database and nothing it deploys.
+    ci_env = flights_env(sql, keys, slug="ci", name="CI", raw_database=None, source_name=None)
+    sha = branch(repo, "changed", DEV, "print('changed')\n")
+    sql.execute(
+        "insert into pull_requests (project_id, number, title, url, head_sha, state)"
+        " select project_id, 7, 't', 'u', %s, 'open' from environments where id = %s",
+        (sha, ci_env),
+    )
+    job_id = make_job(sql, ci_env, name="CI", steps=["check flights"], on_pull_request=True)
+    run_id = ci.enqueue_build(sql, job_id, 7, sha, None)
+    assert worker.run_once()
+    assert run_row(sql, run_id)["status"] == "success", log_text(sql, run_id)
+    assert "deploying this pull request's flights to Ingest" in log_text(sql, run_id)
+    report = sql.execute("select deploy_report from runs where id = %s", (run_id,)).fetchone()[
+        "deploy_report"
+    ]
+    assert report["environment"] == "Ingest" and [f["change"] for f in report["flights"]] == ["changed"]
 
 
 def test_a_failed_pull_request_flight_fails_its_job(app, sql, keys, worker, hub, github_setup, repo):  # noqa: F811
@@ -365,7 +401,7 @@ def test_a_failed_pull_request_flight_fails_its_job(app, sql, keys, worker, hub,
     shipping_job(sql, env_id, "deploy flights")
     write_flight(repo, "orders", meta=DEV)
     ship(worker, sql, env_id)
-    make_job(sql, env_id, name="CI", steps=["run flights --changed"], on_pull_request=True)
+    make_job(sql, env_id, name="CI", steps=["check flights", "run flights --changed"], on_pull_request=True)
     sha = branch(repo, "broken", DEV, "raise SystemExit(1)\n")
     account.run_result = "FAILED"
     deliver(app, pull_request("opened", sha))
@@ -375,11 +411,13 @@ def test_a_failed_pull_request_flight_fails_its_job(app, sql, keys, worker, hub,
     run = sql.execute("select * from runs where kind = 'job' and pr_number = 7").fetchone()
     assert run["database_override"] is None and run["raw_clone"] == "ingest_pr_7"
     assert run["status"] == "failed"
-    planned, done = [p for p in hub.to("/check-runs", "PATCH") if p.get("status") == "completed"]
-    if planned["conclusion"] == "failure":
-        planned, done = done, planned
-    assert planned["output"]["title"] == "1 flight would change"
+    # One check, the CI job's: no other is queued for the flights.
+    (done,) = [p for p in hub.to("/check-runs", "PATCH") if p.get("status") == "completed"]
     assert done["conclusion"] == "failure" and done["output"]["title"] == "1 flight run failed"
+    assert (
+        "Compared with what's deployed in Ingest, deploying its flights would change these."
+        in (done["output"]["summary"])
+    )
     kept = sql.execute("select id from pull_request_flight_runs").fetchone()["id"]
     assert (
         "| orders | Changes main.py; runs once deployed |"
@@ -388,7 +426,7 @@ def test_a_failed_pull_request_flight_fails_its_job(app, sql, keys, worker, hub,
     # The job recorded the run it started, so the check compares with it.
     assert "Ingest's latest run of it succeeded." in done["output"]["text"]
     report = ci.Reporter(sql, None, run["project_id"], "acme/analytics", "http://testserver").comment_body(7)
-    assert "#### Flights: CI" in report and "#### Flights\n" in report
+    assert "#### Flights: CI" in report and "#### Flights Deploy: CI" in report
 
 
 def reported(sql, run_id: int) -> dict:

@@ -2,7 +2,7 @@
 
 A scheduled job runs the environment's flights, if it has any, and builds. A merge or release job ships the whole
 pipeline: it deploys the environment's flights and runs the ones that changed, builds, and in production publishes
-guides and dives. A CI job runs the flights a pull request changes. CI and merge jobs build only what changed, so both
+guides and dives. A CI job checks what deploying a pull request's flights would change and runs the ones it changes. CI and merge jobs build only what changed, so both
 start from `state:modified+`. Their environment's latest successful run, which a pull request never is, supplies the
 state to compare against, and unbuilt models resolve to its target database.
 """
@@ -91,6 +91,7 @@ def starting_values(kind: str, env: dict[str, Any]) -> dict[str, Any]:
             "name": "CI Job",
             # A pull request's flights need a config key that points them at its copy of the raw database.
             "steps": [
+                *(["check flights"] if env.get("raw_database") else []),
                 *(
                     ["run flights --changed"]
                     if env.get("raw_database") and env.get("flight_database_key")

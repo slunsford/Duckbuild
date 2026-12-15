@@ -1940,6 +1940,10 @@ class Worker:
                     self, conn, run, env, wanted, token, heartbeat, log_writer
                 ), None
             assert source is not None
+            if kind == steps.CHECK_FLIGHTS:
+                return flight_work.check_step(
+                    self, conn, run, env, source.path, source.sha, token, log_writer
+                ), None
             if kind == steps.DEPLOY_FLIGHTS:
                 return flight_work.deploy(
                     self, conn, run, env, source.path, source.sha, token, log_writer

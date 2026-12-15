@@ -16,7 +16,7 @@ from duckbuild.db import Conn
 def blocker(conn: Conn, run_id: int) -> str | None:
     """Why a run can't be run again now, in a sentence, or None if it can.
 
-    Only a pull request's latest run of each job or check can be: a newer one has replaced the others.
+    Only a pull request's latest run of each job can be: a newer one has replaced the others.
     """
     run = conn.execute(
         "select r.kind, r.job_id, r.custom, r.pr_number, r.status::text as status, pr.state,"
@@ -28,7 +28,7 @@ def blocker(conn: Conn, run_id: int) -> str | None:
         (run_id,),
     ).fetchone()
     if run is None or run["kind"] not in ci.PR_KINDS:
-        return "Only a job's run or a pull request's check can be rerun."
+        return "Only a job's run can be rerun."
     if run["kind"] == "job" and run["job_id"] is None and not run["custom"]:
         return "The run's job has been deleted."
     if run["status"] not in runs.FINISHED:

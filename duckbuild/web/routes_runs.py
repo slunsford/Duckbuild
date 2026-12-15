@@ -250,7 +250,8 @@ def _job_form(
             {k: v for k, v in steps.LINES.items() if k != steps.DEPLOY_FLIGHTS}
             | {steps.RUN_FLIGHTS: "run flights --changed"}
             if kind == job_types.CI
-            else steps.LINES
+            # Checking what deploying would change is a pull request's.
+            else {k: v for k, v in steps.LINES.items() if k != steps.CHECK_FLIGHTS}
         ),
         run_flights_view=steps.run_flights_view,
         flight_names=_flight_names(ctx.conn, env["project_id"]),
