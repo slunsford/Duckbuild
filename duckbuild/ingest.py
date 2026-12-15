@@ -238,7 +238,10 @@ def run_attachments(conn: Conn, env: dict[str, Any]) -> list[dict[str, Any]]:
     for s in sorted(sources(conn, env["id"]), key=lambda r: r["reads"] != "database"):
         a = resolve(conn, env["project_id"], s)
         if a and a["alias"] not in found:
-            found[a["alias"]] = {k: a[k] for k in ("alias", "source", "read_only") if k in a}
+            # With the URL of a share Duckbuild keeps, so it's attached from there and never a share of the same name.
+            found[a["alias"]] = {
+                k: a[k] for k in ("alias", "source", "read_only", "url") if a.get(k) is not None
+            }
     if env.get("raw_database") and env["source_name"] not in found:
         found[env["source_name"]] = {
             "alias": env["source_name"],

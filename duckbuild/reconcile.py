@@ -33,13 +33,14 @@ ACTIONS = (
     "replace_share",
     "grant",
     "attach",
+    "reattach",
     "revoke",
     "drop_relation",
     "drop_share",
     "drop_database",
 )
 # Operations that destroy something or change it for everyone who attached it: applied only when ticked.
-CONFIRM = frozenset({"replace_share", "drop_relation", "drop_share", "drop_database"})
+CONFIRM = frozenset({"replace_share", "reattach", "drop_relation", "drop_share", "drop_database"})
 ACTIVE = ("requested", "reading", "apply_requested", "applying")
 # A plan this old is read again before it can be applied, since MotherDuck may have changed since.
 APPLY_WITHIN_MINUTES = 60
@@ -571,18 +572,50 @@ def plan(
         seen = observed.get(str(env["connection_id"]))
         if not seen or "error" in seen or "attached" not in seen:
             continue
-        have_names = (
-            set(seen["databases"])
-            | set(seen["attached"])
-            | {name for cid, name in creating if cid == env["connection_id"]}
-        )
+        owned = set(seen["databases"]) | {name for cid, name in creating if cid == env["connection_id"]}
         for a in env.get("attachments", []):
             by_name = ATTACH_BY_NAME.match(a["source"])
-            if by_name is None or by_name[1] in have_names:
+            if by_name is None or by_name[1] in owned:
                 continue
             name = by_name[1]
+            # A share this project keeps on another account is attached from its owner's URL, never another of the
+            # same name: two accounts can share databases of one name with this one, and an old account's copy
+            # stops updating.
+            kept = _kept_share(name, env, envs, observed)
+            offered = seen["shared_with_me"].get(name, [])
+            if name in seen["attached"]:
+                was = seen.get("attached_urls", {}).get(name)
+                if kept and kept["url"] and was and was != kept["url"]:
+                    op(
+                        env,
+                        "reattach",
+                        f"Attach share {name} from {kept['owner']}'s account in place of the one attached now,"
+                        f" which {env['name']}'s runs read as {a['alias']}",
+                        [f"detach {quote(name)}", attach_sql(kept["url"], name)],
+                        share=name,
+                        was=was,
+                    )
+                continue
             summary = f"Attach share {name}, which {env['name']}'s runs read as {a['alias']}"
-            url = seen["shared_with_me"].get(name) or _planned_share_url(name, env, envs, observed)
+            if kept:
+                url = kept["url"] if kept["url"] and (kept["reaches"] or kept["url"] in offered) else None
+                url = url or _planned_share_url(name, env, envs, observed)
+            elif len(offered) > 1:
+                findings.append(
+                    {
+                        "kind": "ambiguous_share",
+                        "environment": env["name"],
+                        "environment_id": env["id"],
+                        "share": name,
+                        "detail": f"Its runs read {a['source']} as {a['alias']}, and {len(offered)} shares named"
+                        f" {name} are shared with {env['username']} ({', '.join(offered)}). No environment of this"
+                        " project keeps one, so it can't tell which to attach: attach one by hand, or read it by"
+                        " its URL.",
+                    }
+                )
+                continue
+            else:
+                url = offered[0] if offered else None
             later = None if url else _share_planned_for(name, env, envs, observed)
             if url:
                 op(env, "attach", summary, [attach_sql(url, name)], share=name)
@@ -680,7 +713,7 @@ def fix(plan: dict[str, Any], env: dict[str, Any]) -> dict[str, Any]:
         f
         for f in plan["findings"]
         if (
-            f["kind"] == "not_attachable"
+            f["kind"] in ("not_attachable", "ambiguous_share")
             and f.get("environment_id") == env["id"]
             and f.get("share") not in granted
         )
@@ -703,6 +736,24 @@ def _reaches(share: dict[str, Any], env: dict[str, Any]) -> bool:
         return True
     grantees = {g for _, g in share["grants"]} | {d.get("grantee") for d in share.get("derived", [])}
     return env["username"] in grantees
+
+
+def _kept_share(
+    name: str, env: dict[str, Any], envs: list[dict[str, Any]], observed: dict[str, Any]
+) -> dict[str, Any] | None:
+    """A share of this name that one of the project's environments keeps on another account: its owner's name, its
+    URL as the owner's account shows it (None when it doesn't exist yet or couldn't be read), and whether it's open to
+    the environment's account. None when no environment keeps one."""
+    for owner in envs:
+        if owner["connection_id"] == env["connection_id"]:
+            continue
+        for share in owner["shares"]:
+            if share["name"] != name or share["removed"]:
+                continue
+            seen = observed.get(str(owner["connection_id"])) or {}
+            url = next((h.get("url") for h in seen.get("shares", []) if h["name"] == name), None)
+            return {"owner": owner["name"], "url": url, "reaches": _reaches(share, env)}
+    return None
 
 
 def _share_planned_for(

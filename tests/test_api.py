@@ -896,6 +896,7 @@ def test_every_result_matches_its_output_schema(app, admin, sql, monkeypatch):
         ("refresh_docs", {"environment": "prod"}),
         ("update_environment", {"environment": "guides", "follows": "branch", "ref_name": "main"}),
         ("update_local_development", {"threads": 2}),
+        ("get_version", {}),
         ("get_updates", {}),
         ("install_update", {}),
         # Last, since they take things away.

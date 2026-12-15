@@ -5,6 +5,7 @@
   "replace_share": "fa-solid fa-rotate",
   "grant": "fa-solid fa-user-plus",
   "attach": "fa-solid fa-link",
+  "reattach": "fa-solid fa-link-slash",
   "revoke": "fa-solid fa-user-minus",
   "drop_relation": "fa-solid fa-table",
   "drop_share": "fa-solid fa-trash",
@@ -168,7 +169,7 @@
   </section>
   {% endif %}
 
-  {% set unattachable = plan.findings|selectattr("kind", "equalto", "not_attachable")|list %}
+  {% set unattachable = plan.findings|selectattr("kind", "in", ["not_attachable", "ambiguous_share"])|list %}
   {% if unattachable %}
   <section class="panel">
     <h2>Attachment Errors</h2>

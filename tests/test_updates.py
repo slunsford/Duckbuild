@@ -247,9 +247,38 @@ def test_a_waiting_update_can_be_cancelled(up, sql, docker, keys, worker):
     assert instance(sql)["runs_paused_at"] is None
 
 
-def test_an_admin_token_installs_an_update_and_follows_it(app, admin, sql, up, docker):
+def test_get_updates_checks_for_a_new_version(app, admin, sql, up, docker, monkeypatch):
+    from duckbuild.api import tools
     from tests.test_api import agent, call, make_token
 
+    browser, _ = admin
+    reader = agent(app, make_token(browser, label="Reader"))
+    docker.registry = OLD
+    up.tick(NOON)
+    # A version published since the updater's last check: while get_updates waits, the updater answers its request.
+    docker.registry = NEW
+    ticks: list[datetime] = []
+    monkeypatch.setattr(
+        tools.time, "sleep", lambda _: ticks.append(NOON) or up.tick(NOON + timedelta(seconds=15))
+    )
+    state = call(reader, "get_updates").json()
+    assert (state["available_version"], state["status"]) == ("main · 2222222", "idle") and len(ticks) == 1
+    # A check in the last minute is answer enough, so polling doesn't ask again. (The test's updater keeps fake time.)
+    sql.execute("update instance set update_checked_at = now()")
+    assert call(reader, "get_updates").json()["status"] == "idle" and len(ticks) == 1
+
+    # When the updater doesn't answer in time, it says it's still checking.
+    sql.execute("update instance set update_checked_at = now() - interval '5 minutes'")
+    monkeypatch.setattr(tools, "CHECK_WAIT", 0.0)
+    assert call(reader, "get_updates").json()["status"] == "checking"
+
+
+def test_an_admin_token_installs_an_update_and_follows_it(app, admin, sql, up, docker, monkeypatch):
+    from duckbuild.api import tools
+    from tests.test_api import agent, call, make_token
+
+    # The updater is driven by hand here, so get_updates doesn't ask it to check.
+    monkeypatch.setattr(tools, "_check_now", lambda call: None)
     browser, _ = admin
     client = agent(app, make_token(browser, scope="admin"))
     reader = agent(app, make_token(browser, label="Reader"))
@@ -257,6 +286,7 @@ def test_an_admin_token_installs_an_update_and_follows_it(app, admin, sql, up, d
 
     docker.registry = OLD
     up.tick(NOON)
+    assert call(reader, "get_version").json() == {"version": "main · 1111111"}
     state = call(reader, "get_updates").json()
     assert (state["running_version"], state["available_version"]) == ("main · 1111111", None)
     assert state["status"] == "idle" and state["last_update"] is None

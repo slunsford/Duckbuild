@@ -96,14 +96,19 @@ def prepare_account(
 
     Creates the target database if it's missing, and attaches a share that has been shared with the
     account but not attached yet. It only ever adds; it never drops or changes a database or share.
+
+    An attachment with a `url` is a share Duckbuild keeps in another environment: it's attached from that URL, and
+    one of the same name attached from anywhere else stops the run rather than being read, since it may be an old
+    account's copy. Without one, a share by that name is attached only when exactly one is shared with the account.
     """
     done: list[str] = []
     with connect(token, work_dir) as conn:
         try:
-            # Owned databases and shares already attached to the account both count.
-            have = {r[0] for r in conn.execute("select name from md_information_schema.databases").fetchall()}
-            have |= {r[0] for r in conn.execute("select database_name from duckdb_databases()").fetchall()}
-            if target_database not in have:
+            owned = {
+                r[0] for r in conn.execute("select name from md_information_schema.databases").fetchall()
+            }
+            attached = {r[0] for r in conn.execute("select database_name from duckdb_databases()").fetchall()}
+            if target_database not in owned | attached:
                 conn.execute(f'create database if not exists "{target_database}"')
                 done.append(f"{CREATED}{target_database}")
 
@@ -112,31 +117,52 @@ def prepare_account(
             wanted = [
                 a
                 for a in attachments
-                if a["source"].startswith("md:") and not a["source"].startswith("md:_share/")
+                if a["source"].startswith("md:")
+                and not a["source"].startswith("md:_share/")
+                and a["source"][3:] not in owned
             ]
-            if any(a["source"][3:] not in have for a in wanted):
-                shared = {
-                    r[0]: r[1]
-                    for r in conn.execute(
-                        "select name, url from md_information_schema.shared_with_me"
-                    ).fetchall()
-                }
-                missing = []
-                for a in wanted:
-                    name = a["source"][3:]
-                    if name in have:
-                        continue
-                    if name not in shared:
-                        missing.append(f"{name} (attached as {a['alias']})")
-                        continue
-                    conn.execute(f"attach '{shared[name]}' as \"{name}\"")
-                    done.append(f"Attached the share {name} as {a['alias']}")
-                if missing:
-                    raise Blocked(
-                        "The MotherDuck account has no database or share named "
-                        + ", ".join(missing)
-                        + ", and none is shared with it."
+            from_urls = attached_urls(conn) if any(a["source"][3:] in attached for a in wanted) else {}
+            shared: dict[str, list[str]] = {}
+            if any(a["source"][3:] not in attached for a in wanted):
+                for name, url in conn.execute(
+                    "select name, url from md_information_schema.shared_with_me order by url"
+                ).fetchall():
+                    shared.setdefault(name, []).append(url)
+            missing, wrong = [], []
+            for a in wanted:
+                name, expected = a["source"][3:], a.get("url")
+                if name in attached:
+                    if expected and from_urls.get(name) and from_urls[name] != expected:
+                        wrong.append(f"{name} is attached from {from_urls[name]}, not from {expected}")
+                    continue
+                offered = shared.get(name, [])
+                if expected:
+                    url = expected
+                elif len(offered) == 1:
+                    url = offered[0]
+                elif offered:
+                    wrong.append(
+                        f"{len(offered)} shares named {name} are shared with it ({', '.join(offered)}), and"
+                        " Duckbuild keeps none of them, so it can't tell which to attach"
                     )
+                    continue
+                else:
+                    missing.append(f"{name} (attached as {a['alias']})")
+                    continue
+                conn.execute(f"attach {_literal(url)} as {_quote(name)}")
+                done.append(f"Attached the share {name} as {a['alias']}")
+            if wrong:
+                raise Blocked(
+                    "The MotherDuck account can't attach what this run reads: "
+                    + "; ".join(wrong)
+                    + ". Check MotherDuck on the project's Reconcile page, then apply its plan."
+                )
+            if missing:
+                raise Blocked(
+                    "The MotherDuck account has no database or share named "
+                    + ", ".join(missing)
+                    + ", and none is shared with it."
+                )
             # Names and types only, never values: so a failed read from cloud storage can be traced to a
             # missing secret. MotherDuck secrets belong to one account; a person's aren't the service account's.
             secrets = conn.execute(
@@ -150,6 +176,21 @@ def prepare_account(
         except duckdb.Error as e:
             raise RunError(f"Couldn't prepare the MotherDuck account's databases: {e}") from e
     return done
+
+
+def _literal(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+def attached_urls(conn: duckdb.DuckDBPyConnection) -> dict[str, str]:
+    """Each attached share's URL, by the name it's attached under."""
+    return {
+        alias: url
+        for alias, url in conn.execute(
+            "select alias, fully_qualified_name from MD_ALL_DATABASES()"
+            " where is_attached and type = 'MotherDuck share'"
+        ).fetchall()
+    }
 
 
 def _quote(name: str) -> str:
@@ -232,10 +273,13 @@ def read_account(token: str, work_dir: Path, username: str | None = None) -> dic
                 r[0]
                 for r in run("select database_name from duckdb_databases() where not internal").fetchall()
             )
-            shared_with_me = {
-                r[0]: r[1]
-                for r in run("select name, url from md_information_schema.shared_with_me").fetchall()
-            }
+            # Each name's URLs: two accounts can share databases of one name with this one.
+            shared_with_me: dict[str, list[str]] = {}
+            for name, url in run(
+                "select name, url from md_information_schema.shared_with_me order by url"
+            ).fetchall():
+                shared_with_me.setdefault(name, []).append(url)
+            from_urls = attached_urls(conn)
             shares: list[dict[str, Any]] = [
                 {
                     "name": name,
@@ -280,6 +324,7 @@ def read_account(token: str, work_dir: Path, username: str | None = None) -> dic
         "shares": shares,
         "roles": roles,
         "attached": attached,
+        "attached_urls": from_urls,
         "shared_with_me": shared_with_me,
     }
 
@@ -465,6 +510,12 @@ def attach_share(token: str, alias: str, share: str, url: str | None, work_dir: 
             if alias in {
                 r[0] for r in conn.execute("select database_name from duckdb_databases()").fetchall()
             }:
+                was = attached_urls(conn).get(alias)
+                if url and was and was != url:
+                    return (
+                        f"{alias} is attached from {was}, not from the share {share}. Check MotherDuck on the"
+                        " project's Reconcile page, then apply its plan."
+                    )
                 return None
             if not url:
                 shared = conn.execute(

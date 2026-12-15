@@ -6,6 +6,7 @@
   "create_share": "fa-solid fa-share-nodes",
   "grant": "fa-solid fa-user-plus",
   "attach": "fa-solid fa-link",
+  "reattach": "fa-solid fa-link-slash",
 } %}
 {% set plan = blocked.plan %}
 {% set shown_outcomes = blocked.state in ("applying", "applied", "failed") %}
@@ -69,6 +70,8 @@
     {% for f in blocked.findings %}
     {% if f.kind == "read_error" %}
     <li>Couldn't read <strong>{{ f.connection }}</strong>: <span class="form-error">{{ f.detail }}</span></li>
+    {% elif f.kind == "ambiguous_share" %}
+    <li>{{ f.detail }}</li>
     {% else %}
     <li>{{ f.detail }} Share it with the account, or change the environment's source databases.</li>
     {% endif %}

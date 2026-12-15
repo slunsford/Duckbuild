@@ -710,7 +710,7 @@ def test_a_share_shared_with_the_account_but_not_attached_is_attached():
                 "databases": ["analytics_dev"],
                 "shares": [],
                 "attached": ["analytics_dev"],
-                "shared_with_me": {"ingest": url},
+                "shared_with_me": {"ingest": [url]},
             }
         },
     )
@@ -733,6 +733,72 @@ def test_an_attached_share_needs_nothing():
         },
     )
     assert not ops and not findings
+
+
+OLD = "md:_share/duckbuild/11111111-1111-4111-8111-111111111111"
+NEW = "md:_share/duckbuild/22222222-2222-4222-8222-222222222222"
+
+
+def kept_history(attached_from=None, offered=(OLD, NEW)):
+    """The project's run history, kept by environment 1 on its own account and open to the organization, read by
+    environment 2 as another account that once attached an old account's share of the same name."""
+    owner = env(
+        id=1,
+        connection_id=1,
+        target="analytics_prod",
+        shares=[("duckbuild", "duckbuild", "organization", [])],
+    )
+    e = reader([("duckbuild", "md:duckbuild")])
+    seen = {
+        "databases": ["analytics_dev"],
+        "shares": [],
+        "attached": ["analytics_dev", *(["duckbuild"] if attached_from else [])],
+        "attached_urls": {"duckbuild": attached_from} if attached_from else {},
+        "shared_with_me": {"duckbuild": list(offered)},
+    }
+    owner_seen = {
+        "databases": ["analytics_prod", "duckbuild"],
+        "shares": [{**seen_share("duckbuild", "duckbuild", access="organization"), "url": NEW}],
+    }
+    return plan_for([owner, e], {"1": owner_seen, "2": seen})
+
+
+def test_a_kept_share_is_attached_from_its_owner_whatever_else_shares_its_name():
+    ops, findings, _ = kept_history()
+    assert [(o["action"], o["statements"]) for o in ops] == [("attach", [f"attach '{NEW}' as \"duckbuild\""])]
+    assert not findings
+
+
+def test_a_kept_share_attached_from_elsewhere_is_swapped_once_confirmed():
+    ops, findings, _ = kept_history(attached_from=OLD)
+    assert [(o["action"], o["statements"]) for o in ops] == [
+        ("reattach", ['detach "duckbuild"', f"attach '{NEW}' as \"duckbuild\""])
+    ]
+    assert ops[0]["confirm"] and ops[0]["was"] == OLD and not findings
+    assert ops[0]["summary"] == (
+        "Attach share duckbuild from Env 1's account in place of the one attached now, which Env 2's runs read as"
+        " duckbuild"
+    )
+    # Attached from the right one, it needs nothing.
+    assert kept_history(attached_from=NEW)[0] == []
+
+
+def test_two_shares_of_one_name_that_no_environment_keeps_are_reported_not_picked():
+    e = reader([("ingest", "md:ingest")])
+    ops, findings, _ = plan_for(
+        [e],
+        {
+            "2": {
+                "databases": ["analytics_dev"],
+                "shares": [],
+                "attached": ["analytics_dev"],
+                "shared_with_me": {"ingest": [OLD, NEW]},
+            }
+        },
+    )
+    assert not ops
+    assert [(f["kind"], f["share"]) for f in findings] == [("ambiguous_share", "ingest")]
+    assert "2 shares named ingest are shared with dev_sa" in findings[0]["detail"]
 
 
 def test_a_share_granted_in_the_same_plan_is_attached_after_the_grant():
@@ -903,7 +969,7 @@ def test_a_blocked_run_offers_its_fix_then_runs_again(admin, sql, worker):
         "databases": ["analytics_prod"],
         "shares": [],
         "attached": state["attached"],
-        "shared_with_me": {"ingest": url},
+        "shared_with_me": {"ingest": [url]},
     }
     worker.run_statements = lambda token, statements, work_dir: (
         ran.append(statements) or state["attached"].append("ingest")
@@ -970,7 +1036,7 @@ def test_operators_can_fix_a_blocked_run_but_only_what_adds(admin, app, sql, wor
         "databases": ["analytics_prod", "stale_db"],
         "shares": [],
         "attached": [],
-        "shared_with_me": {"ingest": "md:_share/ingest/x"},
+        "shared_with_me": {"ingest": ["md:_share/ingest/x"]},
     }
     worker.run_statements = lambda token, statements, work_dir: ran.append(statements)
     browser.post("/prod/jobs", data={"name": "Nightly", "steps": ["build"], "enabled": "on"})

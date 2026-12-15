@@ -842,6 +842,7 @@ OUTPUTS: dict[str, dict[str, Any]] = {
     "delete_environment": obj(project=field("string"), environment=field("string"), result=RESULT),
     "delete_project": obj(project=field("string"), result=RESULT),
     "delete_connection": obj(connection=field("string"), result=RESULT),
+    "get_version": obj(version=field("string", "e.g. v0.2.2, or main · 1a2b3c4 between releases.")),
     "get_updates": obj(
         running_version=field("string", "A release's version, or a branch build's name and commit."),
         available_version=field("string?", "A newer version found. Null when there's none."),

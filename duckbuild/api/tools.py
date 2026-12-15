@@ -2267,22 +2267,62 @@ def delete_connection(call: Call) -> dict[str, Any]:
 # Updates
 
 
+# How long get_updates waits for the updater to answer the check it asks for. The updater looks every 15 seconds.
+CHECK_WAIT = 20.0
+
+
+def _check_now(call: Call) -> None:
+    """Ask the updater to check for a new version now, and wait for it, so a version published since its last check
+    is found. Not when an updater isn't running to answer, a check finished in the last minute, or an update is
+    starting or under way, so polling while one installs doesn't keep asking."""
+    asked = call.conn.execute(
+        "update instance set update_check_requested_at = coalesce(update_check_requested_at, now())"
+        " where updater_seen_at > now() - interval '2 minutes' and update_install_requested_at is null"
+        " and (update_checked_at is null or update_checked_at < now() - interval '1 minute')"
+        " and not exists (select 1 from updates where status in ('waiting', 'installing', 'rolling_back'))"
+        " returning 1"
+    ).fetchone()
+    if asked is None:
+        return
+    # Commit the request so the updater sees it, then look for its answer on a fresh transaction each time.
+    call.release()
+    deadline = time.monotonic() + CHECK_WAIT
+    while time.monotonic() < deadline:
+        time.sleep(0.5)
+        pending = call.conn.execute("select update_check_requested_at from instance").fetchone()
+        call.release()
+        if pending is None or pending["update_check_requested_at"] is None:
+            return
+
+
 def _instance(call: Call) -> dict[str, Any]:
     row = call.conn.execute("select * from instance").fetchone()
     assert row is not None
     return row
 
 
+@tool("get_version", "read", "Get the Version", "The Duckbuild version this instance runs.", read_only=True)
+def get_version(call: Call) -> dict[str, Any]:
+    instance = _instance(call)
+    return {
+        "version": instance["update_running_version"]
+        or updates.describe(call.settings.version, call.settings.revision)
+    }
+
+
 @tool(
     "get_updates",
     "read",
     "Get Updates",
-    "The Duckbuild version this instance runs, the newest one its updater has found, and how an update going now or"
-    " the last one went. After install_update, poll this until status is idle: the API stops answering for a"
-    " moment while the services restart, so try again when a call fails.",
+    "Check for a new version of Duckbuild on the track set in Settings › Updates, and say what this instance runs, the"
+    " newest version found, and how an update going now or the last one went. It asks the updater to check, unless it"
+    " did in the last minute or an update is under way, and waits up to 20 seconds for it: status is checking when"
+    " it hasn't answered yet, so call again. After install_update, poll this until status is idle: the API stops"
+    " answering for a moment while the services restart, so try again when a call fails.",
     read_only=True,
 )
 def get_updates(call: Call) -> dict[str, Any]:
+    _check_now(call)
     instance = _instance(call)
     active = updates.active(call.conn)
     last = next(iter(updates.history(call.conn, 1)), None)

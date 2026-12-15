@@ -195,10 +195,12 @@ def source(conn: Conn, project_id: int) -> dict[str, Any] | None:
 
 
 def attachment(conn: Conn, project_id: int) -> dict[str, Any] | None:
-    """What a run's profile attaches for run history, or None while it isn't copied: duckbuild, read-only."""
+    """What a run's profile attaches for run history, or None while it isn't copied: duckbuild, read-only, with the
+    URL of its share once reconcile has read it, so an account that has its own attaches that one and no other."""
     if source(conn, project_id) is None:
         return None
-    return {"alias": DATABASE, "source": f"md:{DATABASE}", "read_only": True}
+    url = share_url(conn, project_id)
+    return {"alias": DATABASE, "source": f"md:{DATABASE}", "read_only": True, **({"url": url} if url else {})}
 
 
 def share_url(conn: Conn, project_id: int) -> str | None:

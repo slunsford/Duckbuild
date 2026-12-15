@@ -3,6 +3,7 @@ import threading
 import time
 from pathlib import Path
 
+import pytest
 import yaml
 from psycopg.types.json import Jsonb
 
@@ -555,3 +556,71 @@ def test_a_motherduck_session_never_relies_on_a_default_database(monkeypatch, tm
     monkeypatch.setattr(motherduck.duckdb, "connect", lambda path, config: real_connect())
     with motherduck.connect("md_flights_token", tmp_path) as conn:
         assert conn.execute("select current_database()").fetchone() == (motherduck.LOCAL,)
+
+
+class FakeAccountConnection:
+    """A MotherDuck account as prepare_account sees it, in a local DuckDB: what it owns, what's attached and from
+    where, and what's shared with it. Attaching a share is recorded, not done."""
+
+    def __init__(self, attached=(), shared=()):
+        import duckdb
+
+        self.db = duckdb.connect()
+        self.attached: list[str] = []
+        self.db.execute("create schema md_information_schema")
+        self.db.execute("create table md_information_schema.databases as select 'analytics_dev' as name")
+        self.db.execute("create table md_information_schema.shared_with_me (name varchar, url varchar)")
+        for name, url in shared:
+            self.db.execute("insert into md_information_schema.shared_with_me values (?, ?)", [name, url])
+        self.db.execute("create table attached_shares (alias varchar, url varchar)")
+        for alias, url in attached:
+            self.db.execute(f"attach ':memory:' as {alias}")
+            self.db.execute("insert into attached_shares values (?, ?)", [alias, url])
+        self.db.execute(
+            "create macro MD_ALL_DATABASES() as table select alias, true as is_attached, 'MotherDuck share' as type,"
+            " url as fully_qualified_name from attached_shares"
+        )
+
+    def execute(self, sql, params=None):
+        if sql.startswith("attach '"):
+            self.attached.append(sql)
+            return self.db
+        return self.db.execute(sql, params) if params else self.db.execute(sql)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.db.close()
+
+
+OLD_SHARE = "md:_share/duckbuild/11111111-1111-4111-8111-111111111111"
+NEW_SHARE = "md:_share/duckbuild/22222222-2222-4222-8222-222222222222"
+HISTORY = {"alias": "duckbuild", "source": "md:duckbuild", "read_only": True, "url": NEW_SHARE}
+
+
+def test_a_run_attaches_a_kept_share_from_its_owner_and_never_another_of_its_name(monkeypatch, tmp_path):
+    from duckbuild.worker import motherduck
+    from duckbuild.worker.errors import Blocked
+
+    def prepare(account, attachments):
+        monkeypatch.setattr(motherduck, "connect", lambda token, work_dir: account)
+        return motherduck.prepare_account("t", "analytics_dev", attachments, tmp_path)
+
+    # Shared from two accounts, it's attached from the URL of the share Duckbuild keeps.
+    account = FakeAccountConnection(shared=[("duckbuild", OLD_SHARE), ("duckbuild", NEW_SHARE)])
+    assert "Attached the share duckbuild as duckbuild" in prepare(account, [HISTORY])
+    assert account.attached == [f"attach '{NEW_SHARE}' as \"duckbuild\""]
+
+    # Attached already from another account, the run stops rather than read it.
+    with pytest.raises(Blocked, match=f"duckbuild is attached from {OLD_SHARE}, not from {NEW_SHARE}"):
+        prepare(FakeAccountConnection(attached=[("duckbuild", OLD_SHARE)]), [HISTORY])
+    assert prepare(FakeAccountConnection(attached=[("duckbuild", NEW_SHARE)]), [HISTORY])
+
+    # A share Duckbuild doesn't keep is attached only when one alone has its name.
+    plain = {"alias": "ingest", "source": "md:ingest"}
+    with pytest.raises(Blocked, match="2 shares named ingest are shared with it"):
+        prepare(FakeAccountConnection(shared=[("ingest", OLD_SHARE), ("ingest", NEW_SHARE)]), [plain])
+    account = FakeAccountConnection(shared=[("ingest", OLD_SHARE)])
+    prepare(account, [plain])
+    assert account.attached == [f"attach '{OLD_SHARE}' as \"ingest\""]
