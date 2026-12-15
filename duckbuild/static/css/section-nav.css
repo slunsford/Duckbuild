@@ -169,7 +169,7 @@
     gap: 0.6rem;
     padding: 0.3rem 0.625rem;
     color: var(--text-muted);
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius);
     overflow-wrap: anywhere;
     text-decoration: none;
   }
@@ -241,7 +241,7 @@
   margin-top: 0.1rem;
   padding: 0.3rem 0.625rem;
   color: var(--text-muted);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius);
   &:hover { color: var(--text); background: var(--hover); text-decoration: none; }
   /* In the chevrons' column, so its name lines up with the pages'. */
   i { flex: none; width: 1.25rem; font-size: 0.85em; text-align: center; color: var(--text-faint); }

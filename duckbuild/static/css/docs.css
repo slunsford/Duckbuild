@@ -52,7 +52,7 @@
     padding: 0.45rem 0.65rem;
     color: var(--text);
     white-space: nowrap;
-    border-radius: var(--radius-sm);
+    border-radius: calc(var(--radius) - 0.3rem - 1px);
     > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
     &:focus-visible { outline: 2px solid var(--accent-mark); outline-offset: -2px; }
     &:hover { text-decoration: none; background: var(--hover); }
@@ -234,7 +234,7 @@ tr[data-filter-row]:not(:has(~ tr:not([hidden]))) > td { border-bottom: 0; }
     display: block;
     padding: 0.3rem 0.6rem;
     color: var(--text-muted);
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius);
     &:hover { color: var(--text); background: var(--hover); text-decoration: none; }
   }
   ol { margin: 0; padding: 0; list-style: none; }
@@ -366,9 +366,12 @@ tr[data-filter-row]:not(:has(~ tr:not([hidden]))) > td { border-bottom: 0; }
     --tone: var(--series-1);
     margin: 0 0 1.25em;
     padding: 0.75rem 1rem;
-    background: color-mix(in oklab, var(--tone), var(--surface) 92%);
+    padding-left: calc(1rem + var(--accent-bar) - 1px);
+    /* A bar down the left, painted over the border so the corners round only its outside. */
+    background:
+      linear-gradient(var(--tone) 0 0) border-box left / var(--accent-bar) 100% no-repeat,
+      color-mix(in oklab, var(--tone), var(--surface) 92%);
     border: 1px solid color-mix(in oklab, var(--tone), transparent 75%);
-    border-left: 3px solid var(--tone);
     border-radius: var(--radius);
     > :last-child { margin-bottom: 0; }
     &.tip { --tone: var(--ok); }
@@ -486,9 +489,10 @@ tr[data-filter-row]:not(:has(~ tr:not([hidden]))) > td { border-bottom: 0; }
   .card {
     --tone: var(--border);
     padding: 0.9rem 1.1rem;
-    background: var(--surface);
+    padding-top: calc(0.9rem + var(--accent-bar) - 1px);
+    /* A bar along the top, painted over the border so the corners round only its outside. */
+    background: linear-gradient(var(--tone) 0 0) border-box top / 100% var(--accent-bar) no-repeat, var(--surface);
     border: 1px solid var(--border);
-    border-top: 3px solid var(--tone);
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-sm);
     font-size: 0.92rem;
@@ -612,7 +616,7 @@ td.docs-prose p:last-child { margin-bottom: 0; }
     font-size: 0.85rem;
     font-weight: 500;
     color: var(--text-muted);
-    border-radius: var(--radius-sm);
+    border-radius: calc(var(--radius) - 3px);
     transition: color 120ms, background 120ms;
   }
   label:hover span { color: var(--text); }

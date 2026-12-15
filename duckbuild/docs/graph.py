@@ -265,7 +265,7 @@ def draw(
             + (" is-more" if key.startswith("more:") else "")
         )
         node = [
-            f'<rect class="graph-box" x="{x:g}" y="{y:g}" width="{widths[box.column]}" height="{HEIGHT}" rx="6"/>',
+            f'<rect class="graph-box" x="{x:g}" y="{y:g}" width="{widths[box.column]}" height="{HEIGHT}" rx="12"/>',
             f'<rect class="graph-status status-{box.status}" x="{x + 5:g}" y="{y + 9:g}" width="3"'
             f' height="{HEIGHT - 18}" rx="1.5"/>'
             if box.kind

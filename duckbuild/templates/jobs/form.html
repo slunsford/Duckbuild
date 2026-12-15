@@ -50,7 +50,7 @@
         <input id="step-{{ index }}" name="steps" value="{{ line }}" autocomplete="off" autocapitalize="off"
                spellcheck="false" placeholder="build --select tag:daily">
         {% endif %}
-        <button type="button" class="button button-small" data-remove-step aria-label="Remove {{ step_labels[kind] if kind else 'dbt' }} Step">Remove</button>
+        <button type="button" class="button button-icon" data-remove-step aria-label="Remove {{ step_labels[kind] if kind else 'dbt' }} Step" title="Remove Step"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
         {% if err %}<p class="field-error">{{ err }}</p>{% endif %}
       </li>
 {%- endmacro %}

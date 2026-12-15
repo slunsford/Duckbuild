@@ -40,8 +40,11 @@
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --radius-sm: 6px;
-  --radius: 8px;
+  --radius: 12px;
   --radius-lg: 12px;
+  /* An accent bar along one side of a box: straight on the inside, and as thick as the corners are round, so it fills
+     them. */
+  --accent-bar: var(--radius);
   /* The page beside the sidebar, and the drawer inset like it. */
   --page-radius: 20px;
   --gap: 1rem;

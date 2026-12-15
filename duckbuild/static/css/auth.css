@@ -1,13 +1,14 @@
 .auth-card {
   padding: 2rem;
-  background: var(--surface);
+  padding-top: calc(2rem + var(--accent-bar) - 1px);
+  /* An accent bar along the top, painted over the border so the corners round only its outside. */
+  background: linear-gradient(var(--accent-mark) 0 0) border-box top / 100% var(--accent-bar) no-repeat, var(--surface);
   border: 1px solid var(--border);
-  border-top: 3px solid var(--accent-mark);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lg);
 
   h1 { font-size: 1.4rem; }
-  @media (width < 48rem) { padding: 1.5rem; }
+  @media (width < 48rem) { padding: 1.5rem; padding-top: calc(1.5rem + var(--accent-bar) - 1px); }
 
   .button { width: 100%; }
   /* The sign-in page's heading is for screen readers only, so what follows it starts the card. */

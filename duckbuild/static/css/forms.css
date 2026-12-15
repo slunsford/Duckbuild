@@ -96,7 +96,7 @@ select {
 
   li {
     padding: 0.35rem 0.6rem;
-    border-radius: calc(var(--radius) - 2px);
+    border-radius: calc(var(--radius) - 0.25rem - 1px);
     white-space: nowrap;
   }
   /* The name on the left, and a detail such as a time zone's offset on the right, tinted. */
@@ -435,6 +435,8 @@ input[type="radio"] { width: 1rem; height: 1rem; margin: 0; accent-color: var(--
     /* A step that isn't a dbt command: just its name, as tall as a field. */
     .step-name { grid-column: 2 / 4; padding: 0.5rem 0; }
     .field-error { grid-column: 2 / -1; margin: 0; color: var(--danger); font-size: 0.875em; }
+    /* Square, as tall as the fields beside it. */
+    > [data-remove-step] { min-width: 2.5rem; min-height: 2.5rem; }
     /* Lifted over the others, with a margin of its own around it. */
     &.is-dragging {
       --lift: 0.35rem;
