@@ -100,7 +100,8 @@ def add_to(conn: Conn, environment_id: int, rows: list[dict[str, Any]]) -> list[
             f["job_runs"].append(
                 {
                     "job": j,
-                    "cadence": None if every_run else cadence.describe(f),
+                    # Its name alone, as the list has room for: the flight's page has the hour and zone.
+                    "cadence": None if every_run else cadence.LABELS[f["cadence"]],
                     "scheduled": bool(j["schedules"]),
                     "next_at": min((t for t in times if t is not None), default=None),
                 }

@@ -1,5 +1,6 @@
 """A flight's cadence in jobs: how often a job's Run Flights step runs it."""
 
+import re
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -33,6 +34,8 @@ def test_periods_are_fixed(every, from_hour, weekday, zone, now, started):
 def test_a_cadence_is_described_and_checked():
     flight = {"cadence": "weekly", "cadence_from": 9, "cadence_weekday": 0, "cadence_timezone": LONDON}
     assert cadence.describe(flight) == "Weekly from Monday 09:00 (Europe/London)"
+    # Zones read as people write them.
+    assert cadence.describe({**flight, "cadence_timezone": "America/New_York"}).endswith("(America/New York)")
     assert cadence.describe({"cadence": None}, sentence=True) == "every run"
     for bad in [("5h", 0, 0, "UTC"), ("daily", 24, 0, "UTC"), ("daily", 0, 0, "Mars/Base")]:
         with pytest.raises(cadence.CadenceError):
@@ -160,10 +163,7 @@ def test_flight_lists_show_each_job_with_the_cadence_and_when_it_next_runs_the_f
         return {r["job"]["name"]: r for r in orders["job_runs"]}
 
     soon = runs()
-    assert (
-        soon["Hourly"]["cadence"] == f"Daily from {hour:02d}:00 (UTC)"
-        and soon["Every Time"]["cadence"] is None
-    )
+    assert soon["Hourly"]["cadence"] == "Daily" and soon["Every Time"]["cadence"] is None
     assert soon["Hourly"]["next_at"] == soon["Every Time"]["next_at"]
 
     # Once it has run this period, a job that keeps its cadence next runs it in the next one.
@@ -178,6 +178,8 @@ def test_flight_lists_show_each_job_with_the_cadence_and_when_it_next_runs_the_f
     assert later["Every Time"]["next_at"] < next_period - timedelta(hours=1)
 
     page = " ".join(browser.get("/main/prod").text.split())
-    assert f'Hourly</a> · Daily from {hour:02d}:00 (UTC) · <span class="muted">next' in page
+    assert re.search(
+        r'Hourly</a> · <span class="muted">next .*?</span> · <span class="muted">Daily</span></span>', page
+    )
     assert "Every hour" not in page
-    assert f"Daily from {hour:02d}:00 (UTC)" in browser.get("/flights").text
+    assert "Daily" not in browser.get("/flights").text

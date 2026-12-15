@@ -77,7 +77,7 @@ def describe(flight: dict[str, Any], *, sentence: bool = False) -> str:
     if cadence == "weekly":
         when = f"{WEEKDAYS[flight['cadence_weekday']]} {when}"
     label = LABELS[cadence].lower() if sentence else LABELS[cadence]
-    return f"{label} from {when} ({flight['cadence_timezone']})"
+    return f"{label} from {when} ({schedules.zone_label(flight['cadence_timezone'])})"
 
 
 def not_due(conn: Conn, flights: list[dict[str, Any]], now: datetime) -> dict[int, datetime]:
