@@ -550,13 +550,15 @@ td.docs-prose p:last-child { margin-bottom: 0; }
 }
 
 /* A test's name can be long (accepted_values lists every value), so its chip wraps inside the cell instead of
-   running past the card; a rounded box reads better than a pill once it's two lines. */
+   running past the card; a rounded box reads better than a pill once it's two lines. It wraps between words, and
+   breaks a word only when the word alone is wider than the cell: breaking anywhere would let the table size the
+   column to one letter. */
 .docs-columns td[data-label="Tests"] .status {
   max-width: 100%;
   margin: 0 0.25rem 0.25rem 0;
   border-radius: 0.6rem;
   white-space: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 /* A panel ends at its content: a list's own bottom margin would leave a gap. */
