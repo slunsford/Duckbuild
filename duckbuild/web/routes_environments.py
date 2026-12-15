@@ -62,6 +62,7 @@ FIELDS = (
     "flight_database_key",
     "snapshot_keep_days",
     "pr_flight_minutes",
+    "flight_check_minutes",
 )
 # Everything the form saves, beyond the project and connection.
 SAVED = (
@@ -76,6 +77,7 @@ FLIGHT_DEFAULTS = {
     "flight_database_key": "TARGET_DATABASE",
     "snapshot_keep_days": 30,
     "pr_flight_minutes": 10,
+    "flight_check_minutes": 60,
     "deploy_without_snapshot": False,
 }
 # Fields whose change reconcile has to carry to MotherDuck: what an environment owns and runs as.
@@ -104,6 +106,7 @@ def _validate_flight_deploys(values: dict[str, Any], errs: dict[str, str]) -> No
     for name, low, high, message in (
         ("snapshot_keep_days", 1, 3650, "A number of days from 1 to 3,650."),
         ("pr_flight_minutes", 1, 240, "A number of minutes from 1 to 240."),
+        ("flight_check_minutes", 1, 1440, "A number of minutes from 1 to 1,440."),
     ):
         raw = str(values[name] or FLIGHT_DEFAULTS[name])
         if raw.isdigit() and low <= int(raw) <= high:

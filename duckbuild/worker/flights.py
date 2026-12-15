@@ -35,9 +35,15 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-# How often each environment's runs are read: often while one is starting or running, else once a minute.
+# How often each environment's runs are read. Each read wakes the account's duckling, which Standard and Jumbo bill
+# for by the minute, so an idle environment is read only as often as it asks (flight_check_minutes), and around the
+# times MotherDuck's schedules start its flights. While one is starting or running it's read every few seconds, since
+# the duckling is awake anyway and the sooner its end is seen the sooner it can sleep; while a job keeps the
+# connection awake, or a flight's history is still coming in, once a minute.
 BUSY_SECONDS = 5.0
-IDLE_SECONDS = 60.0
+AWAKE_SECONDS = 60.0
+# How long after a schedule starts a flight its run is looked for: shortly after, and again in case it started late.
+SCHEDULED_CHECKS = (30.0, 300.0)
 # How many of a flight's newest runs each check reads.
 RUNS_READ = 20
 # How many of a flight's older runs each check reads, until it has them all.
@@ -1346,23 +1352,29 @@ def follow(worker: Worker) -> None:
     """Start the flight runs people asked for, pass on cancels, and read new runs and their logs."""
     with worker.connect() as conn:
         envs = conn.execute(
-            "select e.id, e.name, s.sealed,"
+            "select e.id, e.name, e.flight_check_minutes, s.sealed,"
             " exists (select 1 from flight_runs r join flights f on f.id = r.flight_id"
             "   where f.environment_id = e.id and (r.status in ('requested', 'pending', 'running')"
             "   or r.cancel_requested)"
             "   or exists (select 1 from flights f where f.environment_id = e.id"
             "   and f.delete_requested_by is not null)"
             "   or exists (select 1 from flights f where f.environment_id = e.id"
-            f"   and f.motherduck_cron is distinct from ({WANTED_CRON}))) as busy"
+            f"   and f.motherduck_cron is distinct from ({WANTED_CRON}))) as busy,"
+            # A job running as the same connection keeps its duckling awake, so a read then costs nothing more.
+            " exists (select 1 from runs r join environments o on o.id = r.environment_id"
+            "   where o.connection_id = e.connection_id and r.status = 'running')"
+            " or exists (select 1 from flights f where f.environment_id = e.id and f.flight_id is not null"
+            "   and (f.checked_at is null or f.older_runs_offset is not null)) as soon,"
+            " array(select distinct f.motherduck_cron from flights f where f.environment_id = e.id"
+            "   and f.motherduck_cron is not null) as crons"
             " from environments e join connections c on c.id = e.connection_id"
             " left join secrets s on s.id = c.token_secret_id"
             " where exists (select 1 from flights f where f.environment_id = e.id)"
             " order by e.id"
         ).fetchall()
-        now = time.monotonic()
+        now = time.time()
         for env in envs:
-            last = worker.flights_checked.get(env["id"])
-            if last is not None and now - last < (BUSY_SECONDS if env["busy"] else IDLE_SECONDS):
+            if not due(env, worker.flights_checked.get(env["id"]), now):
                 continue
             locked = conn.execute(
                 "select pg_try_advisory_lock(%s, %s) as ok", (LOCK_SPACE, env["id"])
@@ -1377,6 +1389,27 @@ def follow(worker: Worker) -> None:
                 _fail_requests(conn, env["id"], str(e))
             finally:
                 conn.execute("select pg_advisory_unlock(%s, %s)", (LOCK_SPACE, env["id"]))
+
+
+def due(env: dict[str, Any], last: float | None, now: float) -> bool:
+    """Whether an environment's flight runs are to be read now, given when they last were (Unix times)."""
+    if last is None:
+        return True
+    gap = now - last
+    if gap >= (
+        BUSY_SECONDS if env["busy"] else AWAKE_SECONDS if env["soon"] else env["flight_check_minutes"] * 60
+    ):
+        return True
+    return any(_scheduled_between(cron, last, now) for cron in env["crons"])
+
+
+def _scheduled_between(cron: str, last: float, now: float) -> bool:
+    """Whether a time to look for a run MotherDuck's schedule starts fell after the last read and by now."""
+    for after in SCHEDULED_CHECKS:
+        fires = schedules.next_run(cron, "UTC", datetime.fromtimestamp(last - after, UTC))
+        if fires is not None and fires.timestamp() + after <= now:
+            return True
+    return False
 
 
 def _fail_requests(conn: Conn, env_id: int, error: str) -> None:
@@ -1700,7 +1733,7 @@ def follow_left_behind(worker: Worker) -> None:
             last = worker.left_behind_checked.get(connection_id)
             mine = [r for r in waiting if r["connection_id"] == connection_id]
             urgent = any(r["unscheduled_at"] is None or r["delete_requested_by"] for r in mine)
-            if last is not None and now - last < (BUSY_SECONDS if urgent else IDLE_SECONDS):
+            if last is not None and now - last < (BUSY_SECONDS if urgent else AWAKE_SECONDS):
                 continue
             locked = conn.execute(
                 "select pg_try_advisory_lock(%s, %s) as ok", (LEFT_LOCK_SPACE, connection_id)

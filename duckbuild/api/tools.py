@@ -308,6 +308,7 @@ def get_environment(call: Call) -> dict[str, Any]:
             "snapshot_keep_days": env["snapshot_keep_days"],
             "deploy_without_snapshot": env["deploy_without_snapshot"],
             "pr_flight_minutes": env["pr_flight_minutes"],
+            "flight_check_minutes": env["flight_check_minutes"],
         }
     if env["target_database"]:
         out["source_databases"] = [
@@ -1741,6 +1742,11 @@ ENVIRONMENT_CHANGES = {
         "type": "integer",
         "description": "With a raw database: the longest a pull request's run of a changed flight may take.",
     },
+    "flight_check_minutes": {
+        "type": "integer",
+        "description": "With a raw database: how often, in minutes (1 to 1,440), to look for flight runs started"
+        " outside Duckbuild while none is going. Each look wakes the account's duckling.",
+    },
 }
 
 
@@ -1903,6 +1909,7 @@ def update_environment(call: Call) -> dict[str, Any]:
         else env["flight_database_key"] or "",
         "snapshot_keep_days": str(a.get("snapshot_keep_days", env["snapshot_keep_days"])),
         "pr_flight_minutes": str(a.get("pr_flight_minutes", env["pr_flight_minutes"])),
+        "flight_check_minutes": str(a.get("flight_check_minutes", env["flight_check_minutes"])),
         "deploy_without_snapshot": "on"
         if a.get("deploy_without_snapshot", env["deploy_without_snapshot"])
         else "",

@@ -851,3 +851,49 @@ def test_an_environment_called_flights_keeps_its_pages_beside_the_tab(admin, sql
     assert made.status_code == 422 and "own pages, so it can" in made.text
     assert browser.post("/main/flights/delete", data={"confirm": "flights"}).status_code == 200
     assert sql.execute("select count(*) as n from environments where slug = 'flights'").fetchone()["n"] == 0
+
+
+def _env(busy=False, soon=False, minutes=60, crons=()):
+    return {"busy": busy, "soon": soon, "flight_check_minutes": minutes, "crons": list(crons)}
+
+
+def test_an_idle_environment_is_read_only_as_often_as_it_asks():
+    noon = datetime(2026, 12, 15, 12, 0, 10, tzinfo=UTC).timestamp()
+    assert flight_work.due(_env(), None, noon)
+    assert not flight_work.due(_env(), noon, noon + 59 * 60)
+    assert flight_work.due(_env(), noon, noon + 60 * 60)
+    assert flight_work.due(_env(minutes=1), noon, noon + 60)
+    # A run going is read every few seconds, and a connection a job keeps awake once a minute.
+    assert flight_work.due(_env(busy=True), noon, noon + 5)
+    assert not flight_work.due(_env(soon=True), noon, noon + 30)
+    assert flight_work.due(_env(soon=True), noon, noon + 60)
+
+
+def test_a_scheduled_flight_is_looked_for_after_it_is_due():
+    # MotherDuck's schedule starts it on the hour, in UTC.
+    crons = ["0 * * * *"]
+    after_noon = datetime(2026, 12, 15, 12, 6, tzinfo=UTC).timestamp()
+    one = datetime(2026, 12, 15, 13, 0, 0, tzinfo=UTC).timestamp()
+    assert not flight_work.due(_env(crons=crons), after_noon, one + 29)
+    assert flight_work.due(_env(crons=crons), after_noon, one + 30)
+    # Looked for again five minutes on, in case it started late, and then not until it's next due.
+    assert not flight_work.due(_env(crons=crons), one + 30, one + 299)
+    assert flight_work.due(_env(crons=crons), one + 30, one + 300)
+    assert not flight_work.due(_env(crons=crons), one + 300, one + 3600 + 29)
+
+
+def test_idle_flights_are_not_read_every_minute(worker, sql, keys, repo):
+    account = FakeAccount()
+    worker.flight_api = account.open
+    env_id = flights_env(sql, keys)
+    write_flight(repo, "orders")
+    deploy(worker, sql, env_id)
+    follow(worker)
+    account.add_run("orders", "SUCCEEDED", exit_code=0)
+    worker.flights_checked[env_id] -= 120
+    flight_work.follow(worker)
+    assert sql.execute("select count(*) as n from flight_runs").fetchone()["n"] == 0
+    # Once its interval has passed, the run is read.
+    worker.flights_checked[env_id] -= 60 * 60
+    flight_work.follow(worker)
+    assert sql.execute("select count(*) as n from flight_runs").fetchone()["n"] == 1

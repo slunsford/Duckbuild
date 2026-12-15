@@ -344,8 +344,8 @@ class Worker:
         self.mint_read_token = semantic_work.mint_read_token
         self.sync_semantic_share = sync_semantic_share
         self.attach_semantic_share = attach_share
-        # When each environment's flight runs were last read, so idle ones are read once a minute, and when each
-        # connection's flights that moved away were.
+        # When each environment's flight runs were last read (a Unix time), so idle ones are read only as often as
+        # they ask, and when each connection's flights that moved away were.
         self.flights_checked: dict[int, float] = {}
         self.left_behind_checked: dict[int, float] = {}
         # The worker does one thing at a time, except that a run waiting on flights lets others go ahead: such runs

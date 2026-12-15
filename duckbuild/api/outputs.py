@@ -175,6 +175,11 @@ ENVIRONMENT = obj(
     pr_flight_minutes=field(
         "integer", "With a raw database only: the longest a pull request's run of a changed flight may take."
     ),
+    flight_check_minutes=field(
+        "integer",
+        "With a raw database only: how often, in minutes, to look for flight runs started outside Duckbuild while"
+        " none is going.",
+    ),
     source_databases=items(
         SOURCE_DATABASE, "With a target database only: what it reads, in order, besides its own raw database."
     ),
