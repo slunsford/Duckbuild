@@ -95,7 +95,8 @@ kbd {
   color: var(--text);
   background: var(--surface);
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-lg);
+  /* Rounded like the page and the sidebars, which it sits over. */
+  border-radius: var(--page-radius);
   box-shadow: var(--shadow-lg), 0 0 0 1px rgb(0 0 0 / 0.02);
   overflow: hidden;
 
@@ -269,7 +270,8 @@ kbd {
   text-decoration: none;
   background: none;
   border: 0;
-  border-radius: var(--radius);
+  /* Inside the palette's corners, past the results' padding and its border. */
+  border-radius: calc(var(--page-radius) - 0.35rem - 1px);
   cursor: pointer;
 
   i { width: 1.1rem; text-align: center; font-size: 0.85em; color: var(--text-faint); }
