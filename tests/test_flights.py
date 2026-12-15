@@ -803,6 +803,9 @@ def test_the_flights_tab_lists_flights_as_the_jobs_tab_lists_jobs(admin, sql, ke
     assert f"/runs/{clicks}" in listed["clicks"] and "Not Scheduled" in listed["clicks"]
     assert 'action="/events/flights/clicks/run"' in listed["clicks"]
     assert list(rows("?environment=ingest")) == ["orders", "stock"]
+    # Production's flights come first, whatever its name.
+    sql.execute("update environments set production = (id = %s)", (ingest_id,))
+    assert list(rows()) == ["orders", "stock", "clicks"]
     assert 'href="/flights"' in browser.get("/palette").text
     # With two, the dashboard says which environment each flight is in.
     sql.execute(

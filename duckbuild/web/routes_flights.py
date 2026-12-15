@@ -66,12 +66,13 @@ def list_flights(ctx: Operator, environment: str | None = None) -> Response:
         return RedirectResponse("/runs", status_code=303)
     environments = ctx.conn.execute(
         "select id, slug, name, production from environments e where project_id = %s and (raw_database is not null"
-        " or exists (select 1 from flights f where f.environment_id = e.id)) order by production desc, name",
+        " or exists (select 1 from flights f where f.environment_id = e.id)) order by production desc, lower(name), id",
         (ctx.project_id,),
     ).fetchall()
+    # Production's flights first, then each other environment's by name.
     rows = [
         f
-        for e in sorted(environments, key=lambda e: e["name"].lower())
+        for e in environments
         if environment in (None, e["slug"])
         for f in environment_flights(ctx.conn, e["id"])
     ]
