@@ -225,6 +225,22 @@ def derived_grants(conn: Conn, env: dict[str, Any], share: dict[str, Any]) -> li
     return ingest.derived_grants(conn, env)
 
 
+# MotherDuck's page for changing a share's access and visibility in place, which keeps its URL. Replacing a share is
+# the only way SQL can change them, and that gives it a new URL and drops its grants.
+ALTER_URL = "https://app.motherduck.com/shares/{id}/alter"
+SHARE_ID = re.compile(r"^md:_share/[^/]+/([0-9a-fA-F-]{36})$")
+
+
+def alter_url(share_url: str | None) -> str | None:
+    """The MotherDuck app's Alter share page for a share, from its URL (md:_share/<name>/<id>)."""
+    m = SHARE_ID.match(share_url or "")
+    return ALTER_URL.format(id=m[1]) if m else None
+
+
+def grant_sql(share: str, grantee_type: str, grantee: str) -> str:
+    return f"grant read on share {quote(share)} to {grantee_type} {quote(grantee)}"
+
+
 def share_sql(share: dict[str, Any], replace: bool = False) -> str:
     """CREATE SHARE for a recorded share, with its include pattern and secure views when it's filtered."""
     options = share_options(share["access"], share["visibility"], share["update_mode"])
@@ -485,6 +501,14 @@ def plan(
                     forget.append({"table": "environment_shares", "id": share["id"]})
                 continue
             described = f"{share['access']}, {share['visibility']}, {share['update_mode']} updates"
+            want_grants: set[tuple[str, str]] = set()
+            keep: set[tuple[str, str]] = set()
+            if share["access"] == "restricted":
+                want_grants = {(t, g) for t, g in share["grants"]}
+                covered = reader_grants(share, want_grants, observed)
+                want_grants |= {g for g, through in covered.items() if not through}
+                # A reader already in a granted role needs no grant of its own, but one it has is left alone.
+                keep = {g for g, through in covered.items() if through}
             if have is None:
                 op(
                     env,
@@ -506,27 +530,35 @@ def plan(
                     if have[field] != share[mine]
                 ]
                 if changes:
+                    # Access and visibility can be changed in MotherDuck's app without replacing; the rest can't.
+                    in_place = all(
+                        have[f] == share[m] for f, m in (("database", "database"), ("update", "update_mode"))
+                    )
                     op(
                         env,
                         "replace_share",
                         f"Replace share {name}: {', '.join(changes)}",
-                        # Restating its filter, which CREATE OR REPLACE would otherwise drop.
-                        [share_sql(share, replace=True)],
+                        # Restating its filter, which CREATE OR REPLACE would otherwise drop, and its grants, which
+                        # it does drop. Granting what a share already has changes nothing.
+                        [
+                            share_sql(share, replace=True),
+                            *(grant_sql(name, k, g) for k, g in sorted(want_grants)),
+                        ],
+                        share=name,
+                        share_id=share["id"],
+                        settings={k: have[k] for k in ("database", "access", "visibility", "update")},
+                        keepable=_settings_keepable(env, share, have),
+                        alter_url=alter_url(have.get("url")) if in_place else None,
                     )
                 have_grants = {(t, g) for t, g in have["grants"]}
             if share["access"] != "restricted":
                 continue
-            want_grants = {(t, g) for t, g in share["grants"]}
-            covered = reader_grants(share, want_grants, observed)
-            want_grants |= {g for g, through in covered.items() if not through}
-            # A reader already in a granted role needs no grant of its own, but one it has is left alone.
-            keep = {g for g, through in covered.items() if through}
             for kind, grantee in sorted(want_grants - have_grants):
                 op(
                     env,
                     "grant",
                     f"Grant read on {name} to {kind} {grantee}",
-                    [f"grant read on share {quote(name)} to {kind} {quote(grantee)}"],
+                    [grant_sql(name, kind, grantee)],
                     share=name,
                 )
             for kind, grantee in sorted(have_grants - want_grants - keep):
@@ -535,6 +567,11 @@ def plan(
                     "revoke",
                     f"Revoke read on {name} from {kind} {grantee}",
                     [f"revoke read on share {quote(name)} from {kind} {quote(grantee)}"],
+                    share=name,
+                    share_id=share["id"],
+                    grantee_type=kind,
+                    grantee=grantee,
+                    keepable=True,
                 )
 
         checked = (observed.get("relations") or {}).get(str(env["id"]))
@@ -687,6 +724,17 @@ def plan(
     for i, o in enumerate(ops, 1):
         o["id"] = i
     return ops, findings, forget
+
+
+def _settings_keepable(env: dict[str, Any], share: dict[str, Any], have: dict[str, Any]) -> bool:
+    """Whether a share's settings as MotherDuck has them can be recorded in place of a replace. A kept share's
+    settings are Duckbuild's, it must still be made from a database the environment owns, and only a restricted
+    share can keep the grants it records."""
+    return (
+        not share.get("managed")
+        and have["database"] in owned_databases(env)
+        and (have["access"] == "restricted" or not share["grants"])
+    )
 
 
 # What a blocked run's page may apply: operations that only add, never drop or replace.

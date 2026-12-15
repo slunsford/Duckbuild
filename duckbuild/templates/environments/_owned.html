@@ -189,7 +189,7 @@
           {{ share_settings(s, "share_" ~ s.id ~ "_") }}
           <button class="button">Save</button>
         </form>
-        <p class="field-hint">Changing these replaces the share in MotherDuck, which the reconcile plan asks you to confirm.</p>
+        <p class="field-hint">Saving these makes the reconcile plan replace the share, giving it a new URL.{% if s.url and reconcile_alter_url(s.url) %} To keep its URL, change its access or listing on <a href="{{ reconcile_alter_url(s.url) }}" target="_blank" rel="noopener">MotherDuck's Alter share page</a> instead, then keep its settings on the plan.{% endif %}</p>
       </details>
       {% endif %}
       {% endif %}

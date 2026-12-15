@@ -1096,3 +1096,155 @@ def test_applying_attaches_a_share_by_the_url_its_owner_has_once_it_exists(admin
         "select operations, status from reconcile_plans where id = %s", (plan["id"],)
     ).fetchone()
     assert done["status"] == "failed" and "Did creating it fail?" in done["operations"][0]["error"]
+
+
+def test_a_revoke_or_a_replace_can_be_kept_and_recorded_instead():
+    e = env(shares=[("marts", "analytics_prod", "restricted", [["role", "analysts"]])])
+    e["shares"][0]["visibility"] = "discoverable"
+    observed = {
+        "databases": ["analytics_prod"],
+        "shares": [seen_share("marts", "analytics_prod", [("role", "analysts"), ("user", "ada")])],
+    }
+    ops, _, _ = plan_for([e], {"1": observed})
+    replace, revoke = ops
+    assert replace["keepable"] and replace["settings"]["visibility"] == "hidden"
+    assert (
+        revoke["action"],
+        revoke["share_id"],
+        revoke["grantee_type"],
+        revoke["grantee"],
+        revoke["keepable"],
+    ) == (
+        "revoke",
+        200,
+        "user",
+        "ada",
+        True,
+    )
+    # A share with recorded grants can't keep settings MotherDuck has made unrestricted, and a kept share's
+    # settings are Duckbuild's.
+    observed["shares"][0]["access"] = "organization"
+    assert not plan_for([e], {"1": observed})[0][0]["keepable"]
+    e["shares"][0]["managed"] = True
+    e["shares"][0]["derived"] = []
+    observed["shares"][0]["access"] = "restricted"
+    assert not plan_for([e], {"1": observed})[0][0]["keepable"]
+
+
+def test_keeping_a_grant_or_share_settings_records_them(admin, sql, worker):
+    browser, _ = admin
+    owned = setup_environment(browser)
+    sql.execute("update environments set imported_at = now()")
+    share_id = sql.execute("select id from environment_shares").fetchone()["id"]
+    browser.post(f"{owned}/shares/{share_id}/grants", data={"grantee_type": "role", "grantee": "analysts"})
+    seen = seen_share("marts", "analytics_marts", [("role", "analysts"), ("user", "ada")])
+    seen["visibility"] = "discoverable"
+    worker.read_account = lambda token, work_dir, username=None: {
+        "databases": ["analytics_prod", "analytics_marts"],
+        "shares": [seen],
+    }
+    ran = []
+    worker.run_statements = lambda token, statements, work_dir: ran.append(statements)
+    page = "/projects/main/environments/reconcile"
+    browser.post(page)
+    worker.process_reconcile()
+    plan = sql.execute("select * from reconcile_plans").fetchone()
+    by_action = {o["action"]: o["id"] for o in plan["operations"]}
+    assert set(by_action) == {"replace_share", "revoke"}
+    assert "Apply 1 Change" in browser.get(page).text
+
+    browser.post(f"{page}/{plan['id']}/keep", data={"operation": by_action["revoke"]})
+    browser.post(f"{page}/{plan['id']}/keep", data={"operation": by_action["replace_share"]})
+    assert sql.execute("select 1 from share_grants where grantee = 'ada'").fetchone()
+    assert sql.execute("select visibility from environment_shares").fetchone()["visibility"] == "discoverable"
+    text = browser.get(page).text
+    assert "Apply the Ticked Ones" in text and text.count("Kept") >= 2
+    actions = {r["action"] for r in sql.execute("select action from audit_log")}
+    assert {"reconcile.keep_grant", "reconcile.keep_share_settings"} <= actions
+
+    browser.post(f"{page}/{plan['id']}/apply", data={"confirm": [str(by_action["replace_share"])]})
+    worker.process_reconcile()
+    assert ran == []
+    browser.post(page)
+    worker.process_reconcile()
+    assert (
+        sql.execute("select operations from reconcile_plans order by id desc").fetchone()["operations"] == []
+    )
+
+
+def test_a_replace_restates_the_grants_it_drops():
+    e = env(shares=[("marts", "analytics_prod", "restricted", [["role", "analysts"], ["user", "ada"]])])
+    e["shares"][0]["visibility"] = "discoverable"
+    observed = {
+        "databases": ["analytics_prod"],
+        "shares": [seen_share("marts", "analytics_prod", [("role", "analysts"), ("user", "mallory")])],
+    }
+    ops, _, _ = plan_for([e], {"1": observed})
+    replace = ops[0]
+    assert replace["action"] == "replace_share"
+    assert replace["statements"][1:] == [
+        'grant read on share "marts" to role "analysts"',
+        'grant read on share "marts" to user "ada"',
+    ]
+    assert [o["summary"] for o in ops[1:]] == [
+        "Grant read on marts to user ada",
+        "Revoke read on marts from user mallory",
+    ]
+
+
+def test_a_replaced_shares_revokes_are_done_and_its_url_recorded(admin, sql, worker):
+    browser, _ = admin
+    owned = setup_environment(browser)
+    sql.execute("update environments set imported_at = now()")
+    share_id = sql.execute("select id from environment_shares").fetchone()["id"]
+    browser.post(f"{owned}/shares/{share_id}/grants", data={"grantee_type": "role", "grantee": "analysts"})
+    seen = seen_share("marts", "analytics_marts", [("role", "analysts"), ("user", "ada"), ("user", "bob")])
+    seen["visibility"] = "discoverable"
+    worker.read_account = lambda token, work_dir, username=None: {
+        "databases": ["analytics_prod", "analytics_marts"],
+        "shares": [seen],
+    }
+    ran = []
+    worker.run_statements = lambda token, statements, work_dir: ran.append(statements)
+    worker.share_url = lambda token, name, work_dir: "md:_share/marts/new"
+    page = "/projects/main/environments/reconcile"
+    browser.post(page)
+    worker.process_reconcile()
+    plan = sql.execute("select * from reconcile_plans").fetchone()
+    ids = {o["summary"]: o["id"] for o in plan["operations"]}
+    # Keeping ada's grant adds it to what the replace grants again.
+    browser.post(f"{page}/{plan['id']}/keep", data={"operation": ids["Revoke read on marts from user ada"]})
+    replace = next(o for o in ids if o.startswith("Replace"))
+    browser.post(f"{page}/{plan['id']}/apply", data={"confirm": [str(ids[replace])]})
+    worker.process_reconcile()
+    assert ran == [
+        [
+            'create or replace share "marts" from "analytics_marts"'
+            " (ACCESS RESTRICTED, VISIBILITY HIDDEN, UPDATE AUTOMATIC)",
+            'grant read on share "marts" to role "analysts"',
+            'grant read on share "marts" to user "ada"',
+        ]
+    ]
+    done = sql.execute("select * from reconcile_plans").fetchone()
+    assert [(o["summary"], o["outcome"]) for o in done["operations"]] == [
+        (replace, "done"),
+        ("Revoke read on marts from user ada", "skipped"),
+        ("Revoke read on marts from user bob", "done"),
+    ]
+    assert sql.execute("select url from environment_shares").fetchone()["url"] == "md:_share/marts/new"
+
+
+def test_a_replace_of_access_or_visibility_points_to_motherducks_alter_page():
+    e = env(shares=[("marts", "analytics_prod")])
+    e["shares"][0]["visibility"] = "discoverable"
+    seen = seen_share("marts", "analytics_prod")
+    seen["url"] = "md:_share/marts/c3e97449-f342-4e53-a808-daf106fa4256"
+    ops, _, _ = plan_for([e], {"1": {"databases": ["analytics_prod"], "shares": [seen]}})
+    assert (
+        ops[0]["alter_url"] == "https://app.motherduck.com/shares/c3e97449-f342-4e53-a808-daf106fa4256/alter"
+    )
+    # Nothing but a replace changes its update mode.
+    e["shares"][0]["update_mode"] = "manual"
+    ops, _, _ = plan_for([e], {"1": {"databases": ["analytics_prod"], "shares": [seen]}})
+    assert ops[0]["alter_url"] is None
+    assert reconcile.alter_url(None) is None and reconcile.alter_url("md:_share/marts/nope") is None

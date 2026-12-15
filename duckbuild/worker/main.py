@@ -1623,9 +1623,15 @@ class Worker:
         ops = plan["operations"]
         tokens: dict[int, str] = {}
         failed = False
+        # Shares this apply replaced, by account: replacing drops every grant, so a revoke on one has nothing left
+        # to revoke, and its re-grants are the ones it keeps.
+        replaced: set[tuple[int, str]] = set()
         for o in ops:
             if not o.get("selected") or o.get("kept"):
                 o["outcome"] = "skipped"
+                continue
+            if o["action"] == "revoke" and (o["connection_id"], o.get("share")) in replaced:
+                o["outcome"], o["note"] = "done", "Replacing the share removed it."
                 continue
             try:
                 if o["connection_id"] not in tokens:
@@ -1634,6 +1640,11 @@ class Worker:
                     o["statements"] = [self._planned_attach(conn, tokens, o)]
                 self.run_statements(tokens[o["connection_id"]], o["statements"], self.settings.work_dir)
                 o["outcome"] = "done"
+                if o["action"] == "replace_share":
+                    replaced.add((o["connection_id"], o["share"]))
+                    # A replaced share has a new URL, which developers' profiles attach it by.
+                    if error := self._record_share_url(conn, tokens, o["share_id"]):
+                        o["note"] = error
                 if o.get("record_table"):
                     reconcile.forget_removed(conn, [{"table": o["record_table"], "id": o["record_id"]}])
             except RunError as e:

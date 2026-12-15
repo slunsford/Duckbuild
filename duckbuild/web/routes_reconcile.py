@@ -159,36 +159,73 @@ def adopt(
 
 @router.post("/{plan_id}/keep")
 def keep(project: str, plan_id: int, ctx: Admin, operation: Annotated[int, Form()]) -> Response:
-    """Keep a table or view the dbt project no longer builds: it's left in MotherDuck and never offered again."""
+    """Keep what MotherDuck has in place of an operation that would change it, and record it so it isn't offered
+    again: a table or view the dbt project no longer builds, a grant made by hand, or a share's settings."""
     page = _page(project)
     plan = _plan_for_update(ctx, project, plan_id)
     ops = plan["operations"]
-    o = next((o for o in ops if o["id"] == operation and o["action"] == "drop_relation"), None)
-    if plan["status"] != "ready" or o is None:
+    o = next((o for o in ops if o["id"] == operation), None)
+    if (
+        plan["status"] != "ready"
+        or o is None
+        or o.get("kept")
+        or not (o["action"] == "drop_relation" or o.get("keepable"))
+    ):
         return RedirectResponse(f"{page}?notice=stale", status_code=303)
     assert ctx.user is not None
-    rel = o["relation"]
-    ctx.conn.execute(
-        "insert into kept_relations (environment_id, database_name, schema_name, name, kept_by)"
-        " values (%s, %s, %s, %s, %s) on conflict do nothing",
-        (
-            o["environment_id"],
-            rel["database"].lower(),
-            rel["schema"].lower(),
-            rel["name"].lower(),
-            ctx.user["id"],
-        ),
-    )
+    if o["action"] == "drop_relation":
+        rel = o["relation"]
+        ctx.conn.execute(
+            "insert into kept_relations (environment_id, database_name, schema_name, name, kept_by)"
+            " values (%s, %s, %s, %s, %s) on conflict do nothing",
+            (
+                o["environment_id"],
+                rel["database"].lower(),
+                rel["schema"].lower(),
+                rel["name"].lower(),
+                ctx.user["id"],
+            ),
+        )
+        action, detail = (
+            "reconcile.keep_relation",
+            {"name": f"{rel['database']}.{rel['schema']}.{rel['name']}"},
+        )
+    else:
+        share = ctx.conn.execute(
+            "select * from environment_shares where id = %s and environment_id = %s and removed_at is null",
+            (o["share_id"], o["environment_id"]),
+        ).fetchone()
+        if share is None:
+            return RedirectResponse(f"{page}?notice=stale", status_code=303)
+        if o["action"] == "revoke":
+            ctx.conn.execute(
+                "insert into share_grants (share_id, grantee_type, grantee) values (%s, %s, %s)"
+                " on conflict do nothing",
+                (share["id"], o["grantee_type"], o["grantee"]),
+            )
+            # A replace of the same share re-grants it too.
+            for other in ops:
+                if other["action"] == "replace_share" and other.get("share_id") == share["id"]:
+                    other["statements"].append(
+                        reconcile.grant_sql(share["name"], o["grantee_type"], o["grantee"])
+                    )
+            action = "reconcile.keep_grant"
+            detail = {"share": share["name"], o["grantee_type"]: o["grantee"]}
+        else:
+            have = o["settings"]
+            ctx.conn.execute(
+                "update environment_shares set database_name = %s, access = %s, visibility = %s, update_mode = %s"
+                " where id = %s",
+                (have["database"], have["access"], have["visibility"], have["update"], share["id"]),
+            )
+            action = "reconcile.keep_share_settings"
+            detail = {"name": share["name"], **have}
     o["kept"] = True
     ctx.conn.execute("update reconcile_plans set operations = %s where id = %s", (Jsonb(ops), plan_id))
-    audit.record(
-        ctx.conn,
-        ctx.user["id"],
-        "reconcile.keep_relation",
-        "environment",
-        o["environment_id"],
-        {"name": f"{rel['database']}.{rel['schema']}.{rel['name']}"},
-    )
+    if o["action"] == "replace_share" and o["settings"]["access"] != share["access"]:
+        # Whether the share has grants changes with its access, so the rest of the plan is out of date.
+        reconcile.supersede(ctx.conn, plan["project_id"])
+    audit.record(ctx.conn, ctx.user["id"], action, "environment", o["environment_id"], detail)
     return RedirectResponse(page, status_code=303)
 
 
