@@ -28,6 +28,6 @@
       {% endfor %}
     </tbody>
   </table>
-  {% if older %}<p><a class="button" href="{{ url }}?skip={{ older }}">Older Runs</a></p>{% endif %}
+  {% if older %}<p class="older-runs"><a class="button" href="{{ url }}?skip={{ older }}">Older Runs</a></p>{% endif %}
 </section>
 {% endblock %}

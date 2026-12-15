@@ -301,6 +301,11 @@
   color: var(--text-muted);
   cursor: help;
 }
+/* The icon and its time stay on one line, so a long command in the row's Job column can't squeeze them apart. */
+.data-table td:has(> .run-trigger) { white-space: nowrap; }
+
+/* A list's Older Runs button, clear of the table above it. */
+.older-runs { margin-top: 1rem; }
 
 @keyframes progress-flow { to { transform: translateX(var(--tile)); } }
 @media (prefers-reduced-motion: reduce) { .results .result-progress span { transition: none; &::before, &::after { animation: none; } } }
@@ -497,3 +502,16 @@
 /* A run named by its dbt command (a custom run, or one whose job was deleted), in monospace like the fields it's
    typed in. */
 .run-command { font-family: var(--font-mono); font-size: 0.9em; }
+/* In a table, one line cut short with an ellipsis where its column ends, so a long command can't push the other
+   columns aside; hovering it shows the whole command (.name-tip). Its own width doesn't count toward the column's, and its column
+   takes the width the others leave. */
+.data-table {
+  td:has(> .run-command) { width: 100%; }
+  .run-command {
+    display: block;
+    contain: inline-size;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}

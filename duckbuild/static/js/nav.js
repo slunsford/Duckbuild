@@ -280,8 +280,8 @@
   document.addEventListener("focusout", hideTip);
   document.addEventListener("click", hideTip);
 
-  // In a docs site's links and lineage graphs, hovering or focusing a name that's cut short shows all of it, over the
-  // name itself. So does a graph's node drawn too small to read.
+  // In a docs site's links and lineage graphs, and a run's command in a list, hovering or focusing a name that's cut
+  // short shows all of it, over the name itself. So does a graph's node drawn too small to read.
   const nameTip = document.createElement("div");
   nameTip.className = "name-tip";
   nameTip.setAttribute("aria-hidden", "true");
@@ -322,16 +322,18 @@
     const style = getComputedStyle(drawn ?? link);
     let left = box.left;
     if (drawn) {
+      for (const key of ["fontFamily", "fontSize", "fontWeight"]) nameTip.style[key] = "";
       left = Math.max(8, Math.min(left, innerWidth - drawName(name, style, scale < readable ? 1 : scale) - 16));
     } else {
       nameTip.textContent = name;
-      nameTip.style.fontWeight = style.fontWeight;
+      for (const key of ["fontFamily", "fontSize", "fontWeight"]) nameTip.style[key] = style[key];
       left += parseFloat(style.paddingLeft);
     }
     // Over a node, the tip's padding stays in the gap between the name and the stripe on its left.
     nameTip.style.setProperty("--name-tip-inset", drawn ? `${4 * scale}px` : "");
     nameTip.style.setProperty("--name-left", `${left}px`);
     nameTip.style.setProperty("--name-middle", `${box.top + box.height / 2}px`);
+    nameTip.classList.toggle("is-drawn", Boolean(drawn));
     nameTip.classList.add("is-shown");
   }
 
@@ -343,7 +345,7 @@
   // A moment's wait, so sweeping the pointer down the list doesn't flash every name.
   function queueName(event) {
     hideName();
-    const link = event.target.closest?.(".docs-leaf, .graph-node");
+    const link = event.target.closest?.(".docs-leaf, .graph-node, .run-command");
     if (link) nameTimer = setTimeout(showName, 80, link);
   }
 

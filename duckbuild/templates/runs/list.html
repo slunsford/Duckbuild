@@ -55,6 +55,6 @@
     {% endfor %}
   </tbody>
 </table>
-{% if older %}<p><a class="button" href="/runs?{{ ([("before", older)] + ([("environment", environment)] if environment else []) + kept)|urlencode }}">Older Runs</a></p>{% endif %}
+{% if older %}<p class="older-runs"><a class="button" href="/runs?{{ ([("before", older)] + ([("environment", environment)] if environment else []) + kept)|urlencode }}">Older Runs</a></p>{% endif %}
 </div>
 {% endblock %}
