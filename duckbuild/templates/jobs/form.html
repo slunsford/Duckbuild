@@ -10,6 +10,9 @@
               {% for value, label in (("all", "All"), ("changed", "Changed"), ("chosen", "Chosen")) %}<option value="{{ value }}" {% if step.which == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
             </select>
           </label>
+          {% else %}
+          {#- A CI job runs only the flights the pull request changes. #}
+          <span class="run-flights-fixed">Flights <span>Changed</span></span>
           {% endif %}
           <label>At Once <input type="number" data-at-once min="1" max="50" value="{{ step.at_once or '' }}" placeholder="{{ 3 if job_kind == 'ci' else 'All' }}"></label>
           {% if job_kind != "ci" %}

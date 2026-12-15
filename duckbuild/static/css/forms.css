@@ -465,6 +465,7 @@ input[type="radio"] { width: 1rem; height: 1rem; margin: 0; accent-color: var(--
       label { display: flex; align-items: center; gap: 0.4rem; margin: 0; font-size: 0.875rem; font-weight: normal; color: var(--text-muted); &[hidden] { display: none; } }
       select, input { width: auto; margin: 0; }
       input { width: 4.5rem; }
+      .run-flights-fixed { display: flex; align-items: center; gap: 0.4rem; font-size: 0.875rem; color: var(--text-muted); > span { color: var(--text); } }
     }
     .flight-choices {
       grid-column: 2 / 4;

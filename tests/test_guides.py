@@ -5,13 +5,13 @@ from pathlib import Path
 
 import pytest
 
-from duckbuild import gitevents, guides, operations
+from duckbuild import ci, gitevents, guides, operations
 from duckbuild.worker import guide_api
 from duckbuild.worker.errors import RunError
 from tests.conftest import git
 from tests.test_ci import deliver, github_setup, hub, pem, pull_request  # noqa: F401 (fixtures)
 from tests.test_ingest import add_connection, env_row
-from tests.test_worker import TOKEN, log_text, make_env, run_row, shipping_job, task_log
+from tests.test_worker import TOKEN, log_text, make_env, make_job, run_row, shipping_job, task_log
 
 
 class FakeAccount:
@@ -24,6 +24,7 @@ class FakeAccount:
         self.deleted: list[str] = []
         self.tokens: list[str] = []
         self.fail_create: str | None = None
+        self.grants: dict[str, set] = {}
 
     @contextlib.contextmanager
     def open(self, token, work_dir):
@@ -83,7 +84,12 @@ class FakeAccount:
     def set_access(self, guide_id, access):
         self.guides[str(guide_id)]["access"] = access
 
+    def grant(self, guide_id, grantees):
+        self.grants.setdefault(str(guide_id), set()).update(grantees)
+
     def delete(self, guide_id):
+        if str(guide_id) not in self.guides:
+            raise RunError("Could not find guide")
         self.deleted.append(str(guide_id))
         del self.guides[str(guide_id)]
 
@@ -580,7 +586,23 @@ def test_compare_lists_what_publishing_would_change():
     assert guides.change_words(report["changes"][1]) == "Changes content, title, access"
 
 
-def test_a_pull_request_checks_its_guides_and_says_what_would_change(
+def preview_env(sql, keys, step: str) -> int:
+    """A CI job's environment, whose databases are shared with a role and a user, with a CI job that has this step."""
+    env_id = guides_env(sql, keys, slug="dev", name="Development")
+    share = sql.execute(
+        "insert into environment_shares (environment_id, name, database_name) values (%s, 'dev', 'analytics_dev')"
+        " returning id",
+        (env_id,),
+    ).fetchone()["id"]
+    sql.execute(
+        "insert into share_grants (share_id, grantee_type, grantee) values (%s, 'role', 'builders'), (%s, 'user', 'ana')",
+        (share, share),
+    )
+    make_job(sql, env_id, name="CI Job", steps=[step], on_pull_request=True)
+    return env_id
+
+
+def test_a_ci_job_publishes_a_pull_requests_guides_as_previews(
     app,
     sql,
     keys,
@@ -591,80 +613,85 @@ def test_a_pull_request_checks_its_guides_and_says_what_would_change(
 ):
     account = FakeAccount()
     worker.guide_api = account.open
-    env_id = guides_env(sql, keys, name="Guides")
-    shipping_job(sql, env_id, "publish guides")
+    prod = guides_env(sql, keys, name="Production")
+    shipping_job(sql, prod, "publish guides")
     write(repo, "revenue/nrr.md", NRR)
     write(repo, "joins.md", "# Joins\n")
-    publish(worker, sql, env_id)
+    publish(worker, sql, prod)
+    dev = preview_env(sql, keys, "publish guides")
 
     sha = guides_branch(
         repo,
         "edit-guides",
         {
             "revenue/nrr.md": NRR.replace("Net revenue retention", "NRR"),
-            "churn.md": "# Churn\n",
-            "joins.md": None,
+            "churn.md": "# Churn\n\nSee [[Joins]].\n",
         },
     )
     deliver(app, pull_request("opened", sha))
     worker.process_webhooks()
-    run = sql.execute("select * from runs where kind = 'guides_check'").fetchone()
-    assert (run["environment_id"], run["pr_number"], run["pr_sha"]) == (env_id, 7, sha)
-    [queued] = hub.to("/check-runs", "POST")
-    assert queued["name"] == "Duckbuild: Guides" and queued["status"] == "queued"
-
+    # Only the CI job runs: there's no check of guides of its own any more.
+    [run] = sql.execute("select * from runs where pr_number = 7").fetchall()
+    assert (run["environment_id"], run["kind"]) == (dev, "job")
     assert worker.run_once()
     log = log_text(sql, run["id"])
     assert run_row(sql, run["id"])["status"] == "success", log
-    # It publishes nothing. It opens the token only to ask MotherDuck about churn.md, which has no record.
-    assert account.tokens == [TOKEN, TOKEN] and len(account.guides) == 2
+    assert "Compared with what Production last published, publishing this commit would:" in log
     assert "churn.md: New" in log and "revenue/nrr.md: Changes title" in log
-    assert "joins.md: Leaves the repository; stays in MotherDuck until someone deletes it" in log
-    [done] = [p for p in hub.to("/check-runs", "PATCH") if p.get("status") == "completed"]
-    assert done["conclusion"] == "success" and done["output"]["title"] == "3 guides would change"
-    assert "| Churn `churn.md` | New |" in done["output"]["summary"]
-    [comment] = hub.to("/issues/7/comments", "POST")
-    assert "#### Guides" in comment["body"] and "3 guides would change" in comment["body"]
-    assert "| Guides | ✅ Passed |" in comment["body"]
 
-    # A broken guide fails the check, and a newer commit replaces the waiting check.
+    previews = {g["title"]: g for g in account.guides.values() if g["title"].startswith("PR #7")}
+    assert set(previews) == {"PR #7 · Churn", "PR #7 · Joins", "PR #7 · NRR"}
+    churn = previews["PR #7 · Churn"]
+    # Private to the account, then shared with whoever Development's databases are shared with.
+    assert churn["access"] == "user"
+    assert account.grants[churn["id"]] == {("role", "builders"), ("user", "ana")}
+    # A mention names the other preview, never the published guide.
+    joins = previews["PR #7 · Joins"]["id"]
+    assert {"type": "guide", "uuid": joins} in account.get(churn["id"])["references"]
+    assert (
+        f"Published the preview of churn.md: https://app.motherduck.com/guides/pr-7-churn-{churn['id']}"
+        in log
+    )
+    assert "Previews are shared with role builders, user ana, as Development's databases are." in log
+
+    [comment] = hub.to("/issues/7/comments", "POST")
+    assert "#### Guides: CI Job" in comment["body"] and "2 guides would change" in comment["body"]
+    assert (
+        f"| [Churn](https://app.motherduck.com/guides/pr-7-churn-{churn['id']}) | `churn.md` |"
+        in comment["body"]
+    )
+    assert "Duckbuild: Guides" not in str(hub.to("/check-runs", "POST"))
+
+    # A later commit updates the same previews, and deletes one that's gone from the pull request.
+    later = guides_branch(
+        repo, "edit-guides-2", {"revenue/nrr.md": NRR.replace("Net revenue retention", "NRR")}
+    )
+    deliver(app, pull_request("synchronize", later))
+    worker.process_webhooks()
+    assert worker.run_once()
+    titles = sorted(g["title"] for g in account.guides.values() if g["title"].startswith("PR #7"))
+    assert titles == ["PR #7 · Joins", "PR #7 · NRR"] and account.deleted == [churn["id"]]
+    assert account.guides[joins]["current_version"] == 3
+
+    # A broken guide publishes nothing and fails the step.
     broken = guides_branch(repo, "broken-guides", {"Bad Topic/x.md": "# X\n"})
     deliver(app, pull_request("synchronize", broken))
     worker.process_webhooks()
-    check = sql.execute("select * from runs where kind = 'guides_check' order by id desc").fetchone()
+    third = sql.execute("select * from runs where pr_number = 7 order by id desc").fetchone()
     assert worker.run_once()
-    assert run_row(sql, check["id"])["status"] == "failed"
-    [failed] = [p for p in hub.to("/check-runs", "PATCH") if p.get("conclusion") == "failure"]
-    assert failed["output"]["title"] == "1 problem in guides"
-    assert "Bad Topic/x.md: Its folder is its topic" in failed["output"]["text"]
+    assert run_row(sql, third["id"])["status"] == "failed"
+    assert "Didn't publish any previews" in log_text(sql, third["id"])
 
-
-def test_a_forks_guides_are_checked_too(app, sql, keys, worker, hub, github_setup, repo):  # noqa: F811
-    worker.guide_api = FakeAccount().open
-    shipping_job(sql, guides_env(sql, keys), "publish guides")
-    sha = guides_branch(repo, "forked", {"nrr.md": "# NRR\n"})
-    deliver(app, pull_request("opened", sha, head_repo="stranger/analytics"))
+    # Closing the pull request deletes the previews.
+    deliver(app, pull_request("closed", broken))
     worker.process_webhooks()
-    run = sql.execute("select * from runs where kind = 'guides_check'").fetchone()
-    assert run is not None
+    cleanup = sql.execute("select * from tasks where kind = 'cleanup'").fetchone()
     assert worker.run_once()
-    assert run_row(sql, run["id"])["status"] == "success"
-    assert "nrr.md: New" in log_text(sql, run["id"])
-
-    # Closing the pull request stops a check still waiting.
-    deliver(
-        app,
-        pull_request(
-            "synchronize", guides_branch(repo, "forked-2", {"x.md": "# X\n"}), head_repo="stranger/analytics"
-        ),
-    )
-    worker.process_webhooks()
-    deliver(app, pull_request("closed", sha, head_repo="stranger/analytics"))
-    worker.process_webhooks()
-    waiting = sql.execute(
-        "select status::text as status from runs where kind = 'guides_check' order by id desc"
-    ).fetchone()
-    assert waiting["status"] == "cancelled"
+    assert "Deleted the guide preview of joins.md" in task_log(sql, cleanup["id"])
+    assert not [g for g in account.guides.values() if g["title"].startswith("PR #7")]
+    assert sql.execute("select count(*) as n from pull_request_previews").fetchone()["n"] == 0
+    # What Production published is untouched.
+    assert sorted(g["title"] for g in account.guides.values()) == ["Joins", "Net revenue retention"]
 
 
 # The `motherduck guide` CLI's layout
@@ -850,10 +877,12 @@ def test_publish_adopts_by_id_and_links_mentions(worker, sql, keys, repo):
     )
 
 
-def test_a_check_compares_unpublished_guides_with_motherduck(worker, sql, keys, repo):
+def test_a_preview_compares_unpublished_guides_with_motherduck(worker, sql, keys, repo):
     account = FakeAccount()
     worker.guide_api = account.open
     env_id = guides_env(sql, keys)
+    shipping_job(sql, env_id, "publish guides")
+    dev = preview_env(sql, keys, "publish guides")
     held = account.create(
         {"title": "Held", "topic": "sales", "access": "organization", "content": "Same.\n"}, "", "", owner="x"
     )
@@ -871,15 +900,13 @@ def test_a_check_compares_unpublished_guides_with_motherduck(worker, sql, keys, 
             "brand-new.md": "# Brand new\n",
         },
     )
-    run_id = operations.publish_guides(sql, env_id, "manual", None)[0]
     sql.execute(
         "insert into pull_requests (project_id, number, title, url, head_sha, state)"
         " select project_id, 7, 't', 'u', %s, 'open' from environments where id = %s",
         (sha, env_id),
     )
-    sql.execute(
-        "update runs set kind = 'guides_check', pr_number = 7, pr_sha = %s where id = %s", (sha, run_id)
-    )
+    job = sql.execute("select id from jobs where environment_id = %s", (dev,)).fetchone()["id"]
+    run_id = ci.enqueue_build(sql, job, 7, sha, None)
     assert worker.run_once()
     report = sql.execute("select guides_report from runs where id = %s", (run_id,)).fetchone()[
         "guides_report"
@@ -891,5 +918,6 @@ def test_a_check_compares_unpublished_guides_with_motherduck(worker, sql, keys, 
         "brand-new.md": "New",
         "sales/held": "Adopts Held (version 1), changes content",
     }
+    # A guide that couldn't be published there fails the step, though each still gets its preview.
     assert run_row(sql, run_id)["status"] == "failed"
-    assert len(account.guides) == 3
+    assert len(account.guides) == 6

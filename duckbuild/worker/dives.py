@@ -1,7 +1,6 @@
-"""Publishing a project's dives to MotherDuck, and checking a pull request's dives."""
+"""Publishing a project's dives to MotherDuck."""
 
 import logging
-import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -56,70 +55,6 @@ def publish(
         ok = _push(conn, api, env, run, sha, guides.change_comment(sha, tag), found, log_writer)
     _missing(conn, env, found, log_writer)
     return "success" if ok else "failed"
-
-
-def check(worker: Worker, conn: Conn, run: dict[str, Any]) -> None:
-    """Check a pull request's dives as a publish would, and list what publishing them would change. Reading files
-    runs no code, so a pull request from a fork is checked too. For dives the environment has no record of, it asks
-    MotherDuck what a publish would do, which only reads."""
-    from duckbuild.worker.main import ENVIRONMENT_FOR_RUN
-
-    run_dir = worker.settings.work_dir / "runs" / str(run["id"])
-    log_writer = process.RunLog(conn, run["id"])
-    heartbeat = process.Heartbeat(worker.connect, run["id"], worker.heartbeat_seconds)
-    heartbeat.start()
-    worker._report_ci(conn, run["id"], "started")
-    try:
-        env = conn.execute(ENVIRONMENT_FOR_RUN, (run["environment_id"],)).fetchone()
-        assert env is not None
-        project = conn.execute("select repo_url from projects where id = %s", (env["project_id"],)).fetchone()
-        assert project is not None
-        _, sha, checkout = worker._checkout(conn, run, env, project, log_writer, run_dir)
-        found, problems = dives.scan(checkout, env["dives_dir"])
-        published = conn.execute(
-            "select path, dive_id, title, stated, missing_since from dives where environment_id = %s",
-            (env["id"],),
-        ).fetchall()
-        looked_up = _look_up(worker, conn, env, found, published, log_writer)
-        notes = [f"{d.path}: {note}" for d in found for note in d.notes]
-        report: dict[str, Any] = {
-            "problems": problems,
-            "notes": notes,
-            "unshared": _unshared(found),
-            **dives.compare(found, published, looked_up),
-        }
-        conn.execute("update runs set dives_report = %s where id = %s", (Jsonb(report), run["id"]))
-        log_writer.write(
-            f"Found {len(found)} dive{'s' if len(found) != 1 else ''} in {env['dives_dir']}/ at {sha[:12]}."
-        )
-        for problem in problems:
-            log_writer.write(f"Couldn't read {problem}")
-        for note in notes:
-            log_writer.write(note)
-        if report["changes"]:
-            log_writer.write(
-                f"Compared with what {env['name']} last published and with MotherDuck, publishing would:"
-            )
-            for change in report["changes"]:
-                log_writer.write(f"  {change['path']}: {guides.change_words(change)}")
-        else:
-            log_writer.write(f"Publishing would change nothing {env['name']} has published.")
-        if problems:
-            log_writer.write("Publishing this commit would publish nothing until these are fixed.")
-        failed = bool(problems) or any(c["change"] == "error" for c in report["changes"])
-        worker._finish(conn, run["id"], "failed" if failed else "success", exit_code=1 if failed else 0)
-    except RunError as e:
-        log_writer.write(f"Run stopped: {e}")
-        worker._finish(conn, run["id"], "error", error=str(e))
-    except Exception as e:
-        log.exception("Dives check %s failed unexpectedly", run["id"])
-        log_writer.write("Run stopped by an internal error; see the worker log.")
-        worker._finish(conn, run["id"], "error", error=f"Internal error: {type(e).__name__}")
-    finally:
-        heartbeat.stop()
-        log_writer.flush()
-        shutil.rmtree(run_dir, ignore_errors=True)
-    worker._alert(conn, run["id"])
 
 
 def _gone(error: RunError) -> bool:

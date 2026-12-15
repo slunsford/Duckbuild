@@ -14,6 +14,7 @@ import duckdb
 
 from duckbuild.worker.errors import RunError
 from duckbuild.worker.flight_api import text
+from duckbuild.worker.guide_api import _grantees
 from duckbuild.worker.motherduck import connect
 
 PAGE = 100
@@ -111,6 +112,10 @@ class DiveAPI:
             self._rows(f"GRANT READ ON DIVE {text(str(dive_id))} TO ORGANIZATION")
         else:
             self._rows(f"REVOKE READ ON DIVE {text(str(dive_id))} FROM ORGANIZATION")
+
+    def grant(self, dive_id: Any, grantees: list[tuple[str, str]]) -> None:
+        """Let these roles and users open the dive: each a (role or user, name)."""
+        self._rows(f"GRANT READ ON DIVE {text(str(dive_id))} TO {_grantees(grantees)}")
 
     def delete(self, dive_id: Any) -> None:
         self._rows(f"select success from MD_DELETE_DIVE(id := {_uuid(dive_id)})")

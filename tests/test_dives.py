@@ -11,7 +11,7 @@ from duckbuild.worker.errors import RunError
 from tests.conftest import git
 from tests.test_ci import deliver, github_setup, hub, pem, pull_request  # noqa: F401 (fixtures)
 from tests.test_ingest import env_row
-from tests.test_worker import TOKEN, log_text, make_env, run_row, shipping_job, task_log
+from tests.test_worker import TOKEN, log_text, make_env, make_job, run_row, shipping_job, task_log
 
 
 class FakeAccount:
@@ -27,6 +27,7 @@ class FakeAccount:
         self.tokens: list[str] = []
         self.calls: list[str] = []
         self.refuse_status: str | None = None
+        self.grants: dict[str, set] = {}
 
     @contextlib.contextmanager
     def open(self, token, work_dir):
@@ -86,7 +87,12 @@ class FakeAccount:
         self.calls.append(f"set_access {access}")
         self.dives[str(dive_id)]["access"] = access
 
+    def grant(self, dive_id, grantees):
+        self.grants.setdefault(str(dive_id), set()).update(grantees)
+
     def delete(self, dive_id):
+        if str(dive_id) not in self.dives:
+            raise RunError("Dive not found")
         self.deleted.append(str(dive_id))
         del self.dives[str(dive_id)]
 
@@ -611,7 +617,7 @@ def test_compare_lists_what_publishing_would_change():
     ]
 
 
-def test_a_pull_request_checks_its_dives_and_fails_naming_the_file(
+def test_a_ci_job_publishes_a_pull_requests_dives_as_previews(
     app,
     sql,
     keys,
@@ -620,83 +626,70 @@ def test_a_pull_request_checks_its_dives_and_fails_naming_the_file(
     github_setup,  # noqa: F811
     repo,
 ):
-    account = FakeAccount()
+    account = FakeAccount(new_access="organization")
     worker.dive_api = account.open
-    env_id = dives_env(sql, keys, name="Dives")
-    shipping_job(sql, env_id, "publish dives")
+    prod = dives_env(sql, keys, name="Production")
+    shipping_job(sql, prod, "publish dives")
     commit(repo, "pipeline")
     commit(repo, "churn", title="Churn")
-    publish(worker, sql, env_id)
+    publish(worker, sql, prod)
+    dev = dives_env(sql, keys, slug="dev", name="Development")
+    share = sql.execute(
+        "insert into environment_shares (environment_id, name, database_name) values (%s, 'dev', 'analytics_dev')"
+        " returning id",
+        (dev,),
+    ).fetchone()["id"]
+    sql.execute(
+        "insert into share_grants (share_id, grantee_type, grantee) values (%s, 'role', 'builders')", (share,)
+    )
+    make_job(sql, dev, name="CI Job", steps=["publish dives"], on_pull_request=True)
 
+    edited = PIPELINE.replace("stages</main>", "stages today</main>")
     sha = dives_branch(
-        repo,
-        "edit-dives",
-        {
-            "pipeline": PIPELINE.replace("stages</main>", "stages today</main>"),
-            "retention": {"title": "Retention"},
-            "churn": None,
-        },
+        repo, "edit-dives", {"pipeline": edited, "retention": {"title": "Retention"}, "churn": None}
     )
     deliver(app, pull_request("opened", sha))
     worker.process_webhooks()
-    run = sql.execute("select * from runs where kind = 'dives_check'").fetchone()
-    assert (run["environment_id"], run["pr_number"], run["pr_sha"]) == (env_id, 7, sha)
-    [queued] = hub.to("/check-runs", "POST")
-    assert queued["name"] == "Duckbuild: Dives" and queued["status"] == "queued"
-
+    [run] = sql.execute("select * from runs where pr_number = 7").fetchall()
+    assert (run["environment_id"], run["kind"]) == (dev, "job")
     assert worker.run_once()
     log = log_text(sql, run["id"])
     assert run_row(sql, run["id"])["status"] == "success", log
-    # It publishes nothing; it opens the token only to ask MotherDuck about retention, which has no record.
-    assert len(account.dives) == 2 and account.tokens == [TOKEN, TOKEN]
     assert "retention: New" in log and "pipeline: Changes content" in log
     assert "churn: Leaves the repository; stays in MotherDuck until someone deletes it" in log
-    [done] = [p for p in hub.to("/check-runs", "PATCH") if p.get("status") == "completed"]
-    assert done["conclusion"] == "success" and done["output"]["title"] == "3 dives would change"
-    assert "| Retention `retention` | New |" in done["output"]["summary"]
-    [comment] = hub.to("/issues/7/comments", "POST")
-    assert "#### Dives" in comment["body"] and "3 dives would change" in comment["body"]
 
-    # Broken metadata or REQUIRED_DATABASES fails the check, naming the folder and file.
+    previews = {d["title"]: d for d in account.dives.values() if d["title"].startswith("PR #7")}
+    assert set(previews) == {"PR #7 · Pipeline", "PR #7 · Retention"}
+    pipeline = previews["PR #7 · Pipeline"]
+    # Its source is the pull request's, reading the data it names; the organization's grant is taken away.
+    assert account.versions[pipeline["id"]][-1]["content"] == edited
+    assert account.versions[pipeline["id"]][-1]["resources"] == [
+        {"type": "share", "url": SHARE, "alias": "analytics"}
+    ]
+    assert pipeline["access"] == "owner" and account.grants[pipeline["id"]] == {("role", "builders")}
+    [comment] = hub.to("/issues/7/comments", "POST")
+    assert "#### Dives: CI Job" in comment["body"] and "3 dives would change" in comment["body"]
+    assert (
+        f"| [Pipeline](https://app.motherduck.com/dives/pr-7-pipeline-{pipeline['id']}) | `pipeline` |"
+        in comment["body"]
+    )
+
+    # Broken metadata or REQUIRED_DATABASES fails the step, naming the folder and file.
     broken = dives_branch(
-        repo,
-        "broken-dives",
-        {
-            "pipeline": PIPELINE.replace("alias: 'analytics'", "alias: 42"),
-        },
+        repo, "broken-dives", {"pipeline": PIPELINE.replace("alias: 'analytics'", "alias: 42")}
     )
     deliver(app, pull_request("synchronize", broken))
     worker.process_webhooks()
-    check = sql.execute("select * from runs where kind = 'dives_check' order by id desc").fetchone()
+    failed = sql.execute("select * from runs where pr_number = 7 order by id desc").fetchone()
     assert worker.run_once()
-    assert run_row(sql, check["id"])["status"] == "failed"
-    [failed] = [p for p in hub.to("/check-runs", "PATCH") if p.get("conclusion") == "failure"]
-    assert failed["output"]["title"] == "1 problem in dives"
-    assert "pipeline: REQUIRED_DATABASES[0] needs type, path and alias" in failed["output"]["text"]
+    assert run_row(sql, failed["id"])["status"] == "failed"
+    assert "pipeline: REQUIRED_DATABASES[0] needs type, path and alias" in log_text(sql, failed["id"])
 
-    bad_meta = dives_branch(repo, "bad-metadata", {"pipeline": {"status": "approved"}})
-    deliver(app, pull_request("synchronize", bad_meta))
+    # Closing the pull request deletes the previews, and leaves what Production published.
+    deliver(app, pull_request("closed", broken))
     worker.process_webhooks()
     assert worker.run_once()
-    report = sql.execute(
-        "select dives_report from runs where kind = 'dives_check' order by id desc"
-    ).fetchone()
-    assert report["dives_report"]["problems"] == [
-        "pipeline: status must be draft, ready, endorsed or archived."
-    ]
-
-
-def test_a_forks_dives_are_checked_too(app, sql, keys, worker, hub, github_setup, repo):  # noqa: F811
-    worker.dive_api = FakeAccount().open
-    shipping_job(sql, dives_env(sql, keys), "publish dives")
-    sha = dives_branch(repo, "forked", {"pipeline": PIPELINE})
-    deliver(app, pull_request("opened", sha, head_repo="stranger/analytics"))
-    worker.process_webhooks()
-    run = sql.execute("select * from runs where kind = 'dives_check'").fetchone()
-    assert run is not None
-    assert worker.run_once()
-    assert run_row(sql, run["id"])["status"] == "success"
-    assert "pipeline: New" in log_text(sql, run["id"])
+    assert sorted(d["title"] for d in account.dives.values()) == ["Churn", "Pipeline"]
 
 
 def test_publishes_alert_when_they_start_failing_and_recover(worker, sql, keys, repo):

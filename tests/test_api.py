@@ -877,7 +877,10 @@ def test_every_result_matches_its_output_schema(app, admin, sql, monkeypatch):
         ("list_flights", {"environment": "ingest"}),
         ("list_flight_runs", {"environment": "ingest", "flight": "orders"}),
         ("set_flight_schedule", {"environment": "ingest", "flight": "orders", "cron": "0 6 * * *"}),
-        ("set_flight_cadence", {"environment": "ingest", "flight": "orders", "every": "daily", "from_hour": 6}),
+        (
+            "set_flight_cadence",
+            {"environment": "ingest", "flight": "orders", "every": "daily", "from_hour": 6},
+        ),
         ("pause_flight_schedule", {"environment": "ingest", "flight": "orders"}),
         ("resume_flight_schedule", {"environment": "ingest", "flight": "orders"}),
         ("delete_flight_schedule", {"environment": "ingest", "flight": "orders"}),

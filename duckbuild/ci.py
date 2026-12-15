@@ -5,11 +5,12 @@ A pull request run builds the PR's head commit into a database of its own, `<tar
 database). Closing the PR queues a cleanup task in the same environment's queue, so it can never drop
 anything under a build.
 
-An environment with a job that publishes guides also checks the pull request's guides, as a publish would, and lists
-what publishing them would change, and one with a job that publishes dives its dives. That publishes nothing, so it
-runs for pull requests from forks too.
+A CI job's Publish Guides and Publish Dives steps publish the pull request's guides and dives as previews in its
+environment, shared with the people its data is shared with, and say what publishing them would change
+(worker/previews.py). Their links go in the comment.
 
-One with a job that deploys flights checks the pull request's flights the same way. It runs none: a CI job with a Run
+An environment with a merge or release job that deploys flights checks the pull request's flights: it lists what
+deploying them would change, and runs no code, so pull requests from forks are checked too. It runs none: a CI job with a Run
 Flights step does, each changed flight once, as a flight of the pull request's own that writes to a zero-copy clone of
 the environment's raw database, `<raw database>_pr_<number>`, which the job's dbt steps then read.
 """
@@ -30,18 +31,16 @@ BUILD_ACTIONS = {"opened", "reopened", "synchronize", "ready_for_review"}
 FAILING = ("error", "fail", "runtime error")
 # Models listed per job in the pull request comment; the run page has the rest.
 COMMENT_MODELS = 15
-# Guides or dives listed per environment in the comment, and in a check run's summary.
+# Guides or dives listed per CI run in the comment.
 COMMENT_GUIDES = 15
-CHECK_GUIDES = 50
 # The kinds of run a pull request starts.
-PR_KINDS = ["job", "guides_check", "flights_check", "dives_check"]
+PR_KINDS = ["job", "flights_check"]
 # The check each kind of environment runs on a pull request.
-CHECKS = {"flights_check": "Flights", "guides_check": "Guides", "dives_check": "Dives"}
+CHECKS = {"flights_check": "Flights"}
 # What each environment checks on a pull request: whatever an enabled merge or release job of its would ship.
 CHECKING = (
     "select e.id, e.project_id, e.raw_database, c.kind from environments e cross join"
-    " (values ('flights_check', 'deploy_flights'), ('guides_check', 'publish_guides'),"
-    " ('dives_check', 'publish_dives')) c (kind, step) where exists (select 1 from jobs j"
+    " (values ('flights_check', 'deploy_flights')) c (kind, step) where exists (select 1 from jobs j"
     " where j.environment_id = e.id and j.enabled and j.on_merges_and_releases"
     " and j.steps @> jsonb_build_array(jsonb_build_object('kind', c.step)))"
 )
@@ -194,7 +193,7 @@ class Dispatcher:
         if not jobs and not checks:
             return (
                 "ignored",
-                "No enabled job runs on pull requests, or ships flights, guides or dives to check.",
+                "No enabled job runs on pull requests, or deploys flights to check.",
             )
         sha = pr["head"]["sha"]
         head_repo = ((pr["head"].get("repo") or {}).get("full_name") or "").lower()
@@ -212,9 +211,7 @@ class Dispatcher:
             self._report(run_id, lambda reporter, run_id=run_id: reporter.queued(run_id))
             started += 1
         guides_note = (
-            f" Queued {checked} check{'s' if checked != 1 else ''} of its flights, guides or dives."
-            if checked
-            else ""
+            f" Queued {checked} check{'s' if checked != 1 else ''} of its flights." if checked else ""
         )
         if from_fork and jobs:
             return (
@@ -230,7 +227,7 @@ class Dispatcher:
         installation: int | None,
         checks: list[dict[str, Any]],
     ) -> int:
-        """Queue each check of the pull request's flights, guides and dives, replacing an older one."""
+        """Queue each check of the pull request's flights, replacing an older one."""
         for env in checks:
             kind = env["kind"]
             for old in self.conn.execute(
@@ -406,7 +403,7 @@ class Reporter:
             " r.guides_report, r.flights_report, r.dives_report, j.name as job_name, e.project_id, e.id as environment_id,"
             " e.name as environment_name"
             " from runs r left join jobs j on j.id = r.job_id join environments e on e.id = r.environment_id"
-            " where r.id = %s and (r.kind in ('guides_check', 'flights_check', 'dives_check')"
+            " where r.id = %s and (r.kind = 'flights_check'"
             " or r.kind = 'job' and r.job_id is not null)",
             (run_id,),
         ).fetchone()
@@ -488,8 +485,6 @@ class Reporter:
             self.comment(run["pr_number"], run["installation_id"])
 
     def summarize(self, run: dict[str, Any]) -> tuple[str, str, str]:
-        if run["kind"] in ("guides_check", "dives_check"):
-            return summarize_published(self.base_url, run)
         if run["kind"] == "flights_check":
             return summarize_flights(self.base_url, run)
         return summarize(self.conn, self.base_url, run)
@@ -523,17 +518,18 @@ class Reporter:
     def comment_body(self, number: int) -> str:
         latest = self.conn.execute(
             "select distinct on (r.job_id) r.id, r.status::text as status, r.pr_sha, r.flights_report,"
+            " r.guides_report, r.dives_report,"
             " j.name as job_name"
             " from runs r join jobs j on j.id = r.job_id"
             " where r.project_id = %s and r.pr_number = %s and r.kind = 'job' order by r.job_id, r.id desc",
             (self.project_id, number),
         ).fetchall()
-        # Each environment's latest check of its flights, guides and dives, beside the jobs.
+        # Each environment's latest check of its flights, beside the jobs.
         checks = self.conn.execute(
             "select distinct on (r.environment_id, r.kind) r.id, r.kind, e.project_id, r.environment_id, r.status::text as status, r.pr_sha,"
             " r.guides_report, r.flights_report, r.dives_report, e.name as environment_name"
             " from runs r join environments e on e.id = r.environment_id"
-            " where r.project_id = %s and r.pr_number = %s and r.kind in ('guides_check', 'flights_check', 'dives_check')"
+            " where r.project_id = %s and r.pr_number = %s and r.kind = 'flights_check'"
             " order by r.environment_id, r.kind, r.id desc",
             (self.project_id, number),
         ).fetchall()
@@ -567,12 +563,11 @@ class Reporter:
             lines += ["", f"Docs preview: {links}"]
         for r in sorted(latest, key=lambda r: r["job_name"]):
             lines += flight_runs_section(self.base_url, r)
+            lines += published_section(self.base_url, r, "guide")
+            lines += published_section(self.base_url, r, "dive")
             lines += diff_section(self.conn, self.base_url, r)
         for r in sorted(checks, key=lambda r: r["job_name"]):
-            if r["kind"] == "flights_check":
-                lines += flights_section(self.base_url, r)
-            else:
-                lines += published_section(self.base_url, r)
+            lines += flights_section(self.base_url, r)
         return "\n".join(lines)
 
 
@@ -632,22 +627,10 @@ def diff_section(conn: Conn, base_url: str, run: dict[str, Any]) -> list[str]:
     return out
 
 
-# Guides and dives checks: the same report of what publishing would change, each in its own words.
+# A CI run's Publish Guides and Publish Dives steps: their previews, and what publishing would change.
 
 
-def _published(run: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
-    """A guides or dives check's report, and what it's a check of (guide or dive)."""
-    if run["kind"] == "dives_check":
-        return run["dives_report"], "dive"
-    return run["guides_report"], "guide"
-
-
-def _published_title(run: dict[str, Any]) -> str:
-    report, noun = _published(run)
-    if report is None:
-        return {"queued": "Queued", "running": "Running", "cancelled": "Cancelled"}.get(
-            run["status"], "Couldn't finish"
-        )
+def _published_title(report: dict[str, Any], noun: str) -> str:
     problems, changes = len(report["problems"]), len(report["changes"])
     errors = sum(1 for c in report["changes"] if c["change"] == "error")
     if problems:
@@ -670,61 +653,33 @@ def _change_rows(changes: list[dict[str, Any]], limit: int, link: str, noun: str
     return rows
 
 
-def summarize_published(base_url: str, run: dict[str, Any]) -> tuple[str, str, str]:
-    """A guides or dives check's title, summary (what publishing would change) and text (its problems, then what
-    it notes)."""
-    report, noun = _published(run)
-    link = f"{base_url}/runs/{run['id']}"
-    lines = [f"**{LABELS.get(run['status'], run['status'])}**"]
-    if run["error"]:
-        lines.append(run["error"])
-    if run["pr_sha"]:
-        lines.append(f"[View the run]({link}) · commit `{run['pr_sha'][:7]}`")
-    text = ""
-    if report is not None:
-        notes = report.get("notes") or []
-        if report["problems"]:
-            lines.append(
-                f"A publish of this commit would publish nothing until every {noun} is right. See the problems"
-                " below."
-            )
-        text = "\n".join(f"- {_cell(p)}" for p in [*report["problems"], *notes])
-        unshared = sorted({u["database"] for u in report.get("unshared") or []})
-        if unshared:
-            text += (
-                f"\n\nAn admin can share {', '.join(f'`{_cell(d)}`' for d in unshared)} from [the run]({link}),"
-                " which then gives the line that reads the share."
-            )
-        if report["changes"]:
-            lines.append(
-                f"Compared with what {run['environment_name']} last published, publishing would change these."
-                f" A {noun} it hasn't published yet is compared with MotherDuck; for the others, edits made in"
-                " MotherDuck by hand aren't seen here."
-            )
-            lines.append("\n".join(_change_rows(report["changes"], CHECK_GUIDES, link, noun)))
-        elif not report["problems"]:
-            lines.append(f"Publishing would change nothing {run['environment_name']} has published.")
-    return _published_title(run), "\n\n".join(lines), text
-
-
-def published_section(base_url: str, run: dict[str, Any]) -> list[str]:
-    """The comment's section for one guides or dives check: its problems, then what would change."""
-    report, noun = _published(run)
-    if report is None:
+def published_section(base_url: str, run: dict[str, Any], noun: str) -> list[str]:
+    """The comment's section for one CI run's guides or dives: links to their previews, the problems that kept them
+    from being published, and what publishing them would change."""
+    report = run["guides_report" if noun == "guide" else "dives_report"]
+    if not report or "problems" not in report:
         return []
     link = f"{base_url}/runs/{run['id']}"
-    out = [
-        "",
-        f"#### {_cell(run['job_name'])}",
-        "",
-        f"{_published_title(run)} · [Run #{run['id']}]({link})",
-    ]
+    out = ["", f"#### {noun.capitalize()}s: {_cell(run['job_name'])}", "", _published_title(report, noun)]
+    shown = report.get("previews") or []
+    if shown:
+        out += ["", "| Preview | Path |", "| --- | --- |"]
+        out += [
+            f"| [{_cell(p['title'])}]({p['url']}) | `{_cell(p['path'])}` |" for p in shown[:COMMENT_GUIDES]
+        ]
+        if len(shown) > COMMENT_GUIDES:
+            out.append(f"\n…and {len(shown) - COMMENT_GUIDES} more on [the run]({link}).")
     if report["problems"]:
         out += [""] + [f"- {_cell(p)}" for p in report["problems"][:COMMENT_GUIDES]]
         if len(report["problems"]) > COMMENT_GUIDES:
             out.append(f"- …and {len(report['problems']) - COMMENT_GUIDES} more on [the run]({link}).")
     if report["changes"]:
-        out += ["", *_change_rows(report["changes"], COMMENT_GUIDES, link, noun)]
+        out += [
+            "",
+            f"Compared with what {_cell(report.get('environment') or '')} last published, publishing would change:",
+            "",
+            *_change_rows(report["changes"], COMMENT_GUIDES, link, noun),
+        ]
     return out
 
 

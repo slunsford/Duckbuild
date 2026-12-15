@@ -50,6 +50,7 @@ from duckbuild.worker import (
     git,
     guide_api,
     places,
+    previews,
     process,
     profiles,
     versions,
@@ -666,12 +667,6 @@ class Worker:
     # A run
 
     def execute(self, conn: Conn, run: dict[str, Any]) -> None:
-        if run["kind"] == "guides_check":
-            guide_work.check(self, conn, run)
-            return
-        if run["kind"] == "dives_check":
-            dive_work.check(self, conn, run)
-            return
         if run["kind"] == "flights_check":
             flight_work.check(self, conn, run)
             return
@@ -703,10 +698,10 @@ class Worker:
             ).fetchall()
             shipping = any(step["kind"] != steps.DBT for step in run_steps)
             if run["pr_number"] is not None and any(
-                step["kind"] not in (steps.DBT, steps.RUN_FLIGHTS) for step in run_steps
+                step["kind"] == steps.DEPLOY_FLIGHTS for step in run_steps
             ):
-                # It would ship a branch nobody has merged.
-                raise RunError("A pull request's run can't deploy flights or publish guides or dives.")
+                # It would ship a branch nobody has merged. Its guides and dives are published only as previews.
+                raise RunError("A pull request's run can't deploy flights.")
             dbt_steps = [step for step in run_steps if step["kind"] == steps.DBT]
             online = any(step["args"][0] not in steps.OFFLINE for step in dbt_steps)
             builder = DbtSteps(self, conn, run, env, project, run_dir, log_writer, heartbeat)
@@ -1244,6 +1239,7 @@ class Worker:
             token = self._open_token(env)
             log_writer.secrets.append(token)
             self._delete_pr_flights(conn, env, token, number, log_writer)
+            self._delete_previews(conn, env, token, number, log_writer)
             # What its builds went into and what its flights loaded, as recorded when Duckbuild made them.
             made = [
                 r["name"]
@@ -1283,6 +1279,23 @@ class Worker:
         finally:
             heartbeat.stop()
             log_writer.flush()
+
+    def _delete_previews(
+        self, conn: Conn, env: dict[str, Any], token: str, number: int, log_writer: process.RunLog
+    ) -> None:
+        """Delete the guides and dives the pull request's CI runs published as previews."""
+        for kind, open_api in (("guide", self.guide_api), ("dive", self.dive_api)):
+            rows = conn.execute(
+                "select * from pull_request_previews where environment_id = %s and pr_number = %s and kind = %s"
+                " order by path",
+                (env["id"], number, kind),
+            ).fetchall()
+            if not rows:
+                continue
+            with open_api(token, self.settings.work_dir) as api:
+                for row in rows:
+                    if previews.delete(conn, api, row, log_writer):
+                        log_writer.write(f"Deleted the {kind} preview of {row['path']}")
 
     def execute_removal(self, conn: Conn, task: dict[str, Any]) -> None:
         """Delete from MotherDuck the guides and dives people asked to, which have left the repository."""
@@ -1920,6 +1933,9 @@ class Worker:
                 return flight_work.deploy(
                     self, conn, run, env, source.path, source.sha, token, log_writer
                 ), None
+            if run["pr_number"] is not None:
+                preview = previews.publish_guides if kind == steps.PUBLISH_GUIDES else previews.publish_dives
+                return preview(self, conn, run, env, source.path, source.sha, token, log_writer), None
             work = guide_work if kind == steps.PUBLISH_GUIDES else dive_work
             return work.publish(
                 self, conn, run, env, source.path, source.ref, source.sha, token, log_writer

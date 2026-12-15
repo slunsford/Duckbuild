@@ -36,6 +36,11 @@ def _references(refs: list[dict[str, str]]) -> str:
     return f"[{items}]::{REFERENCE}[]"
 
 
+def _grantees(grantees: list[tuple[str, str]]) -> str:
+    """ROLE and USER grantees, each name quoted as an identifier."""
+    return ", ".join(f"{kind.upper()} " + '"' + name.replace('"', '""') + '"' for kind, name in grantees)
+
+
 class GuideAPI:
     def __init__(self, conn: duckdb.DuckDBPyConnection):
         self.conn = conn
@@ -115,6 +120,10 @@ class GuideAPI:
 
     def set_access(self, guide_id: Any, access: str) -> None:
         self._rows(f"select id from MD_SET_GUIDE_ACCESS(id := {_uuid(guide_id)}, access := {text(access)})")
+
+    def grant(self, guide_id: Any, grantees: list[tuple[str, str]]) -> None:
+        """Let these roles and users read the guide: each a (role or user, name)."""
+        self._rows(f"GRANT READ ON GUIDE {text(str(guide_id))} TO {_grantees(grantees)}")
 
     def delete(self, guide_id: Any) -> None:
         self._rows(f"select success from MD_DELETE_GUIDE(id := {_uuid(guide_id)})")

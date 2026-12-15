@@ -139,7 +139,8 @@ def test_a_pull_request_checks_only_what_a_merge_would_ship(app, worker, sql, ke
     deliver(app, pull_request("opened", "abc"))
     worker.process_webhooks()
     kinds = {r["kind"] for r in sql.execute("select kind from runs where environment_id = %s", (env_id,))}
-    assert kinds == {"flights_check", "guides_check"}
+    # Its guides aren't checked: a CI job previews them.
+    assert kinds == {"flights_check"}
     sql.execute("delete from runs")
     sql.execute("update jobs set enabled = false where id = %s", (job_id,))
     deliver(app, pull_request("synchronize", "def"))

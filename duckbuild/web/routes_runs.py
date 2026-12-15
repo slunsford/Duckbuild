@@ -246,7 +246,12 @@ def _job_form(
         step_kind=steps.kind_of,
         step_labels=steps.LABELS,
         # A new step of each kind. What a pull request runs is always what it changes.
-        new_steps={steps.RUN_FLIGHTS: "run flights --changed"} if kind == job_types.CI else steps.LINES,
+        new_steps=(
+            {k: v for k, v in steps.LINES.items() if k != steps.DEPLOY_FLIGHTS}
+            | {steps.RUN_FLIGHTS: "run flights --changed"}
+            if kind == job_types.CI
+            else steps.LINES
+        ),
         run_flights_view=steps.run_flights_view,
         flight_names=_flight_names(ctx.conn, env["project_id"]),
         status_code=status,

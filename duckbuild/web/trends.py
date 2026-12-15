@@ -180,8 +180,6 @@ def duration(seconds: float | None) -> str:
 
 
 CHECK_NAMES = {
-    "guides_check": "Check Guides",
-    "dives_check": "Check Dives",
     "flights_check": "Check Flights",
     "diff_save": "Save Data Diff",
 }

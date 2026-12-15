@@ -453,7 +453,7 @@ def test_github_re_run_buttons_rerun_checks(app, sql, keys, worker, hub, github_
     assert deliver(app, rerequest(sha=sha, action="completed"), event="check_suite").status_code == 204
 
 
-def test_guides_checks_can_be_rerun(sql, keys, admin):
+def test_flights_checks_can_be_rerun(sql, keys, admin):
     browser, _ = admin
     env_id = make_env(sql, keys)
     sql.execute(
@@ -462,12 +462,12 @@ def test_guides_checks_can_be_rerun(sql, keys, admin):
         (env_id,),
     )
     run_id = runs.enqueue(
-        sql, environment_id=env_id, steps=[], trigger="ci", kind="guides_check", pr_number=7, pr_sha="abc"
+        sql, environment_id=env_id, steps=[], trigger="ci", kind="flights_check", pr_number=7, pr_sha="abc"
     )
     sql.execute("update runs set status = 'failed' where id = %s", (run_id,))
     browser.post(f"/runs/{run_id}/rerun")
     new = sql.execute("select kind, pr_number, pr_sha from runs order by id desc limit 1").fetchone()
-    assert new == {"kind": "guides_check", "pr_number": 7, "pr_sha": "abc"}
+    assert new == {"kind": "flights_check", "pr_number": 7, "pr_sha": "abc"}
 
 
 def test_pull_requests_from_forks_do_not_run(app, sql, keys, worker, hub, github_setup, repo):
@@ -707,6 +707,13 @@ def test_new_job_form_offers_ci_and_merge_types_that_build_only_what_changed(adm
     assert '<input type="hidden" name="on_pull_request" value="on">' in ci_form
     assert 'name="on_merges_and_releases"' not in ci_form
     assert "Defer To</label>" not in ci_form.split('id="job-form"')[1].split("</form>")[0]
+    # It previews guides and dives, and runs only the changed flights, but never deploys them.
+    adds = ci_form.split('class="add-steps"')[1].split("</div>")[0]
+    assert 'data-add-step="publish_guides"' in adds and 'data-add-step="publish_dives"' in adds
+    assert 'data-add-step="deploy_flights"' not in adds
+    assert '<span class="run-flights-fixed">Flights <span>Changed</span></span>' in ci_form
+    assert steps.pull_request_problem(["publish guides", "publish dives", "build"]) is None
+    assert "can't deploy flights" in (steps.pull_request_problem(["deploy flights"]) or "")
 
     # Merge shows only the ref-move settings.
     merge = browser.get("/main/ci/jobs/new?type=merge").text

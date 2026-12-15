@@ -235,10 +235,11 @@ def run_flights_view(text: str) -> dict[str, Any]:
 
 
 def pull_request_problem(kept: list[str]) -> str | None:
-    """Why a CI job can't have these steps, or None. It runs the flights a pull request changes, and dbt."""
+    """Why a CI job can't have these steps, or None. It runs dbt and the flights a pull request changes, and publishes
+    its guides and dives as previews."""
     kinds = {kind_of(text) for text in kept}
-    if kinds & {DEPLOY_FLIGHTS, PUBLISH_GUIDES, PUBLISH_DIVES}:
-        return "A CI job runs dbt and flights only. Deploys, guides and dives are checked apart from it."
+    if DEPLOY_FLIGHTS in kinds:
+        return "A CI job can't deploy flights: it runs the ones a pull request changes as flights of its own."
     if any(kind_of(text) == RUN_FLIGHTS and parse_run_flights(text)["which"] != CHANGED for text in kept):
         return "A CI job runs only the flights a pull request changes: run flights --changed."
     return None
