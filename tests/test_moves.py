@@ -66,7 +66,7 @@ def test_flights_move_to_another_account_with_their_history(worker, sql, keys, r
         "select 1 from flight_schedules where flight_id = %s and enabled", (flight["id"],)
     ).fetchone()
     page = browser.get("/main/prod/flights/orders").text
-    assert "Ingest" in page and "Run Now" not in page
+    assert "Ingest" in page and "Run Now</button>" not in page
     assert browser.post("/main/prod/flights/orders/run").status_code == 404
 
     # The worker clears the schedule it left in the old account, so the two never both run.

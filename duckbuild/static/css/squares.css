@@ -62,12 +62,22 @@ body:has(.auth-card)::before {
   background: color-mix(in oklab, var(--accent), transparent 65%);
 }
 
-/* A running step in a flight's timeline. */
-.workflow-bar-running::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: color-mix(in oklab, var(--accent-strong), white 35%);
-  mask: url("/static/img/squares-small.svg") 0 0 / 320px 32px;
+/* A running step in a flight's timeline: the same two drifting layers as a dbt run's progress bar (runs.css), each
+   sliding by its own tile's width so it loops without a seam. */
+.workflow-bar-running {
+  overflow: hidden;
+  /* Safari only clips a moving layer to rounded corners in its own stacking context. */
+  isolation: isolate;
+  &::before, &::after {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 calc(-1 * var(--tile));
+    width: calc(100% + var(--tile));
+    background: color-mix(in oklab, var(--accent-strong), white 35%);
+    mask: var(--squares) 0 50% / var(--tile) 32px;
+    animation: progress-flow var(--pace) linear infinite;
+  }
+  &::before { --tile: 320px; --pace: 13s; --squares: url("/static/img/squares-small.svg"); }
+  &::after { --tile: 480px; --pace: 10s; --squares: url("/static/img/squares-large.svg"); }
 }
+@media (prefers-reduced-motion: reduce) { .workflow-bar-running { &::before, &::after { animation: none; } } }

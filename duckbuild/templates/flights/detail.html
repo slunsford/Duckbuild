@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import breadcrumbs, confirm_button, datetime, live_region with context %}
+{% from "_macros.html" import breadcrumbs, confirm_button, datetime, live_region, timezone_select with context %}
 {% from "_status.html" import flight_status, flight_trigger %}
 {% block title %}{{ flight.name }} · {{ flight.environment_name }}{% endblock %}
 {% block content %}
@@ -106,6 +106,40 @@
       </div>
     </form>
   </details>
+  {% endif %}
+  {% if ctx.can("operator") %}
+  {#- How often the jobs above run it. The day and hour show only for a cadence that has them (forms.css). #}
+  {% set c = cadence_form %}
+  <form class="form cadence-form" id="cadence" method="post" action="{{ url }}/cadence">
+    <h3>Cadence in Jobs</h3>
+    <div class="cadence-row">
+      <div class="field">
+        <label for="cadence-every">Runs</label>
+        <select id="cadence-every" name="every">
+          {% for key, label in cadence_labels.items() %}<option value="{{ key }}" {% if c.every == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="field cadence-weekday">
+        <label for="cadence-weekday">On</label>
+        <select id="cadence-weekday" name="weekday">
+          {% for day in cadence_weekdays %}<option value="{{ loop.index0 }}" {% if c.weekday == loop.index0|string %}selected{% endif %}>{{ day }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="field cadence-from">
+        <label for="cadence-from">From</label>
+        <select id="cadence-from" name="from_hour">
+          {% for h in range(24) %}<option value="{{ h }}" {% if c.from_hour == h|string %}selected{% endif %}>{{ "%02d:00"|format(h) }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="field cadence-from">
+        <label for="cadence-timezone">Time Zone</label>
+        {{ timezone_select("cadence-timezone", "timezone", timezones, c.timezone) }}
+      </div>
+    </div>
+    <p class="field-hint">Run Now, flight commands and jobs that run changed flights run it whatever this says.</p>
+    {% if errors.cadence %}<p class="form-error" role="alert">{{ errors.cadence }}</p>{% endif %}
+    <div class="form-actions"><button class="button">Save Cadence</button></div>
+  </form>
   {% endif %}
 </section>
 

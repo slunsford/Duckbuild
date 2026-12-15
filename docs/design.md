@@ -335,10 +335,12 @@ A job that runs on pull requests or merges starts from git, so it has no schedul
 **Running flights.** A *Run Flights* step runs the flights it's set to:
 
 - **All:** every flight deployed to the environment, later ones included
-- **Chosen:** the ones picked from a list. Flights that should run at different paces go in different jobs, such as an hourly and a daily one, each building what its own flights feed
+- **Chosen:** the ones picked from a list
 - **Changed:** those whose deployed version hasn't run successfully yet (see [Flights](#flights)), for merge, release and CI jobs
 
 They run side by side, as many at once as the step allows, and the step ends when all have finished and landed. A flight that already has a run going isn't started again: the step waits for that run and takes it as its own, or, when the flight changed, waits for it and then runs the new version. Cancelling the run cancels the flight runs it started. The run's page lists them, each linked, following their status and log as they go.
+
+**Cadence.** Flights that should load at different paces can share one job: each flight's page sets its *Cadence in Jobs*, every run (the default), every 1, 2, 3, 4, 6, 8 or 12 hours, daily or weekly. All and Chosen steps run a flight at most once in each period and skip it otherwise, saying in the log when it last ran, so an hourly job can load one source every run and another once a day, and builds only what's downstream of what ran. Periods are fixed, starting from an hour in a time zone (the zone of a job's schedule until one is chosen) and, for weekly, on a day: every 6 hours from 02:00 is 02:00–08:00, 08:00–14:00 and so on. A flight is due when no run of it has succeeded since its current period started, so a failed run is tried again on the next job run; counting from the last run instead would drift, a daily flight that finished at 06:00:30 not being a day old at 06:00:10 the next morning. A step can ignore cadence (*Cadence: Every Run*, `--every-run` in its line). Changed flights, Run Now and [flights run by name](#dbt-execution) run whatever the cadence says. The API's `set_flight_cadence` sets it, and `list_flights` shows it.
 
 *If a Flight Fails* says what happens next. *Build What Landed*, the default for all or chosen flights, goes on with the flights that succeeded and ends the run as failed, so one broken source doesn't hold up the rest. *Stop the Run*, the default for changed flights, builds nothing, since the models may expect what the changed flight was to load.
 
@@ -531,6 +533,7 @@ A token holds the query scope, one control scope (read, operate or admin), or bo
 | `list_flights`, `list_flight_runs`, `get_flight_run` | read | An environment's flights with their versions, latest runs and what runs each one (its schedule in MotherDuck, with its cron, whether it's paused and its next time, and the jobs that do), a flight's runs (or, given a pull request, the runs its CI made of it), and one run with its log and, once it has succeeded, the tables it wrote and those it said got no rows |
 | `deploy_flights`, `preview_flights_deploy`, `run_flight`, `cancel_flight_run` | operate | Queue a deploy of an environment's flights or a preview of one, start a flight's run in MotherDuck, or cancel one |
 | `set_flight_schedule`, `pause_flight_schedule`, `resume_flight_schedule`, `delete_flight_schedule` | operate | Set a flight's schedule in MotherDuck, a cron in UTC, or pause, resume or delete it, as an operator can on its page. Anything else that runs a flight is a job |
+| `set_flight_cadence` | operate | Set how often jobs run a flight: at most once a period (every 1 to 12 hours, daily or weekly) from an hour in a time zone, or on every run. |
 | `list_guides` | read | The guides an environment publishes: each one's file, title, topic, who it's shared with, the version and commit published, and whether it's gone from the repository |
 | `publish_guides` | operate | Queue a publish of an environment's guides |
 | `list_dives` | read | The dives an environment publishes: each one's folder, title, status, who can open it, the version and commit published, and whether it's gone from the repository |

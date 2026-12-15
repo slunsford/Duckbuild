@@ -16,6 +16,7 @@ from starlette.datastructures import FormData, UploadFile
 
 from duckbuild import (
     alerts,
+    cadence,
     checks,
     ci,
     diff_queries,
@@ -2461,6 +2462,7 @@ def list_flights(call: Call) -> dict[str, Any]:
                 if f["run_id"]
                 else None,
                 **_flight_start_summary(f),
+                "cadence": _cadence(f),
                 "url": _flight_url(call, env, f["name"]),
             }
             for f in rows
@@ -2792,6 +2794,70 @@ def cancel_flight_run(call: Call) -> dict[str, Any]:
 
 def _when(cron: str) -> str:
     return f"{schedules.describe(cron)} UTC"
+
+
+def _cadence(f: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "every": f["cadence"],
+        "from_hour": f["cadence_from"],
+        "weekday": f["cadence_weekday"],
+        "timezone": f["cadence_timezone"],
+        "description": cadence.describe(f),
+    }
+
+
+@tool(
+    "set_flight_cadence",
+    "operate",
+    "Set a Flight's Cadence",
+    "Set how often jobs run a flight, so a job can run often and load each source only as often as it needs: at most"
+    " once in each period, the periods starting from from_hour in timezone (on weekday for weekly). A job's Run Flights"
+    " step skips a flight that has already succeeded in its current period, so only what's downstream of what ran gets"
+    " built. Run Now, flight commands, changed flights and a step with --every-run run it whatever this says.",
+    {
+        "project": PROJECT,
+        "environment": ENVIRONMENT,
+        "flight": FLIGHT,
+        "every": {
+            "type": "string",
+            "enum": ["every_run", *cadence.HOURS],
+            "description": "every_run runs it on every job run.",
+        },
+        "from_hour": {"type": "integer", "minimum": 0, "maximum": 23, "description": "Default 0."},
+        "weekday": {"type": "integer", "minimum": 0, "maximum": 6, "description": "0 is Monday. Default 0."},
+        "timezone": {
+            "type": "string",
+            "description": "An IANA time zone. Default UTC.",
+            "examples": ["Europe/London"],
+        },
+    },
+    ("environment", "flight", "every"),
+    read_only=False,
+    idempotent=True,
+)
+def set_flight_cadence(call: Call) -> dict[str, Any]:
+    env, flight = _flight(call)
+    every = call.text("every")
+    try:
+        operations.set_flight_cadence(
+            call.conn,
+            flight,
+            None if every == "every_run" else every,
+            call.number("from_hour", 0, high=23) or 0,
+            call.number("weekday", 0, high=6) or 0,
+            call.text("timezone") or "UTC",
+            call.actor_id,
+            call.via,
+        )
+    except cadence.CadenceError as e:
+        raise ToolError("invalid", str(e)) from None
+    row = call.conn.execute("select * from flights where id = %s", (flight["id"],)).fetchone()
+    assert row is not None
+    return {
+        "flight": flight["name"],
+        "cadence": _cadence(row),
+        "url": _flight_url(call, env, flight["name"]) + "#cadence",
+    }
 
 
 def _flight_start_summary(f: dict[str, Any]) -> dict[str, Any]:

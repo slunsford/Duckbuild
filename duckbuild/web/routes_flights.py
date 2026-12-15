@@ -6,7 +6,7 @@ from urllib.parse import quote
 from fastapi import APIRouter
 from fastapi.responses import RedirectResponse, Response
 
-from duckbuild import flight_charts, flight_starts, flights, moves, operations, schedules, steps
+from duckbuild import cadence, flight_charts, flight_starts, flights, moves, operations, schedules, steps
 from duckbuild.db import Conn
 from duckbuild.schedules import ScheduleError
 from duckbuild.web.context import Admin, Ctx, NotFound, Operator
@@ -275,6 +275,7 @@ def _flight_page(
     editing: bool = False,
     form=None,
     errors=None,
+    cadence_form=None,
     status: int = 200,
 ) -> Response:
     flight = _flight(ctx.conn, project, slug, name)
@@ -307,8 +308,30 @@ def _flight_page(
         minute_steps=schedules.MINUTE_STEPS,
         form=form or {},
         errors=errors or {},
+        cadence_form=cadence_form or _cadence_form(ctx.conn, flight),
+        cadence_labels=cadence.LABELS,
+        cadence_weekdays=cadence.WEEKDAYS,
+        timezones=schedules.timezones(),
         status_code=status,
     )
+
+
+def _cadence_form(conn: Conn, flight: dict[str, Any]) -> dict[str, str]:
+    """The cadence as its form shows it. Without one yet, its time zone is that of a job that runs it, if any."""
+    zone = flight["cadence_timezone"]
+    if not flight["cadence"]:
+        row = conn.execute(
+            "select s.timezone from job_schedules s join jobs j on j.id = s.job_id"
+            " where j.environment_id = %s order by s.id limit 1",
+            (flight["environment_id"],),
+        ).fetchone()
+        zone = row["timezone"] if row else zone
+    return {
+        "every": flight["cadence"] or "",
+        "from_hour": str(flight["cadence_from"]),
+        "weekday": str(flight["cadence_weekday"]),
+        "timezone": zone,
+    }
 
 
 def _with_moves(recent: list[dict[str, Any]], moved: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -354,6 +377,31 @@ async def set_flight_schedule(project: str, slug: str, name: str, ctx: Operator)
             status=422,
         )
     return _schedule_page(flight, ctx)
+
+
+@scoped.post("/{slug}/flights/{name}/cadence")
+async def set_flight_cadence(project: str, slug: str, name: str, ctx: Operator) -> Response:
+    """Set how often jobs run the flight."""
+    flight = _flight(ctx.conn, project, slug, name)
+    form = await ctx.request.form()
+    sent = {k: str(form.get(k, "")) for k in ("every", "from_hour", "weekday", "timezone")}
+    assert ctx.user is not None
+    try:
+        operations.set_flight_cadence(
+            ctx.conn,
+            flight,
+            sent["every"] or None,
+            int(sent["from_hour"]) if sent["from_hour"].isdigit() else -1,
+            int(sent["weekday"]) if sent["weekday"].isdigit() else -1,
+            sent["timezone"],
+            ctx.user["id"],
+        )
+    except cadence.CadenceError as e:
+        return _flight_page(
+            ctx, project, slug, name, cadence_form=sent, errors={"cadence": str(e)}, status=422
+        )
+    url = flight_url(flight, ctx.env_path(flight["project_slug"], flight["slug"]))
+    return RedirectResponse(f"{url}#cadence", status_code=303)
 
 
 @scoped.post("/{slug}/flights/{name}/schedule/{action}")

@@ -344,7 +344,7 @@ def test_a_plus_builds_whats_downstream_of_what_it_loaded(worker, sql, keys, rep
     row = sql.execute("select flight_command from runs where id = %s", (again,)).fetchone()
     assert row["flight_command"] == "flight orders+ events"
     asked = sql.execute("select args from run_steps where run_id = %s order by position", (again,)).fetchall()
-    assert [s["args"] for s in asked] == [["--only", "orders", "events"], ["build"]]
+    assert [s["args"] for s in asked] == [["--only", "orders", "events", "--every-run"], ["build"]]
 
 
 def test_nothing_is_built_when_it_cant_tell_whats_downstream(worker, sql, keys, repo):

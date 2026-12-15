@@ -33,7 +33,7 @@
 })();
 
 // Run Flights steps. Each row's settings are written into its hidden line, which is what the form sends: e.g.
-// run flights --only orders customers --at-once 2. A step that runs only the flights that changed stops the run when
+// run flights --only orders customers --at-once 2 --every-run. A step that runs only the flights that changed stops the run when
 // one fails unless told otherwise, and any other goes on, as duckbuild/steps.py has it.
 (() => {
   const quote = (name) => (/^[\w@%+=:,./-]+$/.test(name) ? name : `'${name.replaceAll("'", `'"'"'`)}'`);
@@ -74,6 +74,10 @@
     if (which === "chosen") words.push("--only", ...JSON.parse(box.dataset.chosen).map(quote));
     if (atOnce) words.push("--at-once", quote(atOnce));
     if (ifOneFails !== usual(which)) words.push("--if-one-fails", ifOneFails);
+    // Changed flights run whatever their cadence says.
+    const everyRun = row.querySelector("[data-cadence-choice]");
+    if (everyRun) everyRun.hidden = which === "changed";
+    if (which !== "changed" && row.querySelector("[data-every-run]")?.value) words.push("--every-run");
     if (box) box.hidden = which !== "chosen";
     row.querySelector('input[name="steps"]').value = words.join(" ");
   };

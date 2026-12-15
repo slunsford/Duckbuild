@@ -211,6 +211,15 @@ FLIGHT_SCHEDULE = obj(
     paused=field("boolean"),
     next_run_at=field("date-time?", "Null while it's paused."),
 )
+CADENCE = obj(
+    "How often jobs run it: at most once a period, starting from an hour in a time zone. Run Now, flight commands and"
+    " changed flights run it whatever this says.",
+    every=field("string?", "1h, 2h, 3h, 4h, 6h, 8h, 12h, daily or weekly; null runs it on every job run."),
+    from_hour=field("integer", "The hour its periods start, 0 to 23."),
+    weekday=field("integer", "For weekly, the day its periods start, 0 (Monday) to 6."),
+    timezone=field("string"),
+    description=field("string", "In words, e.g. Daily from 06:00 (Europe/London)."),
+)
 FLIGHT_SCHEDULE_CHANGE = obj(
     flight=field("string"),
     result=RESULT,
@@ -709,11 +718,15 @@ OUTPUTS: dict[str, dict[str, Any]] = {
                     )
                 ),
                 scheduled=field("boolean", "Whether its own schedule or a job's runs it."),
+                cadence=CADENCE,
                 url=URL,
             )
         ),
     ),
     "set_flight_schedule": FLIGHT_SCHEDULE_CHANGE,
+    "set_flight_cadence": obj(
+        flight=field("string"), cadence=CADENCE, url=field("string", "The flight's cadence in Duckbuild.")
+    ),
     "pause_flight_schedule": FLIGHT_SCHEDULE_CHANGE,
     "resume_flight_schedule": FLIGHT_SCHEDULE_CHANGE,
     "delete_flight_schedule": FLIGHT_SCHEDULE_CHANGE,

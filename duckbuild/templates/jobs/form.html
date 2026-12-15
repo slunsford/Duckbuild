@@ -12,6 +12,15 @@
           </label>
           {% endif %}
           <label>At Once <input type="number" data-at-once min="1" max="50" value="{{ step.at_once or '' }}" placeholder="{{ 3 if job_kind == 'ci' else 'All' }}"></label>
+          {% if job_kind != "ci" %}
+          {#- Changed flights run whatever their cadence, so it's left out for them. -#}
+          <label data-cadence-choice {% if step.which == "changed" %}hidden{% endif %}>Cadence
+            <select data-every-run>
+              <option value="" {% if not step.every_run %}selected{% endif %}>Each Flight's</option>
+              <option value="yes" {% if step.every_run %}selected{% endif %}>Every Run</option>
+            </select>
+          </label>
+          {% endif %}
           <label>If a Flight Fails
             <select data-if-one-fails>
               <option value="build" {% if step.if_one_fails == "build" %}selected{% endif %}>Build What Landed</option>

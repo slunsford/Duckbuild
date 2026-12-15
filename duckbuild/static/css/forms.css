@@ -452,6 +452,9 @@ input[type="radio"] { width: 1rem; height: 1rem; margin: 0; accent-color: var(--
   /* Run Flights: its settings beside its name, and the flights to choose from below. */
   .run-flights-row {
     grid-template-columns: auto auto 1fr auto;
+    /* When its settings wrap, the name and Remove stay on the line of the first ones. The handle has no text to line up by. */
+    align-items: first baseline;
+    > .drag-handle { align-self: start; margin-top: 0.575rem; }
     .step-name { grid-column: 2; }
     > [data-remove-step] { grid-row: 1; grid-column: 4; }
     .run-flights-options {
@@ -459,7 +462,7 @@ input[type="radio"] { width: 1rem; height: 1rem; margin: 0; accent-color: var(--
       flex-wrap: wrap;
       justify-content: flex-end;
       gap: 0.5rem 1rem;
-      label { display: flex; align-items: center; gap: 0.4rem; margin: 0; font-size: 0.875rem; font-weight: normal; color: var(--text-muted); }
+      label { display: flex; align-items: center; gap: 0.4rem; margin: 0; font-size: 0.875rem; font-weight: normal; color: var(--text-muted); &[hidden] { display: none; } }
       select, input { width: auto; margin: 0; }
       input { width: 4.5rem; }
     }
@@ -630,6 +633,16 @@ details.rotate {
 }
 @media (width < 48rem) {
   .sheet { margin-top: calc(1rem + env(safe-area-inset-top)); }
+}
+
+/* A flight's cadence in jobs: the day only for a weekly one, the hour and time zone for any but every run. */
+.cadence-form {
+  margin-top: 1.5rem;
+  .cadence-row { display: flex; flex-wrap: wrap; gap: 0 1rem; > .field { flex: 0 1 10rem; } }
+  #cadence-timezone, .select-filter { min-width: 14rem; }
+  .form-actions { margin-top: 1rem; }
+  &:has(#cadence-every option[value=""]:checked) .cadence-from,
+  &:not(:has(#cadence-every option[value="weekly"]:checked)) .cadence-weekday { display: none; }
 }
 
 /* Two things in one place, one showing at a time: the first normally, the second while its row of actions is

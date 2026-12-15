@@ -14,7 +14,18 @@ from typing import TYPE_CHECKING, Any
 
 from psycopg.types.json import Jsonb
 
-from duckbuild import alerts, audit, ci, flight_checks, flight_starts, flights, landings, steps
+from duckbuild import (
+    alerts,
+    audit,
+    cadence,
+    ci,
+    flight_checks,
+    flight_starts,
+    flights,
+    landings,
+    schedules,
+    steps,
+)
 from duckbuild.db import Conn
 from duckbuild.worker import process
 from duckbuild.worker.errors import Cancelled, RunError
@@ -455,11 +466,25 @@ def run_flights(
     if step["which"] == steps.CHANGED:
         for name in _left_for_later(conn, env, run):
             log_writer.write(f"Didn't run {name}: its run_on_deploy is false.")
+    waiting = 0
+    if step["which"] != steps.CHANGED and not step.get("every_run"):
+        done = cadence.not_due(conn, chosen, datetime.now(UTC))
+        for f in chosen:
+            if at := done.get(f["id"]):
+                when = at.astimezone(schedules.zone(f["cadence_timezone"]))
+                log_writer.write(
+                    f"Skipped {f['name']}: it ran at {when:%Y-%m-%d %H:%M}, and its cadence is"
+                    f" {cadence.describe(f, sentence=True)}."
+                )
+        waiting = len(done)
+        chosen = [f for f in chosen if f["id"] not in done]
     if not chosen:
         if not problems:
             log_writer.write(
                 "Every flight has run since it last changed."
                 if step["which"] == steps.CHANGED
+                else "No flight is due yet."
+                if waiting
                 else f"{env['name']} has no flights to run."
             )
         return "failed" if problems else "success"

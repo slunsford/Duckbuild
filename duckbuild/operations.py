@@ -9,7 +9,7 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
-from duckbuild import audit, diffs, job_types, reruns, runs, schedules, steps, tasks
+from duckbuild import audit, cadence, diffs, job_types, reruns, runs, schedules, steps, tasks
 from duckbuild.db import Conn
 
 
@@ -579,6 +579,36 @@ def set_flight_schedule(
         "flight",
         flight["id"],
         {"name": flight["name"], "from": before["cron"] if before else None, "to": cron},
+        via,
+    )
+
+
+def set_flight_cadence(
+    conn: Conn,
+    flight: dict[str, Any],
+    every: str | None,
+    from_hour: int,
+    weekday: int,
+    timezone: str,
+    actor_id: int,
+    via: dict[str, Any] | None = None,
+) -> None:
+    """Set how often jobs run a flight: `every` a key of cadence.HOURS, or None for every run. Raises CadenceError."""
+    cadence.check(every, from_hour, weekday, timezone)
+    before = cadence.describe(flight)
+    row = conn.execute(
+        "update flights set cadence = %s, cadence_from = %s, cadence_weekday = %s, cadence_timezone = %s"
+        " where id = %s returning *",
+        (every, from_hour, weekday, timezone, flight["id"]),
+    ).fetchone()
+    assert row is not None
+    record(
+        conn,
+        actor_id,
+        "flight.cadence.set",
+        "flight",
+        flight["id"],
+        {"name": flight["name"], "from": before, "to": cadence.describe(row)},
         via,
     )
 

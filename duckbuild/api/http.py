@@ -103,6 +103,11 @@ ROUTES = (
         "set_flight_schedule",
     ),
     Route(
+        "PUT",
+        "/projects/{project}/environments/{environment}/flights/{flight}/cadence",
+        "set_flight_cadence",
+    ),
+    Route(
         "POST",
         "/projects/{project}/environments/{environment}/flights/{flight}/schedule/pause",
         "pause_flight_schedule",

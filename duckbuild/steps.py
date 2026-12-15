@@ -13,6 +13,7 @@ A Run Flights step's line can go on to say which flights it runs and how:
     run flights --only orders customers  these ones
                 --at-once 3              at most three side by side
                 --if-one-fails stop      or build: go on without it
+                --every-run              whatever each flight's cadence
 
 A custom run can also be asked for flights by name, `flight orders+ customers`: a `+` after one, as in a dbt selector,
 builds what's downstream of what it loaded once they've all run.
@@ -193,6 +194,8 @@ def parse_run_flights(line: str) -> dict[str, Any]:
             if not (value.isdecimal() and 1 <= int(value) <= MOST_AT_ONCE):
                 raise StepError(f"Run 1 to {MOST_AT_ONCE} flights at once.")
             step["at_once"] = int(value)
+        elif flag == "--every-run":
+            step["every_run"] = True
         elif flag == "--if-one-fails":
             value = words.pop(0) if words else ""
             if value not in (BUILD, STOP):
@@ -200,10 +203,13 @@ def parse_run_flights(line: str) -> dict[str, Any]:
             step["if_one_fails"] = value
         else:
             raise StepError(
-                f"Run Flights doesn't take {flag}. Use --changed, --only, --at-once or --if-one-fails."
+                f"Run Flights doesn't take {flag}. Use --changed, --only, --at-once, --if-one-fails or --every-run."
             )
     if step.get("if_one_fails") == _if_one_fails(step["which"]):
         del step["if_one_fails"]
+    # A changed flight runs whatever its cadence says.
+    if step["which"] == CHANGED:
+        step.pop("every_run", None)
     return step
 
 
@@ -224,6 +230,7 @@ def run_flights_view(text: str) -> dict[str, Any]:
         "flights": step.get("flights", []),
         "at_once": step.get("at_once"),
         "if_one_fails": BUILD if goes_on(step) else STOP,
+        "every_run": step.get("every_run", False),
     }
 
 
@@ -252,6 +259,8 @@ def run_flights_line(step: dict[str, Any]) -> str:
         words += ["--at-once", str(step["at_once"])]
     if step.get("if_one_fails"):
         words += ["--if-one-fails", step["if_one_fails"]]
+    if step.get("every_run"):
+        words.append("--every-run")
     return " ".join(words)
 
 
@@ -296,7 +305,8 @@ def flight_command(names: list[str], downstream: list[str]) -> str:
 def flight_steps(text: str) -> list[dict[str, Any]]:
     """The steps of a custom run of flights. The build is narrowed once the flights have loaded something."""
     names, downstream = parse_flight_command(text)
-    run = {"kind": RUN_FLIGHTS, "which": CHOSEN, "flights": names}
+    # Asked for by name, they run whatever their cadence says.
+    run = {"kind": RUN_FLIGHTS, "which": CHOSEN, "flights": names, "every_run": True}
     return [run, {"kind": DBT, "command": "build"}] if downstream else [run]
 
 
