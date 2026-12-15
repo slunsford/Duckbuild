@@ -5,6 +5,7 @@ that feeds it, so every edge points right, and the nodes in a column are ordered
 where that's cheap to work out (the barycenter method, a few sweeps each way).
 """
 
+import math
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -36,6 +37,40 @@ CHAR_WIDTHS = {
 }
 OTHER_CHAR_WIDTH = 8.3
 HEIGHT = 44
+# A box's corners (the stylesheet's --radius), and the status capsule inside its left edge: set in by BAR_INSET, its
+# outer corners round with the box's, less the inset, so the two curves run side by side; its inner ones round a little.
+RADIUS = 12
+BAR_INSET = 4
+BAR_WIDTH = 6
+BAR_INNER = 2
+TEXT_LEFT = BAR_INSET + BAR_WIDTH + 8
+
+
+def _bar_corner() -> tuple[float, float]:
+    """Where, from the capsule's top left, its outer curve meets its inner corner's: where the circles cross."""
+    outer = RADIUS - BAR_INSET
+    (ax, ay, ar), (bx, by, br) = (outer, outer, outer), (BAR_WIDTH - BAR_INNER, BAR_INNER, BAR_INNER)
+    d = math.hypot(bx - ax, by - ay)
+    a = (ar**2 - br**2 + d**2) / (2 * d)
+    h = math.sqrt(ar**2 - a**2)
+    mx, my = ax + a * (bx - ax) / d, ay + a * (by - ay) / d
+    return round(mx + h * (ay - by) / d, 2), round(my + h * (bx - ax) / d, 2)
+
+
+BAR_CORNER = _bar_corner()
+
+
+def _bar(x: float, y: float) -> str:
+    """The status capsule's outline for the box at x, y."""
+    left, top, bottom, outer = x + BAR_INSET, y + BAR_INSET, y + HEIGHT - BAR_INSET, RADIUS - BAR_INSET
+    right, (cx, cy) = left + BAR_WIDTH, BAR_CORNER
+    return (
+        f"M{left:g} {top + outer:g}A{outer} {outer} 0 0 1 {left + cx:g} {top + cy:g}"
+        f"A{BAR_INNER} {BAR_INNER} 0 0 1 {right:g} {top + BAR_INNER:g}V{bottom - BAR_INNER:g}"
+        f"A{BAR_INNER} {BAR_INNER} 0 0 1 {left + cx:g} {bottom - cy:g}"
+        f"A{outer} {outer} 0 0 1 {left:g} {bottom - outer:g}Z"
+    )
+
 COLUMN_GAP = 48
 ROW_GAP = 12
 PAD = 2
@@ -221,7 +256,7 @@ def draw(
 
     tallest = max(len(keys) for keys in by_column.values())
     widths = {
-        column: max(MIN_WIDTH, *(round(22 + _text_width(_shown(boxes[k].title))) for k in keys))
+        column: max(MIN_WIDTH, *(round(TEXT_LEFT + 8 + _text_width(_shown(boxes[k].title))) for k in keys))
         for column, keys in by_column.items()
     }
     lefts: dict[int, int] = {}
@@ -265,13 +300,11 @@ def draw(
             + (" is-more" if key.startswith("more:") else "")
         )
         node = [
-            f'<rect class="graph-box" x="{x:g}" y="{y:g}" width="{widths[box.column]}" height="{HEIGHT}" rx="12"/>',
-            f'<rect class="graph-status status-{box.status}" x="{x + 5:g}" y="{y + 9:g}" width="3"'
-            f' height="{HEIGHT - 18}" rx="1.5"/>'
-            if box.kind
+            f'<rect class="graph-box" x="{x:g}" y="{y:g}" width="{widths[box.column]}" height="{HEIGHT}" rx="{RADIUS}"/>',
+            f'<path class="graph-status status-{box.status}" d="{_bar(x, y)}"/>' if box.kind
             else "",
-            f'<text class="graph-title" x="{x + 14:g}" y="{y + (19 if box.kind else 27):g}">{escape(title)}</text>',
-            f'<text class="graph-kind" x="{x + 14:g}" y="{y + 34:g}">{escape(box.kind)}</text>'
+            f'<text class="graph-title" x="{x + TEXT_LEFT:g}" y="{y + (19 if box.kind else 27):g}">{escape(title)}</text>',
+            f'<text class="graph-kind" x="{x + TEXT_LEFT:g}" y="{y + 34:g}">{escape(box.kind)}</text>'
             if box.kind
             else "",
             f"<title>{escape(box.title)}{f' ({box.kind})' if box.kind else ''}</title>",
