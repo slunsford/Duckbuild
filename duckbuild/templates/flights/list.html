@@ -24,7 +24,8 @@
       <td class="card-head"><a href="{{ f.url }}">{{ f.name }}</a>
         {% if f.missing_since %} <span class="status status-muted">Not in the Repository</span>{% elif f.alert_state == "failing" %} <span class="status status-danger"><i class="fa-solid fa-circle-xmark" aria-hidden="true"></i>Failing</span>{% endif %}</td>
       <td data-label="Environment"><a href="{{ env_url(f.project_slug, f.slug) }}">{{ f.environment_name }}</a></td>
-      <td data-label="Next Run">{% if not f.flight_id %}<span class="status status-muted">Not Deployed</span>{% elif f.next_at %}{{ datetime(f.next_at) }}{% elif f.unscheduled %}<span class="status status-warn">Not Scheduled</span>{% else %}<span class="muted">Paused</span>{% endif %}</td>
+      <td data-label="Next Run">{% if not f.flight_id %}<span class="status status-muted">Not Deployed</span>{% elif f.next_at %}{{ datetime(f.next_at) }}{% elif f.unscheduled %}<span class="status status-warn">Not Scheduled</span>{% else %}<span class="muted">Paused</span>{% endif %}
+        {%- for r in f.job_runs if r.cadence %}{% if loop.first and f.flight_id %}<span class="flight-schedule muted">{{ r.cadence }}</span>{% endif %}{% endfor %}</td>
       <td data-label="Last Run">{% if f.last_run_id %}<a href="{{ f.url }}/runs/{{ f.last_run_id }}">{{ flight_status(f.last_status) }}</a>{% else %}<span class="muted">Never</span>{% endif %}</td>
       <td class="row-actions">{% if f.flight_id %}<form method="post" action="{{ f.url }}/run"><button class="button button-small button-icon" aria-label="Run Now" title="Run Now"><i class="fa-solid fa-play" aria-hidden="true"></i></button></form>{% endif %}</td>
     </tr>

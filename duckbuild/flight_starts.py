@@ -1,9 +1,9 @@
 """What runs a flight: its own schedule, which is its cron in MotherDuck, and the jobs with a step that runs it."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from duckbuild import schedules, steps
+from duckbuild import cadence, schedules, steps
 from duckbuild.db import Conn
 
 # Whether nothing runs a flight `f`: it has no schedule, and no job with schedules runs it. Steps that run only flights
@@ -27,7 +27,11 @@ def schedule_of(conn: Conn, flight_id: int) -> dict[str, Any] | None:
 
 def add_to(conn: Conn, environment_id: int, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Give each of an environment's flights what runs it: `schedule`, with its description and next time, or None;
-    `jobs`, each with its schedules the same way; `next_at`, the first of them; and whether it's `unscheduled`."""
+    `jobs`, each with its schedules the same way; `next_at`, the first of them; and whether it's `unscheduled`.
+
+    `job_runs` gives each of those jobs with the flight's cadence in it (None when the job runs it every time) and
+    when the job next runs it: a job's run skips a flight that has already run in its cadence's period, so for one
+    that has, that counts from the next period. `ran_this_period` says when it ran, for one that has."""
     now = datetime.now(UTC)
     own = {
         s["flight_id"]: s
@@ -61,6 +65,7 @@ def add_to(conn: Conn, environment_id: int, rows: list[dict[str, Any]]) -> list[
             for s in of_job.get(j["id"], [])
             for paused in [not (s["enabled"] and j["enabled"]) or j["schedules_paused"]]
         ]
+    done = cadence.not_due(conn, [f for f in rows if f.get("flight_id")], now)
     for f in rows:
         schedule = own.get(f["id"])
         f["schedule"] = (
@@ -74,8 +79,34 @@ def add_to(conn: Conn, environment_id: int, rows: list[dict[str, Any]]) -> list[
             else None
         )
         f["jobs"] = [j for j in jobs if steps.runs_flight(j["steps"], f["name"])]
+        f["ran_this_period"] = done.get(f["id"])
+        # A job's run skips it until its next period, unless the job runs it every time.
+        due = (
+            cadence.next_period(
+                f["cadence"], f["cadence_from"], f["cadence_weekday"], f["cadence_timezone"], now
+            )
+            if f["ran_this_period"]
+            else None
+        )
+        f["job_runs"] = []
+        for j in f["jobs"]:
+            every_run = not f.get("cadence") or steps.runs_flight_every_run(j["steps"], f["name"])
+            times = []
+            for s in j["schedules"]:
+                at = s["next_at"]
+                if at is not None and due is not None and not every_run and at < due:
+                    at = schedules.next_run(s["cron"], s["timezone"], due - timedelta(seconds=1))
+                times.append(at)
+            f["job_runs"].append(
+                {
+                    "job": j,
+                    "cadence": None if every_run else cadence.describe(f),
+                    "scheduled": bool(j["schedules"]),
+                    "next_at": min((t for t in times if t is not None), default=None),
+                }
+            )
         times = [f["schedule"]["next_at"]] if f["schedule"] else []
-        times += [s["next_at"] for j in f["jobs"] for s in j["schedules"]]
+        times += [r["next_at"] for r in f["job_runs"]]
         f["next_at"] = min((t for t in times if t is not None), default=None)
         f["unscheduled"] = schedule is None and not any(j["schedules"] for j in f["jobs"])
     return rows

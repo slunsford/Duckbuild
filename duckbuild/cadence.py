@@ -61,6 +61,13 @@ def period_start(cadence: str, from_hour: int, weekday: int, timezone: str, now:
     raise AssertionError("a period starts every day")
 
 
+def next_period(cadence: str, from_hour: int, weekday: int, timezone: str, now: datetime) -> datetime:
+    """When the period after the one `now` falls in starts."""
+    start = period_start(cadence, from_hour, weekday, timezone, now)
+    # Wall-clock arithmetic in the cadence's zone, so a period still starts at its hour across a clock change.
+    return start + timedelta(hours=HOURS[cadence])
+
+
 def describe(flight: dict[str, Any], *, sentence: bool = False) -> str:
     """The cadence in words, e.g. Daily from 06:00 (Europe/London), or in a sentence, daily from 06:00 (…)."""
     cadence = flight.get("cadence")

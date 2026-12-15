@@ -366,6 +366,16 @@ def runs_flight(kept: list[dict[str, Any]], name: str) -> bool:
     return any(s["kind"] == RUN_FLIGHTS and (s["which"] == ALL or name in s.get("flights", [])) for s in kept)
 
 
+def runs_flight_every_run(kept: list[dict[str, Any]], name: str) -> bool:
+    """Whether a job with these steps runs a flight every time, whatever its cadence (--every-run)."""
+    return any(
+        s["kind"] == RUN_FLIGHTS
+        and s.get("every_run")
+        and (s["which"] == ALL or name in s.get("flights", []))
+        for s in kept
+    )
+
+
 def problem(kept: list[str], env: dict[str, Any]) -> str | None:
     """Why an environment can't run these steps, or None."""
     kinds = {kind_of(text) or DBT for text in kept}

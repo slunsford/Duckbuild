@@ -1,12 +1,12 @@
 """A flight's cadence in jobs: how often a job's Run Flights step runs it."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from duckbuild import cadence, operations, steps
+from duckbuild import cadence, flight_starts, operations, steps
 from tests.test_run_flights import pipeline, ran, start
-from tests.test_worker import log_text, run_row
+from tests.test_worker import log_text, make_job, run_row
 
 LONDON = "Europe/London"
 
@@ -132,3 +132,52 @@ def test_an_agent_sets_and_reads_it(worker, sql, keys, repo, app, admin):
     assert (
         call(client, "set_flight_cadence", environment="prod", flight="orders", every="5h").status_code >= 400
     )
+
+
+def test_flight_lists_show_each_job_with_the_cadence_and_when_it_next_runs_the_flight(
+    worker, sql, keys, repo, admin
+):
+    browser, _ = admin
+    _, env_id = pipeline(worker, sql, keys, repo)
+    user = sql.execute("select id from users").fetchone()["id"]
+    flight = sql.execute("select * from flights where name = 'orders'").fetchone()
+    hour = (datetime.now(UTC).hour - 2) % 24
+    operations.set_flight_cadence(sql, flight, "daily", hour, 0, "UTC", user)
+    hourly = make_job(sql, env_id, name="Hourly", steps=["run flights"])
+    every = make_job(sql, env_id, name="Every Time", steps=["run flights --only orders --every-run"])
+    soon_at = datetime.now(UTC) + timedelta(minutes=30)
+    for job in (hourly, every):
+        sql.execute(
+            "insert into job_schedules (job_id, cron, timezone, next_run_at) values (%s, '0 * * * *', 'UTC', %s)",
+            (job, soon_at),
+        )
+
+    def runs():
+        rows = sql.execute(
+            "select * from flights where environment_id = %s order by name", (env_id,)
+        ).fetchall()
+        orders = next(f for f in flight_starts.add_to(sql, env_id, rows) if f["name"] == "orders")
+        return {r["job"]["name"]: r for r in orders["job_runs"]}
+
+    soon = runs()
+    assert (
+        soon["Hourly"]["cadence"] == f"Daily from {hour:02d}:00 (UTC)"
+        and soon["Every Time"]["cadence"] is None
+    )
+    assert soon["Hourly"]["next_at"] == soon["Every Time"]["next_at"]
+
+    # Once it has run this period, a job that keeps its cadence next runs it in the next one.
+    sql.execute(
+        "insert into flight_runs (flight_id, run_number, status, motherduck_flight_id, started_at)"
+        " values (%s, 1, 'succeeded', %s, now())",
+        (flight["id"], flight["flight_id"]),
+    )
+    later = runs()
+    next_period = cadence.next_period("daily", hour, 0, "UTC", datetime.now(UTC))
+    assert later["Hourly"]["next_at"] == next_period
+    assert later["Every Time"]["next_at"] < next_period - timedelta(hours=1)
+
+    page = " ".join(browser.get("/main/prod").text.split())
+    assert f'Hourly</a> · Daily from {hour:02d}:00 (UTC) · <span class="muted">next' in page
+    assert "Every hour" not in page
+    assert f"Daily from {hour:02d}:00 (UTC)" in browser.get("/flights").text
