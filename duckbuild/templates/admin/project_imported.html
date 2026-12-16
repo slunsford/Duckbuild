@@ -20,6 +20,7 @@
     </li>
     {% endif %}
     {% for w in warnings %}<li>{{ w }}</li>{% endfor %}
+    {% if install and install.state != "valid" %}<li>Install the GitHub App on <code>{{ install.repo }}</code>: {% include "admin/_project_github.html" %}</li>{% endif %}
     <li><a href="/admin/projects/{{ project.slug }}/environments/reconcile">Check the project against MotherDuck</a>: the plan shows the databases and shares it would make, and nothing happens until you apply it.</li>
   </ol>
 </section>

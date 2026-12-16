@@ -7,7 +7,7 @@ from fastapi import APIRouter, Form
 from fastapi.responses import RedirectResponse, Response
 from psycopg import errors
 
-from duckbuild import audit, checks, connections, history, operations, reconcile, semantic
+from duckbuild import audit, checks, connections, github, history, operations, reconcile, semantic
 from duckbuild.db import Conn
 from duckbuild.web.context import PROJECT_COOKIE, Admin, Ctx, NotFound, Viewer
 from duckbuild.web.paths import RESERVED_SLUGS
@@ -98,12 +98,31 @@ def old_repository_page() -> Response:
     return RedirectResponse("/admin/projects", status_code=301)
 
 
+def github_instance(conn: Conn) -> dict[str, Any]:
+    """What `checks.repo_install` reads: the GitHub App's settings and its last check."""
+    row = conn.execute(
+        "select github_app_id, github_key_secret_id, github_check_requested_at, github_check_started_at,"
+        " github_checked_at, github_check from instance"
+    ).fetchone()
+    assert row is not None
+    return row
+
+
+def check_repository(conn: Conn, repo_url: str) -> None:
+    """Have the worker look for the GitHub App's installation on a new or changed repository."""
+    if github.repo_full_name(repo_url):
+        checks.request_github(conn)
+
+
 @router.get("/admin/projects")
 def projects_page(ctx: Admin) -> Response:
     rows = ctx.conn.execute(
         "select p.*, (select count(*) from environments e where e.project_id = p.id) as environment_count"
         " from projects p order by lower(p.name), p.id"
     ).fetchall()
+    instance = github_instance(ctx.conn)
+    for row in rows:
+        row["install"] = checks.repo_install(instance, row["repo_url"])
     return ctx.render("admin/projects.html", rows=rows)
 
 
@@ -137,7 +156,8 @@ async def create_project(ctx: Admin) -> Response:
         )
     assert ctx.user is not None
     audit.record(ctx.conn, ctx.user["id"], "project.create", "project", values["slug"], values)
-    return RedirectResponse("/admin/projects?saved=1", status_code=303)
+    check_repository(ctx.conn, values["repo_url"])
+    return RedirectResponse(f"/admin/projects/{values['slug']}?saved=1", status_code=303)
 
 
 @router.get("/admin/projects/{slug}")
@@ -158,6 +178,18 @@ def show_project(slug: str, ctx: Admin) -> Response:
         semantic_tables=semantic.TABLES,
         history=history.status(ctx.conn, project["id"]),
         recipients=recipients_for(ctx.conn, project_id=project["id"]),
+        install=checks.repo_install(github_instance(ctx.conn), project["repo_url"]),
+    )
+
+
+@router.get("/admin/projects/{slug}/github")
+def project_github(slug: str, ctx: Admin) -> Response:
+    """Whether the GitHub App is installed on the repository, polled while the worker checks."""
+    project = _project(ctx, slug)
+    return ctx.render(
+        "admin/_project_github.html",
+        project=project,
+        install=checks.repo_install(github_instance(ctx.conn), project["repo_url"]),
     )
 
 
@@ -212,6 +244,8 @@ async def update_project(slug: str, ctx: Admin) -> Response:
     changed = {k: {"from": project[k], "to": values[k]} for k in PROJECT_FIELDS if project[k] != values[k]}
     if changed:
         audit.record(ctx.conn, ctx.user["id"], "project.update", "project", values["slug"], changed)
+    if "repo_url" in changed:
+        check_repository(ctx.conn, values["repo_url"])
     semantic.save(ctx.conn, {"id": project["id"], "slug": values["slug"]}, semantic_values, ctx.user["id"])
     history.save(ctx.conn, {"id": project["id"], "slug": values["slug"]}, history_values, ctx.user["id"])
     reconcile.supersede(ctx.conn, project["id"])

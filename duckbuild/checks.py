@@ -6,6 +6,7 @@ and the worker answers on a thread of its own (worker/checks.py), so a check nev
 
 from typing import Any
 
+from duckbuild import github
 from duckbuild.db import Conn
 
 NOTIFY_CHANNEL = "duckbuild_checks"
@@ -23,6 +24,8 @@ GITHUB_PERMISSIONS = {
 }
 GITHUB_EVENTS = ("pull_request", "push", "release")
 _LEVELS = {"read": 1, "write": 2, "admin": 3}
+# Why a repository's installation couldn't be read, when GitHub says there's none.
+NOT_INSTALLED = "The app isn't installed on it."
 
 
 # Connections
@@ -82,8 +85,12 @@ def github_state(instance: dict[str, Any]) -> str:
     return "failed" if any(f["ok"] is False for f in found) else "valid"
 
 
-def finding(name: str, ok: bool | None, detail: str) -> dict[str, Any]:
-    return {"name": name, "ok": ok, "detail": detail}
+def finding(name: str, ok: bool | None, detail: str, link: dict[str, str] | None = None) -> dict[str, Any]:
+    """One line of a check. `link` is {"label", "href"}: where to go to fix it."""
+    out: dict[str, Any] = {"name": name, "ok": ok, "detail": detail}
+    if link:
+        out["link"] = link
+    return out
 
 
 def missing_permissions(granted: dict[str, str] | None) -> list[str]:
@@ -152,10 +159,15 @@ def github_findings(
     else:
         out.append(finding("Webhook Secret", True, "The last delivery's signature matched."))
 
+    install = (
+        {"label": "Install the App", "href": f"{app['html_url']}/installations/new"}
+        if app.get("html_url")
+        else None
+    )
     for repo, installation in repos.items():
         name = f"Installed on {repo}"
         if isinstance(installation, str):
-            out.append(finding(name, False, installation))
+            out.append(finding(name, False, installation, install if installation == NOT_INSTALLED else None))
             continue
         lacking = missing_permissions(installation.get("permissions"))
         out.append(
@@ -170,3 +182,19 @@ def github_findings(
     if not repos:
         out.append(finding("Repositories", None, "No project builds from a GitHub repository yet."))
     return out
+
+
+def repo_install(instance: dict[str, Any], repo_url: str | None) -> dict[str, Any] | None:
+    """Whether the GitHub App is installed on a project's repository, from the last GitHub check: a state (missing,
+    checking, unchecked, valid or failed), and for failed the finding. None for a repository off GitHub."""
+    repo = github.repo_full_name(repo_url)
+    if repo is None:
+        return None
+    state = github_state(instance)
+    if state in ("missing", "checking"):
+        return {"repo": repo, "state": state}
+    found = next((f for f in instance.get("github_check") or [] if f["name"] == f"Installed on {repo}"), None)
+    if found is None:
+        # Checked before the project existed, or the check couldn't sign in as the app and so never got to it.
+        return {"repo": repo, "state": "unchecked"}
+    return {"repo": repo, "state": "valid" if found["ok"] else "failed", "finding": found}

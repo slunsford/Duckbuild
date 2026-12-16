@@ -6,9 +6,10 @@ from fastapi import APIRouter, UploadFile
 from fastapi.responses import Response
 from psycopg import errors
 
-from duckbuild import audit
+from duckbuild import audit, checks
 from duckbuild.web import portable
 from duckbuild.web.context import Admin, NotFound
+from duckbuild.web.routes_projects import github_instance
 
 # Included before the projects router, so /admin/projects/import isn't taken for a project's slug.
 router = APIRouter()
@@ -44,6 +45,7 @@ async def import_project(ctx: Admin, file: UploadFile | None = None) -> Response
         job_count=sum(len(e["jobs"]) for e in plan["environments"]),
         added=result["added"],
         warnings=result["warnings"],
+        install=checks.repo_install(github_instance(ctx.conn), project["repo_url"]),
     )
 
 

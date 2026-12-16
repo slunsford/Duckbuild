@@ -11,7 +11,7 @@
   {% if state in ("valid", "failed") %}
   <ul class="check-list">
     {% for f in check.github_check %}
-    <li class="{{ {True: 'check-ok', False: 'check-failed'}.get(f.ok, 'check-info') }}"><i class="fa-solid {{ {True: 'fa-check', False: 'fa-xmark'}.get(f.ok, 'fa-circle-info') }}" aria-hidden="true"></i><span><strong>{{ f.name }}</strong>: {{ f.detail }}</span></li>
+    <li class="{{ {True: 'check-ok', False: 'check-failed'}.get(f.ok, 'check-info') }}"><i class="fa-solid {{ {True: 'fa-check', False: 'fa-xmark'}.get(f.ok, 'fa-circle-info') }}" aria-hidden="true"></i><span><strong>{{ f.name }}</strong>: {{ f.detail }}{% if f.link %} <a href="{{ f.link.href }}" target="_blank" rel="noopener">{{ f.link.label }}</a>{% endif %}</span></li>
     {% endfor %}
   </ul>
   {% endif %}

@@ -1,0 +1,19 @@
+{#- Whether the GitHub App is installed on a project's repository, polled while the worker checks. Needs `install`
+    from checks.repo_install, for a repository on GitHub. #}
+<span class="project-github" id="project-github" aria-live="polite"
+      {% if install.state == "checking" %}hx-get="/admin/projects/{{ project.slug }}/github" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+  {%- if install.state == "missing" -%}
+  <span class="status status-warn"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>Not Set Up</span> <a href="/admin/github">Set up the GitHub App</a>
+  {%- elif install.state == "checking" -%}
+  <span class="status status-muted"><i class="spinner" aria-hidden="true"></i>Checking</span>
+  {%- elif install.state == "unchecked" -%}
+  <span class="status status-muted">Not Checked</span> <a href="/admin/github">Validate the GitHub App</a>
+  {%- elif install.state == "valid" -%}
+  <span class="status status-ok"><i class="fa-solid fa-check" aria-hidden="true"></i>Installed</span>
+  {%- elif install.finding.link -%}
+  <span class="status status-danger"><i class="fa-solid fa-xmark" aria-hidden="true"></i>Not Installed</span>
+  <a class="button button-small" href="{{ install.finding.link.href }}" target="_blank" rel="noopener"><i class="fa-brands fa-github" aria-hidden="true"></i>{{ install.finding.link.label }}</a>
+  {%- else -%}
+  <span class="status status-danger"><i class="fa-solid fa-xmark" aria-hidden="true"></i>Failed</span> {{ install.finding.detail }}
+  {%- endif -%}
+</span>

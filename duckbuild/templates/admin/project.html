@@ -10,6 +10,7 @@
   <h2>Settings</h2>
   <dl class="details">
     <dt>Repository</dt><dd><code>{{ project.repo_url }}</code></dd>
+    {% if install %}<dt>GitHub App</dt><dd>{% include "admin/_project_github.html" %}</dd>{% endif %}
     <dt>dbt Project Directory</dt><dd><code>{{ project.dbt_project_dir }}</code></dd>
     <dt>Flights Directory</dt><dd><code>{{ project.flights_dir }}</code></dd>
     <dt>Guides Directory</dt><dd><code>{{ project.guides_dir }}</code></dd>

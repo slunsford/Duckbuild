@@ -131,13 +131,18 @@ def test_api_lists_the_check(app, admin, worker, sql):
 
 def test_github_findings_name_each_problem():
     found = checks.github_findings(
-        {"name": "Duckbuild", "permissions": {"checks": "read", "contents": "read"}, "events": ["push"]},
+        {
+            "name": "Duckbuild",
+            "html_url": "https://github.com/apps/duckbuild",
+            "permissions": {"checks": "read", "contents": "read"},
+            "events": ["push"],
+        },
         {"url": "https://elsewhere.example/hook", "content_type": "json"},
         "https://duckbuild.example/webhooks/github",
         True,
         {"status": "rejected", "note": "The signature doesn't match the webhook secret."},
         {
-            "acme/analytics": "The app isn't installed on it. Install it from the app's page on GitHub.",
+            "acme/analytics": checks.NOT_INSTALLED,
             "acme/other": {"id": 9, "permissions": {"checks": "write"}},
         },
     )
@@ -149,7 +154,12 @@ def test_github_findings_name_each_problem():
     assert by["Webhook"]["ok"] is False and "elsewhere.example" in by["Webhook"]["detail"]
     assert by["Webhook Secret"]["ok"] is False and "signature" in by["Webhook Secret"]["detail"]
     assert by["Installed on acme/analytics"]["ok"] is False
+    assert (
+        by["Installed on acme/analytics"]["link"]["href"]
+        == "https://github.com/apps/duckbuild/installations/new"
+    )
     assert "hasn't accepted" in by["Installed on acme/other"]["detail"]
+    assert "link" not in by["Installed on acme/other"]
 
 
 def test_github_findings_all_good():
@@ -181,6 +191,7 @@ class AppHub(FakeGitHub):
         super().__init__()
         self.app = {
             "name": "Duckbuild",
+            "html_url": "https://github.com/apps/duckbuild",
             "permissions": dict(ALL_PERMISSIONS),
             "events": list(checks.GITHUB_EVENTS),
         }
@@ -284,3 +295,49 @@ def test_creating_a_connection_with_a_token_opens_its_page_to_show_the_check(adm
         "/admin/connections", data={"name": "Later", "username": "later_sa"}, follow_redirects=False
     )
     assert blank.headers["location"] == "/admin/connections?saved=1"
+
+
+def test_a_new_project_looks_for_the_app_on_its_repository(admin, worker, sql, github_setup):  # noqa: F811
+    browser, _ = admin
+    fake = AppHub(worker.settings.base_url)
+    worker.github_transport = fake
+    worker.check_account = lambda token, work_dir: {"user": "prod_sa", "databases": 0, "shares": 0}
+    fake.fail["/repos/acme/finance/"] = 404
+    response = browser.post(
+        "/admin/projects",
+        data={"name": "Finance", "slug": "finance", "repo_url": "https://github.com/acme/finance.git"},
+    )
+    assert str(response.url).endswith("/admin/projects/finance?saved=1")
+    page = browser.get("/admin/projects/finance").text
+    assert "GitHub App" in page and 'hx-get="/admin/projects/finance/github"' in page
+
+    check_work.answer_pending(worker)
+    got = browser.get("/admin/projects/finance/github").text
+    assert "Not Installed" in got and "https://github.com/apps/duckbuild/installations/new" in got
+    assert "hx-get" not in got
+    assert "App Not Installed" in browser.get("/admin/projects").text
+    assert "Installed" in browser.get("/admin/projects/main/github").text
+    assert "App Not Installed" not in browser.get("/admin/projects/main").text
+
+    # Pointing it at a repository the app is on checks again.
+    browser.post(
+        "/admin/projects/finance",
+        data={"name": "Finance", "slug": "finance", "repo_url": "https://github.com/acme/analytics.git"},
+    )
+    assert sql.execute("select github_check_requested_at from instance").fetchone()[
+        "github_check_requested_at"
+    ]
+    check_work.answer_pending(worker)
+    assert "Not Installed" not in browser.get("/admin/projects/finance/github").text
+
+
+def test_a_project_off_github_is_not_checked(admin, sql, github_setup):  # noqa: F811
+    browser, _ = admin
+    browser.post(
+        "/admin/projects", data={"name": "Lab", "slug": "lab", "repo_url": "https://gitlab.com/acme/lab.git"}
+    )
+    assert (
+        sql.execute("select github_check_requested_at from instance").fetchone()["github_check_requested_at"]
+        is None
+    )
+    assert "GitHub App" not in browser.get("/admin/projects/lab").text

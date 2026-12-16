@@ -133,11 +133,7 @@ def github_check(worker: Any, conn: Conn) -> list[dict[str, Any]]:
         try:
             repos[repo] = app.installation(repo)
         except github.GitHubError as e:
-            repos[repo] = (
-                "The app isn't installed on it. Install it from the app's page on GitHub."
-                if e.status == 404
-                else str(e)
-            )
+            repos[repo] = checks.NOT_INSTALLED if e.status == 404 else str(e)
     state = conn.execute("select github_webhook_secret_id is not null as secret_set from instance").fetchone()
     # Only deliveries since the secret was made say anything about it.
     last = conn.execute(

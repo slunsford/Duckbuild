@@ -13,7 +13,7 @@
     {% for p in rows %}
     <tr>
       <td><a href="/admin/projects/{{ p.slug }}">{{ p.name }}</a></td>
-      <td data-label="Repository"><code>{{ p.repo_url }}</code></td>
+      <td data-label="Repository"><code>{{ p.repo_url }}</code>{% if p.install and p.install.state == "failed" %} <a class="status status-danger" href="/admin/projects/{{ p.slug }}"><i class="fa-solid fa-xmark" aria-hidden="true"></i>{{ "App Not Installed" if p.install.finding.link else "App Check Failed" }}</a>{% endif %}</td>
       <td data-label="dbt Directory"><code>{{ p.dbt_project_dir }}</code></td>
       <td data-label="Environments">{{ p.environment_count }}</td>
     </tr>

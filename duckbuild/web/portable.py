@@ -32,7 +32,7 @@ from duckbuild.schedules import DAY_SETS, ScheduleError
 from duckbuild.web import routes_environments as environments
 from duckbuild.web import routes_local
 from duckbuild.web.routes_admin import EMAIL
-from duckbuild.web.routes_projects import PROJECT_FIELDS, validate_project
+from duckbuild.web.routes_projects import PROJECT_FIELDS, check_repository, validate_project
 
 # 2 since flights, guides and dives are shipped by job steps, and local development is the project's.
 FORMAT = 2
@@ -729,6 +729,7 @@ def apply_import(
                 **(via or {}),
             },
         )
+    check_repository(conn, project["repo_url"])
     return {"project": project, "added": added, "warnings": warnings}
 
 
