@@ -132,9 +132,14 @@
     if (!data.nodes.length) return;
     // The server's clock, carried forward: a running bar grows to the server's now, not this machine's.
     const skew = Date.now() - data.now;
+    // The new chart is drawn while the old one is still in place, then takes its place in one step. Removing the old
+    // one first would leave the panel empty while draw() measures it, and Safari's scroll anchoring would then move
+    // the page down by the chart's height each time a running bar grows.
     const paint = () => {
-      container.querySelector("svg")?.remove();
-      container.append(draw(container, data, Date.now() - skew));
+      const next = draw(container, data, Date.now() - skew);
+      const old = container.querySelector("svg");
+      if (old) old.replaceWith(next);
+      else container.append(next);
     };
     paint();
     clearInterval(container.timelineTimer);
