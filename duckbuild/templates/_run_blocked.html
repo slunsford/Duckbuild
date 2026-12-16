@@ -1,0 +1,5 @@
+{#- Above a page whose Run buttons are off because the project's repository can't be read. Set `blocker`. #}
+<div class="notice-line run-blocked-notice" role="status"><i class="fa-brands fa-github" aria-hidden="true"></i>
+  <span>Jobs can't run: {{ blocker.reason }}</span>
+  <a class="button button-small" href="{{ blocker.link.href }}"{% if blocker.link.href.startswith("http") %} target="_blank" rel="noopener"{% endif %}>{{ blocker.link.label }}</a>
+</div>

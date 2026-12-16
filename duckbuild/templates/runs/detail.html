@@ -18,6 +18,9 @@
   <form method="post" action="{{ run_url(run.project_slug, run.number) }}/rerun">
     <button class="button"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i>Rerun</button>
   </form>
+  {% elif run_blocker and ctx.can("operator") %}
+  {#- It could be rerun but for the repository, so the button stays, off, saying why. -#}
+  <button class="button" disabled title="{{ run_blocker.reason }}"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i>Rerun</button>
   {% endif %}
 </header>
 

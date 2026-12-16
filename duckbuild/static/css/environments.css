@@ -315,11 +315,17 @@
   .copy-field { font-family: var(--font-mono); font-size: 0.85rem; }
 }
 
-/* Above an inactive environment's tabs; Reactivate sits at the end of the line. */
-.inactive-notice {
+/* Above an inactive environment's tabs, or a page whose Run buttons are off; the button sits at the end of the line. */
+.inactive-notice, .run-blocked-notice {
   align-items: center;
   margin-bottom: 1rem;
-  form { margin-left: auto; }
+  form, > .button { margin-left: auto; }
+}
+
+/* The reason takes the room, so Install the App stays at the end of the line. */
+.run-blocked-notice {
+  flex-wrap: nowrap;
+  > span { flex: 1; }
 }
 
 /* Below the active environments, or alone when every one is inactive. */

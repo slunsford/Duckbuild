@@ -24,7 +24,7 @@
         <td data-label="Steps">{% if j.steps[0].startswith("dbt ") %}<code>{{ j.steps[0] }}</code>{% else %}{{ j.steps[0] }}{% endif %}{% if j.steps|length > 1 %} <span class="muted">+ {{ j.steps|length - 1 }} more</span>{% endif %}</td>
         <td data-label="Last Run">{% if j.last_status %}{{ run_status(j.last_status) }}{% else %}<span class="muted">Never</span>{% endif %}</td>
         <td class="row-actions">
-          {% if ctx.can("operator") and env.active %}<form method="post" action="/jobs/{{ j.id }}/run"><button class="button button-small button-icon" aria-label="Run Now" title="Run Now"><i class="fa-solid fa-play" aria-hidden="true"></i></button></form>{% endif %}
+          {% if ctx.can("operator") and env.active %}{% set blocker = ctx.run_blocker(env.project_id) %}<form method="post" action="/jobs/{{ j.id }}/run"><button class="button button-small button-icon" aria-label="Run Now" title="{{ blocker.reason if blocker else 'Run Now' }}" {% if blocker %}disabled{% endif %}><i class="fa-solid fa-play" aria-hidden="true"></i></button></form>{% endif %}
         </td>
       </tr>
       {% endfor %}

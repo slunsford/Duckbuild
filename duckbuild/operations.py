@@ -9,7 +9,7 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
-from duckbuild import audit, cadence, diffs, job_types, reruns, runs, schedules, steps, tasks
+from duckbuild import audit, cadence, checks, diffs, job_types, reruns, runs, schedules, steps, tasks
 from duckbuild.db import Conn
 
 
@@ -26,8 +26,19 @@ def record(
     audit.record(conn, actor_id, action, target_type, target_id, {**(detail or {}), **(via or {})})
 
 
+class CantStart(ValueError):
+    """Why a job can't run, as a sentence: `blocker` is checks.run_blocker's answer."""
+
+    def __init__(self, blocker: dict[str, Any]):
+        super().__init__(checks.blocker_sentence(blocker))
+        self.blocker = blocker
+
+
 def start_job(conn: Conn, job_id: int, actor_id: int, via: dict[str, Any] | None = None) -> int:
-    """Queue a run of a job as it's defined. It waits its turn like any other run."""
+    """Queue a run of a job as it's defined. It waits its turn like any other run. Raises CantStart when the
+    project's repository can't be read."""
+    if blocker := checks.job_run_blocker(conn, job_id):
+        raise CantStart(blocker)
     run_id = runs.enqueue_job(conn, job_id, "manual", actor_id)
     record(conn, actor_id, "run.start", "run", run_id, {"job": job_id}, via)
     return run_id
@@ -52,6 +63,8 @@ def run_command(
     flying = steps.is_flight_command(command)
     if env is None or not (env["target_database"] or flying):
         raise CantRunCommand("Choose an environment with a target database.")
+    if blocker := checks.project_run_blocker(conn, env["project_id"]):
+        raise CantRunCommand(checks.blocker_sentence(blocker))
     try:
         asked: list[list[str] | dict[str, Any]] = (
             [*steps.flight_steps(command)] if flying else [steps.parse(command)]

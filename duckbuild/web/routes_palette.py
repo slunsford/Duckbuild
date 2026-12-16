@@ -136,7 +136,7 @@ def palette(ctx: Viewer, docs: str = "") -> Response:
         " from environments e join projects p on p.id = e.project_id where e.active order by p.name, e.name"
     ).fetchall()
     jobs = ctx.conn.execute(
-        "select j.id, j.name, e.name as environment_name, p.name as project_name"
+        "select j.id, j.name, e.name as environment_name, e.project_id, p.name as project_name"
         " from jobs j join environments e on e.id = j.environment_id join projects p on p.id = e.project_id"
         " where e.active order by p.name, j.name"
     ).fetchall()

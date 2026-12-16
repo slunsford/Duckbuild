@@ -7,6 +7,8 @@
 {% call deploy_header("/jobs") %}{% if ctx.can("admin") %}<a class="button button-primary" href="/jobs/new{% if environment %}?environment={{ environment }}{% endif %}"><i class="fa-solid fa-plus" aria-hidden="true"></i>New Job</a>{% endif %}{% endcall %}
 {% else %}{{ deploy_header("/jobs") }}{% endif %}
 
+{% set blocker = ctx.run_blocker(ctx.project_id) if ctx.project_id and jobs and ctx.can("operator") else none %}
+{% if blocker %}{% include "_run_blocked.html" %}{% endif %}
 {% if environments|length > 1 %}
 <nav class="filter-bar" aria-label="Filter by Environment">
   <a href="/jobs" {% if not environment %}aria-current="page"{% endif %}>All</a>
@@ -26,7 +28,7 @@
       <td data-label="Next Run">{% if j.enabled and j.next_run_at %}{{ datetime(j.next_run_at) }}{% else %}<span class="muted">{{ "Paused" if j.schedule_count else "On Trigger" if j.on_pull_request or j.on_merges_and_releases else "Manually" }}</span>{% endif %}</td>
       <td data-label="Last Run">{% if j.last_id %}<a href="{{ run_url(j.project_slug, j.last_number) }}">{{ run_status(j.last_status) }}</a>{% else %}<span class="muted">Never</span>{% endif %}</td>
       {% if ctx.can("operator") %}
-      <td class="row-actions"><form method="post" action="/jobs/{{ j.id }}/run"><button class="button button-small button-icon" aria-label="Run Now" title="Run Now"><i class="fa-solid fa-play" aria-hidden="true"></i></button></form></td>
+      <td class="row-actions"><form method="post" action="/jobs/{{ j.id }}/run"><button class="button button-small button-icon" aria-label="Run Now" title="{{ blocker.reason if blocker else 'Run Now' }}" {% if blocker %}disabled{% endif %}><i class="fa-solid fa-play" aria-hidden="true"></i></button></form></td>
       {% endif %}
     </tr>
     {% endfor %}

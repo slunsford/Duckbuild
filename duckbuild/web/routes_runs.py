@@ -19,6 +19,7 @@ from psycopg.types.json import Jsonb
 
 from duckbuild import (
     audit,
+    checks,
     diffs,
     flight_charts,
     flight_checks,
@@ -427,7 +428,10 @@ def delete_job(job_id: int, ctx: Admin) -> Response:
 def run_job(job_id: int, ctx: Operator) -> Response:
     _job(ctx.conn, job_id)
     assert ctx.user is not None
-    run_id = operations.start_job(ctx.conn, job_id, ctx.user["id"])
+    try:
+        run_id = operations.start_job(ctx.conn, job_id, ctx.user["id"])
+    except operations.CantStart as e:
+        return PlainTextResponse(str(e), status_code=409)
     return _page(ctx.conn, run_id)
 
 
@@ -775,7 +779,14 @@ def show_run(project: str, number: int, ctx: Viewer) -> Response:
         diff_save=_diff_save(ctx.conn, run_id),
         artifacts=run_artifacts.listing(ctx.settings.artifacts_dir, run_id),
         finished=run["status"] in runs.FINISHED,
-        can_rerun=reruns.blocker(ctx.conn, run_id) is None,
+        can_rerun=(rerun_reason := reruns.blocker(ctx.conn, run_id)) is None,
+        # Rerun stays, turned off, when only the repository stops it.
+        run_blocker=(
+            blocker
+            if (blocker := ctx.run_blocker(run["project_id"]))
+            and rerun_reason == checks.blocker_sentence(blocker)
+            else None
+        ),
         blocked=_blocked(ctx.conn, run) if run["status"] == "blocked" else None,
         **_dive_shares(ctx, run),
     )

@@ -6,8 +6,10 @@
   <div>
     <h1>{{ job.name }} {{ job_type(job) }}{% if not job.environment_active %} {{ inactive_status() }}{% elif not job.enabled %} <span class="status status-muted"><i class="fa-solid fa-pause" aria-hidden="true"></i>Disabled</span>{% endif %}</h1>
   </div>
-  {% if job.environment_active %}<form method="post" action="/jobs/{{ job.id }}/run"><button class="button button-primary"><i class="fa-solid fa-play" aria-hidden="true"></i>Run Now</button></form>{% endif %}
+  {% set blocker = ctx.run_blocker(job.project_id) %}
+  {% if job.environment_active %}<form method="post" action="/jobs/{{ job.id }}/run"><button class="button button-primary" {% if blocker %}disabled title="{{ blocker.reason }}"{% endif %}><i class="fa-solid fa-play" aria-hidden="true"></i>Run Now</button></form>{% endif %}
 </header>
+{% if blocker and job.environment_active %}{% include "_run_blocked.html" %}{% endif %}
 {% if not job.environment_active %}
 <p class="notice-line inactive-notice" role="status"><i class="fa-solid fa-power-off" aria-hidden="true"></i>
   <span><a href="{{ env_url(job.project_slug, job.slug) }}">{{ job.environment_name }}</a> is inactive, so this job doesn't run.</span></p>

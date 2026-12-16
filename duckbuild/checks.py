@@ -8,6 +8,7 @@ from typing import Any
 
 from duckbuild import github
 from duckbuild.db import Conn
+from duckbuild.worker import git
 
 NOTIFY_CHANNEL = "duckbuild_checks"
 # A check still running after this long was left by a worker that stopped.
@@ -65,7 +66,11 @@ def account_mismatch(signed_in_as: str, username: str) -> str | None:
 
 
 def request_github(conn: Conn) -> None:
-    """Ask the worker to sign in as the GitHub App and compare its settings. Does nothing until it can sign in."""
+    """Ask the worker to sign in as the GitHub App and compare its settings, and to see again which project
+    repositories are public. Only the second happens until the app can sign in."""
+    conn.execute(
+        "update projects set repo_check_requested_at = now() where repo_url like 'https://github.com/%%'"
+    )
     conn.execute(
         "update instance set github_check_requested_at = now()"
         " where github_app_id is not null and github_key_secret_id is not null"
@@ -198,3 +203,57 @@ def repo_install(instance: dict[str, Any], repo_url: str | None) -> dict[str, An
         # Checked before the project existed, or the check couldn't sign in as the app and so never got to it.
         return {"repo": repo, "state": "unchecked"}
     return {"repo": repo, "state": "valid" if found["ok"] else "failed", "finding": found}
+
+
+# Whether a project's jobs can run
+
+
+def run_blocker(instance: dict[str, Any], project: dict[str, Any]) -> dict[str, Any] | None:
+    """Why a project's jobs can't run, or None: {"reason", "link"}.
+
+    Only a private repository on github.com over HTTPS is read as the GitHub App, so only one known to be private,
+    whose app is known not to be installed there, stops its runs. A repository not yet checked runs, and a run
+    that can't read it fails at checkout as before.
+    """
+    repo_url = project.get("repo_url") or ""
+    if project.get("repo_public") is not False or not git.is_github_https(repo_url):
+        return None
+    install = repo_install(instance, repo_url)
+    if install is None:
+        return None
+    if install["state"] == "missing":
+        return {
+            "reason": f"{install['repo']} is private, and Duckbuild reads it as the GitHub App, which isn't set up.",
+            "link": {"label": "Set Up the GitHub App", "href": "/admin/github"},
+        }
+    if install["state"] == "failed" and install["finding"].get("link"):
+        return {
+            "reason": f"{install['repo']} is private, and the GitHub App isn't installed on it.",
+            "link": install["finding"]["link"],
+        }
+    return None
+
+
+def blocker_sentence(blocker: dict[str, Any], base_url: str = "") -> str:
+    """A run blocker as one sentence, with where to fix it, for the API and the scheduler's log."""
+    href = blocker["link"]["href"]
+    return f"{blocker['reason']} {blocker['link']['label']}: {href if href.startswith('http') else base_url + href}"
+
+
+def project_run_blocker(conn: Conn, project_id: int) -> dict[str, Any] | None:
+    """`run_blocker` for a project by id."""
+    row = conn.execute(
+        "select p.repo_url, p.repo_public, i.github_app_id, i.github_key_secret_id, i.github_check_requested_at,"
+        " i.github_check_started_at, i.github_checked_at, i.github_check from projects p, instance i where p.id = %s",
+        (project_id,),
+    ).fetchone()
+    return run_blocker(row, row) if row else None
+
+
+def job_run_blocker(conn: Conn, job_id: int) -> dict[str, Any] | None:
+    """`run_blocker` for a job's project."""
+    row = conn.execute(
+        "select e.project_id from jobs j join environments e on e.id = j.environment_id where j.id = %s",
+        (job_id,),
+    ).fetchone()
+    return project_run_blocker(conn, row["project_id"]) if row else None

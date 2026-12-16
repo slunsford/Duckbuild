@@ -15,6 +15,8 @@
   {% if ctx.can("admin") %}<form method="post" action="{{ path }}/active"><input type="hidden" name="active" value="true"><button class="button button-small">Reactivate</button></form>{% endif %}
 </div>
 {% endif %}
+{% set blocker = ctx.run_blocker(env.project_id) if env.active and ctx.can("operator") else none %}
+{% if blocker %}{% include "_run_blocked.html" %}{% endif %}
 {% if reconcile_project %}{% include "environments/_reconcile_prompt.html" %}{% endif %}
 {% if ctx.can("admin") %}
 <nav class="tabs" aria-label="Environment">

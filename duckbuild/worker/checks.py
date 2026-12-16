@@ -178,11 +178,49 @@ def check_github(worker: Any, conn: Conn) -> bool:
     return True
 
 
+def repo_public(worker: Any, repo: str) -> bool | None:
+    """Whether GitHub shows a repository to anyone: True, False for one it hides (private, or gone), None if it
+    didn't say. Asked without signing in, so the GitHub App's installation doesn't change the answer."""
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "duckbuild"}
+    try:
+        status, data, _ = worker.github_transport(
+            "GET", f"{worker.settings.github_api_url}/repos/{repo}", headers, None
+        )
+    except github.GitHubError:
+        return None
+    if status == 404:
+        return False
+    if status == 200 and isinstance(data, dict):
+        return not data.get("private", False)
+    return None
+
+
+def check_repositories(worker: Any, conn: Conn) -> int:
+    """See whether each project repository waiting for it is public. Returns how many."""
+    done = 0
+    while row := conn.execute(
+        "update projects set repo_check_requested_at = null where id = ("
+        "  select id from projects where repo_check_requested_at is not null"
+        "  order by repo_check_requested_at limit 1 for update skip locked"
+        ") returning id, repo_url"
+    ).fetchone():
+        done += 1
+        repo = github.repo_full_name(row["repo_url"])
+        public = repo_public(worker, repo) if repo else None
+        # A repository GitHub didn't answer for keeps what it was last known to be.
+        conn.execute(
+            "update projects set repo_public = coalesce(%s, repo_public), repo_checked_at = now() where id = %s",
+            (public, row["id"]),
+        )
+    return done
+
+
 def answer_pending(worker: Any) -> int:
     with worker.connect() as conn:
         return (
             check_connections(worker, conn)
             + answer_token_requests(worker, conn)
+            + check_repositories(worker, conn)
             + int(check_github(worker, conn))
         )
 

@@ -10,7 +10,7 @@ from fastapi import Depends, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
-from duckbuild import auth, hosts
+from duckbuild import auth, checks, hosts
 from duckbuild.db import Conn
 from duckbuild.settings import Settings
 
@@ -43,6 +43,7 @@ class Ctx:
     projects: list[dict[str, Any]] = field(default_factory=list)
     project: dict[str, Any] | None = None
     flash: list[str] = field(default_factory=list)
+    _run_blockers: dict[int, dict[str, Any] | None] = field(default_factory=dict)
 
     def env_path(self, project_slug: str, environment_slug: str) -> str:
         """An environment's page: /<environment> while there is one project, else /<project>/<environment>. One made
@@ -154,6 +155,12 @@ class Ctx:
     @property
     def project_id(self) -> int | None:
         return self.project["id"] if self.project else None
+
+    def run_blocker(self, project_id: int) -> dict[str, Any] | None:
+        """Why a project's jobs can't run (checks.run_blocker), or None, asked once a page."""
+        if project_id not in self._run_blockers:
+            self._run_blockers[project_id] = checks.project_run_blocker(self.conn, project_id)
+        return self._run_blockers[project_id]
 
     def can(self, role: str) -> bool:
         return auth.has_role(self.user, role)

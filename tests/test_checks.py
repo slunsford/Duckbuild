@@ -223,7 +223,8 @@ def test_github_validate(admin, worker, sql, github_setup):  # noqa: F811
 
     partial = browser.post("/admin/github/check", headers={"HX-Request": "true"}).text
     assert 'id="github-check"' in partial and "Signing in to GitHub" in partial
-    assert check_work.answer_pending(worker) == 1
+    # The app, and whether the project's repository is public.
+    assert check_work.answer_pending(worker) == 2
     found = sql.execute("select github_check from instance").fetchone()["github_check"]
     assert {f["name"]: f["ok"] for f in found} == {
         "App": True,
@@ -341,3 +342,125 @@ def test_a_project_off_github_is_not_checked(admin, sql, github_setup):  # noqa:
         is None
     )
     assert "GitHub App" not in browser.get("/admin/projects/lab").text
+
+
+# Runs wait for the app on a private repository
+
+PRIVATE = {"repo_url": "https://github.com/acme/finance.git", "repo_public": False}
+NOT_INSTALLED_CHECK = {
+    "github_app_id": "1",
+    "github_key_secret_id": 1,
+    "github_checked_at": 1,
+    "github_check": [
+        checks.finding(
+            "Installed on acme/finance",
+            False,
+            checks.NOT_INSTALLED,
+            {"label": "Install the App", "href": "https://github.com/apps/duckbuild/installations/new"},
+        )
+    ],
+}
+
+
+def test_only_a_private_repository_without_the_app_stops_runs():
+    blocker = checks.run_blocker(NOT_INSTALLED_CHECK, PRIVATE)
+    assert blocker and "acme/finance is private" in blocker["reason"]
+    assert blocker["link"]["href"].endswith("/installations/new")
+    # Public, or not yet known to be private: it can be read without the app.
+    assert checks.run_blocker(NOT_INSTALLED_CHECK, {**PRIVATE, "repo_public": True}) is None
+    assert checks.run_blocker(NOT_INSTALLED_CHECK, {**PRIVATE, "repo_public": None}) is None
+    # Over ssh, or off GitHub, the app's token is never used.
+    assert (
+        checks.run_blocker(NOT_INSTALLED_CHECK, {**PRIVATE, "repo_url": "git@github.com:acme/finance.git"})
+        is None
+    )
+    assert (
+        checks.run_blocker(NOT_INSTALLED_CHECK, {**PRIVATE, "repo_url": "https://gitlab.com/acme/finance"})
+        is None
+    )
+    # Installed, still checking, or never checked: runs go ahead.
+    installed = [checks.finding("Installed on acme/finance", True, "Installation 1.")]
+    assert checks.run_blocker({**NOT_INSTALLED_CHECK, "github_check": installed}, PRIVATE) is None
+    assert checks.run_blocker({**NOT_INSTALLED_CHECK, "github_check_requested_at": 1}, PRIVATE) is None
+    assert checks.run_blocker({**NOT_INSTALLED_CHECK, "github_check": []}, PRIVATE) is None
+    # No app at all: it's set up first.
+    blocker = checks.run_blocker({}, PRIVATE)
+    assert blocker and blocker["link"]["href"] == "/admin/github"
+
+
+class VisibleHub(AppHub):
+    """GitHub, where the repository is public or private, and the app installed on it or not."""
+
+    def __init__(self, base_url):
+        super().__init__(base_url)
+        self.public = False
+        self.installed = False
+
+    def __call__(self, method, url, headers, body):
+        path = url.removeprefix("https://api.github.com")
+        if path == "/repos/acme/analytics":
+            self.calls.append((method, path, headers.get("Authorization")))
+            return (200, {"private": False}, {}) if self.public else (404, {"message": "Not Found"}, {})
+        if path.endswith("/installation") and not self.installed:
+            self.calls.append((method, path, None))
+            return 404, {"message": "Not Found"}, {}
+        return super().__call__(method, url, headers, body)
+
+
+def test_jobs_wait_for_the_app_on_a_private_repository(app, admin, worker, sql, github_setup):  # noqa: F811
+    from tests.test_api import agent, call, make_token
+    from tests.test_api import setup as setup_job
+
+    browser, _ = admin
+    github_hub = VisibleHub(worker.settings.base_url)
+    worker.github_transport = github_hub
+    worker.check_account = lambda token, work_dir: {"user": "prod_sa", "databases": 0, "shares": 0}
+    job = setup_job(browser, sql)
+    browser.post("/admin/github/check")
+    check_work.answer_pending(worker)
+    assert ("GET", "/repos/acme/analytics", None) in github_hub.calls, "asked without signing in"
+    assert sql.execute("select repo_public from projects").fetchone()["repo_public"] is False
+
+    response = browser.post(f"/jobs/{job}/run")
+    assert response.status_code == 409 and "acme/analytics is private" in response.text
+    page = browser.get(f"/jobs/{job}").text
+    assert "run-blocked-notice" in page and "https://github.com/apps/duckbuild/installations/new" in page
+    assert 'disabled title="acme/analytics is private' in page
+    assert "run-blocked-notice" in browser.get("/jobs").text
+    assert f'action="/jobs/{job}/run"' not in browser.get("/palette").text
+    client = agent(app, make_token(browser, scope="operate"))
+    got = call(client, "run_job", job_id=job)
+    assert (
+        got.status_code == 409
+        and "Install the App: https://github.com/apps/" in got.json()["error"]["message"]
+    )
+    got = call(client, "run_command", environment="prod", command="dbt build")
+    assert got.status_code == 400 and "private" in got.json()["error"]["message"]
+    assert sql.execute("select count(*) as n from runs").fetchone()["n"] == 0
+
+    # Made public, it's read without the app.
+    github_hub.public = True
+    browser.post("/admin/github/check")
+    check_work.answer_pending(worker)
+    assert "run-blocked-notice" not in browser.get(f"/jobs/{job}").text
+    assert call(client, "run_job", job_id=job).status_code == 200
+
+    # Private again, with the app installed.
+    github_hub.public, github_hub.installed = False, True
+    browser.post("/admin/github/check")
+    check_work.answer_pending(worker)
+    assert sql.execute("select repo_public from projects").fetchone()["repo_public"] is False
+    assert "run-blocked-notice" not in browser.get(f"/jobs/{job}").text
+
+    # A finished run can't be rerun while it can't be read, and its Rerun says why.
+    github_hub.installed = False
+    browser.post("/admin/github/check")
+    check_work.answer_pending(worker)
+    run = sql.execute(
+        "update runs set status = 'success', finished_at = now() returning project_id, number"
+    ).fetchone()
+    path = f"/main/runs/{run['number']}"
+    page = browser.get(path).text
+    assert 'disabled title="acme/analytics is private' in page
+    response = browser.post(f"{path}/rerun")
+    assert response.status_code == 409 and "acme/analytics is private" in response.text

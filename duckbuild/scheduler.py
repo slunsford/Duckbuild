@@ -13,7 +13,7 @@ from typing import Any
 
 from psycopg.rows import dict_row
 
-from duckbuild import db, landings, reconcile, runs, schedules, steps
+from duckbuild import checks, db, landings, reconcile, runs, schedules, steps
 from duckbuild.db import Conn
 from duckbuild.settings import Settings
 
@@ -96,6 +96,8 @@ class Scheduler:
         outcome, reason, run_id = "queued", None, None
         if not schedule["job_enabled"]:
             outcome, reason = "skipped", "The job is disabled."
+        elif blocker := checks.job_run_blocker(conn, schedule["job_id"]):
+            outcome, reason = "skipped", blocker["reason"]
         elif blackout := self._blackout(conn, schedule["job_id"], now):
             outcome, reason = "skipped", f"Inside the blackout window {blackout.label()}."
         elif active := conn.execute(

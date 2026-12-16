@@ -436,3 +436,17 @@ def test_a_stored_alias_stays_chosen(app, admin, sql):
     page = browser.get(f"/jobs/{job}/settings/schedule?edit={schedule}").text
     assert '<option value="US/Eastern" selected>US/Eastern</option>' in page
     assert 'data-text="America/New York" data-short="E' in page
+
+
+def test_skips_while_a_private_repository_has_no_app(scheduler, clock, sql, keys):
+    job = make_job(sql, make_env(sql, keys))
+    sql.execute("update projects set repo_url = 'https://github.com/acme/finance.git', repo_public = false")
+    add_schedule(sql, job, next_run_at=clock.value)
+    scheduler.tick(sql)
+    [t] = triggers(sql)
+    assert t["outcome"] == "skipped"
+    assert (
+        t["reason"]
+        == "acme/finance is private, and Duckbuild reads it as the GitHub App, which isn't set up."
+    )
+    assert sql.execute("select count(*) as n from runs").fetchone()["n"] == 0

@@ -61,7 +61,8 @@
   <section class="palette-group" aria-label="Run Job">
     <h2>Run Job</h2>
     <ul>
-      {% for j in jobs %}
+      {#- A job whose repository can't be read can't run, so it isn't offered. -#}
+      {% for j in jobs if not ctx.run_blocker(j.project_id) %}
       <li><form method="post" action="/jobs/{{ j.id }}/run"><button class="palette-item" data-terms="run {{ j.name }} {{ j.environment_name }} {{ j.project_name if several }} now start trigger"><i class="fa-solid fa-play" aria-hidden="true"></i><span class="palette-label">{{ j.name }}</span><span class="palette-hint">{{ (j.project_name ~ " · " if several else "") ~ j.environment_name }}</span></button></form></li>
       {% endfor %}
     </ul>

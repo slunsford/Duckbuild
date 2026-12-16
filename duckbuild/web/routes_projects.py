@@ -245,6 +245,8 @@ async def update_project(slug: str, ctx: Admin) -> Response:
     if changed:
         audit.record(ctx.conn, ctx.user["id"], "project.update", "project", values["slug"], changed)
     if "repo_url" in changed:
+        # What was known about the old repository says nothing about the new one.
+        ctx.conn.execute("update projects set repo_public = null where id = %s", (project["id"],))
         check_repository(ctx.conn, values["repo_url"])
     semantic.save(ctx.conn, {"id": project["id"], "slug": values["slug"]}, semantic_values, ctx.user["id"])
     history.save(ctx.conn, {"id": project["id"], "slug": values["slug"]}, history_values, ctx.user["id"])

@@ -1220,7 +1220,10 @@ def query_data_diff(call: Call) -> dict[str, Any]:
 )
 def run_job(call: Call) -> dict[str, Any]:
     job = _job(call, call.required_number("job_id"))
-    run_id = operations.start_job(call.conn, job["id"], call.actor_id, call.via)
+    try:
+        run_id = operations.start_job(call.conn, job["id"], call.actor_id, call.via)
+    except operations.CantStart as e:
+        raise ToolError("conflict", str(e)) from None
     return {**_queued(call, run_id), "status": "queued", "job": job["name"]}
 
 
