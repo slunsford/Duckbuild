@@ -133,12 +133,12 @@ def palette(ctx: Viewer, docs: str = "") -> Response:
         )
     environments = ctx.conn.execute(
         "select e.name, e.slug, p.slug as project_slug, p.name as project_name"
-        " from environments e join projects p on p.id = e.project_id order by p.name, e.name"
+        " from environments e join projects p on p.id = e.project_id where e.active order by p.name, e.name"
     ).fetchall()
     jobs = ctx.conn.execute(
         "select j.id, j.name, e.name as environment_name, p.name as project_name"
         " from jobs j join environments e on e.id = j.environment_id join projects p on p.id = e.project_id"
-        " order by p.name, j.name"
+        " where e.active order by p.name, j.name"
     ).fetchall()
     return ctx.render(
         "_palette.html",

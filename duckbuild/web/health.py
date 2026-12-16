@@ -19,7 +19,7 @@ def environments(conn: Conn, project_id: int | None) -> list[dict[str, Any]]:
     envs = conn.execute(
         "select e.*, (select max(finished_at) from runs r where r.environment_id = e.id and r.kind = 'job'"
         f"   and r.pr_number is null and r.finished_at is not null and {steps.BUILT_SQL}) as last_built"
-        " from environments e where e.project_id = %s and e.for_viewers order by e.production desc, e.name",
+        " from environments e where e.project_id = %s and e.for_viewers and e.active order by e.production desc, e.name",
         (project_id,),
     ).fetchall()
     for env in envs:

@@ -21,6 +21,11 @@
 {%- if env.production %}{{ type_chip("Prod", "fa-crown", env.name|trim|lower in ("prod", "production")) }}{% endif -%}
 {%- endmacro %}
 
+{# Marks an environment that's switched off, and its jobs. #}
+{% macro inactive_status() -%}
+<span class="status status-muted"><i class="fa-solid fa-power-off" aria-hidden="true"></i>Inactive</span>
+{%- endmacro %}
+
 {# The icon alone, for an environment's filter chip. #}
 {% macro environment_icon(env) -%}
 {%- if env.production %}<i class="fa-solid fa-crown" aria-hidden="true"></i>{% endif -%}

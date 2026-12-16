@@ -71,7 +71,7 @@ class Ctx:
             return []
         rows = self.conn.execute(
             "select e.slug, e.name from docs_sites d join environments e on e.id = d.environment_id"
-            " where d.pr_number is null and e.project_id = %s and (not %s or e.for_viewers)"
+            " where d.pr_number is null and e.project_id = %s and e.active and (not %s or e.for_viewers)"
             " order by e.production desc, e.for_viewers desc, lower(e.name)",
             (self.project["id"], self.user["role"] == "viewer"),
         ).fetchall()
@@ -84,7 +84,7 @@ class Ctx:
         if self.project is None:
             return 0
         return self.conn.execute(
-            "select count(*) as n from environments where project_id = %s and raw_database is not null",
+            "select count(*) as n from environments where project_id = %s and active and raw_database is not null",
             (self.project["id"],),
         ).fetchone()["n"]
 
@@ -96,7 +96,8 @@ class Ctx:
             return False
         return self.flights_environments > 0 or bool(
             self.conn.execute(
-                "select 1 from flights f join environments e on e.id = f.environment_id where e.project_id = %(p)s"
+                "select 1 from flights f join environments e on e.id = f.environment_id"
+                " where e.project_id = %(p)s and e.active"
                 " union all select 1 from flight_runs where project_id = %(p)s and flight_id is null limit 1",
                 {"p": self.project["id"]},
             ).fetchone()
@@ -112,7 +113,7 @@ class Ctx:
             "select id, slug, name, target_database is not null as builds,"
             " array(select f.name from flights f where f.environment_id = e.id and f.flight_id is not null"
             "  order by lower(f.name)) as flights"
-            " from environments e where project_id = %s"
+            " from environments e where project_id = %s and active"
             " and (target_database is not null or raw_database is not null)"
             " order by production desc, target_database is null, name",
             (self.project["id"],),

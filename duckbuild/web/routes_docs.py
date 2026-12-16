@@ -78,7 +78,7 @@ def readable_sites(conn: Conn, user: dict[str, Any], project_id: int | None = No
         "select d.*, e.slug as environment_slug, e.name as environment_name, e.for_viewers, e.production,"
         " p.id as project_id, p.slug as project_slug, p.name as project_name"
         " from docs_sites d join environments e on e.id = d.environment_id join projects p on p.id = e.project_id"
-        " where d.pr_number is null and (not %s or e.for_viewers)"
+        " where d.pr_number is null and e.active and (not %s or e.for_viewers)"
         " and (%s::bigint is null or p.id = %s::bigint)"
         " order by lower(p.name), e.production desc, e.for_viewers desc, lower(e.name)",
         (viewer, project_id, project_id),
@@ -117,7 +117,8 @@ def _count_pages(items: list[dict[str, Any]]) -> int:
 def _may_read(user: dict[str, Any], env: dict[str, Any], pr_number: int | None) -> bool:
     if user["role"] != "viewer":
         return True
-    return env["for_viewers"] and pr_number is None
+    # An inactive environment's docs are only for those who can open the environment itself.
+    return env["for_viewers"] and env["active"] and pr_number is None
 
 
 def _site(ctx: Ctx, path: str) -> tuple[dict[str, Any], dict[str, Any], str, str]:
@@ -178,7 +179,7 @@ def open_previews(conn: Conn, project_id: int | None = None) -> list[dict[str, A
         " p.slug as project_slug, p.name as project_name, pr.title, pr.url as pr_url"
         " from docs_sites d join environments e on e.id = d.environment_id join projects p on p.id = e.project_id"
         " join pull_requests pr on pr.project_id = p.id and pr.number = d.pr_number"
-        " where pr.state = 'open' and (%s::bigint is null or p.id = %s::bigint)"
+        " where pr.state = 'open' and e.active and (%s::bigint is null or p.id = %s::bigint)"
         " order by lower(p.name), d.pr_number desc, lower(e.name)",
         (project_id, project_id),
     ).fetchall()

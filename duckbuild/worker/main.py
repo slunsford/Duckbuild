@@ -1521,7 +1521,10 @@ class Worker:
         """Once a blocked run's fix is applied, run it again, started by whoever applied it."""
         if not plan.get("run_id") or not plan.get("rerun_by"):
             return
-        new_id = reruns.start(conn, plan["run_id"], plan["rerun_by"])
+        try:
+            new_id = reruns.start(conn, plan["run_id"], plan["rerun_by"])
+        except runs.InactiveEnvironment:
+            return  # Switched off since; whoever turns it back on can run it again.
         conn.execute("update reconcile_plans set rerun_id = %s where id = %s", (new_id, plan["id"]))
 
     def _connection_token(self, conn: Conn, connection_id: int) -> str:

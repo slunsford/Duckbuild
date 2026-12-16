@@ -66,7 +66,7 @@ def _start(
     jobs = conn.execute(
         'select j.id, j.name, j.environment_id, j.steps @> \'[{"kind": "dbt"}]\' as builds'
         " from jobs j join environments e on e.id = j.environment_id"
-        f" where j.on_merges_and_releases and j.enabled and e.project_id = %s and {where} order by j.id",
+        f" where j.on_merges_and_releases and j.enabled and e.active and e.project_id = %s and {where} order by j.id",
         (project_id, *params),
     ).fetchall()
     started = 0
@@ -107,7 +107,7 @@ def _reparse(conn: Conn, project_id: int, where: LiteralString, params: tuple, b
     A run or refresh that's already waiting there will check out the new commit and render the docs from it, so
     it covers this one."""
     envs = conn.execute(
-        "select e.id from environments e where e.target_database is not null and e.project_id = %s"
+        "select e.id from environments e where e.target_database is not null and e.active and e.project_id = %s"
         f" and {where} order by e.id",
         (project_id, *params),
     ).fetchall()

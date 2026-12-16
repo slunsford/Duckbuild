@@ -65,7 +65,7 @@ def list_flights(ctx: Operator, environment: str | None = None) -> Response:
         # The tab is only there while the project has flights, e.g. after switching projects.
         return RedirectResponse("/runs", status_code=303)
     environments = ctx.conn.execute(
-        "select id, slug, name, production from environments e where project_id = %s and (raw_database is not null"
+        "select id, slug, name, production from environments e where project_id = %s and active and (raw_database is not null"
         " or exists (select 1 from flights f where f.environment_id = e.id)) order by production desc, lower(name), id",
         (ctx.project_id,),
     ).fetchall()

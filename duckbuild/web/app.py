@@ -26,6 +26,7 @@ from duckbuild import (
     job_types,
     oidc,
     reconcile,
+    runs,
     schedules,
     tasks,
 )
@@ -282,6 +283,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.exception_handler(NotFound)
     def on_not_found(request: Request, exc: NotFound) -> Response:
         return _error_page(request, 404, "That page doesn't exist.")
+
+    @app.exception_handler(runs.InactiveEnvironment)
+    def on_inactive(request: Request, exc: runs.InactiveEnvironment) -> Response:
+        return _error_page(request, 409, str(exc))
 
     return app
 

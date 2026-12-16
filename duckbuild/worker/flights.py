@@ -48,8 +48,11 @@ SCHEDULED_CHECKS = (30.0, 300.0)
 RUNS_READ = 20
 # How many of a flight's older runs each check reads, until it has them all.
 OLDER_RUNS_READ = 200
-# The cron a flight `f` is to have in MotherDuck: its schedule's, unless that's paused.
-WANTED_CRON = "select s.cron from flight_schedules s where s.flight_id = f.id and s.enabled"
+# The cron a flight `f` is to have in MotherDuck: its schedule's, unless that's paused or its environment is inactive.
+WANTED_CRON = (
+    "select s.cron from flight_schedules s where s.flight_id = f.id and s.enabled"
+    " and (select w.active from environments w where w.id = f.environment_id)"
+)
 # How many of its flights a pull request runs at once at most, since they may share a source's limits with each other and with
 # production.
 PR_AT_ONCE = 3
@@ -1352,7 +1355,7 @@ def follow(worker: Worker) -> None:
     """Start the flight runs people asked for, pass on cancels, and read new runs and their logs."""
     with worker.connect() as conn:
         envs = conn.execute(
-            "select e.id, e.name, e.flight_check_minutes, s.sealed,"
+            "select e.id, e.name, e.active, e.flight_check_minutes, s.sealed,"
             " exists (select 1 from flight_runs r join flights f on f.id = r.flight_id"
             "   where f.environment_id = e.id and (r.status in ('requested', 'pending', 'running')"
             "   or r.cancel_requested)"
@@ -1366,7 +1369,8 @@ def follow(worker: Worker) -> None:
             " or exists (select 1 from flights f where f.environment_id = e.id and f.flight_id is not null"
             "   and (f.checked_at is null or f.older_runs_offset is not null)) as soon,"
             " array(select distinct f.motherduck_cron from flights f where f.environment_id = e.id"
-            "   and f.motherduck_cron is not null) as crons"
+            "   and f.motherduck_cron is not null) as crons,"
+            " exists (select 1 from flights f where f.environment_id = e.id and f.motherduck_cron is not null) as armed"
             " from environments e join connections c on c.id = e.connection_id"
             " left join secrets s on s.id = c.token_secret_id"
             " where exists (select 1 from flights f where f.environment_id = e.id)"
@@ -1374,6 +1378,11 @@ def follow(worker: Worker) -> None:
         ).fetchall()
         now = time.time()
         for env in envs:
+            # An inactive environment's flights are only followed until their crons are cleared and runs end.
+            if not env["active"]:
+                if not (env["busy"] or env["armed"]):
+                    continue
+                env = {**env, "soon": True}  # Its crons are cleared within a minute, not at its next check.
             if not due(env, worker.flights_checked.get(env["id"]), now):
                 continue
             locked = conn.execute(

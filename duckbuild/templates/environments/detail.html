@@ -24,7 +24,7 @@
         <td data-label="Steps">{% if j.steps[0].startswith("dbt ") %}<code>{{ j.steps[0] }}</code>{% else %}{{ j.steps[0] }}{% endif %}{% if j.steps|length > 1 %} <span class="muted">+ {{ j.steps|length - 1 }} more</span>{% endif %}</td>
         <td data-label="Last Run">{% if j.last_status %}{{ run_status(j.last_status) }}{% else %}<span class="muted">Never</span>{% endif %}</td>
         <td class="row-actions">
-          {% if ctx.can("operator") %}<form method="post" action="/jobs/{{ j.id }}/run"><button class="button button-small button-icon" aria-label="Run Now" title="Run Now"><i class="fa-solid fa-play" aria-hidden="true"></i></button></form>{% endif %}
+          {% if ctx.can("operator") and env.active %}<form method="post" action="/jobs/{{ j.id }}/run"><button class="button button-small button-icon" aria-label="Run Now" title="Run Now"><i class="fa-solid fa-play" aria-hidden="true"></i></button></form>{% endif %}
         </td>
       </tr>
       {% endfor %}
@@ -41,7 +41,7 @@
     <h2>Flights</h2>
     {% if ctx.can("operator") %}<div class="header-actions">
       {% if ctx.can("admin") and env_flights %}<a class="button" href="{{ env_url(env.project_slug, env.slug) }}/move/flights"><i class="fa-solid fa-arrow-right-arrow-left" aria-hidden="true"></i>Move</a>{% endif %}
-      {% if env.raw_database %}<form method="post" action="{{ env_url(env.project_slug, env.slug) }}/preview"><button class="button"><i class="fa-solid fa-eye" aria-hidden="true"></i>Preview</button></form>
+      {% if env.raw_database and env.active %}<form method="post" action="{{ env_url(env.project_slug, env.slug) }}/preview"><button class="button"><i class="fa-solid fa-eye" aria-hidden="true"></i>Preview</button></form>
       <form method="post" action="{{ env_url(env.project_slug, env.slug) }}/deploy"><button class="button"><i class="fa-solid fa-cloud-arrow-up" aria-hidden="true"></i>Deploy</button></form>{% endif %}
     </div>{% endif %}
   </header>
@@ -108,7 +108,7 @@
     <h2>Guides</h2>
     {% if ctx.can("operator") %}<div class="header-actions">
       {% if ctx.can("admin") and env_guides %}<a class="button" href="{{ env_url(env.project_slug, env.slug) }}/move/guides"><i class="fa-solid fa-arrow-right-arrow-left" aria-hidden="true"></i>Move</a>{% endif %}
-      <form method="post" action="{{ env_url(env.project_slug, env.slug) }}/guides/publish"><button class="button"><i class="fa-solid fa-cloud-arrow-up" aria-hidden="true"></i>Publish</button></form>
+      {% if env.active %}<form method="post" action="{{ env_url(env.project_slug, env.slug) }}/guides/publish"><button class="button"><i class="fa-solid fa-cloud-arrow-up" aria-hidden="true"></i>Publish</button></form>{% endif %}
     </div>{% endif %}
   </header>
   {% if env_guides %}
@@ -142,7 +142,7 @@
     <h2>Dives</h2>
     {% if ctx.can("operator") %}<div class="header-actions">
       {% if ctx.can("admin") and env_dives %}<a class="button" href="{{ env_url(env.project_slug, env.slug) }}/move/dives"><i class="fa-solid fa-arrow-right-arrow-left" aria-hidden="true"></i>Move</a>{% endif %}
-      <form method="post" action="{{ env_url(env.project_slug, env.slug) }}/dives/publish"><button class="button"><i class="fa-solid fa-cloud-arrow-up" aria-hidden="true"></i>Publish</button></form>
+      {% if env.active %}<form method="post" action="{{ env_url(env.project_slug, env.slug) }}/dives/publish"><button class="button"><i class="fa-solid fa-cloud-arrow-up" aria-hidden="true"></i>Publish</button></form>{% endif %}
     </div>{% endif %}
   </header>
   {% if env_dives %}

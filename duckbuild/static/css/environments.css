@@ -4,6 +4,10 @@
   margin-top: 3rem;
   border-color: color-mix(in oklab, var(--danger), transparent 60%);
   h2 { color: var(--danger); }
+  /* Deactivate, then Delete. */
+  & + & { margin-top: 1.5rem; }
+  /* One that only says why it can't be done. */
+  > p:last-child { margin-bottom: 0; }
 }
 /* As wide as the form straight above it (a hidden form may sit between): 40rem under a settings form, and full width
    under the job or environment form or a panel. */
@@ -310,3 +314,13 @@
   .copy-row { max-width: 46rem; }
   .copy-field { font-family: var(--font-mono); font-size: 0.85rem; }
 }
+
+/* Above an inactive environment's tabs; Reactivate sits at the end of the line. */
+.inactive-notice {
+  align-items: center;
+  margin-bottom: 1rem;
+  form { margin-left: auto; }
+}
+
+/* Below the active environments, or alone when every one is inactive. */
+.environment-list + .inactive-environments { margin-top: 1.5rem; }

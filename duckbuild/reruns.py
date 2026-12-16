@@ -19,11 +19,12 @@ def blocker(conn: Conn, run_id: int) -> str | None:
     Only a pull request's latest run of each job can be: a newer one has replaced the others.
     """
     run = conn.execute(
-        "select r.kind, r.job_id, r.custom, r.pr_number, r.status::text as status, pr.state,"
+        "select r.kind, r.job_id, r.custom, r.pr_number, r.status::text as status, pr.state, e.name, e.active,"
         " exists (select 1 from runs x where x.project_id = r.project_id and x.pr_number = r.pr_number"
         "   and x.environment_id = r.environment_id and x.kind = r.kind"
         "   and x.job_id is not distinct from r.job_id and x.id > r.id) as replaced"
-        " from runs r left join pull_requests pr on pr.project_id = r.project_id and pr.number = r.pr_number"
+        " from runs r join environments e on e.id = r.environment_id"
+        " left join pull_requests pr on pr.project_id = r.project_id and pr.number = r.pr_number"
         " where r.id = %s",
         (run_id,),
     ).fetchone()
@@ -33,6 +34,8 @@ def blocker(conn: Conn, run_id: int) -> str | None:
         return "The run's job has been deleted."
     if run["status"] not in runs.FINISHED:
         return "The run hasn't finished yet."
+    if not run["active"]:
+        return f"{run['name']} is inactive. Reactivate it to run anything there."
     if run["pr_number"] is not None:
         if run["state"] != "open":
             return "The pull request is closed."

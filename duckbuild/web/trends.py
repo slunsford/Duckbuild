@@ -50,7 +50,7 @@ def build(
     params = {"since": since, "env": env_id, "project": project_id}
     scope = (
         " and (%(env)s::bigint is null or r.environment_id = %(env)s)"
-        " and r.environment_id in (select id from environments where project_id = %(project)s)"
+        " and r.environment_id in (select id from environments where project_id = %(project)s and active)"
     )
 
     day_list = [start + timedelta(days=i) for i in range(days)]

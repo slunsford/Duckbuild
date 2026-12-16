@@ -89,7 +89,7 @@ def stale_environments(conn: Conn, project_id: int | None, now: datetime) -> lis
         f"   and r.pr_number is null and r.finished_at is not null and {step_sql.BUILT_SQL}) as last_built"
         " from job_schedules s join jobs j on j.id = s.job_id join environments e on e.id = j.environment_id"
         " join projects p on p.id = e.project_id"
-        ' where e.project_id = %s and j.steps @> \'[{"kind": "dbt"}]\' order by e.production desc, lower(e.name)',
+        ' where e.project_id = %s and e.active and j.steps @> \'[{"kind": "dbt"}]\' order by e.production desc, lower(e.name)',
         (project_id,),
     ).fetchall()
     envs: dict[int, list[dict[str, Any]]] = {}
@@ -122,7 +122,7 @@ def dashboard(ctx: Viewer, range: int = 30, environment: str | None = None) -> R
         " e.slug, j.name as job_name, r.job_id,"
         f" {step_sql.FIRST_SQL} as first_step"
         " from runs r join environments e on e.id = r.environment_id left join jobs j on j.id = r.job_id"
-        " where r.status in ('queued', 'running') and e.project_id = %(p)s order by r.status desc, r.id",
+        " where r.status in ('queued', 'running') and e.project_id = %(p)s and e.active order by r.status desc, r.id",
         pid,
     ).fetchall()
     # Jobs and flights together, the longest failing first.
@@ -131,13 +131,13 @@ def dashboard(ctx: Viewer, range: int = 30, environment: str | None = None) -> R
         " j.failing_since_run_id as since_id, j.failing_since_run_id as since_number,"
         " (select finished_at from runs where id = j.failing_since_run_id) as since"
         " from jobs j join environments e on e.id = j.environment_id"
-        " where j.alert_state = 'failing' and e.project_id = %(p)s"
+        " where j.alert_state = 'failing' and e.project_id = %(p)s and e.active"
         " union all"
         " select 'flight', f.id, f.name, e.name, p.slug, e.slug, x.id, x.run_number, coalesce(x.ended_at, x.created_at)"
         " from flights f join environments e on e.id = f.environment_id join projects p on p.id = e.project_id"
         " left join flight_runs x on x.id = f.failing_since_id"
         # A flight gone from the repository is only waiting to be deleted.
-        " where f.alert_state = 'failing' and f.missing_since is null and e.project_id = %(p)s"
+        " where f.alert_state = 'failing' and f.missing_since is null and e.project_id = %(p)s and e.active"
         " order by since nulls last",
         pid,
     ).fetchall()
@@ -145,7 +145,8 @@ def dashboard(ctx: Viewer, range: int = 30, environment: str | None = None) -> R
         "select min(s.next_run_at) as next_run_at, j.id as job_id, j.name as job_name,"
         " e.name as environment_name from job_schedules s join jobs j on j.id = s.job_id"
         " join environments e on e.id = j.environment_id"
-        " where s.enabled and j.enabled and not j.schedules_paused and s.next_run_at is not null and e.project_id = %(p)s"
+        " where s.enabled and j.enabled and not j.schedules_paused and s.next_run_at is not null"
+        " and e.project_id = %(p)s and e.active"
         " group by j.id, e.id order by min(s.next_run_at) limit 8",
         pid,
     ).fetchall()
@@ -156,7 +157,7 @@ def dashboard(ctx: Viewer, range: int = 30, environment: str | None = None) -> R
         f" {step_sql.FIRST_SQL} as first_step"
         " from runs r join environments e on e.id = r.environment_id join projects p on p.id = e.project_id"
         " left join jobs j on j.id = r.job_id left join users u on u.id = r.triggered_by"
-        " where r.status not in ('queued', 'running') and e.project_id = %(p)s order by r.id desc limit 5",
+        " where r.status not in ('queued', 'running') and e.project_id = %(p)s and e.active order by r.id desc limit 5",
         pid,
     ).fetchall()
     setup = setup_steps(conn, ctx.project_id) if ctx.can("admin") else []
@@ -178,7 +179,8 @@ def dashboard(ctx: Viewer, range: int = 30, environment: str | None = None) -> R
         trend_ranges=trends.RANGES,
         trend_environment=environment or "",
         environment_options=conn.execute(
-            "select slug, name, production from environments where project_id = %s order by production desc, name",
+            "select slug, name, production from environments where project_id = %s and active"
+            " order by production desc, name",
             (ctx.project_id,),
         ).fetchall(),
         setup=setup if left else [],

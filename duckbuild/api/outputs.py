@@ -141,6 +141,7 @@ ENVIRONMENT = obj(
     ),
     raw_database=field("string?", "Where its flights write. Null if it has none."),
     schema=field("string?", "The schema dbt builds into. Null for dbt's default, main."),
+    active=field("boolean", "False while it's switched off: nothing runs there."),
     production=field(
         "boolean",
         "Whether it's the project's production, of which there is at most one.",
@@ -370,6 +371,7 @@ OUTPUTS: dict[str, dict[str, Any]] = {
             obj(
                 name=field("string"),
                 slug=field("string"),
+                active=field("boolean", "False while it's switched off: nothing runs there."),
                 follows=field("string"),
                 database=field("string?", "Where dbt builds, if it does."),
                 raw_database=field("string?", "Where its flights write, if it has any."),

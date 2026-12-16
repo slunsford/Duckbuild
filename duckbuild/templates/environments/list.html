@@ -24,13 +24,13 @@
 {% endif %}
 {% endif %}
 
-{% if environments %}
+{% macro environment_table(envs) %}
 <table class="data-table environment-list">
   <thead>
     <tr><th>Environment</th><th>Follows</th><th>Databases</th><th>Connection</th><th>Token</th></tr>
   </thead>
   <tbody>
-    {% for env in environments %}
+    {% for env in envs %}
     <tr>
       <td class="card-head"><a href="{{ env_url(env.project_slug, env.slug) }}">{{ env.name }}</a> {{ environment_type(env) }}</td>
       <td data-label="Follows">{{ ref_kinds[env.ref_kind] }}{% if env.ref_name %} <code>{{ env.ref_name }}</code>{% endif %}</td>
@@ -41,6 +41,18 @@
     {% endfor %}
   </tbody>
 </table>
+{% endmacro %}
+
+{% if environments %}
+{% set inactive = environments|rejectattr("active")|list %}
+{% set active = environments|selectattr("active")|list %}
+{% if active %}{{ environment_table(active) }}{% endif %}
+{% if inactive %}
+<section class="panel inactive-environments">
+  <h2>Inactive Environments</h2>
+  {{ environment_table(inactive) }}
+</section>
+{% endif %}
 {% elif ctx.project %}
 <p class="empty-state">No environments yet. An environment ties a git ref of {{ ctx.project.name }} to a connection, and to the databases its flights write to and dbt builds.{% if ctx.can("admin") %} <a href="{{ ctx.environments_path() }}/new">Create one</a>.{% endif %}</p>
 {% else %}

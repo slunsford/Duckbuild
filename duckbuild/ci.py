@@ -164,7 +164,7 @@ class Dispatcher:
     def _build(self, number: int, pr: dict[str, Any], installation: int | None) -> tuple[str, str]:
         jobs = self.conn.execute(
             "select j.id, j.name from jobs j join environments e on e.id = j.environment_id"
-            " where j.on_pull_request and j.enabled and e.project_id = %s order by j.id",
+            " where j.on_pull_request and j.enabled and e.active and e.project_id = %s order by j.id",
             (self.project_id,),
         ).fetchall()
         if not jobs:

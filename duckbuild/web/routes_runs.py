@@ -72,6 +72,7 @@ def _environment(conn: Conn, project: str, slug: str) -> dict[str, Any]:
 def _job(conn: Conn, job_id: int) -> dict[str, Any]:
     job = conn.execute(
         "select j.*, e.slug, e.project_id, p.slug as project_slug, p.name as project_name, e.name as environment_name, e.ref_kind::text as ref_kind,"
+        " e.active as environment_active,"
         " e.ref_name,"
         " (select count(*) from job_schedules s where s.job_id = j.id) as schedule_total"
         " from jobs j join environments e on e.id = j.environment_id"
@@ -84,14 +85,14 @@ def _job(conn: Conn, job_id: int) -> dict[str, Any]:
     return {**job, "steps": steps.lines(job["steps"])}
 
 
-def _other_environments(conn: Conn, project_id: int) -> list[dict[str, Any]]:
-    """The environments a job can move to: its own project's."""
+def _other_environments(conn: Conn, project_id: int, current: int) -> list[dict[str, Any]]:
+    """The environments a job can move to: its own project's active ones, and the one it's in."""
     return conn.execute(
         "select e.id, e.slug, p.slug as project_slug, e.name, e.ref_kind::text as ref_kind, e.ref_name,"
         " e.target_database, e.raw_database"
         " from environments e join projects p on p.id = e.project_id"
-        " where e.project_id = %s order by e.production desc, e.name",
-        (project_id,),
+        " where e.project_id = %s and (e.active or e.id = %s) order by e.production desc, e.name",
+        (project_id, current),
     ).fetchall()
 
 
@@ -220,7 +221,7 @@ def _job_form(
     """The job form. `kind` decides which trigger it shows; a saved job's comes from its triggers.
     `choose` offers the type cards, on the New job form, before and after an error alike; picking another type
     starts that type's form afresh."""
-    environments = _other_environments(ctx.conn, env["project_id"])
+    environments = _other_environments(ctx.conn, env["project_id"], env["id"])
     chosen = next((e for e in environments if e["id"] == (values.get("environment_id") or env["id"])), env)
     kind = kind or (
         job_types.kind_of({**job, "ref_kind": chosen["ref_kind"]}) if job else job_types.SCHEDULED
@@ -299,11 +300,14 @@ def list_jobs(ctx: Operator, environment: str | None = None) -> Response:
         " left join lateral (select id, status::text as status, finished_at from runs r where r.job_id = j.id"
         "   order by r.id desc limit 1) last on true"
         " where (%(env)s::text is null or e.slug = %(env)s) and e.project_id = %(project)s"
+        # An inactive environment's jobs only when it's asked for by name, as its page links.
+        " and (e.active or e.slug = %(env)s)"
         " order by e.production desc, e.name, j.name",
         {"env": environment, "project": ctx.project_id},
     ).fetchall()
     environments = ctx.conn.execute(
-        "select slug, name, production from environments where project_id = %s order by production desc, name",
+        "select slug, name, production from environments where project_id = %s and active"
+        " order by production desc, name",
         (ctx.project_id,),
     ).fetchall()
     return ctx.render("jobs/list.html", jobs=rows, environments=environments, environment=environment)
@@ -314,7 +318,7 @@ def new_job_anywhere(ctx: Admin, environment: str | None = None) -> Response:
     """The Deploy page's New job button: the form, starting on the filtered environment, else production, else the
     first one."""
     row = ctx.conn.execute(
-        "select slug from environments where project_id = %s"
+        "select slug from environments where project_id = %s and active"
         " order by (slug = %s) desc, production desc, name limit 1",
         (ctx.project_id, environment),
     ).fetchone()
@@ -505,6 +509,7 @@ def list_runs(
     rows = ctx.conn.execute(
         f"select {RUN_COLUMNS} {RUN_FROM}"
         " where (%(env)s::text is null or e.slug = %(env)s) and e.project_id = %(project)s"
+        " and (e.active or e.slug = %(env)s)"
         " and (%(before)s::bigint is null or r.id < %(before)s)"
         " and (%(status)s = '' or r.status::text = %(status)s)"
         # A run without a pull request, a commit or a starter has nulls there, which must count as no match.
@@ -515,7 +520,8 @@ def list_runs(
     older = rows[-1]["id"] if len(rows) == 50 else None
     # Every environment that runs: a local one never does.
     environments = ctx.conn.execute(
-        "select slug, name, production from environments where project_id = %s order by production desc, name",
+        "select slug, name, production from environments where project_id = %s and active"
+        " order by production desc, name",
         (ctx.project_id,),
     ).fetchall()
     return ctx.render(

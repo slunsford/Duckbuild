@@ -26,8 +26,10 @@
     {{ field("slug", "Slug", values, errors, required=True, hint="Used in URLs, and can't be changed later.", attrs='data-slug-from="name"') }}
     {% endif %}
     <div class="field">
-      <label class="check"><input type="checkbox" name="production" {% if values.get('production') %}checked{% endif %}> Production</label>
-      {% if production and (not env or production.id != env.id) %}<p class="field-hint">Replaces {{ production.name }}.</p>{% endif %}
+      <label class="check"><input type="checkbox" name="production" {% if values.get('production') %}checked{% endif %}{% if env and not env.active %} disabled{% endif %}> Production</label>
+      {% if env and not env.active %}<p class="field-hint">Reactivate it to make it production.</p>
+      {% elif production and (not env or production.id != env.id) %}<p class="field-hint">Replaces {{ production.name }}.</p>{% endif %}
+      {% if errors.get('production') %}<p class="field-error">{{ errors.production }}</p>{% endif %}
     </div>
     <div class="field" data-needs="target_database">
       <label class="check"><input type="checkbox" name="for_viewers" {% if values.get('for_viewers') %}checked{% endif %}> Visible to viewers</label>
@@ -155,6 +157,23 @@
   </div>
   {% endif %}
 </form>
+{% if env and env.active %}
+<section class="panel danger-zone">
+  <h2>Deactivate Environment</h2>
+  {% if deactivate_blocker %}
+  <p>{{ deactivate_blocker }}</p>
+  {% else %}
+  <p>Its jobs and flights stop, and it's hidden everywhere but Environments, until it's reactivated.</p>
+  <form class="inline-form" method="post" action="{{ env_url(env.project_slug, env.slug) }}/active">
+    <div class="field">
+      <label for="deactivate-confirm">Type <code>{{ env.slug }}</code> to confirm</label>
+      <input id="deactivate-confirm" name="confirm" autocomplete="off" required pattern="{{ env.slug }}">
+    </div>
+    <button class="button button-danger">Deactivate</button>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
 {% if env %}
 <section class="panel danger-zone">
   <h2>Delete Environment</h2>

@@ -1,13 +1,17 @@
 {#- The top of every page of a job: its name and its tabs. Set `tab`. #}
-{% from "_status.html" import job_type %}
+{% from "_status.html" import inactive_status, job_type %}
 {% from "_macros.html" import job_breadcrumbs with context %}
 {{ job_breadcrumbs(job) }}
 <header class="page-header">
   <div>
-    <h1>{{ job.name }} {{ job_type(job) }}{% if not job.enabled %} <span class="status status-muted"><i class="fa-solid fa-pause" aria-hidden="true"></i>Disabled</span>{% endif %}</h1>
+    <h1>{{ job.name }} {{ job_type(job) }}{% if not job.environment_active %} {{ inactive_status() }}{% elif not job.enabled %} <span class="status status-muted"><i class="fa-solid fa-pause" aria-hidden="true"></i>Disabled</span>{% endif %}</h1>
   </div>
-  <form method="post" action="/jobs/{{ job.id }}/run"><button class="button button-primary"><i class="fa-solid fa-play" aria-hidden="true"></i>Run Now</button></form>
+  {% if job.environment_active %}<form method="post" action="/jobs/{{ job.id }}/run"><button class="button button-primary"><i class="fa-solid fa-play" aria-hidden="true"></i>Run Now</button></form>{% endif %}
 </header>
+{% if not job.environment_active %}
+<p class="notice-line inactive-notice" role="status"><i class="fa-solid fa-power-off" aria-hidden="true"></i>
+  <span><a href="{{ env_url(job.project_slug, job.slug) }}">{{ job.environment_name }}</a> is inactive, so this job doesn't run.</span></p>
+{% endif %}
 <nav class="tabs" aria-label="Job">
   <a href="/jobs/{{ job.id }}" {% if tab == "overview" %}aria-current="page"{% endif %}>Overview</a>
   {% if ctx.can("admin") %}<a href="/jobs/{{ job.id }}/settings" {% if tab == "settings" %}aria-current="page"{% endif %}>Settings</a>{% endif %}

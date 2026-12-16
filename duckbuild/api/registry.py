@@ -20,6 +20,7 @@ from typing import Any, ClassVar
 
 from psycopg_pool import ConnectionPool
 
+from duckbuild import runs
 from duckbuild.api.outputs import OUTPUTS, UNTRUSTED
 from duckbuild.db import Conn
 from duckbuild.settings import Settings
@@ -324,6 +325,9 @@ def run(
     call = Call(tool=t, identity=identity, args=args, pool=pool, settings=settings)
     try:
         result = jsonable(t.handler(call))
+    except runs.InactiveEnvironment as e:
+        call.close(e)
+        raise ToolError("conflict", str(e)) from None
     except BaseException as e:
         call.close(e)
         raise

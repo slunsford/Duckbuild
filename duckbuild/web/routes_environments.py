@@ -23,6 +23,7 @@ from duckbuild import (
     moves,
     operations,
     reconcile,
+    runs,
     semantic,
     steps,
     tasks,
@@ -396,6 +397,7 @@ def _form_page(
         "environments/form.html",
         env=env,
         production=production_of(ctx.conn, env["project_id"] if env else ctx.project["id"]),
+        deactivate_blocker=deactivate_blocker(ctx.conn, env) if env and env["active"] else None,
         tab="settings",
         reconcile_project=_reconcile_project(ctx, env) if env else None,
         values=values,
@@ -812,6 +814,8 @@ def in_use_problems(conn: Conn, env: dict[str, Any], values: dict[str, Any]) -> 
     """Why an environment can't go without a database it had, by field: its flights write to the raw one, or jobs run
     dbt in the target one."""
     problems = {}
+    if values.get("production") and not env["active"]:
+        problems["production"] = "It's inactive. Reactivate it first."
     if env["raw_database"] and not values["raw_database"]:
         if conn.execute("select 1 from flights where environment_id = %s limit 1", (env["id"],)).fetchone():
             problems["raw_database"] = "Its flights write here. Move or delete them first."
@@ -850,9 +854,10 @@ def redeploy_flights(
     via: dict[str, Any] | None = None,
 ) -> None:
     """After an environment is saved: deployed flights carry their config, so a change goes out with a deploy. So does
-    a new raw database, or key for it, since every flight's config names it."""
+    a new raw database, or key for it, since every flight's config names it. An inactive environment's waits until
+    it's reactivated, which deploys its flights."""
     moved = any(env[k] != values[k] for k in ("raw_database", "flight_database_key"))
-    if (
+    if env["active"] and (
         values["raw_database"]
         and (config_changed or moved)
         and conn.execute("select 1 from flights where environment_id = %s limit 1", (env["id"],)).fetchone()
@@ -868,6 +873,93 @@ def delete_environment(project: str, slug: str, ctx: Admin, confirm: Annotated[s
     assert ctx.user is not None
     remove(ctx.conn, env, ctx.user["id"])
     return RedirectResponse(ctx.environments_path(project), status_code=303)
+
+
+class CantDeactivate(ValueError):
+    """Why an environment can't be switched off, as a sentence."""
+
+
+def deactivate_blocker(conn: Conn, env: dict[str, Any]) -> str | None:
+    """Why an environment can't be switched off, if it can't: production, and what the semantic layer serves, stay
+    on."""
+    if env["production"]:
+        return "Production can't be deactivated. Mark another environment as production first."
+    if conn.execute("select 1 from projects where semantic_environment_id = %s", (env["id"],)).fetchone():
+        return "The semantic layer serves it. Choose another environment for the semantic layer first."
+    return None
+
+
+def set_active(
+    conn: Conn, env: dict[str, Any], active: bool, actor_id: int, via: dict[str, Any] | None = None
+) -> bool:
+    """Switch an environment off or back on. Returns whether that changed anything. Raises CantDeactivate.
+
+    While it's off nothing starts its jobs, queued runs are cancelled (running ones finish), and the worker clears its
+    flights' schedules in MotherDuck, keeping them here. Each job keeps its own enabled setting, so turning it back on
+    brings back what ran before, its schedules from their next times."""
+    if env["active"] == active:
+        return False
+    if not active and (reason := deactivate_blocker(conn, env)):
+        raise CantDeactivate(reason)
+    conn.execute("update environments set active = %s, updated_at = now() where id = %s", (active, env["id"]))
+    if active:
+        conn.execute(
+            "update job_schedules s set next_run_at = null from jobs j"
+            " where j.id = s.job_id and j.environment_id = %s",
+            (env["id"],),
+        )
+        # Settings saved while it was off may have changed its flights' config; a deploy brings them up to date.
+        if (
+            env["raw_database"]
+            and conn.execute(
+                "select 1 from flights where environment_id = %s and flight_id is not null limit 1",
+                (env["id"],),
+            ).fetchone()
+        ):
+            operations.deploy_flights(conn, env["id"], "manual", actor_id, via)
+    else:
+        for run in conn.execute(
+            "select id from runs where environment_id = %s and status = 'queued'", (env["id"],)
+        ).fetchall():
+            runs.request_cancel(conn, run["id"])
+    operations.record(
+        conn,
+        actor_id,
+        "environment.activate" if active else "environment.deactivate",
+        "environment",
+        env["slug"],
+        {},
+        via,
+    )
+    return True
+
+
+@scoped.get("/{slug}/active", include_in_schema=False)
+def active_page(project: str, slug: str, ctx: Operator) -> Response:
+    """Only ever posted to; a browser that loads it again, by reloading or going back, gets the environment's page."""
+    _load(ctx.conn, project, slug)
+    return RedirectResponse(ctx.env_path(project, slug), status_code=303)
+
+
+@scoped.post("/{slug}/active")
+def change_active(
+    project: str,
+    slug: str,
+    ctx: Admin,
+    active: Annotated[str, Form()] = "",
+    confirm: Annotated[str, Form()] = "",
+) -> Response:
+    """Deactivate an environment from its settings, typing its slug to confirm, or reactivate it from its page."""
+    env = _load(ctx.conn, project, slug)
+    turning_on = active == "true"
+    if not turning_on and confirm != slug:
+        return RedirectResponse(f"{ctx.env_path(project, slug)}/settings", status_code=303)
+    assert ctx.user is not None
+    try:
+        set_active(ctx.conn, env, turning_on, ctx.user["id"])
+    except CantDeactivate:
+        return RedirectResponse(f"{ctx.env_path(project, slug)}/settings", status_code=303)
+    return RedirectResponse(ctx.env_path(project, slug), status_code=303)
 
 
 def remove(conn: Conn, env: dict[str, Any], actor_id: int, via: dict[str, Any] | None = None) -> None:

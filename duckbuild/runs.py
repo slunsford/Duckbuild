@@ -9,6 +9,13 @@ NOTIFY_CHANNEL = "duckbuild_runs"
 FINISHED = ("success", "failed", "error", "cancelled", "blocked")
 
 
+class InactiveEnvironment(ValueError):
+    """Nothing runs in an inactive environment. Maintenance tasks, such as a pull request's cleanup, still do."""
+
+    def __init__(self, name: str):
+        super().__init__(f"{name} is inactive. Reactivate it to run anything there.")
+
+
 def enqueue_job(conn: Conn, job_id: int, trigger: str, triggered_by: int | None = None) -> int:
     job = conn.execute("select environment_id, steps from jobs where id = %s", (job_id,)).fetchone()
     if job is None:
@@ -49,6 +56,9 @@ def enqueue(
     """
     if not steps and kind == "job":
         raise ValueError("A run needs at least one step.")
+    env = conn.execute("select name, active from environments where id = %s", (environment_id,)).fetchone()
+    if env and not env["active"]:
+        raise InactiveEnvironment(env["name"])
     row = conn.execute(
         "insert into runs (environment_id, project_id, job_id, trigger, triggered_by, kind, pr_number, pr_sha,"
         " schema_override, database_override, installation_id, custom, flight_command)"

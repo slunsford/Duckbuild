@@ -47,8 +47,8 @@ class Scheduler:
             due = conn.execute(
                 "select s.*, j.enabled as job_enabled, j.name as job_name, j.environment_id, j.landed_only,"
                 " j.other_sources, j.steps"
-                " from job_schedules s join jobs j on j.id = s.job_id"
-                " where s.enabled and not j.schedules_paused and s.next_run_at <= %s"
+                " from job_schedules s join jobs j on j.id = s.job_id join environments e on e.id = j.environment_id"
+                " where s.enabled and not j.schedules_paused and e.active and s.next_run_at <= %s"
                 " order by s.next_run_at for update of s skip locked",
                 (now,),
             ).fetchall()
@@ -65,7 +65,7 @@ class Scheduler:
         due = conn.execute(
             "select p.id from projects p"
             " where exists (select 1 from environments e join connections c on c.id = e.connection_id"
-            "               where e.project_id = p.id and c.token_secret_id is not null)"
+            "               where e.project_id = p.id and e.active and c.token_secret_id is not null)"
             " and not exists (select 1 from reconcile_plans r where r.project_id = p.id and r.requested_at > %s)",
             (self.now() - DRIFT_EVERY,),
         ).fetchall()
@@ -74,7 +74,8 @@ class Scheduler:
     def fill_next_times(self, conn: Conn, now: datetime) -> None:
         for s in conn.execute(
             "select s.id, s.cron, s.timezone from job_schedules s join jobs j on j.id = s.job_id"
-            " where s.enabled and not j.schedules_paused and s.next_run_at is null"
+            " join environments e on e.id = j.environment_id"
+            " where s.enabled and not j.schedules_paused and e.active and s.next_run_at is null"
         ).fetchall():
             conn.execute(
                 "update job_schedules set next_run_at = %s where id = %s and next_run_at is null",

@@ -248,6 +248,7 @@ def list_environments(call: Call) -> dict[str, Any]:
             {
                 "name": e["name"],
                 "slug": e["slug"],
+                "active": e["active"],
                 "follows": _follows(e),
                 "database": e["target_database"],
                 "raw_database": e["raw_database"],
@@ -292,6 +293,7 @@ def get_environment(call: Call) -> dict[str, Any]:
         "token": f"••••{env['token_hint']}" if env["token_hint"] else None,
     }
     out |= {
+        "active": env["active"],
         "production": env["production"],
         "for_viewers": env["for_viewers"],
         "github_deployments": env["github_deployments"],
@@ -470,7 +472,8 @@ def _schedules(call: Call, job: dict[str, Any]) -> list[dict[str, Any]]:
     "list_jobs",
     "read",
     "List Jobs",
-    "A project's jobs, optionally in one environment, with when each runs next and how it last went.",
+    "A project's jobs, optionally in one environment, with when each runs next and how it last went. An inactive"
+    " environment's jobs are listed only when it's named.",
     {"project": PROJECT, "environment": ENVIRONMENT},
     read_only=True,
 )
@@ -484,7 +487,9 @@ def list_jobs(call: Call) -> dict[str, Any]:
         " from jobs j join environments e on e.id = j.environment_id"
         " left join lateral (select id, status::text as status from runs r where r.job_id = j.id"
         "   order by id desc limit 1) last on true"
-        " where e.project_id = %(p)s and (%(env)s::text is null or e.slug = %(env)s) order by e.name, j.name",
+        " where e.project_id = %(p)s and (%(env)s::text is null or e.slug = %(env)s)"
+        # An inactive environment's jobs only when it's named.
+        " and (e.active or e.slug = %(env)s) order by e.name, j.name",
         {"p": project["id"], "env": call.text("environment")},
     ).fetchall()
     jobs = [
@@ -615,8 +620,9 @@ def _run_summary(call: Call, r: dict[str, Any]) -> dict[str, Any]:
     "list_runs",
     "read",
     "List Runs",
-    "A project's runs, newest first, filtered by environment, job, status or pull request. Pass the returned"
-    " `next` as `before` for the page after.",
+    "A project's runs, newest first, filtered by environment, job, status or pull request. An inactive"
+    " environment's runs are listed only when it or its job is named. Pass the returned `next` as `before` for the"
+    " page after.",
     {
         "project": PROJECT,
         "environment": ENVIRONMENT,
@@ -642,6 +648,7 @@ def list_runs(call: Call) -> dict[str, Any]:
         )
     where = (
         " where e.project_id = %(p)s and (%(env)s::text is null or e.slug = %(env)s)"
+        " and (e.active or e.slug = %(env)s or r.job_id = %(job)s)"
         " and (%(job)s::bigint is null or r.job_id = %(job)s) and (%(status)s::text is null or r.status::text = %(status)s)"
         " and (%(pr)s::int is null or r.pr_number = %(pr)s)"
     )
@@ -1712,6 +1719,13 @@ ENVIRONMENT_CHANGES = {
         "description": "Whether it's the project's production. Marking one moves the mark from the"
         " environment that had it.",
     },
+    "active": {
+        "type": "boolean",
+        "description": "False switches it off without deleting it: nothing starts its jobs, queued runs are cancelled,"
+        " its flights' schedules are cleared in MotherDuck, and it's left out of lists. Each job keeps its own"
+        " enabled setting for when it's switched back on. Production and the semantic layer's environment stay"
+        " active.",
+    },
     "for_viewers": {
         "type": "boolean",
         "description": "Whether viewers see its jobs' health and when its data was last built.",
@@ -1879,7 +1893,7 @@ def update_local_development(call: Call) -> dict[str, Any]:
     "admin",
     "Change an Environment",
     "Change an environment's ref, databases, schema, dbt target and version, the source databases it reads, whether"
-    " viewers see it and its alert recipients. Only what's given changes. Its connection and token can only be changed in the UI."
+    " viewers see it, whether it's active and its alert recipients. Only what's given changes. Its connection and token can only be changed in the UI."
     " Returns what changed.",
     {"project": PROJECT, "environment": ENVIRONMENT, **ENVIRONMENT_CHANGES},
     ("environment",),
@@ -1889,6 +1903,17 @@ def update_local_development(call: Call) -> dict[str, Any]:
 def update_environment(call: Call) -> dict[str, Any]:
     env = _environment(call)
     a = call.args
+    switched = []
+    if (
+        a.get("active") is False
+        and env["active"]
+        and (reason := environments.deactivate_blocker(call.conn, env))
+    ):
+        raise ToolError("invalid", f"active: {reason}")
+    # Switched on first, so it can be made production in the same call; switched off last.
+    if a.get("active") is True and environments.set_active(call.conn, env, True, call.actor_id, call.via):
+        env = {**env, "active": True}
+        switched.append("active: False → True")
     sources = _sources(call, env)
     form = {
         "slug": env["slug"],
@@ -2002,6 +2027,9 @@ def update_environment(call: Call) -> dict[str, Any]:
                 call.via,
             )
             changes.append(f"alerts no longer go to {email}")
+    if a.get("active") is False and environments.set_active(call.conn, env, False, call.actor_id, call.via):
+        switched.append("active: True → False")
+    changes = [*switched, *changes]
     if changes:
         call.conn.execute("update environments set updated_at = now() where id = %s", (env["id"],))
     call.args = {"project": env["project_slug"], "environment": env["slug"]}
