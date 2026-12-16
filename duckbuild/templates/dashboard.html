@@ -173,15 +173,19 @@
     </figure>
 
     <figure class="panel chart-card">
-      <figcaption><h3>Slowest Jobs</h3><p class="chart-sub">Median run time; the 90th percentile is in the tooltip and table.</p></figcaption>
-      <div class="chart" data-chart="bars" data-series="1" data-format="duration" role="img" aria-label="Slowest jobs by median run time">
+      <figcaption><h3>Slowest Models</h3><p class="chart-sub">Median time to build; the 90th percentile is in the tooltip and table.</p></figcaption>
+      {% if t.slowest %}
+      <div class="chart" data-chart="bars" data-series="1" data-format="duration" data-counted="builds" role="img" aria-label="Slowest models by median time to build">
         <script type="application/json">{{ t.slowest|tojson }}</script>
       </div>
       <details class="chart-table"><summary>Show as a Table</summary>
-        <table class="data-table"><thead><tr><th>Job</th><th>Median</th><th>90th Percentile</th><th>Runs</th></tr></thead><tbody>
-          {% for j in t.slowest %}<tr><td><a href="/jobs/{{ j.id }}">{{ j.label }}</a></td><td data-label="Median">{{ j.value|duration }}</td><td data-label="90th percentile">{{ j.p90|duration }}</td><td data-label="Runs">{{ j.runs }}</td></tr>{% endfor %}
+        <table class="data-table"><thead><tr><th>Model</th><th>Median</th><th>90th Percentile</th><th>Builds</th></tr></thead><tbody>
+          {% for m in t.slowest %}<tr><td>{% if m.url %}<a href="{{ m.url }}">{{ m.label }}</a>{% else %}{{ m.label }}{% endif %}</td><td data-label="Median">{{ m.value|duration }}</td><td data-label="90th percentile">{{ m.p90|duration }}</td><td data-label="Builds">{{ m.runs }}</td></tr>{% endfor %}
         </tbody></table>
       </details>
+      {% else %}
+      <p class="muted">No models built.</p>
+      {% endif %}
     </figure>
   </div>
   {% endif %}

@@ -232,9 +232,7 @@ def test_node_detail_keeps_the_facts_and_drops_the_noise():
         "warn_if": "!= 0",
         "error_if": "!= 0",
     }
-    assert (
-        detail["timing"] == {"execute": 5.0} and "rows" not in detail
-    )  # A test's rows_affected isn't rows written.
+    assert detail["timing"] == {"execute": 5.0} and "rows" not in detail
 
     model = {
         "resource_type": "model",
@@ -253,14 +251,15 @@ def test_node_detail_keeps_the_facts_and_drops_the_noise():
         },
         model,
     )
-    assert built["rows"] == 42 and built["relation"] == "shop.main.a" and built["materialized"] == "table"
+    # dbt's DuckDB adapter reports 0 for every model; the worker counts the table after the step instead.
+    assert "rows" not in built and built["relation"] == "shop.main.a" and built["materialized"] == "table"
     assert (
         "sql" not in built
     )  # A passing model's SQL is in the repo; only tests and non-passing results keep theirs.
 
     failed = {"status": "error", "adapter_response": {"rows_affected": 0}, "compiled_code": "select bad"}
     broken = artifacts.node_detail(failed, model)
-    assert "rows" not in broken and broken["sql"] == "select bad"  # A failed model wrote nothing.
+    assert broken["sql"] == "select bad"
 
 
 def test_opening_a_result_loads_its_detail(app, admin, sql, keys):

@@ -318,6 +318,26 @@ def test_finished_results_replace_live_ones(worker, sql, keys):
     assert row == {"execution_time": 1.5, "message": "OK"}
 
 
+def test_rows_are_counted_in_the_tables_a_step_built(worker, sql, keys):
+    """dbt's DuckDB adapter says 0 rows for every model, so the worker counts each table it built."""
+    asked = []
+
+    def count_rows(token, relations, work_dir):
+        asked.append(relations)
+        return {r: 1234 for r in relations}
+
+    worker.count_rows = count_rows
+    run_id = runs.enqueue_job(sql, make_job(sql, make_env(sql, keys)), "manual")
+    worker.run_once()
+    nodes = sql.execute(
+        "select unique_id, detail->>'relation' as relation, (detail->>'rows')::bigint as rows from run_nodes"
+        " where run_id = %s and resource_type = 'model'",
+        (run_id,),
+    ).fetchall()
+    assert asked == [["analytics_prod.main.orders"]]
+    assert [n["rows"] for n in nodes] == [1234]
+
+
 def test_killed_step_keeps_what_finished(worker, sql, keys, repo):
     set_behaviour(repo, killed=True)
     run_id = runs.enqueue_job(sql, make_job(sql, make_env(sql, keys)), "manual")

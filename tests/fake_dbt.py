@@ -71,6 +71,8 @@ target = project_dir / "target"
                     "status": status,
                     "execution_time": 1.5,
                     "message": "OK",
+                    "relation_name": '"analytics_prod"."main"."orders"',
+                    "adapter_response": {"rows_affected": 0},
                 },
                 {"unique_id": "test.analytics.not_null_orders_id", "status": "pass", "execution_time": 0.2},
             ]

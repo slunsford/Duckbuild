@@ -29,8 +29,14 @@ def _slots(rows: list[dict[str, Any]]) -> dict[int, int | None]:
 
 
 def build(
-    conn: Conn, days: int, environment: str | None, project_id: int | None, today: date | None = None
+    conn: Conn,
+    days: int,
+    environment: str | None,
+    project_id: int | None,
+    today: date | None = None,
+    docs_prefix: str = "/docs/",
 ) -> dict[str, Any]:
+    """`docs_prefix` is where the project's docs sites are, so a model links to its page in its environment's."""
     today = today or datetime.now(UTC).date()
     start = today - timedelta(days=days - 1)
     since = datetime.combine(start, datetime.min.time(), UTC)
@@ -104,12 +110,9 @@ def build(
 
     jobs = conn.execute(
         "select j.id, j.name, e.name as environment_name, count(r.id) as runs,"
-        " count(r.id) filter (where r.status in ('failed', 'error', 'blocked')) as failures,"
-        " percentile_cont(0.5) within group (order by extract(epoch from r.finished_at - r.started_at))"
-        "   as median,"
-        " percentile_cont(0.9) within group (order by extract(epoch from r.finished_at - r.started_at)) as p90"
+        " count(r.id) filter (where r.status in ('failed', 'error', 'blocked')) as failures"
         " from runs r join jobs j on j.id = r.job_id join environments e on e.id = j.environment_id"
-        f" where r.status in {FINISHED} and r.finished_at >= %(since)s and r.started_at is not null{scope}"
+        f" where r.status in {FINISHED} and r.finished_at >= %(since)s{scope}"
         " group by j.id, j.name, e.name",
         params,
     ).fetchall()
@@ -117,7 +120,20 @@ def build(
         (lambda j: j["name"]) if env_id is not None else (lambda j: f"{j['name']} · {j['environment_name']}")
     )
     failures = sorted((j for j in jobs if j["failures"]), key=lambda j: (-j["failures"], j["name"]))[:10]
-    slowest = sorted(jobs, key=lambda j: (-(j["median"] or 0), j["name"]))[:10]
+    # Models by their median time to build, each in its environment: dev builds against other data than production.
+    models = conn.execute(
+        "select n.unique_id, e.name as environment_name, e.slug as environment_slug,"
+        " ds.environment_id is not null as has_docs, count(*) as runs,"
+        " percentile_cont(0.5) within group (order by n.execution_time) as median,"
+        " percentile_cont(0.9) within group (order by n.execution_time) as p90"
+        " from run_nodes n join runs r on r.id = n.run_id join environments e on e.id = r.environment_id"
+        " left join docs_sites ds on ds.environment_id = e.id and ds.pr_number is null"
+        " where n.resource_type = 'model' and n.status = 'success' and n.execution_time is not null"
+        f" and r.status in {FINISHED} and r.finished_at >= %(since)s{scope}"
+        " group by n.unique_id, e.id, e.name, e.slug, ds.environment_id"
+        " order by median desc, n.unique_id limit 10",
+        params,
+    ).fetchall()
 
     failed = sum(int(d["failed"]) for d in per_day)
     total = sum(int(d["success"]) for d in per_day) + failed
@@ -140,8 +156,19 @@ def build(
             {"id": j["id"], "label": label(j), "value": j["failures"], "runs": j["runs"]} for j in failures
         ],
         "slowest": [
-            {"id": j["id"], "label": label(j), "value": j["median"], "p90": j["p90"], "runs": j["runs"]}
-            for j in slowest
+            {
+                "label": m["unique_id"].rsplit(".", 1)[-1]
+                + ("" if env_id is not None else f" · {m['environment_name']}"),
+                "url": (
+                    f"{docs_prefix}{m['environment_slug']}/models/{m['unique_id'].rsplit('.', 1)[-1]}/"
+                    if m["has_docs"]
+                    else None
+                ),
+                "value": m["median"],
+                "p90": m["p90"],
+                "runs": m["runs"],
+            }
+            for m in models
         ],
         "totals": {
             "runs": total,
@@ -167,9 +194,12 @@ def utc(moment: datetime) -> datetime:
 
 
 def duration(seconds: float | None) -> str:
-    """38s, 4m, 1h 5m: seconds only under a minute, then to the nearest minute, never more than two units."""
+    """0.4s, 38s, 4m, 1h 5m: tenths of a second under ten, seconds under a minute, then to the nearest minute, never
+    more than two units."""
     if seconds is None:
         return "—"
+    if seconds < 9.95:
+        return f"{seconds:.1f}s"
     s = round(seconds)
     if s < 60:
         return f"{s}s"

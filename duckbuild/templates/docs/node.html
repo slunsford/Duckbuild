@@ -16,8 +16,9 @@
     <dt>Last {{ "Test" if r.kind == "source" else "Build" }}</dt>
     <dd>{{ result_chip(r.result) }} {{ datetime(r.result.finished_at) }}{% if r.result.run_id and ctx.can("operator") %} · <a href="/runs/{{ r.result.run_id }}">Run #{{ r.result.run_id }}</a>{% endif %}</dd>
     {% endif %}
-    {% if r.result and r.result.rows is not none %}<dt>Rows</dt><dd>{{ "{:,}".format(r.result.rows) }} in the last build</dd>{% endif %}
-    {% if v.row_count is not none %}<dt>Row Count</dt><dd>{{ v.row_count }}</dd>{% endif %}
+    {% if r.result and r.result.seconds is number and r.kind != "source" %}<dt>Run Time</dt><dd>{{ r.result.seconds|duration }}</dd>{% endif %}
+    {% set rows = r.result.rows if r.result and r.result.rows is not none else v.row_count %}
+    {% if rows is not none %}<dt>Rows</dt><dd>{{ "{:,}".format(rows) }}</dd>{% endif %}
     {% if r.layer %}<dt>Layer</dt><dd>{{ r.layer|capitalize }} <span class="muted">· {{ layer_from[r.layer_from] }}</span></dd>{% endif %}
     {% if v.materialized %}<dt>Materialized</dt><dd>{{ v.materialized }}</dd>{% endif %}
     {% if v.loader %}<dt>Loader</dt><dd>{{ v.loader }}</dd>{% endif %}

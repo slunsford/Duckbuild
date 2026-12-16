@@ -7,6 +7,14 @@ from tests.test_worker import make_env, make_job
 TODAY = date(2026, 11, 17)
 
 
+def built(sql, run_id, model, seconds, status="success"):
+    sql.execute(
+        "insert into run_nodes (run_id, step, unique_id, resource_type, status, execution_time)"
+        " values (%s, 1, %s, 'model', %s, %s)",
+        (run_id, f"model.analytics.{model}", status, seconds),
+    )
+
+
 def finished(sql, job_id, status, day_offset, seconds):
     run_id = runs.enqueue_job(sql, job_id, "manual")
     end = datetime.combine(TODAY - timedelta(days=day_offset), datetime.min.time(), UTC) + timedelta(hours=12)
@@ -25,11 +33,15 @@ def test_trends(sql, keys):
     prod, staging = make_env(sql, keys), make_env(sql, keys, slug="staging")
     nightly, hourly = make_job(sql, prod), make_job(sql, prod, name="Hourly")
     other = make_job(sql, staging, name="Staging build")
-    finished(sql, nightly, "success", 0, 600)
-    finished(sql, nightly, "failed", 0, 120)
+    first = finished(sql, nightly, "success", 0, 600)
+    second = finished(sql, nightly, "failed", 0, 120)
+    built(sql, first, "orders", 40.0)
+    built(sql, first, "customers", 0.4)
+    built(sql, second, "orders", 20.0)
+    built(sql, second, "customers", 9.0, status="error")  # A failed build says nothing of how long one takes.
     finished(sql, hourly, "success", 1, 60)
     finished(sql, hourly, "error", 2, 30)
-    finished(sql, other, "success", 1, 300)
+    built(sql, finished(sql, other, "success", 1, 300), "orders", 5.0)
     finished(sql, other, "cancelled", 1, 999)  # Not counted.
     finished(sql, other, "success", 40, 300)  # Outside the range.
 
@@ -44,11 +56,23 @@ def test_trends(sql, keys):
     assert t["run_time_rows"][0]["day"] == "2026-11-17"
 
     assert [(f["label"], f["value"]) for f in t["failures"]] == [("Hourly · Prod", 1), ("Nightly · Prod", 1)]
-    assert t["slowest"][0]["label"] == "Nightly · Prod" and t["slowest"][0]["value"] == 360
+    # Models by median time to build, each in its own environment; no docs site yet, so no link.
+    assert [(m["label"], m["value"], m["p90"], m["runs"]) for m in t["slowest"]] == [
+        ("orders · Prod", 30.0, 38.0, 2),
+        ("orders · Staging", 5.0, 5.0, 1),
+        ("customers · Prod", 0.4, 0.4, 1),
+    ]
+    assert t["slowest"][0]["url"] is None
 
     scoped = trends.build(sql, 7, "staging", project(sql), today=TODAY)
     assert scoped["run_time_by"] == "job" and [s["name"] for s in scoped["run_time"]] == ["Staging build"]
     assert scoped["totals"]["runs"] == 1 and scoped["failures"] == []
+    assert [m["label"] for m in scoped["slowest"]] == ["orders"]
+    sql.execute(
+        "insert into docs_sites (environment_id, build) select id, 'b1' from environments where slug = 'staging'"
+    )
+    linked = trends.build(sql, 7, "staging", project(sql), today=TODAY, docs_prefix="/docs/")
+    assert linked["slowest"][0]["url"] == "/docs/staging/models/orders/"
 
 
 def test_run_time_tile_counts_dbt_unless_another_kind_is_picked(sql, keys):
@@ -68,8 +92,11 @@ def test_run_time_tile_counts_dbt_unless_another_kind_is_picked(sql, keys):
 
 
 def test_duration_format():
-    assert [trends.duration(s) for s in (None, 38, 252, 3570, 3600, 3900, 5532)] == [
+    assert [trends.duration(s) for s in (None, 0.42, 6.58, 9.96, 38, 252, 3570, 3600, 3900, 5532)] == [
         "—",
+        "0.4s",
+        "6.6s",
+        "10s",
         "38s",
         "4m",
         "1h",

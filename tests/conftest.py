@@ -182,4 +182,5 @@ def worker(settings, keys, tmp_path, repo, sql) -> Worker:
     w.prepare_account = (
         lambda token, target_database, attachments, work_dir: []
     )  # Never reach MotherDuck in tests.
+    w.count_rows = lambda token, relations, work_dir: {}
     return w

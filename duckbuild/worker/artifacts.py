@@ -120,14 +120,7 @@ def node_detail(result: dict[str, Any], node: dict[str, Any] | None) -> dict[str
     )
     if relation:
         detail["relation"] = relation.replace('"', "")
-    rows = (result.get("adapter_response") or {}).get("rows_affected")
-    if (
-        isinstance(rows, int)
-        and rows >= 0
-        and status == "success"
-        and (node or {}).get("resource_type") != "test"
-    ):
-        detail["rows"] = rows
+    # Rows aren't dbt's: its DuckDB adapter reports none for a model, so the worker counts each table it built.
     if timing := _seconds(result.get("timing")):
         detail["timing"] = timing
     keep_sql = (node or {}).get("resource_type") == "test" or status not in GOOD

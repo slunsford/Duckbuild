@@ -71,6 +71,7 @@ def _bar(x: float, y: float) -> str:
         f"A{outer} {outer} 0 0 1 {left:g} {bottom - outer:g}Z"
     )
 
+
 COLUMN_GAP = 48
 ROW_GAP = 12
 PAD = 2
@@ -301,8 +302,7 @@ def draw(
         )
         node = [
             f'<rect class="graph-box" x="{x:g}" y="{y:g}" width="{widths[box.column]}" height="{HEIGHT}" rx="{RADIUS}"/>',
-            f'<path class="graph-status status-{box.status}" d="{_bar(x, y)}"/>' if box.kind
-            else "",
+            f'<path class="graph-status status-{box.status}" d="{_bar(x, y)}"/>' if box.kind else "",
             f'<text class="graph-title" x="{x + TEXT_LEFT:g}" y="{y + (19 if box.kind else 27):g}">{escape(title)}</text>',
             f'<text class="graph-kind" x="{x + TEXT_LEFT:g}" y="{y + 34:g}">{escape(box.kind)}</text>'
             if box.kind

@@ -23,7 +23,8 @@ function svgEl(name, attrs = {}, parent = null) {
 
 function formatDuration(seconds) {
   if (seconds == null) return "—";
-  // Matches trends.duration: seconds only under a minute, then the nearest minute, never more than two units.
+  // Matches trends.duration: tenths under ten seconds, seconds under a minute, then the nearest minute, never more than two units.
+  if (seconds < 9.95) return `${seconds.toFixed(1)}s`;
   const s = Math.round(seconds);
   if (s < 60) return `${s}s`;
   const total = Math.round(s / 60);
@@ -334,7 +335,9 @@ function bars(container, items) {
   svgEl("line", { x1: left, x2: left, y1: 0, y2: height, class: "chart-baseline" }, svg);
 
   items.forEach((item, i) => {
-    const group = svgEl("g", { class: "chart-mark-group" }, svg);
+    // A row with a page of its own, such as a model's in the docs, links to it.
+    const holder = item.url ? svgEl("a", { href: item.url, class: "chart-link", "aria-label": item.label }, svg) : svg;
+    const group = svgEl("g", { class: "chart-mark-group" }, holder);
     const cy = i * rowHeight + rowHeight / 2 + 2;
     const name = svgEl("text", { x: 0, y: cy, class: "chart-category-label", "dominant-baseline": "middle" }, group);
     name.textContent = truncate(item.label, labelWidth - 12, container);
@@ -347,7 +350,7 @@ function bars(container, items) {
       group.classList.add("is-hover");
       const rows = [{ series: container.dataset.series, value: format(item.value), label: kind === "duration" ? "median" : "failed runs" }];
       if (item.p90 != null) rows.push({ value: formatDuration(item.p90), label: "90th percentile" });
-      rows.push({ value: formatCount(item.runs), label: "runs" });
+      rows.push({ value: formatCount(item.runs), label: container.dataset.counted || "runs" });
       tooltip.show(event.clientX, event.clientY, item.label, rows);
     });
     hit.addEventListener("pointerleave", () => {

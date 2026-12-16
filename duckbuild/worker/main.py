@@ -71,6 +71,7 @@ from duckbuild.worker.motherduck import (
     CREATED,
     attach_share,
     check_account,
+    count_rows,
     drop_pr_database,
     drop_pr_schemas,
     prepare_account,
@@ -148,6 +149,7 @@ class DbtSteps:
         self.project, self.run_dir = project, run_dir
         self.log, self.heartbeat = log_writer, heartbeat
         self.token: str | None = None
+        self.online = False
         self.project_dir = run_dir
         self.dest = artifacts.run_artifacts_dir(worker.settings.artifacts_dir, run["id"])
         self.base: list[str] = []
@@ -259,6 +261,7 @@ class DbtSteps:
         ]
         self.state_args = self.worker._state_args(self.conn, self.run, self.log)
         self.child_env = self.worker._child_env(self.run_dir, self.token if online else None)
+        self.online = online
 
     def write_profile(self) -> Path:
         """Write what the run's steps read and where they build. Returns its directory."""
@@ -311,9 +314,42 @@ class DbtSteps:
             position,
             manifest=self.dest / "manifest.json",
         )
+        self.count_built_rows(position)
         status = "cancelled" if cancelled else {0: "success", 1: "failed"}.get(exit_code, "error")
         self.ran.append((args[0], status == "success"))
         return status, exit_code, error
+
+    def count_built_rows(self, position: int) -> None:
+        """Record how many rows each table the step built has. dbt's DuckDB adapter reports none for a model it
+        builds, so they're counted in MotherDuck. Views aren't: counting one runs it."""
+        if not (self.online and self.token):
+            return
+        built = self.conn.execute(
+            "select unique_id, detail->>'relation' as relation from run_nodes"
+            " where run_id = %s and step = %s and status = 'success'"
+            " and resource_type in ('model', 'seed', 'snapshot') and detail ? 'relation'"
+            " and coalesce(detail->>'materialized', '') not in ('view', 'ephemeral')",
+            (self.run["id"], position),
+        ).fetchall()
+        if not built:
+            return
+        try:
+            counts = self.worker.count_rows(
+                self.token, sorted({b["relation"] for b in built}), self.worker.settings.work_dir
+            )
+        except RunError as e:
+            self.log.write(f"Couldn't count the rows in the tables this step built: {e}")
+            return
+        with self.conn.cursor() as cur:
+            cur.executemany(
+                "update run_nodes set detail = jsonb_set(detail, '{rows}', to_jsonb(%s::bigint))"
+                " where run_id = %s and step = %s and unique_id = %s",
+                [
+                    (counts[b["relation"]], self.run["id"], position, b["unique_id"])
+                    for b in built
+                    if b["relation"] in counts
+                ],
+            )
 
 
 class Worker:
@@ -331,6 +367,7 @@ class Worker:
         self.read_account = read_account
         self.check_account = check_account
         self.read_relations = read_relations
+        self.count_rows = count_rows
         self.run_statements = run_statements
         self.share_url = share_url
         self.run_diff = data_diff.run_diff

@@ -168,7 +168,13 @@ def dashboard(ctx: Viewer, range: int = 30, environment: str | None = None) -> R
         upcoming=upcoming,
         stale=stale_environments(conn, ctx.project_id, datetime.now(UTC)),
         recent_runs=recent,
-        trends=trends.build(conn, days, environment or None, ctx.project_id),
+        trends=trends.build(
+            conn,
+            days,
+            environment or None,
+            ctx.project_id,
+            docs_prefix="/docs/" if len(ctx.projects) == 1 else f"/docs/{ctx.project['slug']}/",
+        ),
         trend_ranges=trends.RANGES,
         trend_environment=environment or "",
         environment_options=conn.execute(

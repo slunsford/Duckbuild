@@ -346,6 +346,32 @@ def read_relations(token: str, schemas: list[list[str]], work_dir: Path) -> list
     return out
 
 
+def count_rows(token: str, relations: list[str], work_dir: Path) -> dict[str, int]:
+    """How many rows each table has, by its dotted name. One that can't be counted is left out."""
+    if not relations:
+        return {}
+
+    def quoted(relation: str) -> str:
+        return ".".join(_quote(part) for part in relation.split(".", 2))
+
+    counts: dict[str, int] = {}
+    with connect(token, work_dir) as conn:
+        try:
+            sql = " union all ".join(f"select ?, count(*) from {quoted(r)}" for r in relations)
+            return {name: n for name, n in conn.execute(sql, relations).fetchall()}
+        except duckdb.Error:
+            pass
+        # One that's gone or can't be read spoils the whole query, so each of the rest is counted on its own.
+        for relation in relations:
+            try:
+                row = conn.execute(f"select count(*) from {quoted(relation)}").fetchone()
+            except duckdb.Error:
+                continue
+            if row:
+                counts[relation] = row[0]
+    return counts
+
+
 def run_statements(token: str, statements: list[str], work_dir: Path) -> None:
     """Run a reconcile operation's SQL as the token's account."""
     with connect(token, work_dir) as conn:

@@ -10,7 +10,7 @@
   {% if where %}<dt>Row Filter</dt><dd><code>{{ where }}</code></dd>{% endif %}
   {% if d.materialized %}<dt>Built As</dt><dd>{{ d.materialized }}</dd>{% endif %}
   {% if d.relation %}<dt>Relation</dt><dd><code>{{ d.relation }}</code></dd>{% endif %}
-  {% if d.rows is defined %}<dt>Rows Written</dt><dd>{{ "{:,}".format(d.rows) }}</dd>{% endif %}
+  {% if d.rows is defined %}<dt>Rows</dt><dd>{{ "{:,}".format(d.rows) }}</dd>{% endif %}
   {% if d.description %}<dt>Description</dt><dd>{{ d.description }}</dd>{% endif %}
   {% if depends_on %}<dt>Built From</dt><dd>{% for name in depends_on %}<code>{{ name }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
   {% if timing %}<dt>Timing</dt><dd>{{ timing }}</dd>{% endif %}

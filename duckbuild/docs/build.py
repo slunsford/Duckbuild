@@ -70,7 +70,7 @@ BAD = {"error", "fail", "runtime error"}
 @dataclass
 class Inputs:
     manifest: dict[str, Any]
-    # The latest result per node: {unique_id: {"status", "finished_at", "rows", "run_id"}}.
+    # The latest result per node: {unique_id: {"status", "finished_at", "rows", "execution_time", "run_id"}}.
     results: dict[str, dict[str, Any]] = field(default_factory=dict)
     catalog: dict[str, Any] | None = None
     pages_dir: Path | None = None
@@ -485,6 +485,7 @@ def _result(result: dict[str, Any] | None) -> dict[str, Any] | None:
         "status": result.get("status"),
         "finished_at": finished.isoformat() if isinstance(finished, datetime) else finished,
         "rows": result.get("rows"),
+        "seconds": result.get("execution_time"),
         "run_id": result.get("run_id"),
     }
 

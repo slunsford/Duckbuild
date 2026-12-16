@@ -194,6 +194,15 @@ form.header-actions {
   .chart-crosshair { stroke: var(--text-muted); stroke-width: 1; shape-rendering: crispEdges; }
   .chart-hit { fill: transparent; }
   .chart-mark-group.is-hover .chart-mark { filter: brightness(1.12); }
+  .chart-link {
+    cursor: pointer;
+    /* Only the name is underlined on hover: an underline on the link would run under its value too. */
+    &, &:hover { text-decoration: none; }
+    &:hover .chart-category-label { text-decoration: underline; }
+
+    .chart-category-label { fill: var(--accent-strong); }
+    &:focus-visible { outline: 2px solid var(--accent-mark); outline-offset: 2px; }
+  }
 }
 
 .chart-table {
