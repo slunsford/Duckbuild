@@ -1,7 +1,7 @@
 {% from "_macros.html" import check_status, datetime %}
 {% set state = check|github_check %}
 <div class="check-result" id="github-check" aria-live="polite"
-     {% if state == "checking" %}hx-get="/admin/github/check" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+     {% if state == "checking" %}hx-get="/admin/github/check" hx-trigger="every 2s" hx-swap="morph"{% endif %}>
   <p class="check-summary">
     {{ check_status(state) }}
     {% if state == "checking" %}Signing in to GitHub as the app…

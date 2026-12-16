@@ -3,7 +3,7 @@
 // ran at once, and a bar never moves once placed. Each dbt step is its own stretch of the axis, in order, so time
 // spent between steps (installing packages, waiting on flights) isn't drawn.
 //
-// The data is JSON in the panel (web/timeline.py). While the run goes, each poll swaps in a fresh panel, and bars
+// The data is JSON in the panel (web/timeline.py). While the run goes, each poll hands the chart new data, and bars
 // still running grow toward now between polls. Uses charts.js's svgEl, tooltip and formatting helpers.
 (() => {
   const LANE = 24;
@@ -157,6 +157,8 @@
   }
 
   attach(document);
+  // A poll morphs the panel in place and hands the chart its new data (morph.js).
+  document.addEventListener("timeline:data", (event) => render(event.target));
   document.addEventListener("htmx:load", (event) => {
     if (event.target.id === "timeline") attach(event.target);
   });

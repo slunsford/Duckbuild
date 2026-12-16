@@ -9,7 +9,7 @@
   ("Run #" ~ run.id, "/runs/" ~ run.id),
   (flight_run.name, None),
 ]) }}
-<div id="flight-run" data-live {% if not finished %}hx-get="/runs/{{ run.id }}/flights/{{ flight_run.id }}" hx-trigger="every 2s" hx-select="#flight-run" hx-target="this" hx-swap="outerHTML"{% endif %}>
+<div id="flight-run" data-live {% if not finished %}hx-get="/runs/{{ run.id }}/flights/{{ flight_run.id }}" hx-trigger="every 2s" hx-select="#flight-run" hx-target="this" hx-swap="morph"{% endif %}>
 <header class="page-header">
   <div>
     <h1>{{ flight_run.name }} {{ flight_status(status) }}</h1>

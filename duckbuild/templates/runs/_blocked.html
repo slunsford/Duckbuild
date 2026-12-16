@@ -11,7 +11,7 @@
 {% set plan = blocked.plan %}
 {% set shown_outcomes = blocked.state in ("applying", "applied", "failed") %}
 <section id="blocked" class="panel reconcile-plan blocked-run" aria-live="polite"
-  {% if blocked.active %}hx-get="/runs/{{ run.id }}/fix" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+  {% if blocked.active %}hx-get="/runs/{{ run.id }}/fix" hx-trigger="every 2s" hx-swap="morph"{% endif %}>
   <h2>Blocking Issues</h2>
   <p class="run-error form-error" role="alert">{{ run.error }}</p>
 

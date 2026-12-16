@@ -142,7 +142,7 @@
   <h2>MotherDuck Tokens</h2>
   <p class="panel-intro">Used only to create your own development databases, when you ask.</p>
   {% if motherduck_tokens %}
-  <table class="data-table" id="motherduck-tokens"{% if motherduck_tokens|selectattr("state", "equalto", "checking")|list %} hx-get="/account" hx-trigger="every 2s" hx-select="#motherduck-tokens" hx-swap="outerHTML"{% endif %}>
+  <table class="data-table" id="motherduck-tokens"{% if motherduck_tokens|selectattr("state", "equalto", "checking")|list %} hx-get="/account" hx-trigger="every 2s" hx-select="#motherduck-tokens" hx-swap="morph"{% endif %}>
     <thead><tr><th>Token</th><th>Account</th>{% if ctx.projects|length > 1 %}<th>Projects</th>{% endif %}<th>Added</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
     <tbody>
       {% for t in motherduck_tokens %}

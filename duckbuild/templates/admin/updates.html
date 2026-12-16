@@ -10,7 +10,7 @@
 {% for version in dbt_pinned %}{% set d = dbt_installs.get(version) %}{% if not d or d.status not in ("installed", "failed") %}{% set dbt.busy = True %}{% endif %}{% endfor %}
 {# A branch build's version ends in its commit: main · 3f2a9c1. #}
 {% macro build(version) %}{% set name, dot, sha = (version or "unknown").partition(" · ") %}{{ name }}{% if sha %} · <code>{{ sha }}</code>{% endif %}{% endmacro %}
-{% macro poll(id, busy, update=None) %}{% if busy %}hx-get="/admin/updates{% if update %}?installing={{ update.id }}{% endif %}" hx-trigger="every 3s" hx-select="#{{ id }}" hx-target="this" hx-swap="outerHTML"{% endif %}{% endmacro %}
+{% macro poll(id, busy, update=None) %}{% if busy %}hx-get="/admin/updates{% if update %}?installing={{ update.id }}{% endif %}" hx-trigger="every 3s" hx-select="#{{ id }}" hx-target="this" hx-swap="morph"{% endif %}{% endmacro %}
 
 <section class="panel update-version" id="version" {{ poll("version", version_busy, active) }}>
   <h2>Version</h2>

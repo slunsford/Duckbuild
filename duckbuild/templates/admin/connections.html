@@ -7,7 +7,7 @@
 <p class="page-intro">A connection is a MotherDuck account and its token. Any environment in any project can use one, so several projects can share an organization's account, and projects can run in different organizations.</p>
 <p><a class="button button-primary" href="/admin/connections/new"><i class="fa-solid fa-plus" aria-hidden="true"></i>New Connection</a></p>
 {% if rows %}
-<table class="data-table" id="connections" {% if rows|map("connection_check")|select("eq", "checking")|list %}hx-get="/admin/connections" hx-trigger="every 2s" hx-select="#connections" hx-swap="outerHTML"{% endif %}>
+<table class="data-table" id="connections" {% if rows|map("connection_check")|select("eq", "checking")|list %}hx-get="/admin/connections" hx-trigger="every 2s" hx-select="#connections" hx-swap="morph"{% endif %}>
   <thead><tr><th>Connection</th><th>Organization</th><th>Username</th><th>Token</th><th>Environments</th></tr></thead>
   <tbody>
     {% for c in rows %}

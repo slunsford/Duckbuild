@@ -62,7 +62,7 @@ def test_run_page_shows_the_timeline(admin, sql, keys):
 
     started(sql, run_id, "model.shop.orders", 0)
     poll = browser.get(f"/runs/{run_id}/log?after=0&results_seen=0").text
-    assert 'id="timeline" hx-swap-oob="outerHTML"' in poll and "model.shop.orders" in poll
+    assert 'id="timeline" hx-swap-oob="morph"' in poll and "model.shop.orders" in poll
 
     node(sql, run_id, "model.shop.orders", 0, 6)
     sql.execute("update runs set status = 'success', finished_at = now() where id = %s", (run_id,))

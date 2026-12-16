@@ -21,14 +21,14 @@
       <span class="result-time">{% if n.execution_time is not none %}{{ "%.1f"|format(n.execution_time) }}s{% endif %}</span>
       <span class="result-note" title="{{ n.note }}">{{ n.note }}</span>
     </summary>
-    <div class="result-detail" hx-get="/runs/{{ run_id }}/results/detail?step={{ n.step }}&amp;node={{ n.unique_id|urlencode }}"
+    <div class="result-detail" data-morph="keep" hx-get="/runs/{{ run_id }}/results/detail?step={{ n.step }}&amp;node={{ n.unique_id|urlencode }}"
          hx-trigger="toggle from:closest details once" hx-swap="innerHTML"><p class="muted">Loading…</p></div>
   </details>
   {% endfor %}
 </div>
 {% endmacro %}
 {# While a run goes, the live log's poll swaps this panel for a fresh one as results come in (oob). #}
-<section class="panel results" id="results"{% if oob %} hx-swap-oob="outerHTML"{% endif %}>
+<section class="panel results" id="results"{% if oob %} hx-swap-oob="morph"{% endif %}>
   <h2>Results <span class="result-total">{% if progress %}{{ progress.done }}/{{ progress.total }}{% else %}{{ result_total }}{% endif %}</span></h2>
   {% if progress %}<div class="result-progress" role="progressbar" aria-label="Progress" aria-valuenow="{{ progress.done }}" aria-valuemin="0" aria-valuemax="{{ progress.total }}"><span style="width: {{ "%.2f"|format(100 * progress.done / progress.total) }}%"></span></div>{% endif %}
   <div class="result-groups">

@@ -82,6 +82,8 @@
   {#- Swap 422 responses too, so htmx forms can show their validation errors. #}
   <meta name="htmx-config" content='{"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},{"code":"422","swap":true},{"code":"[45]..","swap":false,"error":true}]}'>
   <script src="{{ asset('vendor/htmx.min.js') }}" defer></script>
+  <script src="{{ asset('vendor/idiomorph-ext.min.js') }}" defer></script>
+  <script src="{{ asset('js/morph.js') }}" defer></script>
   <script src="{{ asset('js/passkeys.js') }}" defer></script>
   <script src="{{ asset('js/forms.js') }}" defer></script>
   <script src="{{ asset('js/field-check.js') }}" defer></script>
@@ -112,7 +114,7 @@
   <script src="{{ asset('js/save-bar.js') }}" defer></script>
   <script src="{{ asset('js/save-on-change.js') }}" defer></script>
 </head>
-<body class="{{ 'has-sidebar' if user else 'no-sidebar' }}{{ ' has-section' if section_nav }}">
+<body hx-ext="morph" class="{{ 'has-sidebar' if user else 'no-sidebar' }}{{ ' has-section' if section_nav }}">
   {% if user %}
   {#- Phones and narrow windows get a top bar (brand, project, search) and a tab bar along the bottom in place of the
       sidebar. Wide screens show the sidebar. #}

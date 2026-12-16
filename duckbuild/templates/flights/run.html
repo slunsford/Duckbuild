@@ -20,7 +20,7 @@
   (label, None),
 ]) }}
 {% endif %}
-<div id="flight-run" data-live {% if not finished %}hx-get="{{ request.url.path }}" hx-trigger="every 2s" hx-select="#flight-run" hx-target="this" hx-swap="outerHTML"{% endif %}>
+<div id="flight-run" data-live {% if not finished %}hx-get="{{ request.url.path }}" hx-trigger="every 2s" hx-select="#flight-run" hx-target="this" hx-swap="morph"{% endif %}>
 <header class="page-header">
   <div>
     <h1>{{ label }} {{ flight_status(run.status) }}</h1>

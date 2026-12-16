@@ -3,7 +3,7 @@
    dive_shares (routes_dives.share_states), share_env (the dives' environment, with project_slug), dives_dir (the project's), and here (this
    page's path, polled while a share is being made and returned to after sharing). #}
 {% from "_macros.html" import copy_field %}
-<section class="panel dive-shares" id="dive-shares" {% if dive_shares|selectattr("state", "equalto", "sharing")|list %}hx-get="{{ here }}" hx-trigger="every 2s" hx-select="#dive-shares" hx-target="this" hx-swap="outerHTML"{% endif %}>
+<section class="panel dive-shares" id="dive-shares" {% if dive_shares|selectattr("state", "equalto", "sharing")|list %}hx-get="{{ here }}" hx-trigger="every 2s" hx-select="#dive-shares" hx-target="this" hx-swap="morph"{% endif %}>
   <h2>Databases to Share</h2>
   <ul>
     {% for d in dive_shares %}

@@ -9,6 +9,8 @@ This product includes third-party material under its own terms:
   fonts under the SIL Open Font License 1.1 and code under the MIT License. See its LICENSE.txt.
 - Inter (https://rsms.me/inter), in duckbuild/static/vendor/inter, under the SIL Open Font License 1.1.
 - htmx (https://htmx.org), in duckbuild/static/vendor/htmx.min.js, under the BSD Zero-Clause License.
+- Idiomorph (https://github.com/bigskysoftware/idiomorph) 0.8.0 with its htmx extension, in
+  duckbuild/static/vendor/idiomorph-ext.min.js, under the BSD Zero-Clause License.
 - Passkey provider names and icons, in duckbuild/passkey_providers.json, from the community-sourced list at
   https://github.com/passkeydeveloper/passkey-authenticator-aaguids, which includes names from the FIDO Alliance
   Metadata Service (https://fidoalliance.org/metadata/). Product names and icons belong to their owners.

@@ -36,7 +36,7 @@
 </section>
 
 {% if env.raw_database or env_flights %}
-<section class="panel" id="flights" {% if env_flights|selectattr("delete_requested_by")|list %}hx-get="{{ env_url(env.project_slug, env.slug) }}" hx-trigger="every 5s" hx-select="#flights" hx-target="this" hx-swap="outerHTML"{% endif %}>
+<section class="panel" id="flights" {% if env_flights|selectattr("delete_requested_by")|list %}hx-get="{{ env_url(env.project_slug, env.slug) }}" hx-trigger="every 5s" hx-select="#flights" hx-target="this" hx-swap="morph"{% endif %}>
   <header class="panel-header">
     <h2>Flights</h2>
     {% if ctx.can("operator") %}<div class="header-actions">
@@ -82,7 +82,7 @@
 </section>
 {% endif %}
 {% if left_flights %}
-<section class="panel" id="moved-flights" {% if left_flights|selectattr("delete_requested_by")|list %}hx-get="{{ env_url(env.project_slug, env.slug) }}" hx-trigger="every 5s" hx-select="#moved-flights" hx-target="this" hx-swap="outerHTML"{% endif %}>
+<section class="panel" id="moved-flights" {% if left_flights|selectattr("delete_requested_by")|list %}hx-get="{{ env_url(env.project_slug, env.slug) }}" hx-trigger="every 5s" hx-select="#moved-flights" hx-target="this" hx-swap="morph"{% endif %}>
   <h2>Moved Flights</h2>
   <p class="panel-intro">Still in {{ env.connection_name }}'s account, without a schedule.</p>
   <table class="data-table">
@@ -184,7 +184,7 @@
   <table class="data-table">
     <tbody>
       {% for r in recent_runs %}
-      <tr>
+      <tr id="environment-run-{{ r.id }}">
         <td class="card-head"><a href="/runs/{{ r.id }}">#{{ r.id }}</a></td>
         <td class="card-head">{{ run_status(r.status) }}</td>
         <td>{{ r|run_label }}</td>
@@ -210,7 +210,7 @@
   <table class="data-table">
     <tbody>
       {% for t in recent_tasks %}
-      <tr>
+      <tr id="environment-task-{{ t.id }}">
         <td class="card-head"><a href="/tasks/{{ t.id }}">#{{ t.id }}</a></td>
         <td class="card-head">{{ run_status(t.status) }}</td>
         <td>{{ t|task_name }}{% if t.pr_number %} <span class="muted">· #{{ t.pr_number }}</span>{% endif %}</td>

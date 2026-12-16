@@ -3,7 +3,7 @@
 {% from "_status.html" import run_status, run_trigger %}
 {% block title %}{{ job.name }}{% endblock %}
 {% macro run_row(r) %}
-      <tr>
+      <tr id="job-run-{{ r.id }}">
         <td class="card-head"><a href="/runs/{{ r.id }}">#{{ r.id }}</a></td>
         <td class="card-head">{{ run_status(r.status) }}</td>
         <td data-label="Commit">{% if r.git_sha %}{{ commit(r) }}{% endif %}</td>

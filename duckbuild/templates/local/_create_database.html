@@ -5,7 +5,7 @@
 {% set url = "/projects/" ~ local_project.slug %}
 {% set pending = latest and latest.state == "checking" %}
 <div class="create-database" id="create-database" aria-live="polite"
-     {% if pending %}hx-get="{{ url }}/create-database" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+     {% if pending %}hx-get="{{ url }}/create-database" hx-trigger="every 2s" hx-swap="morph"{% endif %}>
   {% if create.tokens %}
   <form method="post" action="{{ url }}/create-database" hx-post="{{ url }}/create-database" hx-target="#create-database" hx-swap="outerHTML">
     {% if create.tokens|length > 1 %}

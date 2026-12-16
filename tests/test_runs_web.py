@@ -58,9 +58,7 @@ def test_jobs_and_runs_ui(app, admin, sql):
         (run["id"],),
     )
     update = browser.get(f"{run_path}/log?after=1&results_seen=0", headers={"HX-Request": "true"}).text
-    assert (
-        'id="results" hx-swap-oob="outerHTML"' in update and "orders" in update and "results_seen=1" in update
-    )
+    assert 'id="results" hx-swap-oob="morph"' in update and "orders" in update and "results_seen=1" in update
     update = browser.get(f"{run_path}/log?after=1&results_seen=1", headers={"HX-Request": "true"}).text
     assert 'id="results"' not in update and "results_seen=1" in update
 

@@ -1,8 +1,8 @@
 {#- When each dbt node ran, packed into lanes as the threads ran them; timeline.js draws it from the JSON. While the run
-    goes, every poll swaps in a fresh copy (oob). Every node is also a row under Results. -#}
+    goes, every poll morphs in a fresh copy (oob), and the chart takes its new data (morph.js). Every node is also a row under Results. -#}
 {%- set types = timeline.nodes|map(attribute="type")|unique|list %}
 {%- set statuses = timeline.nodes|map(attribute="status")|unique|list %}
-<section class="panel timeline" id="timeline"{% if oob %} hx-swap-oob="outerHTML"{% endif %}>
+<section class="panel timeline" id="timeline"{% if oob %} hx-swap-oob="morph"{% endif %}>
   <h2>Timeline</h2>
   <ul class="chart-legend">
     {% if "model" in types %}<li><span class="key key-rect series-1"></span>Model</li>{% endif %}

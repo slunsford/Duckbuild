@@ -121,7 +121,7 @@
     as its tab comes back into view. It doesn't poll while the tab is hidden. With `filtered`, it gives way to the filter
     form that targets it, which syncs on the page with `hx-sync="closest main:replace"`. -#}
 {% macro live_region(id, url, active=False, filtered=False) -%}
-id="{{ id }}" hx-get="{{ url }}" hx-trigger="every {{ '5s' if active else '15s' }} [document.visibilityState == 'visible'], visibilitychange[document.visibilityState == 'visible'] from:document" hx-select="#{{ id }}" hx-target="this" hx-swap="outerHTML"{% if filtered %} hx-sync="closest main:abort"{% endif %}
+id="{{ id }}" hx-get="{{ url }}" hx-trigger="every {{ '5s' if active else '15s' }} [document.visibilityState == 'visible'], visibilitychange[document.visibilityState == 'visible'] from:document" hx-select="#{{ id }}" hx-target="this" hx-swap="morph"{% if filtered %} hx-sync="closest main:abort"{% endif %}
 {%- endmacro %}
 
 {#- A commit's short hash, linked to its page in the repository when the repository has a web address. -#}

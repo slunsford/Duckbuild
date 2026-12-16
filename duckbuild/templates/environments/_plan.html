@@ -57,7 +57,7 @@
   {% endif %}
 </li>
 {%- endmacro %}
-<div id="plan" class="reconcile-plan" {% if in_progress %}hx-get="{{ page }}/plan" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %} aria-live="polite">
+<div id="plan" class="reconcile-plan" {% if in_progress %}hx-get="{{ page }}/plan" hx-trigger="every 2s" hx-swap="morph"{% endif %} aria-live="polite">
   {% if notice in notices %}<p class="notice-line" role="status">{{ notices[notice] }}</p>{% endif %}
 
   {% if not environments %}

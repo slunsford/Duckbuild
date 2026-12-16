@@ -1,7 +1,7 @@
 {% from "_macros.html" import check_status, datetime %}
 {% set state = connection|connection_check %}
 <div class="check-result" id="connection-check" aria-live="polite"
-     {% if state == "checking" %}hx-get="/admin/connections/{{ connection.id }}/check" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+     {% if state == "checking" %}hx-get="/admin/connections/{{ connection.id }}/check" hx-trigger="every 2s" hx-swap="morph"{% endif %}>
   <p class="check-summary">
     {{ check_status(state) }}
     {% if state == "valid" %}Signed in as <code>{{ connection.checked_as }}</code> · {{ connection.checked_databases }} database{{ "" if connection.checked_databases == 1 else "s" }} · {{ connection.checked_shares }} share{{ "" if connection.checked_shares == 1 else "s" }} shared with it

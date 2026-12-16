@@ -1,6 +1,6 @@
 {# The flights a run ran or waited for, or a pull request's flights whose earlier run still stands. #}
 {% from "_status.html" import flight_status %}
-<section class="panel" id="flight-runs"{% if oob %} hx-swap-oob="true"{% endif %}>
+<section class="panel" id="flight-runs"{% if oob %} hx-swap-oob="morph"{% endif %}>
   <h2>Flight Runs</h2>
   <table class="data-table">
     <thead><tr><th>Flight</th><th>Status</th><th>Details</th></tr></thead>

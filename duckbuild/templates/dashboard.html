@@ -81,7 +81,7 @@
     <thead><tr><th>Run</th><th>Environment</th><th>Status</th><th>Finished</th></tr></thead>
     <tbody>
       {% for r in recent_runs %}
-      <tr>
+      <tr id="recent-run-{{ r.id }}">
         <td class="card-head"><a href="/runs/{{ r.id }}">#{{ r.id }}</a> {{ r|run_label }}</td>
         <td data-label="Environment"><a href="{{ env_url(r.project_slug, r.slug) }}">{{ r.environment_name }}</a></td>
         <td data-label="Status">{{ run_status(r.status) }}</td>

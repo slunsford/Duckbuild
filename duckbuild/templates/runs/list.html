@@ -41,7 +41,7 @@
   <thead><tr><th>Run</th><th>Status</th><th>Environment</th><th>Job</th><th>Commit</th><th>Queued</th><th>Duration</th></tr></thead>
   <tbody>
     {% for r in runs %}
-    <tr>
+    <tr id="run-row-{{ r.id }}">
       <td class="card-head"><a href="/runs/{{ r.id }}">#{{ r.id }}</a></td>
       <td class="card-head">{{ run_status(r.status) }}</td>
       <td data-label="Environment"><a href="{{ env_url(r.project_slug, r.slug) }}">{{ r.environment_name }}</a></td>

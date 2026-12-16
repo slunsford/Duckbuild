@@ -162,7 +162,7 @@
       {% if r.move %}
       <tr><td colspan="5" class="muted card-head">Moved from {{ r.move.from_environment }} to {{ r.move.to_environment }} {{ datetime(r.move.moved_at) }}</td></tr>
       {% else %}
-      <tr>
+      <tr id="flight-run-row-{{ r.id }}">
         <td class="card-head"><a href="{{ url }}/runs/{{ r.id }}">{% if r.run_number %}#{{ r.run_number }}{% else %}Starting{% endif %}</a></td>
         <td class="card-head">{{ flight_status(r.status) }}</td>
         <td data-label="Started">{{ flight_trigger(r) }} {{ datetime(r.started_at or r.created_at) }}</td>

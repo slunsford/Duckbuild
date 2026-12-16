@@ -1,94 +1,35 @@
 // The run page while it updates itself.
 //
 // The log starts scrolled to its end and stays pinned there as lines arrive, until someone scrolls up to read; scrolling
-// back to the end pins it again.
-//
-// The results panel is swapped for a fresh copy as results come in, which would close whatever someone had opened. Each
-// group and row has a data-key, so what someone opened or closed is remembered and put back on the new copy. A flight
-// run's page ([data-live]) is swapped whole, so its log also goes back to where it was scrolled.
+// back to the end pins it again. Polls morph the page in place (morph.js), so the log, the results someone opened and
+// the progress bar's squares all stay as they are; a log that arrives with a flight run's first poll is pinned then.
 (() => {
   const SLACK = 8; // Pixels from the end that still count as at the end.
+  const pinned = new WeakSet();
 
-  function pin(log, from) {
-    let pinned = !from || from.pinned;
+  function pin(log) {
+    if (pinned.has(log)) return;
+    pinned.add(log);
+    let atEndNow = true;
     const atEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight <= SLACK;
     const toEnd = () => {
       log.scrollTop = log.scrollHeight;
     };
     log.addEventListener("scroll", () => {
-      pinned = atEnd();
+      atEndNow = atEnd();
     });
     new MutationObserver(() => {
-      if (pinned) toEnd();
+      if (atEndNow) toEnd();
     }).observe(log, { childList: true, subtree: true, characterData: true });
-    if (pinned) toEnd();
-    else log.scrollTop = from.top;
-    log.scrollLeft = from ? from.left : 0;
+    toEnd();
     // Styles and fonts can still change the box's size; scroll again once they're in.
     window.addEventListener("load", () => {
-      if (pinned) toEnd();
+      if (atEndNow) toEnd();
     });
   }
 
-  const chosen = new Map(); // data-key → open, for what someone toggled themselves.
-
-  document.addEventListener(
-    "toggle",
-    (event) => {
-      const details = event.target;
-      if (!(details instanceof HTMLDetailsElement) || !details.dataset.key) return;
-      if (!details.closest("#results, [data-live]")) return;
-      chosen.set(details.dataset.key, details.open);
-    },
-    true,
-  );
-
-  function restore(panel) {
-    for (const details of panel.querySelectorAll("details[data-key]")) {
-      const open = chosen.get(details.dataset.key);
-      if (open !== undefined && details.open !== open) details.open = open;
-    }
-  }
-
-  // Swapping in a new progress bar would start its squares over, so the one on the page stays, takes the new one's
-  // values, and the rest of the panel is replaced around it.
-  document.addEventListener("htmx:oobBeforeSwap", (event) => {
-    const { target: panel, fragment } = event.detail;
-    if (panel.id !== "results") return;
-    const bar = panel.querySelector(".result-progress");
-    const fresh = fragment.querySelector(".result-progress");
-    if (!bar || !fresh) return;
-    event.detail.shouldSwap = false;
-    for (const { name, value } of fresh.attributes) bar.setAttribute(name, value);
-    bar.firstElementChild.style.width = fresh.firstElementChild.style.width;
-    for (const node of [...panel.childNodes]) if (node !== bar) node.remove();
-    const nodes = [...fresh.parentNode.childNodes];
-    const at = nodes.indexOf(fresh);
-    bar.before(...nodes.slice(0, at));
-    bar.after(...nodes.slice(at + 1));
-    htmx.process(panel);
-    restore(panel);
-  });
-
-  document.addEventListener("htmx:load", (event) => {
-    if (event.target.id === "results") restore(event.target);
-    if (event.target.matches("[data-live]")) {
-      restore(event.target);
-      for (const log of event.target.querySelectorAll(".run-log")) pin(log, scrolled);
-    }
-  });
-
-  let scrolled; // Where the log was before its page's latest swap.
-  document.addEventListener("htmx:beforeSwap", (event) => {
-    const log = event.target.matches("[data-live]") && event.target.querySelector(".run-log");
-    if (!log) return;
-    const pinned = log.scrollHeight - log.scrollTop - log.clientHeight <= SLACK;
-    scrolled = { pinned, top: log.scrollTop, left: log.scrollLeft };
-  });
-
-  function init() {
-    for (const log of document.querySelectorAll(".run-log")) pin(log);
-  }
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
-  else init();
+  const pinAll = (root) => root.querySelectorAll(".run-log").forEach(pin);
+  document.addEventListener("htmx:load", (event) => pinAll(event.target));
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => pinAll(document));
+  else pinAll(document);
 })();
