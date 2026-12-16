@@ -223,6 +223,30 @@
     }
   };
 
+  // Closing plays the stylesheet's fade out first (.is-closing), then closes; with reduced motion it closes at once.
+  const still = matchMedia("(prefers-reduced-motion: reduce)");
+  const shut = () => {
+    if (!dialog.open || dialog.classList.contains("is-closing")) return;
+    if (still.matches) return dialog.close();
+    dialog.classList.add("is-closing");
+    let timer;
+    const done = (e) => {
+      if (e && (e.target !== dialog || e.pseudoElement)) return;
+      clearTimeout(timer);
+      dialog.removeEventListener("animationend", done);
+      dialog.classList.remove("is-closing");
+      dialog.close();
+    };
+    dialog.addEventListener("animationend", done);
+    // In case the animation never runs (a hidden tab), it closes anyway.
+    timer = setTimeout(done, 300);
+  };
+  // Escape from anywhere in it, which would close it at once.
+  dialog.addEventListener("cancel", (e) => {
+    e.preventDefault();
+    shut();
+  });
+
   const open = () => {
     if (dialog.open) return;
     input.value = "";
@@ -235,7 +259,7 @@
   document.addEventListener("keydown", (e) => {
     if (e.key.toLowerCase() === "k" && (mac ? e.metaKey : e.ctrlKey) && !e.altKey && !e.shiftKey) {
       e.preventDefault();
-      if (dialog.open) dialog.close(); else open();
+      if (dialog.open) shut(); else open();
     }
   });
   document.addEventListener("click", (e) => {
@@ -287,7 +311,7 @@
     } else if (e.key === "Escape") {
       // A search field takes the first Escape to clear itself, so close the menu here instead.
       e.preventDefault();
-      dialog.close();
+      shut();
     } else if (e.key === "Enter" && active) {
       e.preventDefault();
       active.click();
@@ -346,6 +370,6 @@
   // A tap on the dimmed backdrop (the dialog itself, outside its content) closes it, as does following a link, which
   // may only open a form on the page showing (/admin/users#invite).
   dialog.addEventListener("click", (e) => {
-    if (e.target === dialog || e.target.closest("[data-palette-close], a.palette-item")) dialog.close();
+    if (e.target === dialog || e.target.closest("[data-palette-close], a.palette-item")) shut();
   });
 })();

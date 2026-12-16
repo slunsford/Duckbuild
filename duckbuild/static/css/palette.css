@@ -100,9 +100,19 @@ kbd {
   box-shadow: var(--shadow-lg), 0 0 0 1px rgb(0 0 0 / 0.02);
   overflow: hidden;
 
-  &[open] { display: flex; flex-direction: column; }
+  /* It and the dimmed page behind it fade and grow in, and back out when it closes (palette.js holds it open for
+     that while .is-closing). */
+  &[open] { display: flex; flex-direction: column; animation: palette-in 150ms ease-out; }
   &::backdrop { background: rgb(0 0 0 / 0.35); backdrop-filter: blur(2px); }
+  &[open]::backdrop { animation: palette-fade-in 150ms ease-out; }
+  &.is-closing { animation: palette-out 120ms ease-in forwards; }
+  &.is-closing::backdrop { animation: palette-fade-out 120ms ease-in forwards; }
 }
+@keyframes palette-in { from { opacity: 0; scale: 0.97; } }
+@keyframes palette-out { to { opacity: 0; scale: 0.97; } }
+@keyframes palette-fade-in { from { opacity: 0; } }
+@keyframes palette-fade-out { to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .palette, .palette::backdrop { animation: none !important; } }
 
 .palette-search {
   display: flex;
