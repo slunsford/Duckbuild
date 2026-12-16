@@ -20,6 +20,7 @@
 {% set columns = m|diff_columns if m.change == "compared" else [] %}
 <details class="diff-model diff-{{ m.change }}" id="diff-{{ m.name }}"{% if open %} open{% endif %}>
   <summary>
+    <i class="fa-solid fa-chevron-right summary-chevron" aria-hidden="true"></i>
     <span class="diff-name"><code title="{{ m.unique_id }}">{{ m.name }}</code></span>
     {% if m.change == "compared" %}
     <span class="diff-size">
@@ -119,7 +120,7 @@
   {% endfor %}
   {% if unchanged %}
   <details class="diff-unchanged">
-    <summary>{{ unchanged|length }} Unchanged{% if not unchanged|selectattr("raw")|list %} Model{{ "s" if unchanged|length != 1 }}{% endif %}</summary>
+    <summary><i class="fa-solid fa-chevron-right summary-chevron" aria-hidden="true"></i>{{ unchanged|length }} Unchanged{% if not unchanged|selectattr("raw")|list %} Model{{ "s" if unchanged|length != 1 }}{% endif %}</summary>
     {% for m in unchanged %}{{ model_row(m) }}{% endfor %}
   </details>
   {% endif %}

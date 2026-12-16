@@ -15,6 +15,7 @@
   {% for n in items %}
   <details class="result-row" data-key="row:{{ n.step }}:{{ n.unique_id }}">
     <summary class="result-line">
+      <i class="fa-solid fa-chevron-right summary-chevron" aria-hidden="true"></i>
       {% if show_type %}<span class="result-kind">{{ n.resource_type|replace('_', ' ') }}</span>{% endif %}
       <span class="result-name"><code title="{{ n.unique_id }}">{{ n.name }}</code>{% if n.repeated %}<span class="result-repeat">{% if n.step_command %}dbt {{ n.step_command }}{% else %}step {{ n.step }}{% endif %}</span>{% endif %}</span>
       {% if show_status %}<span class="node-status node-status-{{ n.status|replace(' ', '-') }}">{{ n.status }}</span>{% endif %}
@@ -35,6 +36,7 @@
     {% for b in buckets %}
     <details class="result-group result-group-{{ b.key }}" data-key="group:{{ b.key }}"{% if b.open %} open{% endif %}>
       <summary>
+        <i class="fa-solid fa-chevron-right summary-chevron" aria-hidden="true"></i>
         <i class="{{ b.icon }}" aria-hidden="true"></i>
         <span class="result-label">{{ b.label }}</span>
         <span class="result-count">{{ b.count }}</span>
@@ -44,7 +46,7 @@
         {% if b.nested %}
         {% for t in b.types %}
         <details class="result-type" data-key="type:{{ b.key }}:{{ t.type }}"{% if t.open %} open{% endif %}>
-          <summary><span class="result-label">{{ t.label|capitalize }}</span> <span class="result-count">{{ t.count }}</span></summary>
+          <summary><i class="fa-solid fa-chevron-right summary-chevron" aria-hidden="true"></i><span class="result-label">{{ t.label|capitalize }}</span> <span class="result-count">{{ t.count }}</span></summary>
           {{ rows(t.rows, run.id, b.show_status) }}
         </details>
         {% endfor %}

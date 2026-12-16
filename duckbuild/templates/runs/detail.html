@@ -58,7 +58,7 @@
     <li>
       {% if s.short %}
       <details class="step-{{ s.status }}">
-        <summary class="step"><code>{{ s.short }}</code>{{ outcome }}</summary>
+        <summary class="step"><i class="fa-solid fa-chevron-right summary-chevron" aria-hidden="true"></i><code>{{ s.short }}</code>{{ outcome }}</summary>
         <code class="step-command">{{ s.name }}</code>
       </details>
       {% else %}
