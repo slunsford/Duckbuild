@@ -6,7 +6,17 @@ from urllib.parse import quote
 from fastapi import APIRouter
 from fastapi.responses import RedirectResponse, Response
 
-from duckbuild import cadence, flight_charts, flight_starts, flights, moves, operations, schedules, steps
+from duckbuild import (
+    cadence,
+    flight_charts,
+    flight_starts,
+    flights,
+    moves,
+    operations,
+    runs,
+    schedules,
+    steps,
+)
 from duckbuild.db import Conn
 from duckbuild.schedules import ScheduleError
 from duckbuild.web.context import Admin, Ctx, NotFound, Operator
@@ -18,8 +28,16 @@ router = APIRouter()
 # At /<project>/<environment>/…; included with the other environment pages.
 scoped = APIRouter(prefix="/{project}")
 
+# The run of a job that started a flight run, by its number and project, for "Started by run #19".
+JOB_RUN = (
+    " (select j.number from runs j where j.id = {t}.job_run_id) as job_run_number,"
+    " (select p.slug from runs j join projects p on p.id = j.project_id where j.id = {t}.job_run_id) as job_run_project"
+)
+
+
 FLIGHT_COLUMNS = (
     "f.*, e.name as environment_name, e.slug, p.flights_dir, p.slug as project_slug, p.name as project_name,"
+    " (select number from runs where id = f.deployed_run_id) as deployed_run_number,"
     " e.project_id, p.repo_url,"
     " exists (select 1 from environment_state s where s.environment_id = e.id) as built,"
     " r.id as last_run_id, r.run_number as last_run_number, r.status as last_status,"
@@ -111,7 +129,8 @@ def show_deleted_flight(environment: str, name: str, ctx: Operator, skip: int = 
     """The runs of a flight that's gone, or whose environment is, 50 at a time."""
     skip = max(skip, 0)
     rows = ctx.conn.execute(
-        "select * from flight_runs where project_id = %s and flight_id is null and environment_slug = %s"
+        f"select *,{JOB_RUN.format(t='flight_runs')} from flight_runs"
+        " where project_id = %s and flight_id is null and environment_slug = %s"
         " and flight_name = %s order by coalesce(started_at, created_at) desc, id desc limit 51 offset %s",
         (ctx.project_id, environment, name, skip),
     ).fetchall()
@@ -141,7 +160,7 @@ def _environment_here(conn: Conn, run: dict[str, Any]) -> dict[str, Any] | None:
 def show_past_flight_run(run_id: int, ctx: Operator) -> Response:
     """A run whose flight has been deleted. One whose flight is still here opens on the flight's own page."""
     run = ctx.conn.execute(
-        "select r.*, u.display_name as requested_by_name, f.name as now_name, e.slug as now_slug,"
+        f"select r.*,{JOB_RUN.format(t='r')}, u.display_name as requested_by_name, f.name as now_name, e.slug as now_slug,"
         " p.slug as project_slug from flight_runs r join projects p on p.id = r.project_id"
         " left join users u on u.id = r.requested_by left join flights f on f.id = r.flight_id"
         " left join environments e on e.id = f.environment_id where r.id = %s",
@@ -189,7 +208,7 @@ def _flight(conn: Conn, project: str, slug: str, name: str) -> dict[str, Any]:
 
 def _flight_run(conn: Conn, flight: dict[str, Any], run_id: int) -> dict[str, Any]:
     run = conn.execute(
-        "select r.*, u.display_name as requested_by_name from flight_runs r"
+        f"select r.*,{JOB_RUN.format(t='r')}, u.display_name as requested_by_name from flight_runs r"
         " left join users u on u.id = r.requested_by where r.id = %s and r.flight_id = %s",
         (run_id, flight["id"]),
     ).fetchone()
@@ -207,7 +226,7 @@ def deploy(project: str, slug: str, ctx: Operator) -> Response:
     env = _flights_environment(ctx.conn, project, slug)
     assert ctx.user is not None
     run_id, _ = operations.deploy_flights(ctx.conn, env["id"], "manual", ctx.user["id"])
-    return RedirectResponse(f"/runs/{run_id}", status_code=303)
+    return RedirectResponse(runs.numbered(ctx.conn, run_id)["path"], status_code=303)
 
 
 @scoped.post("/{slug}/schedule-reminders/dismiss")
@@ -224,7 +243,7 @@ def preview(project: str, slug: str, ctx: Operator) -> Response:
     env = _flights_environment(ctx.conn, project, slug)
     assert ctx.user is not None
     run_id = operations.preview_flights(ctx.conn, env["id"], ctx.user["id"])
-    return RedirectResponse(f"/runs/{run_id}", status_code=303)
+    return RedirectResponse(runs.numbered(ctx.conn, run_id)["path"], status_code=303)
 
 
 @scoped.post("/{slug}/flights/{name}/delete")
@@ -281,7 +300,7 @@ def _flight_page(
 ) -> Response:
     flight = _flight(ctx.conn, project, slug, name)
     recent = ctx.conn.execute(
-        "select * from flight_runs where flight_id = %s order by run_number is null desc,"
+        f"select *,{JOB_RUN.format(t='flight_runs')} from flight_runs where flight_id = %s order by run_number is null desc,"
         " coalesce(started_at, created_at) desc, id desc limit 50",
         (flight["id"],),
     ).fetchall()

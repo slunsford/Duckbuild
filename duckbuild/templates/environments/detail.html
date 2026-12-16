@@ -185,7 +185,7 @@
     <tbody>
       {% for r in recent_runs %}
       <tr id="environment-run-{{ r.id }}">
-        <td class="card-head"><a href="/runs/{{ r.id }}">#{{ r.id }}</a></td>
+        <td class="card-head"><a href="{{ run_url(r.project_slug, r.number) }}">#{{ r.number }}</a></td>
         <td class="card-head">{{ run_status(r.status) }}</td>
         <td>{{ r|run_label }}</td>
         <td data-label="Commit">{% if r.git_sha %}{{ commit(r) }}{% endif %}</td>

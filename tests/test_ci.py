@@ -270,7 +270,7 @@ def test_an_opened_pull_request_builds_its_commit_in_its_own_database(
     assert run["job_id"] == job_id and run["environment_id"] == env_id
     [check] = hub.to("/check-runs", "POST")
     assert check["name"] == "Duckbuild: PR build" and check["head_sha"] == sha and check["status"] == "queued"
-    assert check["details_url"] == f"http://testserver/runs/{run['id']}"
+    assert check["details_url"] == f"http://testserver/main/runs/{run['id']}"
 
     assert worker.run_once()
     run = run_row(sql, run["id"])
@@ -379,16 +379,16 @@ def test_a_pull_request_run_can_be_rerun_from_its_page(
     sha = branch(repo, "feature")
     deliver(app, pull_request("opened", sha))
     worker.process_webhooks()
-    assert "/runs/1/rerun" not in browser.get("/runs/1").text  # It hasn't finished.
-    assert browser.post("/runs/1/rerun").status_code == 409
+    assert "/main/runs/1/rerun" not in browser.get("/main/runs/1").text  # It hasn't finished.
+    assert browser.post("/main/runs/1/rerun").status_code == 409
     worker.run_once()
-    assert "/runs/1/rerun" in browser.get("/runs/1").text
+    assert "/main/runs/1/rerun" in browser.get("/main/runs/1").text
 
     # The job was what was wrong, so its steps as they are now are what run.
     sql.execute('update jobs set steps = \'[{"kind": "dbt", "command": "build"}]\' where id = %s', (job_id,))
     hub.calls.clear()
-    response = browser.post("/runs/1/rerun", follow_redirects=False)
-    assert response.headers["location"] == "/runs/2"
+    response = browser.post("/main/runs/1/rerun", follow_redirects=False)
+    assert response.headers["location"] == "/main/runs/2"
     run = sql.execute("select * from runs where id = 2").fetchone()
     assert (run["trigger"], run["kind"], run["job_id"], run["pr_number"], run["pr_sha"]) == (
         "ci",
@@ -399,7 +399,7 @@ def test_a_pull_request_run_can_be_rerun_from_its_page(
     )
     assert run["database_override"] == "analytics_ci_pr_7" and run["triggered_by"]
     assert sql.execute("select args from run_steps where run_id = 2").fetchall() == [{"args": ["build"]}]
-    assert "for pull request #7" in browser.get("/runs/2").text
+    assert "for pull request #7" in browser.get("/main/runs/2").text
 
     # The web app can't reach GitHub, so the new check starts with the run.
     assert worker.run_once()
@@ -408,11 +408,11 @@ def test_a_pull_request_run_can_be_rerun_from_its_page(
     assert hub.to("/check-runs/", "PATCH")[-1]["conclusion"] == "success"
 
     # Only the latest run can be rerun, and only while the pull request is open.
-    assert "newer run" in browser.post("/runs/1/rerun").text
+    assert "newer run" in browser.post("/main/runs/1/rerun").text
     deliver(app, pull_request("closed", sha))
     worker.process_webhooks()
-    assert "/runs/2/rerun" not in browser.get("/runs/2").text
-    assert "closed" in browser.post("/runs/2/rerun").text
+    assert "/main/runs/2/rerun" not in browser.get("/main/runs/2").text
+    assert "closed" in browser.post("/main/runs/2/rerun").text
 
 
 def test_a_job_run_reruns_as_a_manual_run(admin, sql, keys, worker, repo):
@@ -420,7 +420,7 @@ def test_a_job_run_reruns_as_a_manual_run(admin, sql, keys, worker, repo):
     job_id = make_job(sql, make_env(sql, keys))
     run_id = runs.enqueue_job(sql, job_id, "schedule")
     worker.run_once()
-    browser.post(f"/runs/{run_id}/rerun")
+    browser.post(f"/main/runs/{run_id}/rerun")
     new = sql.execute("select trigger, job_id, pr_number from runs order by id desc limit 1").fetchone()
     assert new == {"trigger": "manual", "job_id": job_id, "pr_number": None}
 
@@ -1254,8 +1254,8 @@ def test_a_ci_jobs_runs_are_grouped_under_their_pull_requests(admin, sql, keys):
     assert page.index('href="https://github.com/o/r/pull/7"') < page.index(
         'href="https://github.com/o/r/pull/8"'
     )
-    assert page.index(f"/runs/{third}") < page.index(f"/runs/{first}") < page.index("pull/8")
-    assert page.index("pull/8") < page.index(f"/runs/{second}")
+    assert page.index(f"/main/runs/{third}") < page.index(f"/main/runs/{first}") < page.index("pull/8")
+    assert page.index("pull/8") < page.index(f"/main/runs/{second}")
     assert "Pull 7" in page and page.count('class="pr-group"') == 2
 
 

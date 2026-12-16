@@ -4,7 +4,7 @@
 {% block title %}{{ job.name }}{% endblock %}
 {% macro run_row(r) %}
       <tr id="job-run-{{ r.id }}">
-        <td class="card-head"><a href="/runs/{{ r.id }}">#{{ r.id }}</a></td>
+        <td class="card-head"><a href="{{ run_url(job.project_slug, r.number) }}">#{{ r.number }}</a></td>
         <td class="card-head">{{ run_status(r.status) }}</td>
         <td data-label="Commit">{% if r.git_sha %}{{ commit(r) }}{% endif %}</td>
         <td data-label="Queued">{{ run_trigger(r) }} {{ datetime(r.queued_at) }}</td>
@@ -58,7 +58,7 @@
       <tr>
         <td>{{ datetime(t.at) }}</td>
         <td data-label="Trigger">{{ t.kind }}</td>
-        <td data-label="Outcome">{% if t.run_id %}<a href="/runs/{{ t.run_id }}">Queued #{{ t.run_id }}</a>{% else %}<span class="status status-warn">{{ t.outcome|capitalize }}</span>{% endif %}</td>
+        <td data-label="Outcome">{% if t.run_number %}<a href="{{ run_url(job.project_slug, t.run_number) }}">Queued #{{ t.run_number }}</a>{% else %}<span class="status status-warn">{{ t.outcome|capitalize }}</span>{% endif %}</td>
         <td data-label="Reason">{{ t.reason or "" }}</td>
       </tr>
       {% endfor %}

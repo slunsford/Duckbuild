@@ -57,7 +57,7 @@
     <tbody>
       {% for d in deliveries %}
       <tr>
-        <td>{{ d.subject }}<br><span class="muted">{{ datetime(d.created_at) }}{% if d.run_id %} · <a href="/runs/{{ d.run_id }}">run #{{ d.run_id }}</a>{% endif %}</span></td>
+        <td>{{ d.subject }}<br><span class="muted">{{ datetime(d.created_at) }}{% if d.run_number %} · <a href="{{ run_url(d.project_slug, d.run_number) }}">run #{{ d.run_number }}</a>{% endif %}</span></td>
         <td data-label="To">{{ d.email }}</td>
         <td data-label="Status"><span class="status delivery-{{ d.status }}">{{ d.status|capitalize }}</span></td>
         <td data-label="Detail">

@@ -57,21 +57,21 @@ def test_run_page_shows_the_timeline(admin, sql, keys):
     browser, _ = admin
     run_id = runs.enqueue_job(sql, make_job(sql, make_env(sql, keys)), "manual")
     sql.execute("update runs set status = 'running', started_at = now() where id = %s", (run_id,))
-    page = browser.get(f"/runs/{run_id}").text
+    page = browser.get(f"/main/runs/{run_id}").text
     # Its own tab, saying so until a node starts.
     assert 'href="#timeline" data-tab="timeline"' in page and "Nothing has started yet." in page
 
     started(sql, run_id, "model.shop.orders", 0)
-    poll = browser.get(f"/runs/{run_id}/log?after=0&results_seen=0").text
+    poll = browser.get(f"/main/runs/{run_id}/log?after=0&results_seen=0").text
     assert 'id="run-timeline" hx-swap-oob="morph"' in poll and "model.shop.orders" in poll
 
     node(sql, run_id, "model.shop.orders", 0, 6)
     sql.execute("update runs set status = 'success', finished_at = now() where id = %s", (run_id,))
-    page = browser.get(f"/runs/{run_id}").text
+    page = browser.get(f"/main/runs/{run_id}").text
     assert '<section class="panel timeline" id="run-timeline">' in page and "Model</li>" in page
     assert "Hide Tests" not in page  # Only when there are tests to hide.
     node(sql, run_id, "test.shop.not_null_orders_id.c1cebc1440", 6, 6.2, "warn")
-    page = browser.get(f"/runs/{run_id}").text
+    page = browser.get(f"/main/runs/{run_id}").text
     assert (
         'class="button button-small timeline-tests" data-morph="keep" aria-pressed="false"><i class="fa-solid fa-filter" aria-hidden="true"></i><span>Hide Tests</span>'
         in page

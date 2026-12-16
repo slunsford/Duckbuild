@@ -1138,11 +1138,11 @@ class Worker:
 
     def _newer_commit(self, conn: Conn, run: dict[str, Any], source: Checkout) -> dict[str, Any] | None:
         """The commit another run has since shipped or built from in this run's environment, when it read what the
-        environment follows after this one did: {run_id, git_ref, git_sha}."""
+        environment follows after this one did: {run_id, number, git_ref, git_sha}."""
         if run["pr_number"] is not None:
             return None
         newer = conn.execute(
-            "select x.id as run_id, x.git_ref, x.git_sha from runs x join runs r on r.id = %s"
+            "select x.id as run_id, x.number, x.git_ref, x.git_sha from runs x join runs r on r.id = %s"
             " where x.environment_id = r.environment_id and x.id <> r.id and x.kind = 'job' and x.pr_number is null"
             " and x.checked_out_at > r.checked_out_at"
             " and exists (select 1 from run_steps s where s.run_id = x.id and s.kind <> 'run_flights'"
@@ -1164,7 +1164,7 @@ class Worker:
     ) -> Checkout:
         """Check out a newer commit for the rest of a run, so a run that waited never puts older code back."""
         log_writer.write(
-            f"Run #{newer['run_id']} has since used {newer['git_ref']} at {newer['git_sha'][:12]},"
+            f"Run #{newer['number']} has since used {newer['git_ref']} at {newer['git_sha'][:12]},"
             " so the rest of this run does too."
         )
         path = run_dir / f"repo-{newer['git_sha'][:12]}"

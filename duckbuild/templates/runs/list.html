@@ -42,7 +42,7 @@
   <tbody>
     {% for r in runs %}
     <tr id="run-row-{{ r.id }}">
-      <td class="card-head"><a href="/runs/{{ r.id }}">#{{ r.id }}</a></td>
+      <td class="card-head"><a href="{{ run_url(r.project_slug, r.number) }}">#{{ r.number }}</a></td>
       <td class="card-head">{{ run_status(r.status) }}</td>
       <td data-label="Environment"><a href="{{ env_url(r.project_slug, r.slug) }}">{{ r.environment_name }}</a></td>
       <td data-label="Job">{% if r.job_id %}<a href="/jobs/{{ r.job_id }}">{{ r|run_label }}</a>{% else %}{{ r|run_label }}{% endif %}</td>

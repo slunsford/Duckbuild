@@ -76,12 +76,12 @@ def move(
         "select id from environments where id = any(%s) order by id for update", ([env["id"], to["id"]],)
     )
     busy = conn.execute(
-        "select r.id from runs r where r.environment_id = any(%s) and r.status in ('queued', 'running')"
+        "select r.number from runs r where r.environment_id = any(%s) and r.status in ('queued', 'running')"
         " and exists (select 1 from run_steps s where s.run_id = r.id and s.kind = any(%s)) order by r.id limit 1",
         ([env["id"], to["id"]], STEPS[what]),
     ).fetchone()
     if busy:
-        raise CantMove(f"Run #{busy['id']} may still change them. Wait for it to finish, or cancel it.")
+        raise CantMove(f"Run #{busy['number']} may still change them. Wait for it to finish, or cancel it.")
     found = movable(conn, env["id"], what)
     if not found:
         raise CantMove(f"{env['name']} has no {what} to move.")

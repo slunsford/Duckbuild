@@ -40,7 +40,7 @@ def latest_results(
     the node, and the run that failed upstream shows the failure."""
     rows = conn.execute(
         "select distinct on (n.unique_id) n.unique_id, n.status, (n.detail->>'rows')::bigint as rows, n.execution_time,"
-        " coalesce(r.finished_at, now()) as finished_at, r.id as run_id"
+        " coalesce(r.finished_at, now()) as finished_at, r.number as run_number"
         " from run_nodes n join runs r on r.id = n.run_id"
         " where r.environment_id = %s and r.kind = 'job' and (r.pr_number is null or r.id = %s)"
         " and n.status <> 'skipped'"

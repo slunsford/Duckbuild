@@ -23,6 +23,7 @@ from duckbuild import (
     flight_starts,
     flights,
     landings,
+    runs,
     schedules,
     steps,
 )
@@ -1048,7 +1049,8 @@ def run_pull_request(
             )
         else:
             log_writer.write(
-                f"No flight has changed since run #{next(iter(rows.values()))['run_id']} ran them, so the build reads"
+                f"No flight has changed since run #{runs.numbered(conn, next(iter(rows.values()))['run_id'])['number']}"
+                f" ran them, so the build reads"
                 f" {clone} as it left it."
             )
         run["raw_clone"] = report["database"] = clone
@@ -1066,7 +1068,7 @@ def run_pull_request(
                 clone,
             )
             entries[name]["run"] = outcome
-            _write_outcome(worker, name, outcome, log_writer)
+            _write_outcome(worker, conn, name, outcome, log_writer)
     conn.execute("update runs set flights_report = %s where id = %s", (Jsonb(report), run["id"]))
     passed = all(name in rows and rows[name]["passed"] for name in (t.plan.flight.name for t in trials))
     return "success" if passed else "failed"
@@ -1195,7 +1197,8 @@ def _run_trials(
         ).fetchone()
         assert row is not None
         kept[name] = row["id"]
-        log_writer.write(f"  Watch it at {worker.settings.base_url}/runs/{run['id']}/flights/{row['id']}")
+        page = runs.numbered(conn, run["id"])["path"]
+        log_writer.write(f"  Watch it at {worker.settings.base_url}{page}/flights/{row['id']}")
 
     def finish(name: str, flight_id: str, result: dict[str, Any], found: dict[str, Any] | None) -> None:
         flight = ran[name].plan.flight
@@ -1217,9 +1220,11 @@ def _run_trials(
     return rows
 
 
-def _write_outcome(worker: Worker, name: str, outcome: dict[str, Any], log_writer: process.RunLog) -> None:
+def _write_outcome(
+    worker: Worker, conn: Conn, name: str, outcome: dict[str, Any], log_writer: process.RunLog
+) -> None:
     log_writer.write(f"{name}: {flight_checks.status_words(outcome)}")
-    url = f"{worker.settings.base_url}/runs/{outcome['check_run']}/flights/{outcome['id']}"
+    url = f"{worker.settings.base_url}{runs.numbered(conn, outcome['check_run'])['path']}/flights/{outcome['id']}"
     log_writer.write(f"  Flight run {outcome['id']}: {url}")
     for note in flight_checks.notes(outcome):
         log_writer.write(f"  {note}")

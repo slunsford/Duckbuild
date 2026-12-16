@@ -990,7 +990,7 @@ def test_a_blocked_run_offers_its_fix_then_runs_again(admin, sql, worker):
 
     # The plan shows on the reconcile page too, as read for this run.
     assert (
-        f'for blocked <a href="/runs/{run_id}">run #{run_id}</a>'
+        f'for blocked <a href="/main/runs/{run_id}">run #{run_id}</a>'
         in browser.get("/projects/main/environments/reconcile").text
     )
 
@@ -1007,7 +1007,7 @@ def test_a_blocked_run_offers_its_fix_then_runs_again(admin, sql, worker):
 
     # The page that watched the fix goes to the new run.
     poll = browser.get(f"{run_path}/fix", headers={"HX-Request": "true"})
-    assert poll.headers["HX-Redirect"] == f"/runs/{plan['rerun_id']}"
+    assert poll.headers["HX-Redirect"] == f"/main/runs/{plan['rerun_id']}"
     assert "reconcile.apply" in [r["action"] for r in sql.execute("select action from audit_log")]
 
 

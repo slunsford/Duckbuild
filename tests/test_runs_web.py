@@ -38,7 +38,7 @@ def test_jobs_and_runs_ui(app, admin, sql):
     response = browser.post(f"/jobs/{job['id']}/run", follow_redirects=False)
     run_path = response.headers["location"]
     run = sql.execute("select id, status::text as status, trigger from runs").fetchone()
-    assert run_path == f"/runs/{run['id']}" and run["trigger"] == "manual"
+    assert run_path == f"/main/runs/{run['id']}" and run["trigger"] == "manual"
     run_steps = sql.execute("select args from run_steps where run_id = %s order by position", (run["id"],))
     assert [s["args"] for s in run_steps] == [["seed"], ["build", "--select", "tag:daily", "+orders"]]
 
@@ -138,7 +138,7 @@ def test_run_lists_show_how_a_run_started_as_an_icon(admin, sql):
         page = browser.get(path).text
         assert 'title="Started manually by Ada"' in page and 'title="Scheduled"' in page, path
         assert "· manual" not in page and "· schedule" not in page and ">manual<" not in page, path
-    assert 'page-subtitle">Scheduled<' in browser.get(f"/runs/{scheduled}").text
+    assert 'page-subtitle">Scheduled<' in browser.get(f"/main/runs/{scheduled}").text
 
 
 def test_a_merge_or_release_run_says_which(admin, sql):
@@ -172,8 +172,8 @@ def test_a_merge_or_release_run_says_which(admin, sql):
     sql.execute("update runs set git_ref = 'v1.4.0' where id = %s", (release,))
     merge = runs.enqueue_job(sql, jobs["staging"], "git")
 
-    assert 'page-subtitle">Started by release v1.4.0<' in browser.get(f"/runs/{release}").text
-    assert 'page-subtitle">Started by a merge to main<' in browser.get(f"/runs/{merge}").text
+    assert 'page-subtitle">Started by release v1.4.0<' in browser.get(f"/main/runs/{release}").text
+    assert 'page-subtitle">Started by a merge to main<' in browser.get(f"/main/runs/{merge}").text
     listed = browser.get("/runs").text
     assert 'title="Started by a merge to main"><i class="fa-solid fa-code-merge"' in listed
     assert 'title="Started by release v1.4.0"><i class="fa-solid fa-tag"' in listed
@@ -190,7 +190,7 @@ def test_the_runs_list_filters_by_words_and_status(admin, sql, keys):
 
     def listed(query):
         page = browser.get(f"/runs?{query}").text
-        return {int(n) for n in re.findall(r'<a href="/runs/(\d+)">#', page)}
+        return {int(n) for n in re.findall(r'<a href="/main/runs/(\d+)">#', page)}
 
     assert listed("") == {first, second}
     assert listed("q=night") == {first}

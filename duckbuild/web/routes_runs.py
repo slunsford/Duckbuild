@@ -42,6 +42,8 @@ from duckbuild.web.context import Admin, Ctx, NotFound, Operator, Viewer
 router = APIRouter()
 # Environment-scoped job pages, at /<project>/<environment>/…; included after the other routers.
 scoped = APIRouter(prefix="/{project}")
+# A run's pages, at /<project>/runs/<number>; included before the other project-scoped routers.
+numbered = APIRouter(prefix="/{project}/runs/{number}")
 
 JOB_FIELDS = operations.JOB_FIELDS
 STEP_EXAMPLES = (
@@ -295,9 +297,9 @@ def list_jobs(ctx: Operator, environment: str | None = None) -> Response:
         " (select min(s.next_run_at) from job_schedules s where s.job_id = j.id and s.enabled"
         "  and not j.schedules_paused) as next_run_at,"
         " (select count(*) from job_schedules s where s.job_id = j.id and s.enabled) as schedule_count,"
-        " last.id as last_id, last.status as last_status, last.finished_at as last_finished"
+        " last.id as last_id, last.number as last_number, last.status as last_status, last.finished_at as last_finished"
         " from jobs j join environments e on e.id = j.environment_id join projects p on p.id = e.project_id"
-        " left join lateral (select id, status::text as status, finished_at from runs r where r.job_id = j.id"
+        " left join lateral (select id, number, status::text as status, finished_at from runs r where r.job_id = j.id"
         "   order by r.id desc limit 1) last on true"
         " where (%(env)s::text is null or e.slug = %(env)s) and e.project_id = %(project)s"
         # An inactive environment's jobs only when it's asked for by name, as its page links.
@@ -426,7 +428,7 @@ def run_job(job_id: int, ctx: Operator) -> Response:
     _job(ctx.conn, job_id)
     assert ctx.user is not None
     run_id = operations.start_job(ctx.conn, job_id, ctx.user["id"])
-    return RedirectResponse(f"/runs/{run_id}", status_code=303)
+    return _page(ctx.conn, run_id)
 
 
 @router.get("/runs/command/names")
@@ -453,17 +455,18 @@ async def run_command(ctx: Operator) -> Response:
     except operations.CantRunCommand as e:
         return PlainTextResponse(str(e), status_code=422)
     if ctx.request.headers.get("hx-request"):
-        return HTMLResponse("", headers={"HX-Redirect": f"/runs/{run_id}"})
-    return RedirectResponse(f"/runs/{run_id}", status_code=303)
+        return HTMLResponse("", headers={"HX-Redirect": runs.numbered(ctx.conn, run_id)["path"]})
+    return _page(ctx.conn, run_id)
 
 
 # Runs
 
 RUN_COLUMNS = (
-    "r.id, r.status::text as status, r.trigger, r.git_ref, r.git_sha,"
+    "r.id, r.number, r.status::text as status, r.trigger, r.git_ref, r.git_sha,"
     f" {steps.FIRST_SQL} as first_step,"
     " (select count(*) from run_steps s where s.run_id = r.id) as step_count,"
     " r.queued_at, r.started_at, r.finished_at, r.exit_code, r.error, r.cancel_requested, r.defer_run_id,"
+    " (select d.number from runs d where d.id = r.defer_run_id) as defer_run_number,"
     " r.kind, r.pr_number, r.schema_override, r.database_override,"
     " (select p.url from pull_requests p where p.project_id = r.project_id and p.number = r.pr_number) as pr_url,"
     " r.dbt_version, r.duckdb_version, e.slug, pr.slug as project_slug, pr.repo_url, e.name as environment_name,"
@@ -490,7 +493,7 @@ RUN_STATUSES = {
 # What the filter on the runs list matches each word against: the run's number (with or without #), its pull
 # request's, its job, environment, steps and kind, the commit it built or its ref, and who started it.
 RUN_MATCHES = (
-    "(ltrim(w, '#') in (r.id::text, r.pr_number::text)"
+    "(ltrim(w, '#') in (r.number::text, r.pr_number::text)"
     " or j.name ilike '%%' || w || '%%' or e.name ilike '%%' || w || '%%'"
     f" or exists (select 1 from run_steps s where s.run_id = r.id and {steps.LINE_SQL} ilike '%%' || w || '%%')"
     " or r.kind ilike '%%' || w || '%%' or r.git_sha ilike w || '%%' or r.git_ref ilike '%%' || w || '%%'"
@@ -510,14 +513,14 @@ def list_runs(
         f"select {RUN_COLUMNS} {RUN_FROM}"
         " where (%(env)s::text is null or e.slug = %(env)s) and e.project_id = %(project)s"
         " and (e.active or e.slug = %(env)s)"
-        " and (%(before)s::bigint is null or r.id < %(before)s)"
+        " and (%(before)s::bigint is null or r.number < %(before)s)"
         " and (%(status)s = '' or r.status::text = %(status)s)"
         # A run without a pull request, a commit or a starter has nulls there, which must count as no match.
         f" and not exists (select 1 from unnest(%(words)s::text[]) w where not coalesce({RUN_MATCHES}, false))"
         " order by r.id desc limit 50",
         {"env": environment, "before": before, "project": ctx.project_id, "status": status, "words": words},
     ).fetchall()
-    older = rows[-1]["id"] if len(rows) == 50 else None
+    older = rows[-1]["number"] if len(rows) == 50 else None
     # Every environment that runs: a local one never does.
     environments = ctx.conn.execute(
         "select slug, name, production from environments where project_id = %s and active"
@@ -534,6 +537,22 @@ def list_runs(
         status=status,
         statuses=RUN_STATUSES,
     )
+
+
+def _run_id(conn: Conn, project: str, number: int) -> int:
+    """A run's id, from its project and its number there."""
+    row = conn.execute(
+        "select r.id from runs r join projects p on p.id = r.project_id where p.slug = %s and r.number = %s",
+        (project, number),
+    ).fetchone()
+    if row is None:
+        raise NotFound()
+    return row["id"]
+
+
+def _page(conn: Conn, run_id: int) -> RedirectResponse:
+    """Go to a run's page."""
+    return RedirectResponse(runs.numbered(conn, run_id)["path"], status_code=303)
 
 
 def _run(conn: Conn, run_id: int) -> dict[str, Any]:
@@ -557,14 +576,15 @@ def _dive_shares(ctx: Ctx, run: dict[str, Any]) -> dict[str, Any]:
         "dive_shares": routes_dives.share_states(ctx.conn, run["project_id"], unshared),
         "share_env": row,
         "dives_dir": row["dives_dir"],
-        "here": f"/runs/{run['id']}",
+        "here": runs.path(run["project_slug"], run["number"]),
     }
 
 
 def _diff_save(conn: Conn, run_id: int) -> dict[str, Any] | None:
     """Whether the run's diff can be saved to MotherDuck, and the latest save's run and where it went."""
     row = conn.execute(
-        "select d.save_run_id, d.saved_to, d.saved_tables, r.status::text as status from data_diffs d"
+        "select d.save_run_id, r.number as save_run_number, d.saved_to, d.saved_tables, r.status::text as status"
+        " from data_diffs d"
         " left join runs r on r.id = d.save_run_id where d.run_id = %s",
         (run_id,),
     ).fetchone()
@@ -633,10 +653,13 @@ def _results(conn: Conn, run_id: int, run_steps: list[dict[str, Any]]) -> dict[s
     }
 
 
-def _flight_runs(ctx: Ctx, run_id: int) -> list[dict[str, Any]]:
+def _flight_runs(ctx: Ctx, run: dict[str, Any]) -> list[dict[str, Any]]:
     """The flights a run's steps waited for, or a pull request's flights it ran or found already run, with what its page says
     about each."""
     conn = ctx.conn
+    run_id = run["id"]
+    project_slug = run["project_slug"]
+    page = runs.path(project_slug, run["number"])
     waited_for = conn.execute(
         "select x.id, x.status, x.error, x.flight_name as name from flight_runs x"
         " join run_flight_runs w on w.flight_run_id = x.id where w.run_id = %s order by x.id",
@@ -664,7 +687,7 @@ def _flight_runs(ctx: Ctx, run_id: int) -> list[dict[str, Any]]:
                 "name": r["name"],
                 "run": {"id": r["id"], "status": flight_checks.shown_status(r)},
                 "notes": [],
-                "url": f"/runs/{run_id}/flights/{r['id']}",
+                "url": f"{page}/flights/{r['id']}",
             }
             for r in started
         ]
@@ -673,16 +696,19 @@ def _flight_runs(ctx: Ctx, run_id: int) -> list[dict[str, Any]]:
             "name": f["name"],
             "run": f["run"],
             "notes": flight_checks.notes(f["run"]) or ([f["run"]["error"]] if f["run"].get("error") else []),
-            "url": f"/runs/{f['run']['check_run']}/flights/{f['run']['id']}" if "id" in f["run"] else None,
+            "url": f"/{project_slug}/runs/{f['run']['check_run_number']}/flights/{f['run']['id']}"
+            if "id" in f["run"]
+            else None,
         }
         for f in report["flights"]
         if f.get("run")
     ]
 
 
-@router.get("/runs/{run_id}/flights/{flight_run_id}")
-def show_pr_flight_run(run_id: int, flight_run_id: int, ctx: Operator) -> Response:
+@numbered.get("/flights/{flight_run_id}")
+def show_pr_flight_run(project: str, number: int, flight_run_id: int, ctx: Operator) -> Response:
     """A pull request's run of a flight, from the run that ran it."""
+    run_id = _run_id(ctx.conn, project, number)
     row = ctx.conn.execute(
         "select x.*, exists (select 1 from pull_request_flights p where p.flight_id = x.flight_id) as deployed"
         " from pull_request_flight_runs x where x.id = %s and x.run_id = %s",
@@ -690,10 +716,11 @@ def show_pr_flight_run(run_id: int, flight_run_id: int, ctx: Operator) -> Respon
     ).fetchone()
     if row is None:
         raise NotFound()
-    f = next((f for f in _flight_runs(ctx, run_id) if f["run"].get("id") == flight_run_id), None)
+    run = _run(ctx.conn, run_id)
+    f = next((f for f in _flight_runs(ctx, run) if f["run"].get("id") == flight_run_id), None)
     return ctx.render(
         "runs/flight.html",
-        run={**_run(ctx.conn, run_id), "log": row["log"], "log_truncated": row["log_truncated"]},
+        run={**run, "log": row["log"], "log_truncated": row["log_truncated"]},
         flight_run=row,
         status=flight_checks.shown_status(row),
         f=f,
@@ -706,8 +733,9 @@ def show_pr_flight_run(run_id: int, flight_run_id: int, ctx: Operator) -> Respon
     )
 
 
-@router.get("/runs/{run_id}")
-def show_run(run_id: int, ctx: Viewer) -> Response:
+@numbered.get("")
+def show_run(project: str, number: int, ctx: Viewer) -> Response:
+    run_id = _run_id(ctx.conn, project, number)
     if not ctx.can("operator"):
         # Viewers see BI runs as a summary, and nothing else exists for them.
         if not health.can_see_run(ctx.conn, run_id):
@@ -740,7 +768,7 @@ def show_run(run_id: int, ctx: Viewer) -> Response:
         builds=any(s["kind"] == steps.DBT for s in run_steps),
         runs_flights=any(s["kind"] == steps.RUN_FLIGHTS for s in run_steps),
         waiting=runs.waiting_for(ctx.conn, run_id),
-        flight_runs=_flight_runs(ctx, run_id),
+        flight_runs=_flight_runs(ctx, run),
         landed=_landed(ctx, run_id),
         # A diff holds rows of the data itself, so it's for operators and admins, not viewers.
         diff=diffs.load(ctx.conn, run_id),
@@ -753,9 +781,10 @@ def show_run(run_id: int, ctx: Viewer) -> Response:
     )
 
 
-@router.get("/runs/{run_id}/artifacts/{path:path}")
-def download_artifact(run_id: int, path: str, ctx: Operator) -> Response:
+@numbered.get("/artifacts/{path:path}")
+def download_artifact(project: str, number: int, path: str, ctx: Operator) -> Response:
     """One of a run's kept artifacts, as a download. Paths that lead out of the run's directory aren't found."""
+    run_id = _run_id(ctx.conn, project, number)
     _run(ctx.conn, run_id)
     found = run_artifacts.resolve(ctx.settings.artifacts_dir, run_id, path)
     if found is None:
@@ -770,9 +799,10 @@ def download_artifact(run_id: int, path: str, ctx: Operator) -> Response:
     )
 
 
-@router.get("/runs/{run_id}/results/detail")
-def result_detail(run_id: int, step: int, node: str, ctx: Operator) -> Response:
+@numbered.get("/results/detail")
+def result_detail(project: str, number: int, step: int, node: str, ctx: Operator) -> Response:
     """One result's facts, loaded when its row is opened."""
+    run_id = _run_id(ctx.conn, project, number)
     row = ctx.conn.execute(
         "select step, unique_id, resource_type, status, execution_time, message, failures, detail"
         " from run_nodes where run_id = %s and step = %s and unique_id = %s",
@@ -791,9 +821,10 @@ def result_detail(run_id: int, step: int, node: str, ctx: Operator) -> Response:
     )
 
 
-@router.get("/runs/{run_id}/log.txt")
-def download_log(run_id: int, ctx: Operator) -> Response:
+@numbered.get("/log.txt")
+def download_log(project: str, number: int, ctx: Operator) -> Response:
     """The whole log as a plain text file, in order and without color codes. Works while the run is going."""
+    run_id = _run_id(ctx.conn, project, number)
     run = _run(ctx.conn, run_id)
     rows = ctx.conn.execute("select line from run_logs where run_id = %s order by seq", (run_id,)).fetchall()
     text = "".join(f"{ansi.strip(row['line'])}\n" for row in rows)
@@ -801,17 +832,18 @@ def download_log(run_id: int, ctx: Operator) -> Response:
     return PlainTextResponse(
         text,
         headers={
-            "Content-Disposition": f'attachment; filename="{name}-run-{run_id}.log"',
+            "Content-Disposition": f'attachment; filename="{name}-run-{number}.log"',
             "X-Content-Type-Options": "nosniff",
             "Cache-Control": "no-store",
         },
     )
 
 
-@router.get("/runs/{run_id}/log")
-def run_log(run_id: int, ctx: Operator, after: int = 0, results_seen: int = 0) -> Response:
+@numbered.get("/log")
+def run_log(project: str, number: int, ctx: Operator, after: int = 0, results_seen: int = 0) -> Response:
     """New log lines since `after`, for the live log, and the results panel again once more results are in
     than the page has (`results_seen`). Reloads the page once the run finishes."""
+    run_id = _run_id(ctx.conn, project, number)
     run = _run(ctx.conn, run_id)
     lines = ctx.conn.execute(
         "select seq, line from run_logs where run_id = %s and seq > %s order by seq limit 2000",
@@ -827,7 +859,7 @@ def run_log(run_id: int, ctx: Operator, after: int = 0, results_seen: int = 0) -
     return ctx.render(
         "runs/_log_update.html",
         run=run,
-        flight_runs=_flight_runs(ctx, run_id),
+        flight_runs=_flight_runs(ctx, run),
         waiting=runs.waiting_for(ctx.conn, run_id),
         lines=lines,
         last_seq=lines[-1]["seq"] if lines else after,
@@ -837,16 +869,17 @@ def run_log(run_id: int, ctx: Operator, after: int = 0, results_seen: int = 0) -
     )
 
 
-@router.post("/runs/{run_id}/diff/save")
-def save_diff(run_id: int, ctx: Operator) -> Response:
+@numbered.post("/diff/save")
+def save_diff(project: str, number: int, ctx: Operator) -> Response:
     """Write the run's data diff to MotherDuck, beside the pull request's build, to dig into there."""
+    run_id = _run_id(ctx.conn, project, number)
     _run(ctx.conn, run_id)
     assert ctx.user is not None
     try:
         save_run = operations.save_diff(ctx.conn, run_id, ctx.user["id"])
     except operations.CantSave as e:
         return PlainTextResponse(str(e), status_code=409)
-    return RedirectResponse(f"/runs/{save_run}", status_code=303)
+    return _page(ctx.conn, save_run)
 
 
 # A blocked run: what's missing, and the reconcile operations that fix it
@@ -855,7 +888,8 @@ def save_diff(run_id: int, ctx: Operator) -> Response:
 def _fix_plan(conn: Conn, run_id: int, lock: bool = False) -> dict[str, Any] | None:
     """The latest reconcile plan read for a blocked run."""
     return conn.execute(
-        "select p.*, p.read_at < now() - %s::interval as expired, a.display_name as applied_by_name"
+        "select p.*, p.read_at < now() - %s::interval as expired, a.display_name as applied_by_name,"
+        " (select number from runs where id = p.rerun_id) as rerun_number"
         " from reconcile_plans p left join users a on a.id = p.applied_by where p.run_id = %s"
         " order by p.id desc limit 1" + (" for update of p" if lock else ""),
         (f"{reconcile.APPLY_WITHIN_MINUTES} minutes", run_id),
@@ -886,29 +920,33 @@ def _blocked(conn: Conn, run: dict[str, Any]) -> dict[str, Any]:
     return {"plan": plan, "state": state, "active": state in ("reading", "applying"), **fix}
 
 
-@router.get("/runs/{run_id}/fix")
-def blocked_partial(run_id: int, ctx: Operator) -> Response:
+@numbered.get("/fix")
+def blocked_partial(project: str, number: int, ctx: Operator) -> Response:
     """The blocked panel alone, polled while the plan is read or applied. Once the fix is applied and the run
     started again, goes to the new run."""
+    run_id = _run_id(ctx.conn, project, number)
     run = _run(ctx.conn, run_id)
     blocked = _blocked(ctx.conn, run)
     if blocked["plan"] and blocked["plan"]["rerun_id"]:
-        return HTMLResponse("", headers={"HX-Redirect": f"/runs/{blocked['plan']['rerun_id']}"})
+        return HTMLResponse(
+            "", headers={"HX-Redirect": runs.numbered(ctx.conn, blocked["plan"]["rerun_id"])["path"]}
+        )
     return ctx.render("runs/_blocked.html", run=run, blocked=blocked)
 
 
-@router.post("/runs/{run_id}/fix")
-def apply_fix(run_id: int, ctx: Operator) -> Response:
+@numbered.post("/fix")
+def apply_fix(project: str, number: int, ctx: Operator) -> Response:
     """Apply what fixes a blocked run, only operations that add, then run it again."""
+    run_id = _run_id(ctx.conn, project, number)
     run = _run(ctx.conn, run_id)
     assert ctx.user is not None
     plan = _fix_plan(ctx.conn, run_id, lock=True)
     if run["status"] != "blocked" or plan is None or plan["status"] != "ready" or plan["expired"]:
-        return RedirectResponse(f"/runs/{run_id}", status_code=303)
+        return _page(ctx.conn, run_id)
     env = _run_environment(ctx.conn, run)
     chosen = {o["id"] for o in reconcile.fix(plan, env)["operations"]} if env else set()
     if not chosen:
-        return RedirectResponse(f"/runs/{run_id}", status_code=303)
+        return _page(ctx.conn, run_id)
     ops = plan["operations"]
     for o in ops:
         o["selected"] = o["id"] in chosen
@@ -926,12 +964,13 @@ def apply_fix(run_id: int, ctx: Operator) -> Response:
         plan["id"],
         {"operations": [o["summary"] for o in ops if o["selected"]], "run": run_id},
     )
-    return RedirectResponse(f"/runs/{run_id}", status_code=303)
+    return _page(ctx.conn, run_id)
 
 
-@router.post("/runs/{run_id}/fix/check")
-def check_fix(run_id: int, ctx: Operator) -> Response:
+@numbered.post("/fix/check")
+def check_fix(project: str, number: int, ctx: Operator) -> Response:
     """Read the project's plan again for a blocked run, when the last one is out of date or failed."""
+    run_id = _run_id(ctx.conn, project, number)
     run = _run(ctx.conn, run_id)
     assert ctx.user is not None
     if run["status"] == "blocked":
@@ -939,23 +978,25 @@ def check_fix(run_id: int, ctx: Operator) -> Response:
         if plan_id is not None:
             ctx.conn.execute("update reconcile_plans set run_id = %s where id = %s", (run_id, plan_id))
             audit.record(ctx.conn, ctx.user["id"], "reconcile.check", "run", run_id)
-    return RedirectResponse(f"/runs/{run_id}", status_code=303)
+    return _page(ctx.conn, run_id)
 
 
-@router.post("/runs/{run_id}/cancel")
-def cancel_run(run_id: int, ctx: Operator) -> Response:
+@numbered.post("/cancel")
+def cancel_run(project: str, number: int, ctx: Operator) -> Response:
+    run_id = _run_id(ctx.conn, project, number)
     _run(ctx.conn, run_id)
     assert ctx.user is not None
     operations.cancel_run(ctx.conn, run_id, ctx.user["id"])
-    return RedirectResponse(f"/runs/{run_id}", status_code=303)
+    return _page(ctx.conn, run_id)
 
 
-@router.post("/runs/{run_id}/rerun")
-def rerun(run_id: int, ctx: Operator) -> Response:
+@numbered.post("/rerun")
+def rerun(project: str, number: int, ctx: Operator) -> Response:
+    run_id = _run_id(ctx.conn, project, number)
     _run(ctx.conn, run_id)
     assert ctx.user is not None
     try:
         new_id = operations.rerun(ctx.conn, run_id, ctx.user["id"])
     except operations.CantRerun as e:
         return PlainTextResponse(str(e), status_code=409)
-    return RedirectResponse(f"/runs/{new_id}", status_code=303)
+    return _page(ctx.conn, new_id)

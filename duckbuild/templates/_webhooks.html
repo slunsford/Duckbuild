@@ -67,7 +67,7 @@
       <tr>
         <td class="card-head">{{ c.name }}</td>
         {% if not job %}<td data-label="Job">{{ c.job_name or "" }}</td>{% endif %}
-        <td data-label="Run"><a href="/runs/{{ c.run_id }}">#{{ c.run_id }}</a> <span class="muted">{{ datetime(c.created_at) }}</span></td>
+        <td data-label="Run"><a href="{{ run_url(c.project_slug, c.run_number) }}">#{{ c.run_number }}</a> <span class="muted">{{ datetime(c.created_at) }}</span></td>
         <td data-label="Status"><span class="status delivery-{{ c.status }}">{{ c.status|capitalize }}</span></td>
         <td data-label="Detail">
           {% if c.status == "sent" %}Answered {{ c.response_status }} {{ datetime(c.sent_at) }}

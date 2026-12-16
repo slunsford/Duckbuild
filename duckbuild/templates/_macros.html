@@ -97,7 +97,7 @@
 {{ breadcrumbs(
   [("Environments", "/environments"), (run.environment_name, env_url(run.project_slug, run.slug))]
   + ([(run.job_name, "/jobs/" ~ run.job_id)] if run.job_id else [])
-  + [("Run #" ~ run.id, None)]
+  + [("Run #" ~ run.number, None)]
 ) }}
 {%- endmacro %}
 

@@ -306,8 +306,8 @@ def rebuild(path: str, ctx: Operator) -> Response:
     row, env, rest, _ = _site(ctx, path + "/")
     if rest or row["pr_number"] is not None:
         raise NotFound()
-    what, number = tasks.refresh_docs(ctx.conn, env["id"], "manual", ctx.user["id"])
-    return RedirectResponse(f"/{what}s/{number}", status_code=303)
+    what, id = tasks.refresh_docs(ctx.conn, env["id"], "manual", ctx.user["id"])
+    return RedirectResponse(tasks.page(ctx.conn, what, id), status_code=303)
 
 
 @router.get("/docs/{path:path}")

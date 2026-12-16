@@ -2,20 +2,20 @@
 {% from "_macros.html" import commit, copy_button, datetime, run_breadcrumbs with context %}
 {% from "_status.html" import run_started, run_status %}
 {% from "runs/_landed.html" import landed_rows %}
-{% block title %}Run #{{ run.id }}{% endblock %}
+{% block title %}Run #{{ run.number }}{% endblock %}
 {% block content %}
 {{ run_breadcrumbs(run) }}
 <header class="page-header">
   <div>
-    <h1>Run #{{ run.id }} {{ run_status(run.status) }}</h1>
+    <h1>Run #{{ run.number }} {{ run_status(run.status) }}</h1>
     <p class="page-subtitle">{% if not run.job_name %}{{ run|run_label }} · {% endif %}{{ run_started(run) }}</p>
   </div>
   {% if not finished and ctx.can("operator") %}
-  <form method="post" action="/runs/{{ run.id }}/cancel">
+  <form method="post" action="{{ run_url(run.project_slug, run.number) }}/cancel">
     <button class="button button-danger" {% if run.cancel_requested %}disabled{% endif %}>{% if run.cancel_requested %}Cancelling…{% else %}<i class="fa-solid fa-stop" aria-hidden="true"></i>Cancel Run{% endif %}</button>
   </form>
   {% elif can_rerun and ctx.can("operator") %}
-  <form method="post" action="/runs/{{ run.id }}/rerun">
+  <form method="post" action="{{ run_url(run.project_slug, run.number) }}/rerun">
     <button class="button"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i>Rerun</button>
   </form>
   {% endif %}
@@ -37,7 +37,7 @@
   <dl class="details">
     <dt>Commit</dt><dd>{% if run.git_sha %}<code>{{ run.git_ref }}</code> at {{ commit(run, 12) }}{% else %}—{% endif %}</dd>
     {% if run.pr_number %}<dt>Pull Request</dt><dd>{% if run.pr_url %}<a href="{{ run.pr_url }}">#{{ run.pr_number }}</a>{% else %}#{{ run.pr_number }}{% endif %}{% if run.database_override %} · database <code>{{ run.database_override }}</code>{% elif run.schema_override %} · schema <code>{{ run.schema_override }}</code>{% endif %}</dd>{% endif %}
-    {% if run.defer_run_id %}<dt>Deferred To</dt><dd><a href="/runs/{{ run.defer_run_id }}">Run #{{ run.defer_run_id }}</a></dd>{% endif %}
+    {% if run.defer_run_id %}<dt>Deferred To</dt><dd><a href="{{ run_url(run.project_slug, run.defer_run_number) }}">Run #{{ run.defer_run_number }}</a></dd>{% endif %}
     {% if landed %}{{ landed_rows(landed) }}{% endif %}
     {% if builds %}<dt>Versions</dt><dd>{% if run.dbt_version %}dbt {{ run.dbt_version }}, DuckDB {{ run.duckdb_version }}{% else %}—{% endif %}</dd>{% endif %}
     <dt>Queued</dt><dd>{{ datetime(run.queued_at, exact=True) }}</dd>
@@ -110,7 +110,7 @@
   <div class="code-block" data-copy-scope>
     <div class="code-actions">
       {{ copy_button("Copy Log", "pre") }}
-      <a class="icon-button" href="/runs/{{ run.id }}/log.txt" download aria-label="Download Log" title="Download Log"><i class="fa-solid fa-download" aria-hidden="true"></i></a>
+      <a class="icon-button" href="{{ run_url(run.project_slug, run.number) }}/log.txt" download aria-label="Download Log" title="Download Log"><i class="fa-solid fa-download" aria-hidden="true"></i></a>
     </div>
     <pre class="run-log" id="log-lines">{% for l in lines %}{{ l.line|log_line }}
 {% endfor %}</pre>
@@ -124,7 +124,7 @@
   <h2>Artifacts</h2>
   <ul class="artifact-list">
     {% for a in artifacts %}
-    <li><a href="/runs/{{ run.id }}/artifacts/{{ a.path }}" download><i class="fa-solid fa-download" aria-hidden="true"></i><code>{{ a.path }}</code></a> <span class="muted">{{ a.bytes|filesizeformat }}</span></li>
+    <li><a href="{{ run_url(run.project_slug, run.number) }}/artifacts/{{ a.path }}" download><i class="fa-solid fa-download" aria-hidden="true"></i><code>{{ a.path }}</code></a> <span class="muted">{{ a.bytes|filesizeformat }}</span></li>
     {% endfor %}
   </ul>
 </section>

@@ -885,6 +885,8 @@ def owned(conn: Conn, env: dict[str, Any]) -> dict[str, Any]:
 def latest_plan(conn: Conn, project_id: int) -> dict[str, Any] | None:
     return conn.execute(
         "select r.*, u.display_name as requested_by_name, a.display_name as applied_by_name,"
+        " (select number from runs where id = r.run_id) as run_number,"
+        " (select slug from projects where id = r.project_id) as project_slug,"
         f" r.read_at < now() - interval '{APPLY_WITHIN_MINUTES} minutes' as expired"
         " from reconcile_plans r left join users u on u.id = r.requested_by"
         " left join users a on a.id = r.applied_by where r.project_id = %s order by r.id desc limit 1",

@@ -238,8 +238,9 @@ def _email_page(
     ).fetchone()
     deliveries = ctx.conn.execute(
         "select d.email, d.status::text as status, d.attempts, d.last_error, d.sent_at, d.next_attempt_at,"
-        " a.kind, a.subject, a.created_at, a.run_id"
-        " from alert_deliveries d join alerts a on a.id = d.alert_id order by d.id desc limit 50"
+        " a.kind, a.subject, a.created_at, r.number as run_number, p.slug as project_slug"
+        " from alert_deliveries d join alerts a on a.id = d.alert_id left join runs r on r.id = a.run_id"
+        " left join projects p on p.id = r.project_id order by d.id desc limit 50"
     ).fetchall()
     return ctx.render(
         "admin/email.html",

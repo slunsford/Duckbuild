@@ -50,7 +50,7 @@ def failure_message():
         subject="[Duckbuild] Failed: Nightly in Production",
         headline="Nightly in Production failed",
         intro="Run #12 failed. It's the first failure since the job last succeeded.",
-        link="http://testserver/runs/12",
+        link="http://testserver/main/runs/12",
         link_label="View run",
     )
 
@@ -115,7 +115,7 @@ def test_an_alert_is_pushed_to_its_recipients_devices_encrypted_and_signed(app, 
     assert device.read(request["body"]) == {
         "title": "Nightly in Production failed",
         "body": "Run #12 failed. It's the first failure since the job last succeeded.",
-        "url": "http://testserver/runs/12",
+        "url": "http://testserver/main/runs/12",
         "tag": f"alert-{alert}",
     }
     scheme, _, params = request["authorization"].partition(" ")

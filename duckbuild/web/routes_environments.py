@@ -610,9 +610,9 @@ def show_environment(project: str, slug: str, ctx: Operator) -> Response:
         (env["id"],),
     ).fetchall()
     recent = ctx.conn.execute(
-        "select r.id, r.kind, r.status::text as status, r.queued_at, r.started_at, r.finished_at, r.git_sha,"
+        "select r.id, r.number, r.kind, r.status::text as status, r.queued_at, r.started_at, r.finished_at, r.git_sha,"
         f" {steps.FIRST_SQL} as first_step,"
-        " j.name as job_name, p.repo_url from runs r left join jobs j on j.id = r.job_id"
+        " j.name as job_name, p.repo_url, p.slug as project_slug from runs r left join jobs j on j.id = r.job_id"
         " join environments e on e.id = r.environment_id join projects p on p.id = e.project_id"
         " where r.environment_id = %s order by r.id desc limit 10",
         (env["id"],),
@@ -654,8 +654,8 @@ def refresh_docs(project: str, slug: str, ctx: Operator) -> Response:
     if not env["target_database"]:
         raise NotFound()
     assert ctx.user is not None
-    what, number = tasks.refresh_docs(ctx.conn, env["id"], "manual", ctx.user["id"])
-    return RedirectResponse(f"/{what}s/{number}", status_code=303)
+    what, id = tasks.refresh_docs(ctx.conn, env["id"], "manual", ctx.user["id"])
+    return RedirectResponse(tasks.page(ctx.conn, what, id), status_code=303)
 
 
 @scoped.get("/{slug}/settings")

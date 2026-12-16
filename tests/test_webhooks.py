@@ -72,7 +72,7 @@ def test_each_finished_run_calls_the_hooks_for_its_outcome(worker, sql, repo, ke
     ]
     body = calls(sql)[0]["payload"]
     assert body["event"] == "run.finished" and body["status"] == "success"
-    assert body["run"]["url"].endswith(f"/runs/{first}") and body["run"]["git_sha"]
+    assert body["run"]["url"].endswith(f"/main/runs/{first}") and body["run"]["git_sha"]
     assert body["job"]["name"] == "Nightly" and body["environment"]["slug"] == "prod"
 
     set_behaviour(repo, exit=1)
@@ -126,7 +126,7 @@ def test_delivery_opens_the_url_and_retries_what_a_retry_can_fix(sql, settings, 
     caller = Recorder(CallResult("retry", 503, "It answered 503."))
     assert job_webhooks.deliver_pending(sql, configured, call=caller) == 1
     assert caller.calls[0]["url"] == HOOK
-    assert json.loads(caller.calls[0]["body"])["run"]["id"] == run_id
+    assert json.loads(caller.calls[0]["body"])["run"]["number"] == run_id
     pending = calls(sql)[0]
     assert (pending["status"], pending["attempts"], pending["response_status"]) == ("pending", 1, 503)
     assert job_webhooks.deliver_pending(sql, configured, call=caller) == 0  # Backing off.

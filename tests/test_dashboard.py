@@ -26,7 +26,7 @@ def test_dashboard_setup_checklist_and_overview(app, admin, sql):
     page = " ".join(browser.get("/").text.split())
     # Email is the only step left, so the checklist stays until it's done.
     assert "Setup Checklist" in page and 'href="/admin/email"' in page
-    assert f'href="/runs/{run_id}">Nightly</a>' in page  # queued, under Now
+    assert f'href="/main/runs/{run_id}">Nightly</a>' in page  # queued, under Now
     assert 'Failing</span> <a href="/jobs/' in page and f"run #{run_id}" in page
     assert "Upcoming Runs" in page and "06:00 UTC" in page
     assert "06:30 UTC" not in page  # Only the job's next run, not one for each schedule.

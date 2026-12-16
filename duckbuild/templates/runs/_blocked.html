@@ -11,7 +11,7 @@
 {% set plan = blocked.plan %}
 {% set shown_outcomes = blocked.state in ("applying", "applied", "failed") %}
 <section id="blocked" class="panel reconcile-plan blocked-run" aria-live="polite"
-  {% if blocked.active %}hx-get="/runs/{{ run.id }}/fix" hx-trigger="every 2s" hx-swap="morph"{% endif %}>
+  {% if blocked.active %}hx-get="{{ run_url(run.project_slug, run.number) }}/fix" hx-trigger="every 2s" hx-swap="morph"{% endif %}>
   <h2>Blocking Issues</h2>
   <p class="run-error form-error" role="alert">{{ run.error }}</p>
 
@@ -24,7 +24,7 @@
       {% elif blocked.state == "applying" %}
       <i class="spinner" aria-hidden="true"></i>Applying, as {{ plan.applied_by_name or "someone" }} asked…
       {% elif blocked.state == "applied" %}
-      <i class="fa-solid fa-check" aria-hidden="true"></i>Fixed by {{ plan.applied_by_name or "someone" }}, {{ datetime(plan.finished_at) }}.{% if plan.rerun_id %} It ran again as <a href="/runs/{{ plan.rerun_id }}">run #{{ plan.rerun_id }}</a>.{% endif %}
+      <i class="fa-solid fa-check" aria-hidden="true"></i>Fixed by {{ plan.applied_by_name or "someone" }}, {{ datetime(plan.finished_at) }}.{% if plan.rerun_id %} It ran again as <a href="{{ run_url(run.project_slug, plan.rerun_number) }}">run #{{ plan.rerun_number }}</a>.{% endif %}
       {% elif blocked.state == "failed" and plan.error %}
       <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>{{ plan.error }}
       {% elif blocked.state == "failed" %}
@@ -38,7 +38,7 @@
       {% endif %}
     </p>
     {% if blocked.state in ("none", "out_of_date", "failed") or (blocked.state == "ready" and not blocked.operations) %}
-    <form method="post" action="/runs/{{ run.id }}/fix/check">
+    <form method="post" action="{{ run_url(run.project_slug, run.number) }}/fix/check">
       <button class="button"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>Check Again</button>
     </form>
     {% endif %}
@@ -80,7 +80,7 @@
   {% endif %}
 
   {% if blocked.state == "ready" and blocked.operations %}
-  <form class="form-actions" method="post" action="/runs/{{ run.id }}/fix">
+  <form class="form-actions" method="post" action="{{ run_url(run.project_slug, run.number) }}/fix">
     <button class="button button-primary"><i class="fa-solid fa-wrench" aria-hidden="true"></i>Apply and Run Again</button>
     {% if ctx.can("admin") %}<a href="{{ ctx.environments_path(run.project_slug) }}/reconcile">See the Whole Plan</a>{% endif %}
   </form>

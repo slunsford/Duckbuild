@@ -22,6 +22,7 @@ TABLES: dict[str, list[tuple[str, str]]] = {
     "runs": [
         ("run_id", "BIGINT"),
         ("project", "VARCHAR"),
+        ("number", "BIGINT"),
         ("environment", "VARCHAR"),
         ("job_id", "BIGINT"),
         ("job", "VARCHAR"),

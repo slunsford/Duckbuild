@@ -11,7 +11,7 @@ the run says so in its log and carries on.
 import logging
 from typing import Any
 
-from duckbuild import github
+from duckbuild import github, runs
 from duckbuild.db import Conn
 
 log = logging.getLogger(__name__)
@@ -35,7 +35,7 @@ DOING = {
 
 def _run(conn: Conn, run_id: int) -> dict[str, Any] | None:
     return conn.execute(
-        "select r.id, r.kind, r.trigger, r.status::text as status, r.git_sha, r.git_ref, r.pr_number, r.job_id,"
+        "select r.id, r.number, r.kind, r.trigger, r.status::text as status, r.git_sha, r.git_ref, r.pr_number, r.job_id,"
         " r.environment_id, r.github_deployment_id, r.error, j.name as job_name, e.name as environment_name,"
         " e.slug, e.target_database, e.github_deployments, e.production, p.slug as project_slug,"
         " p.name as project_name, p.repo_url,"
@@ -88,9 +88,9 @@ def started(conn: Conn, app: github.GitHubApp, run_id: int, base_url: str) -> st
     if run is None or repo is None or not reports(conn, run):
         return None
     what = (
-        f"{run['job_name']}, run #{run['id']}"
+        f"{run['job_name']}, run #{run['number']}"
         if run["job_name"]
-        else f"{DOING[run['ships']]}, run #{run['id']}"
+        else f"{DOING[run['ships']]}, run #{run['number']}"
     )
     try:
         installation = app.repo_installation(repo)
@@ -158,7 +158,7 @@ def _status(
 ) -> None:
     fields: dict[str, Any] = {
         "state": state,
-        "log_url": f"{base_url}/runs/{run['id']}",
+        "log_url": base_url + runs.path(run["project_slug"], run["number"]),
         "description": description,
         # A newer successful deployment marks the earlier ones in the environment inactive.
         "auto_inactive": True,

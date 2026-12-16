@@ -36,7 +36,7 @@ class Route:
 
     @property
     def params(self) -> list[str]:
-        """The arguments the path names, e.g. run_id in /runs/{run_id}."""
+        """The arguments the path names, e.g. project and run in /projects/{project}/runs/{run}."""
         return PARAM.findall(self.path)
 
     @property
@@ -60,18 +60,18 @@ ROUTES = (
     Route("GET", "/projects/{project}/jobs", "list_jobs"),
     Route("GET", "/jobs/{job_id}", "get_job"),
     Route("GET", "/projects/{project}/runs", "list_runs"),
-    Route("GET", "/runs/{run_id}", "get_run"),
-    Route("GET", "/runs/{run_id}/log", "get_run_log"),
-    Route("GET", "/runs/{run_id}/results", "get_run_results"),
-    Route("GET", "/runs/{run_id}/artifacts", "get_run_artifacts"),
-    Route("GET", "/runs/{run_id}/diff", "get_data_diff"),
-    Route("GET", "/runs/{run_id}/diff/rows", "query_data_diff"),
+    Route("GET", "/projects/{project}/runs/{run}", "get_run"),
+    Route("GET", "/projects/{project}/runs/{run}/log", "get_run_log"),
+    Route("GET", "/projects/{project}/runs/{run}/results", "get_run_results"),
+    Route("GET", "/projects/{project}/runs/{run}/artifacts", "get_run_artifacts"),
+    Route("GET", "/projects/{project}/runs/{run}/diff", "get_data_diff"),
+    Route("GET", "/projects/{project}/runs/{run}/diff/rows", "query_data_diff"),
     Route("GET", "/projects/{project}/pull-requests/{pull_request}/ci", "get_ci_report"),
     Route("POST", "/jobs/{job_id}/runs", "run_job"),
     Route("POST", "/projects/{project}/environments/{environment}/runs", "run_command"),
-    Route("POST", "/runs/{run_id}/cancel", "cancel_run"),
-    Route("POST", "/runs/{run_id}/rerun", "rerun_run"),
-    Route("POST", "/runs/{run_id}/diff/save", "save_data_diff"),
+    Route("POST", "/projects/{project}/runs/{run}/cancel", "cancel_run"),
+    Route("POST", "/projects/{project}/runs/{run}/rerun", "rerun_run"),
+    Route("POST", "/projects/{project}/runs/{run}/diff/save", "save_data_diff"),
     Route("POST", "/jobs/{job_id}/pause", "pause_job"),
     Route("POST", "/jobs/{job_id}/resume", "resume_job"),
     Route("POST", "/jobs/{job_id}/schedules/pause", "pause_schedules"),

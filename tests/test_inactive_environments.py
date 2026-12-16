@@ -113,11 +113,11 @@ def test_an_inactive_environment_is_hidden_but_on_environments(admin, sql):
     assert "Inactive Environments" in environments and 'href="/staging"' in environments
     assert "Deploy Staging" not in browser.get("/jobs").text
     assert "Deploy Prod" in browser.get("/jobs").text
-    assert f'href="/runs/{run}"' not in browser.get("/runs").text
+    assert f'href="/main/runs/{run}"' not in browser.get("/runs").text
     assert ">Staging<" not in browser.get("/").text
     # Asked for by name, as its page links, its jobs and runs are there.
     assert "Deploy Staging" in browser.get("/jobs?environment=staging").text
-    assert f'href="/runs/{run}"' in browser.get("/runs?environment=staging").text
+    assert f'href="/main/runs/{run}"' in browser.get("/runs?environment=staging").text
     assert reruns.blocker(sql, run) == "Staging is inactive. Reactivate it to run anything there."
 
 

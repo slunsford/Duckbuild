@@ -6,7 +6,7 @@ from typing import Any
 from fastapi import APIRouter
 from fastapi.responses import RedirectResponse, Response
 
-from duckbuild import audit, dives, operations, reconcile
+from duckbuild import audit, dives, operations, reconcile, runs
 from duckbuild.db import Conn
 from duckbuild.web.context import Admin, NotFound, Operator
 from duckbuild.web.routes_guides import publishing_environment
@@ -30,7 +30,7 @@ def publish_dives(project: str, slug: str, ctx: Operator) -> Response:
     env = publishing_environment(ctx.conn, project, slug)
     assert ctx.user is not None
     run_id, _ = operations.publish_dives(ctx.conn, env["id"], "manual", ctx.user["id"])
-    return RedirectResponse(f"/runs/{run_id}", status_code=303)
+    return RedirectResponse(runs.numbered(ctx.conn, run_id)["path"], status_code=303)
 
 
 @scoped.post("/{slug}/dives/{dive_id}/delete")

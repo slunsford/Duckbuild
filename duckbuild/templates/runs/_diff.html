@@ -91,21 +91,21 @@
   <header class="panel-header">
     <h2>Data Diff</h2>
     {% if diff_save and not diff_save.blocker and diff_save.status not in ("queued", "running") %}
-    <form method="post" action="/runs/{{ run.id }}/diff/save">
+    <form method="post" action="{{ run_url(run.project_slug, run.number) }}/diff/save">
       <button class="button button-small"><i class="fa-solid fa-table" aria-hidden="true"></i>Save to MotherDuck</button>
     </form>
     {% endif %}
   </header>
   {% if diff.status == "compared" %}
-  <p class="panel-intro">{{ diff|diff_headline }}{% if diff.base_run_id %}, compared with <a href="/runs/{{ diff.base_run_id }}">Run #{{ diff.base_run_id }}</a>{% endif %}.{% if diff.raw_counts %} Flights also load what's new at the source, so added rows may only be newer data.{% endif %}</p>
+  <p class="panel-intro">{{ diff|diff_headline }}{% if diff.base_run_id %}, compared with <a href="{{ run_url(run.project_slug, diff.base_run_number) }}">Run #{{ diff.base_run_number }}</a>{% endif %}.{% if diff.raw_counts %} Flights also load what's new at the source, so added rows may only be newer data.{% endif %}</p>
   {% else %}
   <p class="panel-intro">{{ diff.note }}</p>
   {% endif %}
   {% if diff_save and diff_save.save_run_id %}
   <p class="diff-saved">
-    {% if diff_save.status in ("queued", "running") %}Saving to MotherDuck: <a href="/runs/{{ diff_save.save_run_id }}">Run #{{ diff_save.save_run_id }}</a>.
-    {% elif diff_save.saved_to %}Saved to <code>{{ diff_save.saved_to }}</code>{% if diff_save.saved_tables %}: {% for t in diff_save.saved_tables %}<code>{{ t }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}. <a href="/runs/{{ diff_save.save_run_id }}">Run #{{ diff_save.save_run_id }}</a>
-    {% else %}Save failed: <a href="/runs/{{ diff_save.save_run_id }}">Run #{{ diff_save.save_run_id }}</a>.{% endif %}
+    {% if diff_save.status in ("queued", "running") %}Saving to MotherDuck: <a href="{{ run_url(run.project_slug, diff_save.save_run_number) }}">Run #{{ diff_save.save_run_number }}</a>.
+    {% elif diff_save.saved_to %}Saved to <code>{{ diff_save.saved_to }}</code>{% if diff_save.saved_tables %}: {% for t in diff_save.saved_tables %}<code>{{ t }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}. <a href="{{ run_url(run.project_slug, diff_save.save_run_number) }}">Run #{{ diff_save.save_run_number }}</a>
+    {% else %}Save failed: <a href="{{ run_url(run.project_slug, diff_save.save_run_number) }}">Run #{{ diff_save.save_run_number }}</a>.{% endif %}
   </p>
   {% endif %}
   {% set unchanged = diff.models|selectattr("change", "equalto", "compared")|rejectattr("differs")|list %}

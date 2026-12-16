@@ -82,7 +82,7 @@
 {# How a flight run started, in words and as an icon. #}
 {% macro flight_started(run) -%}
 {%- if run.trigger == "schedule" -%}Scheduled
-{%- elif run.trigger == "job" -%}Started by {{ "run #" ~ run.job_run_id if run.job_run_id else "a job" }}
+{%- elif run.trigger == "job" -%}Started by {{ "run #" ~ run.job_run_number if run.job_run_number else "a job" }}
 {%- elif run.is_scheduled -%}Scheduled in MotherDuck
 {%- else -%}Started manually{{ " by " ~ run.started_by if run.started_by }}{%- endif -%}
 {%- endmacro %}

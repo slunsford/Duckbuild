@@ -181,8 +181,8 @@ def test_a_deploys_runs_show_on_the_flight_and_the_deploy(app, admin, worker, sq
     flight_page = browser.get("/ingest/flights/orders").text
     assert f"Started by run #{run_id}" in flight_page and "fa-list-check" in flight_page
     run_page = browser.get(f"/ingest/flights/orders/runs/{row['id']}").text
-    assert f'<a href="/runs/{run_id}">run #{run_id}</a>' in run_page
-    deploy_page = browser.get(f"/runs/{run_id}").text
+    assert f'<a href="/main/runs/{run_id}">run #{run_id}</a>' in run_page
+    deploy_page = browser.get(f"/main/runs/{run_id}").text
     assert "Flight Runs" in deploy_page and f"/runs/flights/{row['id']}" in deploy_page
 
 
@@ -421,7 +421,7 @@ def test_a_failed_pull_request_flight_fails_its_job(app, sql, keys, worker, hub,
     kept = sql.execute("select id from pull_request_flight_runs").fetchone()["id"]
     assert (
         "| orders | Changes main.py; runs once deployed |"
-        f" [Failed](http://testserver/runs/{run['id']}/flights/{kept}) |" in done["output"]["summary"]
+        f" [Failed](http://testserver/main/runs/{run['id']}/flights/{kept}) |" in done["output"]["summary"]
     )
     # The job recorded the run it started, so the check compares with it.
     assert "Ingest's latest run of it succeeded." in done["output"]["text"]
@@ -531,16 +531,16 @@ def test_a_pull_request_run_says_what_each_flight_loaded_beside_production(
         "No rows= for ingest.main.items, so a build counts each as loaded on every run."
     ]
     log = log_text(sql, run_id)
-    assert f"http://testserver/runs/{run_id}/flights/{run['id']}" in log
+    assert f"http://testserver/main/runs/{run_id}/flights/{run['id']}" in log
     assert "main.orders rows: 12 (Ingest: 1,000)" in log
     assert "Ingest's last successful run: 1m 10s" in log
 
     browser, _ = admin
-    page = browser.get(f"/runs/{run_id}/flights/{run['id']}")
+    page = browser.get(f"/main/runs/{run_id}/flights/{run['id']}")
     assert "<th>Ingest</th>" in page.text
     assert page.status_code == 200 and "1,000" in page.text and "Open in MotherDuck" in page.text
-    assert f"/runs/{run_id}/flights/{run['id']}" in browser.get(f"/runs/{run_id}").text
-    assert browser.get(f"/runs/{run_id + 1}/flights/{run['id']}").status_code == 404
+    assert f"/main/runs/{run_id}/flights/{run['id']}" in browser.get(f"/main/runs/{run_id}").text
+    assert browser.get(f"/main/runs/{run_id + 1}/flights/{run['id']}").status_code == 404
 
     client = agent(app, make_token(browser))
     project = sql.execute(

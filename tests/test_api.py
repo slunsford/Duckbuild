@@ -132,7 +132,7 @@ def test_a_token_sees_and_calls_only_what_its_scope_allows(app, admin, sql):
     operate = agent(app, make_token(browser, "Operator", "operate"))
     started = call(operate, "run_job", job_id=job)
     assert started.status_code == 200, started.text
-    run_id = started.json()["run_id"]
+    run_id = started.json()["run"]
     assert sql.execute("select trigger from runs where id = %s", (run_id,)).fetchone()["trigger"] == "manual"
     # The audit log says it came through the API, with which token and tool.
     entry = sql.execute("select detail from audit_log where action = 'run.start'").fetchone()["detail"]
@@ -181,23 +181,23 @@ def test_following_a_run(app, admin, sql):
         " from generate_series(1, 30) n",
         (run_id,),
     )
-    run = call(client, "get_run", run_id=run_id).json()
+    run = call(client, "get_run", run=run_id).json()
     assert run["status"] == "queued" and run["steps"][0]["command"] == "dbt build" and not run["finished"]
 
-    page = call(client, "get_run_log", run_id=run_id, limit=10).json()
+    page = call(client, "get_run_log", run=run_id, limit=10).json()
     assert [line["number"] for line in page["lines"]] == list(range(1, 11)) and page["next"] == 10
     assert page["lines"][0]["text"] == "line 1 ok"  # Colors stripped.
     assert "lines[].text" in page["untrusted"]["fields"]
-    tail = call(client, "get_run_log", run_id=run_id, tail=2).json()
+    tail = call(client, "get_run_log", run=run_id, tail=2).json()
     assert [line["number"] for line in tail["lines"]] == [29, 30] and tail["next"] is None
 
     listed = call(client, "list_runs", job_id=job).json()
-    assert listed["total"] == 1 and listed["runs"][0]["id"] == run_id
+    assert listed["total"] == 1 and listed["runs"][0]["number"] == run_id
     assert call(client, "list_runs", status="bogus").status_code == 400
 
     # Waiting returns as soon as the run moves, without waiting out the whole time.
     sql.execute("update runs set status = 'success', finished_at = now() where id = %s", (run_id,))
-    done = call(client, "get_run", run_id=run_id, wait_seconds=5).json()
+    done = call(client, "get_run", run=run_id, wait_seconds=5).json()
     assert done["finished"]
 
 
@@ -212,10 +212,10 @@ def test_results_lead_with_what_needs_a_look(app, admin, sql):
         " (%(r)s, 1, 'test.shop.not_null_orders_id.abc1234567', 'test', 'fail', 'Got 2 results', 2)",
         {"r": run_id},
     )
-    out = call(client, "get_run_results", run_id=run_id).json()
+    out = call(client, "get_run_results", run=run_id).json()
     assert [n["name"] for n in out["needs_attention"]] == ["not_null_orders_id"]
     assert out["summary"]["passed"] == {"model": 1}
-    one = call(client, "get_run_results", run_id=run_id, name="orders").json()
+    one = call(client, "get_run_results", run=run_id, name="orders").json()
     assert one["result"]["status"] == "success"
 
 
@@ -238,11 +238,11 @@ def test_operating_jobs_and_schedules(app, admin, sql):
     call(client, "resume_schedule", schedule_id=schedule)
     assert sql.execute("select next_run_at from job_schedules").fetchone()["next_run_at"] is not None
 
-    run_id = call(client, "run_job", job_id=job).json()["run_id"]
-    assert call(client, "cancel_run", run_id=run_id).json()["result"] == "Cancelled before it started."
-    assert "already finished" in call(client, "cancel_run", run_id=run_id).json()["result"]
+    run_id = call(client, "run_job", job_id=job).json()["run"]
+    assert call(client, "cancel_run", run=run_id).json()["result"] == "Cancelled before it started."
+    assert "already finished" in call(client, "cancel_run", run=run_id).json()["result"]
     sql.execute("update runs set status = 'running', finished_at = null where id = %s", (run_id,))
-    assert call(client, "cancel_run", run_id=run_id).json()["result"] == "Asked to stop."
+    assert call(client, "cancel_run", run=run_id).json()["result"] == "Asked to stop."
     sql.execute("update runs set status = 'cancelled', finished_at = now() where id = %s", (run_id,))
 
 
@@ -596,11 +596,12 @@ def test_a_token_limited_to_some_projects_sees_nothing_of_the_others(app, admin,
     assert call(client, "get_job", job_id=other_job).status_code == 404
     assert call(client, "run_job", job_id=other_job).status_code == 404
     assert call(client, "run_job", job_id=job).status_code == 200
-    run = runs.enqueue_job(sql, other_job, "manual")
-    assert call(client, "get_run", run_id=run).status_code == 404
-    assert call(client, "get_run", run_id=run, wait_seconds=1).status_code == 404
-    assert call(client, "cancel_run", run_id=run).status_code == 404
-    assert [r["id"] for r in call(client, "list_runs").json()["runs"]] != [run]
+    # Its run is #1 there, as the token's run is in main: only main's can be read.
+    theirs = runs.numbered(sql, runs.enqueue_job(sql, other_job, "manual"))["number"]
+    assert call(client, "get_run", project=other["slug"], run=theirs).status_code == 404
+    assert call(client, "get_run", project=other["slug"], run=theirs, wait_seconds=1).status_code == 404
+    assert call(client, "cancel_run", project=other["slug"], run=theirs).status_code == 404
+    assert [(r["number"], r["job"]) for r in call(client, "list_runs").json()["runs"]] == [(1, "Nightly")]
     # Connections show only those its projects use: here both projects share one, so it's listed once.
     assert [c["environments"] for c in call(client, "list_connections").json()["connections"]] == [1]
 
@@ -843,16 +844,16 @@ def test_every_result_matches_its_output_schema(app, admin, sql, monkeypatch):
         ("list_jobs", {}),
         ("get_job", {"job_id": job}),
         ("list_runs", {}),
-        ("get_run", {"run_id": run}),
-        ("get_run_log", {"run_id": run}),
-        ("get_run_results", {"run_id": run}),
-        ("get_run_results", {"run_id": run, "name": "orders"}),
-        ("get_run_artifacts", {"run_id": run}),
+        ("get_run", {"run": run}),
+        ("get_run_log", {"run": run}),
+        ("get_run_results", {"run": run}),
+        ("get_run_results", {"run": run, "name": "orders"}),
+        ("get_run_artifacts", {"run": run}),
         ("get_ci_report", {"pull_request": 7}),
-        ("get_data_diff", {"run_id": run}),
-        ("get_data_diff", {"run_id": run, "model": "orders"}),
-        ("query_data_diff", {"run_id": run, "model": "orders", "kind": "added"}),
-        ("save_data_diff", {"run_id": run}),
+        ("get_data_diff", {"run": run}),
+        ("get_data_diff", {"run": run, "model": "orders"}),
+        ("query_data_diff", {"run": run, "model": "orders", "kind": "added"}),
+        ("save_data_diff", {"run": run}),
         ("pause_job", {"job_id": job}),
         ("resume_job", {"job_id": job}),
         ("pause_schedules", {"job_id": job}),
@@ -861,8 +862,8 @@ def test_every_result_matches_its_output_schema(app, admin, sql, monkeypatch):
         ("resume_schedule", {"schedule_id": schedule}),
         ("run_job", {"job_id": job}),
         ("run_command", {"environment": "prod", "command": "build --select orders+"}),
-        ("cancel_run", {"run_id": run}),
-        ("rerun_run", {"run_id": run}),
+        ("cancel_run", {"run": run}),
+        ("rerun_run", {"run": run}),
         (
             "create_job",
             {
@@ -994,13 +995,13 @@ def test_the_json_api_names_resources_by_path(app, admin, sql):
     }
     assert [p["slug"] for p in client.get("/api/v1/projects").json()["projects"]] == ["main"]
     assert client.get(f"/api/v1/jobs/{job}").json()["name"] == "Nightly"
-    run = client.post(f"/api/v1/jobs/{job}/runs").json()["run_id"]
+    run = client.post(f"/api/v1/jobs/{job}/runs").json()["run"]
     # Filters go in the query string, typed by what the tool takes.
     assert (
         client.get("/api/v1/projects/main/runs", params={"status": "queued", "limit": 5}).json()["total"] == 1
     )
     assert client.get("/api/v1/projects/main/runs", params={"limit": "five"}).status_code == 400
-    assert client.get(f"/api/v1/runs/{run}/log", params={"tail": 10}).status_code == 200
+    assert client.get(f"/api/v1/projects/main/runs/{run}/log", params={"tail": 10}).status_code == 200
 
     wrong = client.put("/api/v1/projects")
     assert (
@@ -1012,7 +1013,7 @@ def test_the_json_api_names_resources_by_path(app, admin, sql):
     assert missing.status_code == 404 and "GET /api/v1 lists the routes" in missing.json()["error"]["message"]
     assert client.get("/api/v1/projects/main/environments/nope").status_code == 404
     # What the path names can't be overridden by the body.
-    clash = client.post(f"/api/v1/runs/{run}/cancel", json={"run_id": 1})
+    clash = client.post(f"/api/v1/projects/main/runs/{run}/cancel", json={"run": 1})
     assert clash.status_code == 400 and "come from the path" in clash.json()["error"]["message"]
 
 
@@ -1065,7 +1066,7 @@ def test_run_artifacts_are_listed_queried_by_node_and_downloaded(app, admin, sql
     (tmp_path / "secret.json").write_text("{}")
     client = agent(app, make_token(browser))
 
-    listed = call(client, "get_run_artifacts", run_id=run).json()
+    listed = call(client, "get_run_artifacts", run=run).json()
     assert [a["path"] for a in listed["artifacts"]] == [
         "manifest.json",
         "run_results.json",
@@ -1073,7 +1074,7 @@ def test_run_artifacts_are_listed_queried_by_node_and_downloaded(app, admin, sql
         "steps/1/run_results.json",
     ]
 
-    node = call(client, "get_run_artifacts", run_id=run, node="orders").json()
+    node = call(client, "get_run_artifacts", run=run, node="orders").json()
     assert node["node"]["unique_id"] == "model.shop.orders"
     assert node["node"]["compiled_code"] == "select * from raw.main.orders"
     assert node["node"]["relation"] == "shop.main.orders"
@@ -1083,23 +1084,23 @@ def test_run_artifacts_are_listed_queried_by_node_and_downloaded(app, admin, sql
     ]
     assert node["other_matches"] == ["source.shop.raw.orders"], "a source of the same name comes after"
     assert "node" in node["untrusted"]["fields"]
-    source = call(client, "get_run_artifacts", run_id=run, node="raw.orders").json()["node"]
+    source = call(client, "get_run_artifacts", run=run, node="raw.orders").json()["node"]
     assert source["type"] == "source" and source["relation"] == "raw.main.orders"
 
-    content = call(client, "get_run_artifacts", run_id=run, artifact="steps/1/run_results.json").json()
+    content = call(client, "get_run_artifacts", run=run, artifact="steps/1/run_results.json").json()
     assert content["content"] == {"results": []}
-    assert call(client, "get_run_artifacts", run_id=run, artifact="metadata/nodes.parquet").status_code == 400
-    assert call(client, "get_run_artifacts", run_id=run, artifact="../../secret.json").status_code == 404
-    assert call(client, "get_run_artifacts", run_id=run, node="nothing").status_code == 404
+    assert call(client, "get_run_artifacts", run=run, artifact="metadata/nodes.parquet").status_code == 400
+    assert call(client, "get_run_artifacts", run=run, artifact="../../secret.json").status_code == 404
+    assert call(client, "get_run_artifacts", run=run, node="nothing").status_code == 404
 
-    download = browser.get(f"/runs/{run}/artifacts/manifest.json")
+    download = browser.get(f"/main/runs/{run}/artifacts/manifest.json")
     assert download.status_code == 200 and download.json() == MANIFEST
     assert "attachment" in download.headers["content-disposition"]
-    assert browser.get(f"/runs/{run}/artifacts/..%2F..%2Fsecret.json").status_code == 404
-    page = browser.get(f"/runs/{run}").text
-    assert f'href="/runs/{run}/artifacts/metadata/nodes.parquet"' in page
+    assert browser.get(f"/main/runs/{run}/artifacts/..%2F..%2Fsecret.json").status_code == 404
+    page = browser.get(f"/main/runs/{run}").text
+    assert f'href="/main/runs/{run}/artifacts/metadata/nodes.parquet"' in page
     viewer = make_viewer(app, browser, "viewer")
-    assert viewer.get(f"/runs/{run}/artifacts/manifest.json").status_code in (403, 404)
+    assert viewer.get(f"/main/runs/{run}/artifacts/manifest.json").status_code in (403, 404)
 
 
 def test_an_environment_that_builds_elsewhere_forgets_its_last_build(app, admin, sql):

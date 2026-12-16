@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 
 from psycopg.types.json import Jsonb
 
-from duckbuild import sealing
+from duckbuild import runs, sealing
 from duckbuild.db import Conn
 from duckbuild.settings import Settings
 
@@ -74,7 +74,7 @@ def host(url: str) -> str:
 def on_run_finished(conn: Conn, run_id: int, base_url: str) -> int:
     """Queue a call to each of the run's job's webhooks that fires on its outcome. Returns how many were queued."""
     run = conn.execute(
-        "select r.id, r.status::text as status, r.trigger, r.git_ref, r.git_sha, r.queued_at, r.started_at,"
+        "select r.id, r.number, r.status::text as status, r.trigger, r.git_ref, r.git_sha, r.queued_at, r.started_at,"
         " r.finished_at, r.error, r.pr_number, r.job_id, j.name as job_name, e.slug as environment_slug,"
         " e.name as environment_name, p.slug as project_slug, p.name as project_name"
         " from runs r join jobs j on j.id = r.job_id join environments e on e.id = r.environment_id"
@@ -114,8 +114,8 @@ def payload(run: dict[str, Any], base_url: str) -> dict[str, Any]:
         "event": "run.finished",
         "status": run["status"],
         "run": {
-            "id": run["id"],
-            "url": f"{base_url}/runs/{run['id']}",
+            "number": run["number"],
+            "url": base_url + runs.path(run["project_slug"], run["number"]),
             "status": run["status"],
             "trigger": run["trigger"],
             "git_ref": run["git_ref"],

@@ -93,7 +93,7 @@
       {% elif plan.status == "failed" %}
       <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>Applied by {{ plan.applied_by_name or "someone" }}, {{ datetime(plan.finished_at) }}, but some operations failed.
       {% else %}
-      Read {{ datetime(plan.read_at) }}, {% if plan.requested_by_name %}by {{ plan.requested_by_name }}{% elif plan.run_id %}for blocked <a href="/runs/{{ plan.run_id }}">run #{{ plan.run_id }}</a>{% else %}by the regular drift check{% endif %}.
+      Read {{ datetime(plan.read_at) }}, {% if plan.requested_by_name %}by {{ plan.requested_by_name }}{% elif plan.run_number %}for blocked <a href="{{ run_url(plan.project_slug, plan.run_number) }}">run #{{ plan.run_number }}</a>{% else %}by the regular drift check{% endif %}.
       {% endif %}
     </p>
     {% if not in_progress %}{{ check_button("Check Again") }}{% endif %}

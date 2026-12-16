@@ -57,7 +57,7 @@ def test_viewers_see_the_health_of_marked_environments_only(app, admin, sql):
 
     page = viewer.get("/").text
     assert "Production" in page and "Last Build" in page and "Nightly" in page
-    assert f'href="/runs/{failed}"' in page and f'href="/runs/{ok}"' in page
+    assert f'href="/main/runs/{failed}"' in page and f'href="/main/runs/{ok}"' in page
     # Staging isn't marked, and a CI job builds nothing BI reads.
     assert "Staging" not in page and "PR build" not in page
     # No way into how it's built.
@@ -73,11 +73,11 @@ def test_a_viewer_sees_a_run_as_a_summary(app, admin, sql):
     run = finished_run(sql, jobs["Nightly"], "failed")
     viewer = make_viewer(app, browser)
 
-    page = viewer.get(f"/runs/{run}").text
+    page = viewer.get(f"/main/runs/{run}").text
     assert "Nightly" in page and "<code>orders</code>" in page and "1 failed" in page
     # Never the log, the messages or the SQL.
     assert "a log line" not in page and "4111" not in page and "secret" not in page and "run-log" not in page
-    assert viewer.get(f"/runs/{run}/log").status_code == 403
+    assert viewer.get(f"/main/runs/{run}/log").status_code == 403
 
     staging = finished_run(sql, jobs["Staging build"])
     sql.execute(
@@ -85,10 +85,10 @@ def test_a_viewer_sees_a_run_as_a_summary(app, admin, sql):
         " values (1, 7, 'Add orders', 'https://github.com/acme/a/pull/7', 'abc', 'open')"
     )
     pull_request = finished_run(sql, jobs["Nightly"], pr_number=7)
-    assert viewer.get(f"/runs/{staging}").status_code == 404
-    assert viewer.get(f"/runs/{pull_request}").status_code == 404
+    assert viewer.get(f"/main/runs/{staging}").status_code == 404
+    assert viewer.get(f"/main/runs/{pull_request}").status_code == 404
     # Operators see the run in full.
-    assert "a log line" in make_viewer(app, browser, "operator").get(f"/runs/{run}").text
+    assert "a log line" in make_viewer(app, browser, "operator").get(f"/main/runs/{run}").text
 
 
 def test_viewers_have_no_jobs_runs_or_environments(app, admin, sql):
@@ -128,7 +128,7 @@ def test_a_run_of_what_landed_says_what_landed_and_what_it_built(app, admin, sql
     )
     sql.execute("insert into run_landings (run_id, flight_run_id) values (%s, %s)", (run, flight_run))
 
-    page = make_viewer(app, browser, "operator").get(f"/runs/{run}").text
+    page = make_viewer(app, browser, "operator").get(f"/main/runs/{run}").text
     assert '<a href="/ingest/flights/orders">orders</a>' in page
     assert f'<a href="/ingest/flights/orders/runs/{flight_run}">#7</a>' in page
     assert "<li><code>shop.orders</code></li>" in page and "downstream" not in page
@@ -143,7 +143,7 @@ def test_a_run_of_what_landed_says_what_landed_and_what_it_built(app, admin, sql
         (["ingest.main.orders", "ingest.main.refunds"], ["ingest.main.refunds"], flight_run),
     )
     client = agent(app, make_token(browser))
-    assert call(client, "get_run", run_id=run).json()["landed"] == {
+    assert call(client, "get_run", run=run).json()["landed"] == {
         "flights": [{"name": "orders", "runs": [7]}],
         "scope": "sources",
         "sources": ["shop.orders"],
@@ -158,7 +158,7 @@ def test_a_run_of_what_landed_says_what_landed_and_what_it_built(app, admin, sql
 
     # Viewers see the same, without links to flight pages they can't open.
     viewer = make_viewer(app, browser)
-    page = viewer.get(f"/runs/{run}").text
+    page = viewer.get(f"/main/runs/{run}").text
     assert (
         "<li>orders (#7)</li>" in page
         and "<code>shop.orders</code>" in page
@@ -167,5 +167,5 @@ def test_a_run_of_what_landed_says_what_landed_and_what_it_built(app, admin, sql
 
     # A long list starts closed, under its count.
     sql.execute("update runs set landed_sources = %s where id = %s", ([f"shop.t{i}" for i in range(12)], run))
-    page = viewer.get(f"/runs/{run}").text
+    page = viewer.get(f"/main/runs/{run}").text
     assert '<details class="landed-list"><summary>12 sources</summary>' in page

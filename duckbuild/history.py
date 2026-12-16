@@ -101,7 +101,7 @@ def waiting(conn: Conn, project_id: int, connection_id: int) -> dict[str, list[d
     """The next batch of finished runs, flight runs and metric queries not yet in this connection's duckbuild, with
     the runs' steps and results."""
     runs = conn.execute(
-        "select r.id as run_id, p.slug as project, e.slug as environment, r.job_id, j.name as job, r.kind,"
+        "select r.id as run_id, p.slug as project, r.number, e.slug as environment, r.job_id, j.name as job, r.kind,"
         " r.trigger::text as trigger, r.status::text as status, r.git_ref, r.git_sha, r.pr_number, r.dbt_version,"
         " r.duckdb_version, r.queued_at, r.started_at, r.finished_at,"
         " extract(epoch from r.finished_at - r.started_at)::double precision as seconds, r.error"

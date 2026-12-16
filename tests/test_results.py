@@ -96,7 +96,7 @@ def test_run_page_groups_results(app, admin, sql, keys):
                 n["message"],
             ),
         )
-    page = browser.get(f"/runs/{run_id}").text
+    page = browser.get(f"/main/runs/{run_id}").text
     assert '<details class="result-group result-group-failed" data-key="group:failed">' in page
     assert (
         '<details class="result-group result-group-passed" data-key="group:passed">' in page
@@ -116,12 +116,12 @@ def test_run_page_shows_progress_while_a_step_runs(app, admin, sql, keys):
             "insert into run_nodes (run_id, step, unique_id, resource_type, status) values (%s, 1, %s, %s, %s)",
             (run_id, n["unique_id"], n["resource_type"], n["status"]),
         )
-    page = browser.get(f"/runs/{run_id}").text
+    page = browser.get(f"/main/runs/{run_id}").text
     assert '<span class="result-total">3/8</span>' in page
     assert 'aria-valuenow="3" aria-valuemin="0" aria-valuemax="8"><span style="width: 37.50%">' in page
 
     sql.execute("update run_steps set status = 'success' where run_id = %s", (run_id,))
-    page = browser.get(f"/runs/{run_id}").text
+    page = browser.get(f"/main/runs/{run_id}").text
     assert '<span class="result-total">4</span>' in page and "result-progress" not in page
 
 
@@ -277,20 +277,20 @@ def test_opening_a_result_loads_its_detail(app, admin, sql, keys):
         " values (%s, 1, 'model.shop.old', 'model', 'success', null)",
         (run_id,),
     )
-    page = browser.get(f"/runs/{run_id}").text
-    assert f'hx-get="/runs/{run_id}/results/detail?step=1&amp;node=model.shop.old"' in page
+    page = browser.get(f"/main/runs/{run_id}").text
+    assert f'hx-get="/main/runs/{run_id}/results/detail?step=1&amp;node=model.shop.old"' in page
     assert 'hx-trigger="toggle from:closest details once"' in page
 
     node = "test.shop.not_null_flavors_flavor_categories.893bc46fa0"
-    html = browser.get(f"/runs/{run_id}/results/detail", params={"step": 1, "node": node}).text
+    html = browser.get(f"/main/runs/{run_id}/results/detail", params={"step": 1, "node": node}).text
     assert "2 rows in flavors have no value in flavor_categories." in html
     assert "models/marts/flavors.yml" in html and "where flavor_categories is null" in html
     # A result from before details were kept still opens, and says so.
-    old = browser.get(f"/runs/{run_id}/results/detail", params={"step": 1, "node": "model.shop.old"}).text
+    old = browser.get(f"/main/runs/{run_id}/results/detail", params={"step": 1, "node": "model.shop.old"}).text
     assert "Details weren't kept for this result." in old
     assert (
         browser.get(
-            f"/runs/{run_id}/results/detail", params={"step": 1, "node": "model.shop.nope"}
+            f"/main/runs/{run_id}/results/detail", params={"step": 1, "node": "model.shop.nope"}
         ).status_code
         == 404
     )
@@ -307,7 +307,7 @@ def test_the_sql_block_has_a_copy_button(app, admin, sql, keys):
         (run_id, json.dumps({"sql": "select 1"})),
     )
     params = {"step": 1, "node": "model.shop.a"}
-    html = browser.get(f"/runs/{run_id}/results/detail", params=params).text
+    html = browser.get(f"/main/runs/{run_id}/results/detail", params=params).text
     assert "data-copy-scope" in html and 'data-copy-target="pre"' in html
     assert (
         'class="icon-button"' in html and 'aria-label="Copy SQL"' in html and ">Copy<" not in html
@@ -317,7 +317,7 @@ def test_the_sql_block_has_a_copy_button(app, admin, sql, keys):
     )  # Loaded on every page; the fragment arrives by htmx.
     # No SQL, no button.
     sql.execute("update run_nodes set detail = '{}'::jsonb where run_id = %s", (run_id,))
-    assert "data-copy-target" not in browser.get(f"/runs/{run_id}/results/detail", params=params).text
+    assert "data-copy-target" not in browser.get(f"/main/runs/{run_id}/results/detail", params=params).text
 
 
 def test_a_result_in_two_steps_says_which_by_its_command():
@@ -347,7 +347,7 @@ def test_the_opened_row_names_its_step_by_command_only_when_there_are_several(ap
             (run_id, len(steps)),
         )
         html = browser.get(
-            f"/runs/{run_id}/results/detail", params={"step": len(steps), "node": "model.shop.a"}
+            f"/main/runs/{run_id}/results/detail", params={"step": len(steps), "node": "model.shop.a"}
         ).text
         if name == "Single":
             assert "<dt>Step</dt>" not in html
@@ -369,18 +369,18 @@ def test_the_log_can_be_copied_or_downloaded(app, admin, sql, keys):
     for seq, line in enumerate(lines, start=1):
         sql.execute("insert into run_logs (run_id, seq, line) values (%s, %s, %s)", (run_id, seq, line))
 
-    page = browser.get(f"/runs/{run_id}").text
-    assert 'aria-label="Copy Log"' in page and f'href="/runs/{run_id}/log.txt" download' in page
+    page = browser.get(f"/main/runs/{run_id}").text
+    assert 'aria-label="Copy Log"' in page and f'href="/main/runs/{run_id}/log.txt" download' in page
     assert 'aria-label="Download Log"' in page
 
-    download = browser.get(f"/runs/{run_id}/log.txt")
+    download = browser.get(f"/main/runs/{run_id}/log.txt")
     assert download.status_code == 200 and download.headers["content-type"].startswith("text/plain")
     assert download.headers["content-disposition"] == f'attachment; filename="Deploy-Prod-run-{run_id}.log"'
     # In order, one line each, no color codes, and the text exactly as logged (nothing escaped for HTML).
     assert download.text == "Step 1 of 1\n Passed test  not_null_orders_id [1 of 2]\nFinished <ok> & done\n"
     assert download.headers["x-content-type-options"] == "nosniff"
 
-    assert browser.get("/runs/999999/log.txt").status_code == 404
+    assert browser.get("/main/runs/999999/log.txt").status_code == 404
     # Logs are for the people who build the data, not viewers.
-    assert make_viewer(app, browser, "operator").get(f"/runs/{run_id}/log.txt").status_code == 200
-    assert make_viewer(app, browser).get(f"/runs/{run_id}/log.txt").status_code == 403
+    assert make_viewer(app, browser, "operator").get(f"/main/runs/{run_id}/log.txt").status_code == 200
+    assert make_viewer(app, browser).get(f"/main/runs/{run_id}/log.txt").status_code == 403

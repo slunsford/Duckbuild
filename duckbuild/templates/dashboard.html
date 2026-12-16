@@ -27,7 +27,7 @@
     {% if active %}
     <ul class="plain-list run-feed">
       {% for r in active %}
-      <li>{{ run_status(r.status) }} <a href="/runs/{{ r.id }}">{{ r|run_label }}</a>
+      <li>{{ run_status(r.status) }} <a href="{{ run_url(r.project_slug, r.number) }}">{{ r|run_label }}</a>
         <span class="muted">in {{ r.environment_name }}</span>
         <span class="feed-meta">{% if r.started_at %}Started {{ datetime(r.started_at) }}{% else %}Waiting since {{ datetime(r.queued_at) }}{% endif %}</span></li>
       {% endfor %}
@@ -42,12 +42,12 @@
     {% if failing or stale %}
     <ul class="plain-list run-feed">
       {% for j in failing %}
-      {% if j.kind == "flight" %}{% set url = env_url(j.project_slug, j.slug) ~ "/flights/" ~ j.name|urlencode %}{% set run_url = url ~ "/runs/" ~ j.since_id %}
-      {% else %}{% set url = "/jobs/" ~ j.id %}{% set run_url = "/runs/" ~ j.since_id %}{% endif %}
+      {% if j.kind == "flight" %}{% set url = env_url(j.project_slug, j.slug) ~ "/flights/" ~ j.name|urlencode %}{% set since_url = url ~ "/runs/" ~ j.since_id %}
+      {% else %}{% set url = "/jobs/" ~ j.id %}{% set since_url = run_url(j.project_slug, j.since_number) %}{% endif %}
       <li><span class="status status-danger"><i class="fa-solid fa-circle-xmark" aria-hidden="true"></i>Failing</span> <a href="{{ url }}">{{ j.name }}</a>
         {#- A flight says which environment it's in only when there's more than one environment with flights. #}
         <span class="muted">{% if j.kind != "flight" %}in {{ j.environment_name }}{% elif ctx.flights_environments > 1 %}flight in {{ j.environment_name }}{% else %}flight{% endif %}</span>
-        {% if j.since_id %}<span class="feed-meta">Since <a href="{{ run_url }}">run #{{ j.since_number or j.since_id }}</a></span>{% endif %}</li>
+        {% if j.since_id %}<span class="feed-meta">Since <a href="{{ since_url }}">run #{{ j.since_number or j.since_id }}</a></span>{% endif %}</li>
       {% endfor %}
       {% for e in stale %}
       <li><span class="status status-warn"><i class="fa-solid fa-clock" aria-hidden="true"></i>Stale</span> <a href="{{ env_url(e.project_slug, e.slug) }}">{{ e.name }}</a>
@@ -82,7 +82,7 @@
     <tbody>
       {% for r in recent_runs %}
       <tr id="recent-run-{{ r.id }}">
-        <td class="card-head"><a href="/runs/{{ r.id }}">#{{ r.id }}</a> {{ r|run_label }}</td>
+        <td class="card-head"><a href="{{ run_url(r.project_slug, r.number) }}">#{{ r.number }}</a> {{ r|run_label }}</td>
         <td data-label="Environment"><a href="{{ env_url(r.project_slug, r.slug) }}">{{ r.environment_name }}</a></td>
         <td data-label="Status">{{ run_status(r.status) }}</td>
         <td data-label="Finished">{{ run_trigger(r) }} {{ datetime(r.finished_at or r.queued_at) }}</td>

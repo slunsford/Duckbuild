@@ -3,11 +3,11 @@
 {% from "_macros.html" import datetime %}
 {% from "_status.html" import run_status %}
 {% from "runs/_landed.html" import landed_rows %}
-{% block title %}Run #{{ run.id }}{% endblock %}
+{% block title %}Run #{{ run.number }}{% endblock %}
 {% block content %}
 <header class="page-header">
   <div>
-    <h1>Run #{{ run.id }} {{ run_status(run.status) }}</h1>
+    <h1>Run #{{ run.number }} {{ run_status(run.status) }}</h1>
     <p class="page-subtitle">{% if run.job_name %}{{ run.job_name }} · {% endif %}{{ run.environment_name }}</p>
   </div>
 </header>

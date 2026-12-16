@@ -25,7 +25,7 @@ def test_an_operator_runs_a_command_and_lands_on_its_run(app, admin, sql):
     )
     assert response.status_code == 303
     run = sql.execute("select id, job_id, custom, trigger from runs").fetchone()
-    assert response.headers["location"] == f"/runs/{run['id']}"
+    assert response.headers["location"] == f"/main/runs/{run['id']}"
     assert run | {"id": 0} == {
         "id": 0,
         "job_id": None,
@@ -37,7 +37,7 @@ def test_an_operator_runs_a_command_and_lands_on_its_run(app, admin, sql):
     # It names itself after its command, in monospace.
     assert (
         '<span class="run-command">dbt build --select tag:daily +orders</span>'
-        in operator.get(f"/runs/{run['id']}").text
+        in operator.get(f"/main/runs/{run['id']}").text
     )
     assert (
         '<span class="run-command">dbt build --select tag:daily +orders</span>' in operator.get("/runs").text
@@ -58,7 +58,7 @@ def test_a_command_is_checked_like_a_step(app, admin, sql):
     assert sql.execute("select count(*) as n from runs").fetchone()["n"] == 0
 
     queued = browser.post("/runs/command", data={**sent, "command": "build"}, headers={"HX-Request": "true"})
-    assert queued.headers["HX-Redirect"].startswith("/runs/")
+    assert queued.headers["HX-Redirect"].startswith("/main/runs/")
 
 
 def test_viewers_cant_run_a_command_or_see_it_offered(app, admin, sql):
@@ -97,7 +97,7 @@ def test_a_custom_run_defers_to_its_own_environment_and_reruns_the_same(worker, 
     worker.run_once()
     assert run_row(sql, plain)["defer_run_id"] is None and "--defer" not in log_text(sql, plain)
 
-    browser.post(f"/runs/{run_id}/rerun")
+    browser.post(f"/main/runs/{run_id}/rerun")
     again = sql.execute("select id, custom, environment_id from runs order by id desc limit 1").fetchone()
     assert again["id"] != run_id and again["custom"] and again["environment_id"] == env_id
     assert ["build", "--select", "state:modified+"] in [
@@ -106,7 +106,7 @@ def test_a_custom_run_defers_to_its_own_environment_and_reruns_the_same(worker, 
 
     # A run whose job was deleted still can't be: there's no job to say how.
     sql.execute("delete from jobs")
-    assert "deleted" in browser.post(f"/runs/{first}/rerun").text
+    assert "deleted" in browser.post(f"/main/runs/{first}/rerun").text
 
 
 def test_an_agent_runs_a_command(app, admin, sql):
@@ -117,6 +117,6 @@ def test_an_agent_runs_a_command(app, admin, sql):
     assert started.status_code == 200, started.text
     body = started.json()
     assert body["command"] == "dbt run -s orders" and body["status"] == "queued"
-    assert sql.execute("select custom from runs where id = %s", (body["run_id"],)).fetchone()["custom"]
+    assert sql.execute("select custom from runs where number = %s", (body["run"],)).fetchone()["custom"]
     refused = call(client, "run_command", environment="prod", command="build --profile x")
     assert refused.status_code >= 400 and "--profile" in refused.json()["error"]["message"]

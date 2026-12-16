@@ -80,8 +80,8 @@ def test_its_tokens_act_as_it_capped_by_its_role(app, admin, sql):
     started = call(ci, "run_job", job_id=job)
     assert started.status_code == 200, started.text
     run = sql.execute(
-        "select u.display_name from runs r join users u on u.id = r.triggered_by where r.id = %s",
-        (started.json()["run_id"],),
+        "select u.display_name from runs r join users u on u.id = r.triggered_by where r.number = %s",
+        (started.json()["run"],),
     ).fetchone()
     assert run["display_name"] == "CI"
     # The admin made the token, and the audit log says so.

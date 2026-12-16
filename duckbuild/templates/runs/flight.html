@@ -1,15 +1,15 @@
 {% extends "base.html" %}
 {% from "_macros.html" import breadcrumbs, datetime with context %}
 {% from "_status.html" import flight_status %}
-{% block title %}{{ flight_run.name }} · Run #{{ run.id }}{% endblock %}
+{% block title %}{{ flight_run.name }} · Run #{{ run.number }}{% endblock %}
 {% block content %}
 {{ breadcrumbs([
   ("Environments", "/environments"),
   (run.environment_name, env_url(run.project_slug, run.slug)),
-  ("Run #" ~ run.id, "/runs/" ~ run.id),
+  ("Run #" ~ run.number, run_url(run.project_slug, run.number)),
   (flight_run.name, None),
 ]) }}
-<div id="flight-run" data-live {% if not finished %}hx-get="/runs/{{ run.id }}/flights/{{ flight_run.id }}" hx-trigger="every 2s" hx-select="#flight-run" hx-target="this" hx-swap="morph"{% endif %}>
+<div id="flight-run" data-live {% if not finished %}hx-get="{{ run_url(run.project_slug, run.number) }}/flights/{{ flight_run.id }}" hx-trigger="every 2s" hx-select="#flight-run" hx-target="this" hx-swap="morph"{% endif %}>
 <header class="page-header">
   <div>
     <h1>{{ flight_run.name }} {{ flight_status(status) }}</h1>

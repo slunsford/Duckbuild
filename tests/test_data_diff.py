@@ -408,7 +408,7 @@ def test_a_pull_request_run_diffs_its_models_and_reports_them(
     # The check run and the comment say what changed, and link to the full diff.
     finished = hub.to("/check-runs/", "PATCH")[-1]
     assert "**Data diff:** 1 of 1 model changed, 1 removed" in finished["output"]["summary"]
-    assert f"/runs/{run['id']}#data-diff" in finished["output"]["summary"]
+    assert f"/main/runs/{run['id']}#data-diff" in finished["output"]["summary"]
     [comment] = hub.to("/comments", "POST")
     body = comment["body"]
     assert "#### Data diff: PR build" in body
@@ -417,16 +417,16 @@ def test_a_pull_request_run_diffs_its_models_and_reports_them(
 
     # The run page shows the same diff, samples included.
     browser, _ = admin
-    page = browser.get(f"/runs/{run['id']}").text
+    page = browser.get(f"/main/runs/{run['id']}").text
     assert 'id="data-diff"' in page and 'id="diff-orders"' in page
     assert "Changed Rows" in page and "<td><del>20</del> <ins>-1</ins></td>" in page
 
     # So does the API, summary first and one model in full.
     client = agent(app, make_token(browser, scope="operate"))
-    summary = call(client, "get_data_diff", run_id=run["id"]).json()
+    summary = call(client, "get_data_diff", run=run["id"]).json()
     assert summary["summary"] == "1 of 1 model changed, 1 removed" and summary["total"] == 2
     assert "samples" not in summary["models"][0]
-    full = call(client, "get_data_diff", run_id=run["id"], model="orders").json()
+    full = call(client, "get_data_diff", run=run["id"], model="orders").json()
     assert full["model"]["samples"]["changed"] == [
         {"key": {"id": 2}, "values": [{"column": "amount", "base": 20, "head": -1}]}
     ]
@@ -521,15 +521,15 @@ def test_viewers_and_read_tokens_do_not_see_data_diffs(
 
     # A pull request's run is dev work: viewers don't see it, let alone its diff.
     viewer = make_viewer(app, browser)
-    assert viewer.get(f"/runs/{run['id']}").status_code == 404
+    assert viewer.get(f"/main/runs/{run['id']}").status_code == 404
     operator = make_viewer(app, browser, "operator")
-    assert 'id="data-diff"' in operator.get(f"/runs/{run['id']}").text
+    assert 'id="data-diff"' in operator.get(f"/main/runs/{run['id']}").text
 
     reader = agent(app, make_token(browser))
-    assert call(reader, "get_data_diff", run_id=run["id"]).status_code == 403
+    assert call(reader, "get_data_diff", run=run["id"]).status_code == 403
     assert call(reader, "get_ci_report", pull_request=7).json()["jobs"][0]["data_diff"] is None
     operate = agent(app, make_token(browser, scope="operate"))
-    assert call(operate, "get_data_diff", run_id=run["id"]).status_code == 200
+    assert call(operate, "get_data_diff", run=run["id"]).status_code == 200
 
 
 # How many sample rows, and saving every differing row to MotherDuck
@@ -642,15 +642,15 @@ def test_an_operator_saves_a_diff_through_the_queue(app, admin, sql, keys, worke
     run = sql.execute("select id from runs where pr_number = 7").fetchone()["id"]
     browser, _ = admin
     viewer = make_viewer(app, browser)
-    assert viewer.post(f"/runs/{run}/diff/save").status_code == 403
+    assert viewer.post(f"/main/runs/{run}/diff/save").status_code == 403
 
     operator = make_viewer(app, browser, "operator")
-    assert "Save to MotherDuck" in operator.get(f"/runs/{run}").text
-    saved = operator.post(f"/runs/{run}/diff/save", follow_redirects=False)
+    assert "Save to MotherDuck" in operator.get(f"/main/runs/{run}").text
+    saved = operator.post(f"/main/runs/{run}/diff/save", follow_redirects=False)
     save_run = int(saved.headers["location"].rsplit("/", 1)[1])
     # Asking again while it waits gives the same run.
-    again = operator.post(f"/runs/{run}/diff/save", follow_redirects=False)
-    assert again.headers["location"] == f"/runs/{save_run}"
+    again = operator.post(f"/main/runs/{run}/diff/save", follow_redirects=False)
+    assert again.headers["location"] == f"/main/runs/{save_run}"
 
     written = []
 
@@ -663,10 +663,10 @@ def test_an_operator_saves_a_diff_through_the_queue(app, admin, sql, keys, worke
     assert worker.run_once()
     assert run_row(sql, save_run)["status"] == "success", log_text(sql, save_run)
     assert written == [(["analytics_ci_pr_7", "duckbuild_diff"], ["orders"])]
-    page = operator.get(f"/runs/{run}").text
+    page = operator.get(f"/main/runs/{run}").text
     assert "Saved to <code>analytics_ci_pr_7.duckbuild_diff</code>" in page
     assert "<code>orders__changed</code>" in page and "Save to MotherDuck" in page
-    assert "Save Data Diff" in operator.get(f"/runs/{save_run}").text
+    assert "Save Data Diff" in operator.get(f"/main/runs/{save_run}").text
 
     # A newer run of the job replaces the tables it compared, and a closed pull request has been cleaned up.
     sql.execute(
@@ -674,10 +674,10 @@ def test_an_operator_saves_a_diff_through_the_queue(app, admin, sql, keys, worke
         " select environment_id, project_id, job_id, 'ci', 'job', 7, 'success' from runs where id = %s",
         (run,),
     )
-    assert "newer run" in operator.post(f"/runs/{run}/diff/save").text
+    assert "newer run" in operator.post(f"/main/runs/{run}/diff/save").text
     sql.execute("delete from runs where id > %s and kind = 'job'", (save_run,))
     sql.execute("update pull_requests set state = 'closed'")
-    assert "closed" in operator.post(f"/runs/{run}/diff/save").text
+    assert "closed" in operator.post(f"/main/runs/{run}/diff/save").text
 
 
 def test_a_page_of_a_saved_table_comes_back_in_a_stable_order(duck):
@@ -710,13 +710,13 @@ def test_query_data_diff_reads_the_saved_tables_through_the_worker(
     browser, _ = admin
     client = agent(app, make_token(browser, scope="operate"))
 
-    unsaved = call(client, "query_data_diff", run_id=run, model="orders", kind="added")
+    unsaved = call(client, "query_data_diff", run=run, model="orders", kind="added")
     assert unsaved.status_code == 404 and "save_data_diff" in unsaved.json()["error"]["message"]
-    assert call(client, "query_data_diff", run_id=run, model="orders", kind="sideways").status_code == 400
+    assert call(client, "query_data_diff", run=run, model="orders", kind="sideways").status_code == 400
     reader = agent(app, make_token(browser, label="Reader", scope="read"))
-    assert call(reader, "query_data_diff", run_id=run, model="orders", kind="added").status_code == 403
+    assert call(reader, "query_data_diff", run=run, model="orders", kind="added").status_code == 403
 
-    browser.post(f"/runs/{run}/diff/save")
+    browser.post(f"/main/runs/{run}/diff/save")
     worker.run_save = lambda token, models, location, work_dir, log, reads: [
         "orders__added",
         "orders__changed",
@@ -735,7 +735,7 @@ def test_query_data_diff_reads_the_saved_tables_through_the_worker(
     thread.start()
     try:
         got = call(
-            client, "query_data_diff", run_id=run, model="orders", kind="added", offset=2, limit=1
+            client, "query_data_diff", run=run, model="orders", kind="added", offset=2, limit=1
         ).json()
         assert got["table"] == "analytics_ci_pr_7.duckbuild_diff.orders__added"
         assert got["columns"] == ["id", "amount"] and got["rows"] == [[5, 50]]
@@ -746,7 +746,7 @@ def test_query_data_diff_reads_the_saved_tables_through_the_worker(
             "read once, then gone"
         )
 
-        missing = call(client, "query_data_diff", run_id=run, model="orders", kind="removed")
+        missing = call(client, "query_data_diff", run=run, model="orders", kind="removed")
         assert missing.status_code == 404 and "no orders__removed" in missing.json()["error"]["message"]
 
         def broken(*args):
@@ -755,12 +755,12 @@ def test_query_data_diff_reads_the_saved_tables_through_the_worker(
             raise RunError("Couldn't read the table: it's gone")
 
         worker.read_diff_page = broken
-        failed = call(client, "query_data_diff", run_id=run, model="orders", kind="added")
+        failed = call(client, "query_data_diff", run=run, model="orders", kind="added")
         assert failed.status_code == 503 and "it's gone" in failed.json()["error"]["message"]
     finally:
         stop.set()
         thread.join(10)
 
     sql.execute("update pull_requests set state = 'closed'")
-    closed = call(client, "query_data_diff", run_id=run, model="orders", kind="added")
+    closed = call(client, "query_data_diff", run=run, model="orders", kind="added")
     assert closed.status_code == 404 and "closed" in closed.json()["error"]["message"]

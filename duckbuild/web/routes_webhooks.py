@@ -30,7 +30,7 @@ def webhooks_for(conn: Conn, environment_id: int, job_id: int | None = None) -> 
         " coalesce((select array_agg(j.name order by lower(j.name)) from job_webhooks l join jobs j on j.id = l.job_id"
         "   where l.webhook_id = h.id), '{}') as job_names,"
         " exists (select 1 from job_webhooks l where l.webhook_id = h.id and l.job_id = %s) as used,"
-        " c.status::text as last_status, c.run_id as last_run_id"
+        " c.status::text as last_status, (select number from runs where id = c.run_id) as last_run_number"
         " from webhooks h left join lateral (select status, run_id from webhook_calls"
         "   where webhook_id = h.id order by id desc limit 1) c on true"
         " where h.environment_id = %s order by lower(h.name), h.id",
@@ -49,10 +49,10 @@ def job_webhook_names(conn: Conn, job_id: int) -> list[dict[str, Any]]:
 
 def recent_calls(conn: Conn, *, environment_id: int | None = None, job_id: int | None = None):
     return conn.execute(
-        "select c.id, c.run_id, c.status::text as status, c.attempts, c.response_status, c.last_error,"
+        "select c.id, c.run_id, r.number as run_number, p.slug as project_slug, c.status::text as status, c.attempts, c.response_status, c.last_error,"
         " c.sent_at, c.next_attempt_at, c.created_at, h.name, j.name as job_name"
         " from webhook_calls c join webhooks h on h.id = c.webhook_id join runs r on r.id = c.run_id"
-        " left join jobs j on j.id = r.job_id"
+        " join projects p on p.id = r.project_id left join jobs j on j.id = r.job_id"
         " where h.environment_id = %s or r.job_id = %s order by c.id desc limit 20",
         (environment_id, job_id),
     ).fetchall()

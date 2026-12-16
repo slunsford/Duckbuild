@@ -197,6 +197,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.templates.env.globals["reconcile_alter_url"] = reconcile.alter_url
     app.state.templates.env.globals["og_image_url"] = branding.og_image_url
     app.state.templates.env.globals["env_url"] = _env_url
+    app.state.templates.env.globals["run_url"] = runs.path
     app.state.templates.env.globals["settings_sections"] = settings_sections.SETTINGS_SECTIONS
     app.state.templates.env.globals["docs_title"] = routes_docs.docs_title
     app.state.templates.env.globals["section_motion"] = section_motion.section_motion
@@ -252,7 +253,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(routes_admin.public)
     app.include_router(routes_github.router)
     app.include_router(routes_palette.router)
-    # Last: /<project>/<environment>/… would otherwise shadow fixed paths such as /runs/{id}.
+    # Last: /<project>/<environment>/… would otherwise shadow fixed paths such as /runs/command. A run's pages come
+    # first of them, since no environment can be called runs.
+    app.include_router(routes_runs.numbered)
     app.include_router(routes_reconcile.scoped)
     app.include_router(routes_flights.scoped)
     app.include_router(routes_guides.scoped)

@@ -5,7 +5,7 @@ from typing import Any
 from fastapi import APIRouter
 from fastapi.responses import RedirectResponse, Response
 
-from duckbuild import operations
+from duckbuild import operations, runs
 from duckbuild.db import Conn
 from duckbuild.web.context import Admin, NotFound, Operator
 
@@ -39,7 +39,7 @@ def publish_guides(project: str, slug: str, ctx: Operator) -> Response:
     env = publishing_environment(ctx.conn, project, slug)
     assert ctx.user is not None
     run_id, _ = operations.publish_guides(ctx.conn, env["id"], "manual", ctx.user["id"])
-    return RedirectResponse(f"/runs/{run_id}", status_code=303)
+    return RedirectResponse(runs.numbered(ctx.conn, run_id)["path"], status_code=303)
 
 
 @scoped.post("/{slug}/guides/{guide_id}/delete")

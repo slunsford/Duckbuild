@@ -192,7 +192,7 @@ ENVIRONMENT = obj(
             host=field("string", "The URL's host. The URL itself is sealed and never shown."),
             jobs=items(field("string"), "The jobs that call it."),
             last_call=field("string?", "pending, sent or failed; null if it hasn't been called."),
-            last_call_run_id=field("integer?"),
+            last_call_run=field("integer?", "The run that last called it, by its number."),
         ),
         "Webhooks its jobs can call when a run finishes.",
     ),
@@ -285,7 +285,7 @@ JOB = obj(
             kind=field("string", "What tried to start it: schedule, git, ci and so on."),
             outcome=field("string", "queued or skipped."),
             reason=field("string?", "Why it was skipped, or what queued it."),
-            run_id=field("integer?"),
+            run=field("integer?", "The run it queued, by its number."),
             due_at=field("date-time?"),
         ),
         "The latest 30 triggers, newest first.",
@@ -294,7 +294,7 @@ JOB = obj(
 )
 
 RUN_SUMMARY = obj(
-    id=field("integer"),
+    number=field("integer", "Its number in the project, as in Run #19."),
     status=RUN_STATUS,
     job=field("string?"),
     job_id=field("integer?"),
@@ -468,7 +468,7 @@ OUTPUTS: dict[str, dict[str, Any]] = {
                 enabled=field("boolean"),
                 failing=field("boolean", "Whether its last run failed, as alerts see it."),
                 next_run_at=field("date-time?"),
-                last_run=obj(null=True, id=field("integer"), status=RUN_STATUS),
+                last_run=obj(null=True, number=field("integer"), status=RUN_STATUS),
             )
         ),
         total=TOTAL,
@@ -480,7 +480,7 @@ OUTPUTS: dict[str, dict[str, Any]] = {
         next=field("integer?", "Pass as before for the next page. Null on the last."),
     ),
     "get_run": obj(
-        id=field("integer"),
+        number=field("integer", "Its number in the project, as in Run #19."),
         status=RUN_STATUS,
         finished=field("boolean"),
         job=field("string?"),
@@ -533,7 +533,7 @@ OUTPUTS: dict[str, dict[str, Any]] = {
         url=URL,
     ),
     "get_run_log": obj(
-        run_id=field("integer"),
+        run=field("integer"),
         status=RUN_STATUS,
         finished=field("boolean"),
         lines=items(obj(number=field("integer"), text=field("string", "The line, without terminal colors."))),
@@ -541,7 +541,7 @@ OUTPUTS: dict[str, dict[str, Any]] = {
         next=field("integer?", "Pass as after for the next page. Null when there's nothing more yet."),
     ),
     "get_run_results": obj(
-        run_id=field("integer"),
+        run=field("integer"),
         status=RUN_STATUS,
         summary=field(
             "object",
@@ -553,7 +553,7 @@ OUTPUTS: dict[str, dict[str, Any]] = {
         result=RESULT_ROW | {"description": "With name: that one result."},
     ),
     "get_run_artifacts": obj(
-        run_id=field("integer"),
+        run=field("integer"),
         status=RUN_STATUS,
         artifacts=items(
             obj(
@@ -587,7 +587,7 @@ OUTPUTS: dict[str, dict[str, Any]] = {
         content=field("object", "With artifact: its JSON, as dbt wrote it."),
     ),
     "query_data_diff": obj(
-        run_id=field("integer"),
+        run=field("integer"),
         model=field("string"),
         kind=field("string", "added, removed or changed."),
         table=field("string", "The saved table the rows come from, as database.schema.table."),
@@ -611,7 +611,7 @@ OUTPUTS: dict[str, dict[str, Any]] = {
         jobs=items(
             obj(
                 job=field("string"),
-                run_id=field("integer"),
+                run=field("integer"),
                 status=RUN_STATUS,
                 result=field("string", "The check run's title, e.g. Passed, or 3 failing."),
                 summary=field("string", "What the check run and comment say, as Markdown."),
@@ -626,7 +626,7 @@ OUTPUTS: dict[str, dict[str, Any]] = {
         ),
     ),
     "get_data_diff": obj(
-        run_id=field("integer"),
+        run=field("integer"),
         pull_request=field("integer?"),
         status=field(
             "string", "compared, skipped (nothing to compare with) or error (the diff couldn't be made)."
@@ -656,27 +656,27 @@ OUTPUTS: dict[str, dict[str, Any]] = {
         },
     ),
     "run_job": obj(
-        run_id=field("integer"),
+        run=field("integer"),
         status=RUN_STATUS,
         job=field("string"),
         url=URL,
     ),
     "run_command": obj(
-        run_id=field("integer", "Follow it with get_run."),
+        run=field("integer", "Follow it with get_run."),
         status=RUN_STATUS,
         command=field("string", "The command as it runs, without what Duckbuild adds."),
         url=URL,
     ),
-    "cancel_run": obj(run_id=field("integer"), result=RESULT),
+    "cancel_run": obj(run=field("integer"), result=RESULT),
     "rerun_run": obj(
-        run_id=field("integer", "The new run; follow it with get_run."),
+        run=field("integer", "The new run; follow it with get_run."),
         status=RUN_STATUS,
         rerun_of=field("integer", "The run it runs again."),
         url=URL,
     ),
     "save_data_diff": obj(
-        run_id=field("integer", "The pull request run whose diff is saved."),
-        save_run_id=field("integer", "The run that writes it; follow it with get_run."),
+        run=field("integer", "The pull request run whose diff is saved."),
+        save_run=field("integer", "The run that writes it; follow it with get_run."),
         url=URL,
     ),
     "pause_job": obj(job_id=field("integer"), result=RESULT),
@@ -758,10 +758,10 @@ OUTPUTS: dict[str, dict[str, Any]] = {
         }
     },
     "deploy_flights": obj(
-        run_id=field("integer", "The deploy's run; follow it with get_run."), result=RESULT, url=URL
+        run=field("integer", "The deploy's run; follow it with get_run."), result=RESULT, url=URL
     ),
     "preview_flights_deploy": obj(
-        run_id=field("integer", "The preview's run; follow it with get_run."), result=RESULT, url=URL
+        run=field("integer", "The preview's run; follow it with get_run."), result=RESULT, url=URL
     ),
     "list_guides": obj(
         environment=field("string"),
@@ -782,7 +782,7 @@ OUTPUTS: dict[str, dict[str, Any]] = {
         total=TOTAL,
     ),
     "publish_guides": obj(
-        run_id=field("integer", "The publish's run; follow it with get_run."), result=RESULT, url=URL
+        run=field("integer", "The publish's run; follow it with get_run."), result=RESULT, url=URL
     ),
     "list_dives": obj(
         environment=field("string"),
@@ -803,13 +803,13 @@ OUTPUTS: dict[str, dict[str, Any]] = {
         total=TOTAL,
     ),
     "publish_dives": obj(
-        run_id=field("integer", "The publish's run; follow it with get_run."), result=RESULT, url=URL
+        run=field("integer", "The publish's run; follow it with get_run."), result=RESULT, url=URL
     ),
     "refresh_docs": obj(
         task_id=field(
             "integer?", "The docs refresh, a maintenance task; null when a run already waiting does it."
         ),
-        run_id=field(
+        run=field(
             "integer?", "The run already waiting that rebuilds the docs instead; follow it with get_run."
         ),
         result=RESULT,

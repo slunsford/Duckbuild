@@ -20,8 +20,8 @@
       {% for j in e.jobs %}
       <tr>
         <td class="card-head">{{ j.name }}</td>
-        <td data-label="Last Run">{% if j.last_id %}<a href="/runs/{{ j.last_id }}">{{ run_status(j.last_status) }}</a>{% else %}<span class="muted">Never</span>{% endif %}</td>
-        <td data-label="Last Success">{% if j.ok_id %}<a href="/runs/{{ j.ok_id }}">{{ datetime(j.last_success) }}</a>{% else %}—{% endif %}</td>
+        <td data-label="Last Run">{% if j.last_id %}<a href="{{ run_url(e.project_slug, j.last_number) }}">{{ run_status(j.last_status) }}</a>{% else %}<span class="muted">Never</span>{% endif %}</td>
+        <td data-label="Last Success">{% if j.ok_id %}<a href="{{ run_url(e.project_slug, j.ok_number) }}">{{ datetime(j.last_success) }}</a>{% else %}—{% endif %}</td>
         <td data-label="Next Run">{{ datetime(j.next_run_at) }}</td>
       </tr>
       {% endfor %}

@@ -753,7 +753,7 @@ def test_an_admin_shares_a_database_a_dive_reads_in_one_step(app, admin, sql, wo
     ]
 
     # The Dives tab and the run offer admins the share; operators only see that an admin can.
-    for page in (browser.get("/dives").text, browser.get(f"/runs/{run_id}").text):
+    for page in (browser.get("/dives").text, browser.get(f"/main/runs/{run_id}").text):
         assert "Databases to Share" in page and "Share analytics_prod" in page
     operator = make_viewer(app, browser, "operator")
     assert "An admin can share it." in operator.get("/dives").text
@@ -762,9 +762,9 @@ def test_an_admin_shares_a_database_a_dive_reads_in_one_step(app, admin, sql, wo
     assert browser.post(action, data={"database": "nowhere"}).status_code == 404
 
     shared = browser.post(
-        action, data={"database": "analytics_prod", "back": f"/runs/{run_id}"}, follow_redirects=False
+        action, data={"database": "analytics_prod", "back": f"/main/runs/{run_id}"}, follow_redirects=False
     )
-    assert shared.status_code == 303 and shared.headers["location"] == f"/runs/{run_id}"
+    assert shared.status_code == 303 and shared.headers["location"] == f"/main/runs/{run_id}"
     share = sql.execute(
         "select s.*, e.slug from environment_shares s join environments e on e.id = s.environment_id"
     ).fetchone()

@@ -14,7 +14,7 @@
   <dl class="details">
     {% if r.result %}
     <dt>Last {{ "Test" if r.kind == "source" else "Build" }}</dt>
-    <dd>{{ result_chip(r.result) }} {{ datetime(r.result.finished_at) }}{% if r.result.run_id and ctx.can("operator") %} · <a href="/runs/{{ r.result.run_id }}">Run #{{ r.result.run_id }}</a>{% endif %}</dd>
+    <dd>{{ result_chip(r.result) }} {{ datetime(r.result.finished_at) }}{% if r.result.run_number and ctx.can("operator") %} · <a href="{{ run_url(env.project_slug, r.result.run_number) }}">Run #{{ r.result.run_number }}</a>{% endif %}</dd>
     {% endif %}
     {% if r.result and r.result.seconds is number and r.kind != "source" %}<dt>Run Time</dt><dd>{{ r.result.seconds|duration }}</dd>{% endif %}
     {% set rows = r.result.rows if r.result and r.result.rows is not none else v.row_count %}

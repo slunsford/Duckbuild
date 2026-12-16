@@ -52,7 +52,11 @@ PROJECT = {
 }
 ENVIRONMENT = {"type": "string", "description": "The environment's slug, e.g. prod.", "examples": ["prod"]}
 JOB_ID = {"type": "integer", "description": "The job's id, from list_jobs.", "examples": [12]}
-RUN_ID = {"type": "integer", "description": "The run's id, from list_runs.", "examples": [1042]}
+RUN = {
+    "type": "integer",
+    "description": "The run's number in its project (19 for Run #19), from list_runs.",
+    "examples": [19],
+}
 LIMIT = {"type": "integer", "description": "How many to return, 1 to 100. Default 20."}
 
 FOLLOWS = {
@@ -126,17 +130,30 @@ def _job(call: Call, job_id: int) -> dict[str, Any]:
     return job
 
 
-def _run(call: Call, run_id: int) -> dict[str, Any]:
+def _run(call: Call, number: int) -> dict[str, Any]:
+    """A run of the project named, or of the only one, by its number there."""
+    project = _project(call, call.text("project"))
     run = call.conn.execute(
         "select r.*, r.status::text as status, e.slug as environment_slug, e.name as environment_name,"
         " p.slug as project_slug, j.name as job_name, u.display_name as triggered_by_name"
         " from runs r join environments e on e.id = r.environment_id join projects p on p.id = e.project_id"
-        " left join jobs j on j.id = r.job_id left join users u on u.id = r.triggered_by where r.id = %s",
-        (run_id,),
+        " left join jobs j on j.id = r.job_id left join users u on u.id = r.triggered_by"
+        " where r.project_id = %s and r.number = %s",
+        (project["id"], number),
     ).fetchone()
-    if run is None or not call.identity.sees(run["project_id"]):
-        raise ToolError("not_found", f"There's no run {run_id}. list_runs shows them.")
+    if run is None:
+        raise ToolError("not_found", f"{project['name']} has no run {number}. list_runs shows them.")
     return run
+
+
+def _run_url(call: Call, project_slug: str, number: int) -> str:
+    return _url(call, runs.path(project_slug, number))
+
+
+def _queued(call: Call, run_id: int) -> dict[str, Any]:
+    """A run just queued: its number and its page."""
+    run = runs.numbered(call.conn, run_id)
+    return {"run": run["number"], "url": _url(call, run["path"])}
 
 
 def _url(call: Call, path: str) -> str:
@@ -332,7 +349,7 @@ def get_environment(call: Call) -> dict[str, Any]:
             "host": h["host"],
             "jobs": h["job_names"],
             "last_call": h["last_status"],
-            "last_call_run_id": h["last_run_id"],
+            "last_call_run": h["last_run_number"],
         }
         for h in webhooks_for(call.conn, env["id"])
     ]
@@ -483,9 +500,9 @@ def list_jobs(call: Call) -> dict[str, Any]:
         "select j.*, e.slug as environment_slug, e.name as environment_name, e.ref_kind::text as ref_kind,"
         " (select min(s.next_run_at) from job_schedules s where s.job_id = j.id and s.enabled"
         "   and not j.schedules_paused) as next_run_at,"
-        " last.id as last_run_id, last.status as last_run_status"
+        " last.number as last_run_number, last.status as last_run_status"
         " from jobs j join environments e on e.id = j.environment_id"
-        " left join lateral (select id, status::text as status from runs r where r.job_id = j.id"
+        " left join lateral (select number, status::text as status from runs r where r.job_id = j.id"
         "   order by id desc limit 1) last on true"
         " where e.project_id = %(p)s and (%(env)s::text is null or e.slug = %(env)s)"
         # An inactive environment's jobs only when it's named.
@@ -501,8 +518,8 @@ def list_jobs(call: Call) -> dict[str, Any]:
             "enabled": j["enabled"],
             "failing": j["alert_state"] == "failing",
             "next_run_at": j["next_run_at"] if j["enabled"] else None,
-            "last_run": {"id": j["last_run_id"], "status": j["last_run_status"]}
-            if j["last_run_id"]
+            "last_run": {"number": j["last_run_number"], "status": j["last_run_status"]}
+            if j["last_run_number"]
             else None,
         }
         for j in rows
@@ -556,7 +573,8 @@ def get_job(call: Call) -> dict[str, Any]:
         for h in job_webhook_names(call.conn, job["id"])
     ]
     log = call.conn.execute(
-        "select at, kind, outcome, reason, run_id, due_at from trigger_log where job_id = %s order by id desc limit 30",
+        "select t.at, t.kind, t.outcome, t.reason, r.number as run, t.due_at from trigger_log t"
+        " left join runs r on r.id = t.run_id where t.job_id = %s order by t.id desc limit 30",
         (job["id"],),
     ).fetchall()
     return {
@@ -601,7 +619,7 @@ def _shown_step(line: str) -> str:
 
 def _run_summary(call: Call, r: dict[str, Any]) -> dict[str, Any]:
     return {
-        "id": r["id"],
+        "number": r["number"],
         "status": r["status"],
         "job": r["job_name"],
         "job_id": r["job_id"],
@@ -612,7 +630,7 @@ def _run_summary(call: Call, r: dict[str, Any]) -> dict[str, Any]:
         "queued_at": r["queued_at"],
         "started_at": r["started_at"],
         "finished_at": r["finished_at"],
-        "url": _url(call, f"/runs/{r['id']}"),
+        "url": _run_url(call, r["project_slug"], r["number"]),
     }
 
 
@@ -632,7 +650,7 @@ def _run_summary(call: Call, r: dict[str, Any]) -> dict[str, Any]:
             "enum": ["queued", "running", "success", "failed", "error", "cancelled", "blocked"],
         },
         "pull_request": {"type": "integer", "description": "A pull request's number."},
-        "before": {"type": "integer", "description": "Only runs older than this run id."},
+        "before": {"type": "integer", "description": "Only runs older than this run, by its number."},
         "limit": LIMIT,
     },
     read_only=True,
@@ -654,6 +672,7 @@ def list_runs(call: Call) -> dict[str, Any]:
     )
     params = {
         "p": project["id"],
+        "slug": project["slug"],
         "env": call.text("environment"),
         "job": call.number("job_id"),
         "status": status,
@@ -666,16 +685,17 @@ def list_runs(call: Call) -> dict[str, Any]:
         + where
     )
     rows = call.conn.execute(
-        "select r.*, r.status::text as status, e.slug as environment_slug, j.name as job_name"
+        "select r.*, r.status::text as status, e.slug as environment_slug, j.name as job_name,"
+        " %(slug)s as project_slug"
         + base
-        + " and (%(before)s::bigint is null or r.id < %(before)s) order by r.id desc limit %(limit)s",
+        + " and (%(before)s::bigint is null or r.number < %(before)s) order by r.id desc limit %(limit)s",
         params,
     ).fetchall()
     total = call.conn.execute("select count(*) as n" + base, params).fetchone()
     return {
         "runs": [_run_summary(call, r) for r in rows],
         "total": total["n"] if total else 0,
-        "next": rows[-1]["id"] if len(rows) == limit else None,
+        "next": rows[-1]["number"] if len(rows) == limit else None,
     }
 
 
@@ -719,29 +739,35 @@ def _fingerprint(call: Call, run_id: int) -> tuple:
     " run reports its current step, and a run that built what landed says which flights, how it chose what to"
     " build, the sources and the tables that got no rows. With wait_seconds (up to 30), it waits for the run's status or a step's to change"
     " before answering, so a run can be followed without polling in a tight loop.",
-    {"run_id": RUN_ID, "wait_seconds": {"type": "integer", "description": "0 to 30. Default 0."}},
-    ("run_id",),
+    {
+        "project": PROJECT,
+        "run": RUN,
+        "wait_seconds": {"type": "integer", "description": "0 to 30. Default 0."},
+    },
+    ("run",),
     read_only=True,
     untrusted=("error", "job"),
 )
 def get_run(call: Call) -> dict[str, Any]:
-    run_id = call.required_number("run_id")
+    number = call.required_number("run")
+    run_id = _run(call, number)["id"]
     wait = call.number("wait_seconds", 0, 0, 30) or 0
     if wait:
         # Polls with a short connection each time, so a waiting agent doesn't hold one for half a minute.
         start = _fingerprint(call, run_id)
         if not start:
-            raise ToolError("not_found", f"There's no run {run_id}.")
+            raise ToolError("not_found", f"There's no run {number}.")
+        call.release()  # Not held while it waits.
         deadline = time.monotonic() + wait
         while start[0] not in runs.FINISHED and time.monotonic() < deadline:
             time.sleep(1)
             if _fingerprint(call, run_id) != start:
                 break
-    run = _run(call, run_id)
+    run = _run(call, number)
     steps = _steps(call, run_id)
     current = next((s for s in steps if s["status"] == "running"), None)
     return {
-        "id": run["id"],
+        "number": run["number"],
         "status": run["status"],
         "finished": run["status"] in runs.FINISHED,
         "job": run["job_name"],
@@ -763,7 +789,7 @@ def get_run(call: Call) -> dict[str, Any]:
         "current_step": current["position"] if current else None,
         "steps": steps,
         "landed": _landed(call, run_id),
-        "url": _url(call, f"/runs/{run['id']}"),
+        "url": _run_url(call, run["project_slug"], run["number"]),
     }
 
 
@@ -788,17 +814,18 @@ def _landed(call: Call, run_id: int) -> dict[str, Any] | None:
     "A run's log as plain text lines, in pages: from a line number onward (after), or the last lines (tail)."
     " Secrets are masked before the log is stored.",
     {
-        "run_id": RUN_ID,
+        "project": PROJECT,
+        "run": RUN,
         "after": {"type": "integer", "description": "Only lines after this line number."},
         "tail": {"type": "integer", "description": "Only the last this many lines, up to 2000."},
         "limit": {"type": "integer", "description": "Lines per page, 1 to 2000. Default 500."},
     },
-    ("run_id",),
+    ("run",),
     read_only=True,
     untrusted=("lines[].text",),
 )
 def get_run_log(call: Call) -> dict[str, Any]:
-    run = _run(call, call.required_number("run_id"))
+    run = _run(call, call.required_number("run"))
     limit = call.number("limit", 500, 1, 2000) or 500
     tail = call.number("tail", None, 1, 2000)
     after = call.number("after", 0) or 0
@@ -821,7 +848,7 @@ def get_run_log(call: Call) -> dict[str, Any]:
         ).fetchall()
     last = rows[-1]["seq"] if rows else after
     return {
-        "run_id": run["id"],
+        "run": run["number"],
         "status": run["status"],
         "finished": run["status"] in runs.FINISHED,
         "lines": [{"number": r["seq"], "text": ansi.strip(r["line"])} for r in rows],
@@ -860,15 +887,16 @@ def _node(n: dict[str, Any], step_commands: dict[int, str]) -> dict[str, Any]:
     " finding in plain words, its SQL and the file it's defined in; passing and skipped results as counts by type."
     " With name, that one result in full, whatever its outcome.",
     {
-        "run_id": RUN_ID,
+        "project": PROJECT,
+        "run": RUN,
         "name": {"type": "string", "description": "A result's name or unique id, e.g. orders."},
     },
-    ("run_id",),
+    ("run",),
     read_only=True,
     untrusted=("needs_attention[].message", "needs_attention[].sql", "result.message", "result.sql"),
 )
 def get_run_results(call: Call) -> dict[str, Any]:
-    run = _run(call, call.required_number("run_id"))
+    run = _run(call, call.required_number("run"))
     nodes = call.conn.execute(
         "select step, unique_id, resource_type, status, execution_time, message, failures, detail from run_nodes"
         " where run_id = %s order by step, unique_id",
@@ -880,11 +908,11 @@ def get_run_results(call: Call) -> dict[str, Any]:
         match = [n for n in nodes if name in (n["unique_id"], results.short_name(n["unique_id"]))]
         if not match:
             raise ToolError("not_found", f"Run {run['id']} has no result named {name}.")
-        return {"run_id": run["id"], "result": _node(match[-1], commands)}
+        return {"run": run["number"], "result": _node(match[-1], commands)}
     buckets = results.group(nodes, commands)
     attention = [row for b in buckets if b.key in results.ATTENTION for row in b.rows]
     return {
-        "run_id": run["id"],
+        "run": run["number"],
         "status": run["status"],
         "summary": {b.label.lower(): {t.label: t.count for t in b.types} for b in buckets},
         "needs_attention": [_node(n, commands) for n in attention],
@@ -906,7 +934,8 @@ MAX_ARTIFACT_BYTES = 200 * 1024
     " tests. With artifact, one JSON artifact's content, up to 200 KB; a larger one is downloaded from the run's"
     " page, or asked about by node.",
     {
-        "run_id": RUN_ID,
+        "project": PROJECT,
+        "run": RUN,
         "node": {
             "type": "string",
             "description": "A name or unique id, e.g. orders, model.analytics.orders or raw.orders for a source.",
@@ -916,19 +945,22 @@ MAX_ARTIFACT_BYTES = 200 * 1024
             "description": "A path from the list, e.g. run_results.json or steps/2/run_results.json.",
         },
     },
-    ("run_id",),
+    ("run",),
     read_only=True,
     untrusted=("node", "content"),
 )
 def get_run_artifacts(call: Call) -> dict[str, Any]:
-    run = _run(call, call.required_number("run_id"))
+    run = _run(call, call.required_number("run"))
     root = call.settings.artifacts_dir
     files = run_artifacts.listing(root, run["id"])
     out: dict[str, Any] = {
-        "run_id": run["id"],
+        "run": run["number"],
         "status": run["status"],
-        "artifacts": [f | {"url": _url(call, f"/runs/{run['id']}/artifacts/{f['path']}")} for f in files],
-        "url": _url(call, f"/runs/{run['id']}"),
+        "artifacts": [
+            f | {"url": _run_url(call, run["project_slug"], run["number"]) + f"/artifacts/{f['path']}"}
+            for f in files
+        ],
+        "url": _run_url(call, run["project_slug"], run["number"]),
     }
     node, artifact = call.text("node"), call.text("artifact")
     if node and artifact:
@@ -989,8 +1021,9 @@ def get_ci_report(call: Call) -> dict[str, Any]:
     if pr is None:
         raise ToolError("not_found", f"{project['name']} has no CI runs for pull request #{number}.")
     latest = call.conn.execute(
-        "select distinct on (r.job_id) r.id, r.status::text as status, r.pr_number, r.pr_sha, r.error,"
-        " r.schema_override, r.database_override, r.flights_report, j.name as job_name"
+        "select distinct on (r.job_id) r.id, r.number, r.status::text as status, r.pr_number, r.pr_sha, r.error,"
+        " r.schema_override, r.database_override, r.flights_report, j.name as job_name,"
+        " (select slug from projects where id = r.project_id) as project_slug"
         " from runs r join jobs j on j.id = r.job_id where r.project_id = %s and r.pr_number = %s and r.kind = 'job'"
         " order by r.job_id, r.id desc",
         (project["id"], number),
@@ -1001,7 +1034,7 @@ def get_ci_report(call: Call) -> dict[str, Any]:
         jobs.append(
             {
                 "job": run["job_name"],
-                "run_id": run["id"],
+                "run": run["number"],
                 "status": run["status"],
                 "result": title,
                 "summary": summary,
@@ -1012,7 +1045,7 @@ def get_ci_report(call: Call) -> dict[str, Any]:
                     if call.identity.allows("operate") and (diff := diffs.load(call.conn, run["id"]))
                     else None
                 ),
-                "url": _url(call, f"/runs/{run['id']}"),
+                "url": _run_url(call, run["project_slug"], run["number"]),
             }
         )
     return {
@@ -1059,17 +1092,18 @@ def _diff_model(m: dict[str, Any], full: bool) -> dict[str, Any]:
     " sample rows. The diff holds rows of the data, so it needs the operate scope. Pass the returned `next` as"
     " `offset` for the page after.",
     {
-        "run_id": RUN_ID,
+        "project": PROJECT,
+        "run": RUN,
         "model": {"type": "string", "description": "A model's name or unique id, e.g. orders."},
         "offset": {"type": "integer", "description": "Skip this many models. Default 0."},
         "limit": LIMIT,
     },
-    ("run_id",),
+    ("run",),
     read_only=True,
     untrusted=("model.samples", "model.note", "models[].note"),
 )
 def get_data_diff(call: Call) -> dict[str, Any]:
-    run = _run(call, call.required_number("run_id"))
+    run = _run(call, call.required_number("run"))
     diff = diffs.load(call.conn, run["id"])
     if diff is None:
         if run["pr_number"] is None:
@@ -1082,22 +1116,22 @@ def get_data_diff(call: Call) -> dict[str, Any]:
         match = [m for m in diff["models"] if name in (m["unique_id"], m["name"])]
         if not match:
             raise ToolError("not_found", f"Run {run['id']}'s data diff has no model named {name}.")
-        return {"run_id": run["id"], "model": _diff_model(match[0], full=True)}
+        return {"run": run["number"], "model": _diff_model(match[0], full=True)}
     limit, offset = _limit(call), call.number("offset", 0) or 0
     page = diff["models"][offset : offset + limit]
     return {
-        "run_id": run["id"],
+        "run": run["number"],
         "pull_request": run["pr_number"],
         "status": diff["status"],
         "summary": diffs.headline(diff),
-        "compared_with_run": diff["base_run_id"],
+        "compared_with_run": diff["base_run_number"],
         "counts": diff["counts"],
         "models": [_diff_model(m, full=False) for m in page],
         "total": len(diff["models"]),
         "next": offset + limit if offset + limit < len(diff["models"]) else None,
         "saved_to": diff["saved_to"],
         "saved_tables": diff["saved_tables"],
-        "url": _url(call, f"/runs/{run['id']}#data-diff"),
+        "url": _run_url(call, run["project_slug"], run["number"]) + "#data-diff",
     }
 
 
@@ -1111,7 +1145,8 @@ def get_data_diff(call: Call) -> dict[str, Any]:
     " run's until another save replaces them or the pull request closes. Up to 500 rows a page; pass the returned"
     " `next` as `offset` for the page after. The rows are the data itself, so it needs the operate scope.",
     {
-        "run_id": RUN_ID,
+        "project": PROJECT,
+        "run": RUN,
         "model": {
             "type": "string",
             "description": "A model's name or unique id, e.g. orders.",
@@ -1126,13 +1161,13 @@ def get_data_diff(call: Call) -> dict[str, Any]:
         "offset": {"type": "integer", "description": "Skip this many rows. Default 0."},
         "limit": {"type": "integer", "description": "Rows per page, 1 to 500. Default 100."},
     },
-    ("run_id", "model", "kind"),
+    ("run", "model", "kind"),
     read_only=True,
     open_world=True,
     untrusted=("columns", "rows"),
 )
 def query_data_diff(call: Call) -> dict[str, Any]:
-    run = _run(call, call.required_number("run_id"))
+    run = _run(call, call.required_number("run"))
     kind = call.text("kind")
     if kind not in diff_queries.KINDS:
         raise ToolError("invalid", f"kind should be one of {', '.join(diff_queries.KINDS)}.")
@@ -1155,7 +1190,7 @@ def query_data_diff(call: Call) -> dict[str, Any]:
     rows = answer["rows"] or []
     total = answer["total"] or 0
     return {
-        "run_id": run["id"],
+        "run": run["number"],
         "model": model["name"],
         "kind": kind,
         "table": ".".join(relation),
@@ -1165,7 +1200,7 @@ def query_data_diff(call: Call) -> dict[str, Any]:
         "total": total,
         "offset": offset,
         "next": offset + len(rows) if offset + len(rows) < total else None,
-        "url": _url(call, f"/runs/{run['id']}#data-diff"),
+        "url": _run_url(call, run["project_slug"], run["number"]) + "#data-diff",
     }
 
 
@@ -1177,7 +1212,7 @@ def query_data_diff(call: Call) -> dict[str, Any]:
     "operate",
     "Run a Job",
     "Queue a run of a job as it's defined. It waits in its environment's queue like any other run, and writes to"
-    " MotherDuck as the environment's MotherDuck account. Returns the run's id; follow it with get_run.",
+    " MotherDuck as the environment's MotherDuck account. Returns the run's number; follow it with get_run.",
     {"job_id": JOB_ID},
     ("job_id",),
     read_only=False,
@@ -1186,7 +1221,7 @@ def query_data_diff(call: Call) -> dict[str, Any]:
 def run_job(call: Call) -> dict[str, Any]:
     job = _job(call, call.required_number("job_id"))
     run_id = operations.start_job(call.conn, job["id"], call.actor_id, call.via)
-    return {"run_id": run_id, "status": "queued", "job": job["name"], "url": _url(call, f"/runs/{run_id}")}
+    return {**_queued(call, run_id), "status": "queued", "job": job["name"]}
 
 
 @tool(
@@ -1198,7 +1233,7 @@ def run_job(call: Call) -> dict[str, Any]:
     " flights have run; without one, the flights only run. A dbt command builds what the environment follows, waits in"
     " its queue like any other run and writes to MotherDuck as the environment's MotherDuck account. Duckbuild sets the"
     " project, profile and target, and --state and --defer to the environment's last build when the command compares"
-    " with it, as state:modified does. Returns the run's id; follow it with get_run.",
+    " with it, as state:modified does. Returns the run's number; follow it with get_run.",
     {
         "project": PROJECT,
         "environment": ENVIRONMENT,
@@ -1221,10 +1256,9 @@ def run_command(call: Call) -> dict[str, Any]:
     except operations.CantRunCommand as e:
         raise ToolError("invalid", str(e)) from None
     return {
-        "run_id": run_id,
+        **_queued(call, run_id),
         "status": "queued",
         "command": steps.typed(call.text("command") or ""),
-        "url": _url(call, f"/runs/{run_id}"),
     }
 
 
@@ -1233,17 +1267,17 @@ def run_command(call: Call) -> dict[str, Any]:
     "operate",
     "Cancel a Run",
     "Cancel a queued run, or stop a running one. A finished run is left as it is.",
-    {"run_id": RUN_ID},
-    ("run_id",),
+    {"project": PROJECT, "run": RUN},
+    ("run",),
     read_only=False,
     destructive=True,
     idempotent=True,
 )
 def cancel_run(call: Call) -> dict[str, Any]:
-    run = _run(call, call.required_number("run_id"))
+    run = _run(call, call.required_number("run"))
     outcome = operations.cancel_run(call.conn, run["id"], call.actor_id, call.via)
     return {
-        "run_id": run["id"],
+        "run": run["number"],
         "result": {"cancelled": "Cancelled before it started.", "running": "Asked to stop."}.get(
             outcome or "", f"Nothing to do: it had already finished ({run['status']})."
         ),
@@ -1257,19 +1291,19 @@ def cancel_run(call: Call) -> dict[str, Any]:
     "Run a finished run again, with its job's steps as they are now. A pull request's run builds the pull request's"
     " newest commit and reports to it, so CI can be tried again without a push; only the latest run of each job or"
     " check for an open pull request can be rerun. A run_command run runs its command again. Any other run builds"
-    " what its environment follows, as run_job does. It waits in the environment's queue. Returns the new run's id; follow it with get_run.",
-    {"run_id": RUN_ID},
-    ("run_id",),
+    " what its environment follows, as run_job does. It waits in the environment's queue. Returns the new run's number; follow it with get_run.",
+    {"project": PROJECT, "run": RUN},
+    ("run",),
     read_only=False,
     open_world=True,
 )
 def rerun_run(call: Call) -> dict[str, Any]:
-    run = _run(call, call.required_number("run_id"))
+    run = _run(call, call.required_number("run"))
     try:
         new_id = operations.rerun(call.conn, run["id"], call.actor_id, call.via)
     except operations.CantRerun as e:
         raise ToolError("invalid", str(e)) from None
-    return {"run_id": new_id, "status": "queued", "rerun_of": run["id"], "url": _url(call, f"/runs/{new_id}")}
+    return {**_queued(call, new_id), "status": "queued", "rerun_of": run["number"]}
 
 
 @tool(
@@ -1282,19 +1316,20 @@ def rerun_run(call: Call) -> dict[str, Any]:
     " ci_pr_<number>_diff schema, and its cleanup drops them. Only the latest run of a job for an open pull request"
     " can be saved. It waits in the environment's queue; follow it with get_run. A save already waiting is"
     " returned rather than queued again. Once it's done, query_data_diff pages through the rows.",
-    {"run_id": RUN_ID},
-    ("run_id",),
+    {"project": PROJECT, "run": RUN},
+    ("run",),
     read_only=False,
     idempotent=True,
     open_world=True,
 )
 def save_data_diff(call: Call) -> dict[str, Any]:
-    run = _run(call, call.required_number("run_id"))
+    run = _run(call, call.required_number("run"))
     try:
         save_run = operations.save_diff(call.conn, run["id"], call.actor_id, call.via)
     except operations.CantSave as e:
         raise ToolError("invalid", str(e)) from None
-    return {"run_id": run["id"], "save_run_id": save_run, "url": _url(call, f"/runs/{save_run}")}
+    saved = _queued(call, save_run)
+    return {"run": run["number"], "save_run": saved["run"], "url": saved["url"]}
 
 
 def _toggle(call: Call, done: bool, now: str, already: str) -> dict[str, Any]:
@@ -2484,8 +2519,9 @@ def _flight_run_summary(call: Call, r: dict[str, Any]) -> dict[str, Any]:
 
 # A pull request's runs of flights, with the pull request each was for.
 PR_FLIGHT_RUNS = (
-    "select x.*, r.pr_number, r.project_id, e.slug as environment_slug from pull_request_flight_runs x"
-    " join runs r on r.id = x.run_id join environments e on e.id = r.environment_id"
+    "select x.*, r.pr_number, r.project_id, r.number as check_run_number, p.slug as project_slug,"
+    " e.slug as environment_slug from pull_request_flight_runs x"
+    " join runs r on r.id = x.run_id join environments e on e.id = r.environment_id join projects p on p.id = r.project_id"
 )
 
 
@@ -2494,7 +2530,7 @@ def _pr_flight_run_summary(call: Call, r: dict[str, Any]) -> dict[str, Any]:
     return {
         **_flight_run_summary(call, run),
         "pull_request": r["pr_number"],
-        "url": _url(call, f"/runs/{r['run_id']}/flights/{r['id']}"),
+        "url": _run_url(call, r["project_slug"], r["check_run_number"]) + f"/flights/{r['id']}",
     }
 
 
@@ -2636,11 +2672,10 @@ def deploy_flights(call: Call) -> dict[str, Any]:
     env = _environment(call, "flights")
     run_id, new = operations.deploy_flights(call.conn, env["id"], "manual", call.actor_id, call.via)
     return {
-        "run_id": run_id,
+        **_queued(call, run_id),
         "result": "Queued a deploy."
         if new
         else "A deploy was already waiting; it will deploy the newest commit.",
-        "url": _url(call, f"/runs/{run_id}"),
     }
 
 
@@ -2659,7 +2694,7 @@ def deploy_flights(call: Call) -> dict[str, Any]:
 def preview_flights_deploy(call: Call) -> dict[str, Any]:
     env = _environment(call, "flights")
     run_id = operations.preview_flights(call.conn, env["id"], call.actor_id, call.via)
-    return {"run_id": run_id, "result": "Queued a preview.", "url": _url(call, f"/runs/{run_id}")}
+    return {**_queued(call, run_id), "result": "Queued a preview."}
 
 
 @tool(
@@ -2717,11 +2752,10 @@ def publish_guides(call: Call) -> dict[str, Any]:
     env = _environment(call)
     run_id, new = operations.publish_guides(call.conn, env["id"], "manual", call.actor_id, call.via)
     return {
-        "run_id": run_id,
+        **_queued(call, run_id),
         "result": "Queued a publish."
         if new
         else "A publish was already waiting; it will publish the newest commit.",
-        "url": _url(call, f"/runs/{run_id}"),
     }
 
 
@@ -2779,11 +2813,10 @@ def publish_dives(call: Call) -> dict[str, Any]:
     env = _environment(call)
     run_id, new = operations.publish_dives(call.conn, env["id"], "manual", call.actor_id, call.via)
     return {
-        "run_id": run_id,
+        **_queued(call, run_id),
         "result": "Queued a publish."
         if new
         else "A publish was already waiting; it will publish the newest commit.",
-        "url": _url(call, f"/runs/{run_id}"),
     }
 
 
@@ -2801,19 +2834,20 @@ def publish_dives(call: Call) -> dict[str, Any]:
 def refresh_docs(call: Call) -> dict[str, Any]:
     env = _environment(call, "dbt")
     waiting = tasks.docs_waiting(call.conn, env["id"])
-    what, number = waiting or (
+    what, id = waiting or (
         "task",
         tasks.enqueue(
             call.conn, environment_id=env["id"], kind="docs", trigger="manual", triggered_by=call.actor_id
         ),
     )
+    run = runs.numbered(call.conn, id) if what == "run" else None
     return {
-        "task_id": number if what == "task" else None,
-        "run_id": number if what == "run" else None,
+        "task_id": id if what == "task" else None,
+        "run": run["number"] if run else None,
         "result": "Queued a docs refresh."
         if not waiting
         else f"A {'docs refresh' if what == 'task' else 'run'} was already waiting; it will rebuild the docs.",
-        "url": _url(call, f"/{what}s/{number}"),
+        "url": _url(call, run["path"] if run else f"/tasks/{id}"),
     }
 
 

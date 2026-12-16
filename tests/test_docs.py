@@ -125,13 +125,13 @@ def build(tmp_path: Path, **overrides) -> tuple[Path, dict]:
     inputs = Inputs(
         manifest=MANIFEST,
         results={
-            "model.analytics.orders": {"status": "success", "finished_at": now, "rows": 1200, "run_id": 4},
-            "model.analytics.customers": {"status": "error", "finished_at": now, "rows": None, "run_id": 4},
+            "model.analytics.orders": {"status": "success", "finished_at": now, "rows": 1200, "run_number": 4},
+            "model.analytics.customers": {"status": "error", "finished_at": now, "rows": None, "run_number": 4},
             "test.analytics.not_null_orders_id": {
                 "status": "pass",
                 "finished_at": now,
                 "rows": None,
-                "run_id": 4,
+                "run_number": 4,
             },
         },
         pages_dir=pages,
@@ -495,7 +495,7 @@ def test_pages_are_rendered_in_the_app_with_a_strict_policy(served):
     assert page.status_code == 200 and "analytics_prod.main.orders" in page.text
     assert 'class="sidebar"' in page.text  # The app's own layout, with its navigation
     assert '<span aria-current="page">orders</span>' in page.text  # Its trail back to the site
-    assert 'href="/runs/' in page.text  # Operators and admins can follow it to the run
+    assert 'href="/main/runs/' in page.text  # Operators and admins can follow it to the run
     policy = page.headers["content-security-policy"]
     assert (
         "script-src 'self'" in policy
@@ -690,7 +690,7 @@ def test_signed_out_visitors_are_sent_to_sign_in(app, served):
 def test_viewers_read_only_the_docs_of_environments_marked_for_them(app, served):
     viewer = make_viewer(app, served)
     assert viewer.get("/docs/prod/").status_code == 200
-    assert 'href="/runs/' not in viewer.get("/docs/prod/models/orders/").text
+    assert 'href="/main/runs/' not in viewer.get("/docs/prod/models/orders/").text
     assert viewer.get("/docs/staging/").status_code == 404
     assert viewer.get("/docs/staging/pr-3/").status_code == 404
     assert viewer.get("/docs", follow_redirects=False).headers["location"] == "/docs/prod/"
@@ -856,7 +856,7 @@ def test_a_node_skipped_after_an_upstream_failure_keeps_its_last_real_result(sql
     )
     latest = latest_results(sql, env, second, None)
     assert latest["model.shop.stg"]["status"] == "error"
-    assert (latest["model.shop.orders"]["status"], latest["model.shop.orders"]["run_id"]) == (
+    assert (latest["model.shop.orders"]["status"], latest["model.shop.orders"]["run_number"]) == (
         "success",
         first,
     )

@@ -674,7 +674,7 @@ def test_flight_pages(app, admin, sql, keys, worker, repo):
     response = browser.post("/main/ingest/deploy", follow_redirects=False)
     run_id = int(response.headers["location"].rsplit("/", 1)[1])
     assert run_row(sql, run_id)["kind"] == "job"
-    assert "Deploy Flights" in browser.get(f"/runs/{run_id}").text
+    assert "Deploy Flights" in browser.get(f"/main/runs/{run_id}").text
 
     sql.execute(
         "insert into flights (environment_id, name, path, flight_id, version) values (%s, 'orders', 'pipelines/orders',"

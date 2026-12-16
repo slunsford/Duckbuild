@@ -16,6 +16,22 @@ class InactiveEnvironment(ValueError):
         super().__init__(f"{name} is inactive. Reactivate it to run anything there.")
 
 
+def path(project_slug: str, number: int) -> str:
+    """A run's page: under its project, by its number there."""
+    return f"/{project_slug}/runs/{number}"
+
+
+def numbered(conn: Conn, run_id: int) -> dict[str, Any]:
+    """A run's number and its page, for what knows only its id."""
+    row = conn.execute(
+        "select r.number, p.slug as project_slug from runs r join projects p on p.id = r.project_id where r.id = %s",
+        (run_id,),
+    ).fetchone()
+    if row is None:
+        raise LookupError(f"No run {run_id}")
+    return {"number": row["number"], "path": path(row["project_slug"], row["number"])}
+
+
 def enqueue_job(conn: Conn, job_id: int, trigger: str, triggered_by: int | None = None) -> int:
     job = conn.execute("select environment_id, steps from jobs where id = %s", (job_id,)).fetchone()
     if job is None:
@@ -59,6 +75,7 @@ def enqueue(
     env = conn.execute("select name, active from environments where id = %s", (environment_id,)).fetchone()
     if env and not env["active"]:
         raise InactiveEnvironment(env["name"])
+    # The database numbers it in its project (migration 0108).
     row = conn.execute(
         "insert into runs (environment_id, project_id, job_id, trigger, triggered_by, kind, pr_number, pr_sha,"
         " schema_override, database_override, installation_id, custom, flight_command)"
@@ -115,9 +132,10 @@ def request_cancel(conn: Conn, run_id: int) -> str | None:
 
 
 def waiting_for(conn: Conn, run_id: int) -> dict[str, Any] | None:
-    """What a running run is waiting behind: {run_id} (None for a maintenance task), or None if it isn't waiting."""
+    """What a running run is waiting behind: {run_id, run_number} (None for a maintenance task), or None if it isn't
+    waiting. Queues are an environment's, so that run is in the same project."""
     return conn.execute(
-        "select a.run_id from queue_places p join queue_places a on a.environment_id = p.environment_id"
+        "select a.run_id, (select number from runs where id = a.run_id) as run_number from queue_places p join queue_places a on a.environment_id = p.environment_id"
         " and a.queue = p.queue and a.id <> p.id and (a.holding or a.id < p.id)"
         " where p.run_id = %s and not p.holding order by a.holding desc, a.id limit 1",
         (run_id,),

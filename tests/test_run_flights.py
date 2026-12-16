@@ -494,8 +494,8 @@ def test_another_run_builds_while_one_waits_on_flights(worker, sql, keys, repo, 
         assert worker.claim(sql)[1]["id"] == other
     account.finish("orders", 1, "SUCCEEDED", 0)
     wait_until(lambda: f"Waiting for run #{other}." in log_text(sql, slow))
-    assert f'Waiting for <a href="/runs/{other}">run #{other}</a>' in " ".join(
-        browser.get(f"/runs/{slow}").text.split()
+    assert f'Waiting for <a href="/main/runs/{other}">run #{other}</a>' in " ".join(
+        browser.get(f"/main/runs/{slow}").text.split()
     )
     sql.execute("update runs set status = 'success', finished_at = now() where id = %s", (other,))
     places.leave(sql, "runs", other)

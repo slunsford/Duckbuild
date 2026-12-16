@@ -2,7 +2,7 @@
   Each result is a row that opens to its details, fetched the first time it's opened (the same toggle event
   that opens it triggers the request), so a run with hundreds of results stays light.
 #}
-{% macro rows(items, run_id, show_status, show_type=false) %}
+{% macro rows(items, page, show_status, show_type=false) %}
 <div class="result-rows{% if show_type %} with-type{% endif %}{% if show_status %} with-status{% endif %}">
   <div class="result-head" aria-hidden="true">
     <span></span>
@@ -22,7 +22,7 @@
       <span class="result-time">{% if n.execution_time is not none %}{{ "%.1f"|format(n.execution_time) }}s{% endif %}</span>
       <span class="result-note" title="{{ n.note }}">{{ n.note }}</span>
     </summary>
-    <div class="result-detail" data-morph="keep" hx-get="/runs/{{ run_id }}/results/detail?step={{ n.step }}&amp;node={{ n.unique_id|urlencode }}"
+    <div class="result-detail" data-morph="keep" hx-get="{{ page }}/results/detail?step={{ n.step }}&amp;node={{ n.unique_id|urlencode }}"
          hx-trigger="toggle from:closest details once" hx-swap="innerHTML"><p class="muted">Loading…</p></div>
   </details>
   {% endfor %}
@@ -47,11 +47,11 @@
         {% for t in b.types %}
         <details class="result-type" data-key="type:{{ b.key }}:{{ t.type }}"{% if t.open %} open{% endif %}>
           <summary><i class="fa-solid fa-chevron-right summary-chevron" aria-hidden="true"></i><span class="result-label">{{ t.label|capitalize }}</span> <span class="result-count">{{ t.count }}</span></summary>
-          {{ rows(t.rows, run.id, b.show_status) }}
+          {{ rows(t.rows, run_url(run.project_slug, run.number), b.show_status) }}
         </details>
         {% endfor %}
         {% else %}
-        {{ rows(b.rows, run.id, b.show_status, b.show_type) }}
+        {{ rows(b.rows, run_url(run.project_slug, run.number), b.show_status, b.show_type) }}
         {% endif %}
       </div>
     </details>

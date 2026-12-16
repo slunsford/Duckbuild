@@ -39,7 +39,7 @@ def test_a_run_that_ships_code_is_a_deployment(worker, sql, keys, repo, hub, git
     )
     assert statuses(hub) == [(deployment_id, "in_progress"), (deployment_id, "success")]
     final = [p for m, path, p in hub.calls if path.endswith("/statuses")][-1]
-    assert final["log_url"].endswith(f"/runs/{run_id}") and final["environment_url"].endswith("/docs/prod/")
+    assert final["log_url"].endswith(f"/main/runs/{run_id}") and final["environment_url"].endswith("/docs/prod/")
     log = " ".join(r["line"] for r in sql.execute("select line from run_logs where run_id = %s", (run_id,)))
     assert "Reported to GitHub as a deployment to Prod." in log
 

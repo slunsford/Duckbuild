@@ -18,7 +18,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import quote
 
-from duckbuild import flight_starts, mail, sealing, steps
+from duckbuild import flight_starts, mail, runs, sealing, steps
 from duckbuild.db import Conn
 from duckbuild.settings import Settings
 
@@ -147,10 +147,11 @@ def on_run_finished(conn: Conn, run_id: int, base_url: str) -> int | None:
 
 def _on_job_finished(conn: Conn, run_id: int, base_url: str) -> int | None:
     run = conn.execute(
-        "select r.id, r.status::text as status, r.error, r.git_ref, r.git_sha, r.started_at, r.finished_at,"
-        " r.dbt_version, r.job_id, r.environment_id, j.name as job_name, e.name as environment_name"
+        "select r.id, r.number, r.status::text as status, r.error, r.git_ref, r.git_sha, r.started_at, r.finished_at,"
+        " r.dbt_version, r.job_id, r.environment_id, j.name as job_name, e.name as environment_name,"
+        " p.slug as project_slug"
         " from runs r join jobs j on j.id = r.job_id join environments e on e.id = r.environment_id"
-        " where r.id = %s",
+        " join projects p on p.id = r.project_id where r.id = %s",
         (run_id,),
     ).fetchone()
     if run is None or run["status"] not in ("success", "failed", "error", "blocked"):
@@ -163,6 +164,7 @@ def _on_job_finished(conn: Conn, run_id: int, base_url: str) -> int | None:
             " where id = %s and alert_state = 'failing'"
             # Postgres 18: `old` is the row before this update, which still names the failing run.
             " returning old.failing_since_run_id as since_id,"
+            " (select r.number from runs r where r.id = old.failing_since_run_id) as since_number,"
             " (select r.finished_at from runs r where r.id = old.failing_since_run_id) as since_at",
             (run["job_id"],),
         ).fetchone()
@@ -206,6 +208,7 @@ def on_new_flights(conn: Conn, run_id: int, base_url: str) -> int | None:
     where = environment_label(conn, first["environment_id"], first["environment_name"])
     names = [f["name"] for f in flights]
     one = len(names) == 1
+    run = runs.numbered(conn, run_id)
     link = base_url + (
         flight_path(first["project_slug"], first["slug"], names[0])
         if one
@@ -217,9 +220,9 @@ def on_new_flights(conn: Conn, run_id: int, base_url: str) -> int | None:
         accent=instance["accent_color"],
         subject=f"[{instance['name']}] Schedule {'it' if one else 'them'}: new flight{'' if one else 's'} in {where}",
         headline=f"New flight{'' if one else 's'} in {where} {'has' if one else 'have'} no schedule",
-        intro=f"Run #{run_id} created {_and(names)}. {'It runs' if one else 'They run'} only when started by hand"
+        intro=f"Run #{run['number']} created {_and(names)}. {'It runs' if one else 'They run'} only when started by hand"
         " until given a schedule.",
-        facts=[mail.Fact("Run", f"#{run_id}", href=f"{base_url}/runs/{run_id}")],
+        facts=[mail.Fact("Run", f"#{run['number']}", href=f"{base_url}{run['path']}")],
         link=link,
         link_label="Add a Schedule" if one else "View Flights",
     )
@@ -374,7 +377,7 @@ def _instance(conn: Conn) -> dict[str, Any]:
 
 
 def _run_facts(run: dict[str, Any], link: str) -> list[mail.Fact]:
-    facts = [mail.Fact("Run", f"#{run['id']}", href=link)]
+    facts = [mail.Fact("Run", f"#{run['number']}", href=link)]
     if run["git_sha"]:
         facts.append(mail.Fact("Commit", f"{run['git_ref']} at {run['git_sha'][:12]}", code=True))
     if run["started_at"] and run["finished_at"]:
@@ -388,7 +391,7 @@ def _failure(conn: Conn, run: dict[str, Any], base_url: str) -> mail.Message:
     instance = _instance(conn)
     blocked = run["status"] == "blocked"
     where = f"{run['job_name']} in {run['environment_name']}"
-    link = f"{base_url}/runs/{run['id']}"
+    link = base_url + runs.path(run["project_slug"], run["number"])
     facts = _run_facts(run, link)
     step = conn.execute(
         f"select s.position, s.kind, {steps.LINE_SQL} as line, (select count(*) from run_steps where run_id = %s)"
@@ -441,10 +444,10 @@ def _failure(conn: Conn, run: dict[str, Any], base_url: str) -> mail.Message:
         subject=f"[{instance['name']}] {'Blocked' if blocked else 'Failed'}: {where}",
         headline=f"{where} {'is blocked' if blocked else 'failed'}",
         intro=(
-            f"Run #{run['id']} didn't start dbt: its MotherDuck account is missing something the run reads. Its page"
+            f"Run #{run['number']} didn't start dbt: its MotherDuck account is missing something the run reads. Its page"
             " shows what, and can fix it and run it again."
             if blocked
-            else f"Run #{run['id']} failed."
+            else f"Run #{run['number']} failed."
         )
         + " It's the first failure since the job last succeeded.",
         facts=facts,
@@ -460,8 +463,8 @@ def _failure(conn: Conn, run: dict[str, Any], base_url: str) -> mail.Message:
 def _recovery(conn: Conn, run: dict[str, Any], changed: dict[str, Any], base_url: str) -> mail.Message:
     instance = _instance(conn)
     where = f"{run['job_name']} in {run['environment_name']}"
-    link = f"{base_url}/runs/{run['id']}"
-    since = f"run #{changed['since_id']}" if changed["since_id"] else "an earlier run"
+    link = base_url + runs.path(run["project_slug"], run["number"])
+    since = f"run #{changed['since_number']}" if changed["since_number"] else "an earlier run"
     when = f" at {_fmt(changed['since_at'])}" if changed["since_at"] else ""
     return mail.Message(
         kind="recovery",
@@ -469,7 +472,7 @@ def _recovery(conn: Conn, run: dict[str, Any], changed: dict[str, Any], base_url
         accent=instance["accent_color"],
         subject=f"[{instance['name']}] Recovered: {where}",
         headline=f"{where} has recovered",
-        intro=f"Run #{run['id']} succeeded. It's the first success since {since} failed{when}.",
+        intro=f"Run #{run['number']} succeeded. It's the first success since {since} failed{when}.",
         facts=_run_facts(run, link),
         link=link,
         link_label="View Run",

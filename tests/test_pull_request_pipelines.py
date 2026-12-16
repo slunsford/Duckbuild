@@ -172,7 +172,7 @@ def test_the_diff_starts_with_the_raw_tables(admin, worker, sql, keys, repo):
     assert {a["alias"]: a["source"] for a in reads.attachments}["raw"] == "md:ingest"
     assert reads.copies == ["analytics_pr_7", "duckbuild_diff"]
     browser, _ = admin
-    page = browser.get(f"/runs/{run_id}").text
+    page = browser.get(f"/main/runs/{run_id}").text
     assert "Raw Table" in page and "added rows may only be newer data" in page
 
 

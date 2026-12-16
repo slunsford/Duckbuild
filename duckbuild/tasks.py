@@ -54,6 +54,11 @@ def docs_waiting(conn: Conn, environment_id: int) -> tuple[str, int] | None:
     return ("run", run["id"]) if run else None
 
 
+def page(conn: Conn, what: str, id: int) -> str:
+    """Where to follow what docs_waiting or refresh_docs returned: a task's page, or a run's."""
+    return f"/tasks/{id}" if what == "task" else runs.numbered(conn, id)["path"]
+
+
 def refresh_docs(
     conn: Conn, environment_id: int, trigger: str, triggered_by: int | None = None
 ) -> tuple[str, int]:

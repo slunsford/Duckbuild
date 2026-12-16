@@ -300,7 +300,7 @@ def summarize(conn: Conn, base_url: str, run: dict[str, Any]) -> tuple[str, str,
         title = "Blocked: MotherDuck isn't set up for this run"
     else:
         title = "Cancelled" if not run["error"] else run["error"][:100]
-    link = f"{base_url}/runs/{run['id']}"
+    link = _run_url(base_url, run)
     lines = [f"**{LABELS.get(status, status)}**" + (f" · {built}" if built else "")]
     if run["error"]:
         lines.append(run["error"])
@@ -314,14 +314,14 @@ def summarize(conn: Conn, base_url: str, run: dict[str, Any]) -> tuple[str, str,
         lines.append(
             f"Compared with what's deployed in {deploy.get('environment')}, deploying its flights would change these."
         )
-        lines.append("\n".join(_flight_rows(base_url, deploy, CHECK_FLIGHTS, link)))
+        lines.append("\n".join(_flight_rows(_runs_url(base_url, run), deploy, CHECK_FLIGHTS, link)))
     elif deploy and not _deploy_problems(deploy):
         lines.append(f"Deploying its flights would change nothing in {deploy.get('environment')}.")
     report = run["flights_report"]
     if report and report["flights"]:
         if report["database"]:
             lines.append(f"Its changed flights loaded `{report['database']}`, a clone the build then read.")
-        lines.append("\n".join(_flight_rows(base_url, report, CHECK_FLIGHTS, link)))
+        lines.append("\n".join(_flight_rows(_runs_url(base_url, run), report, CHECK_FLIGHTS, link)))
     diff = diffs.load(conn, run["id"])
     if diff is not None:
         lines.append(f"**Data diff:** {diffs.headline(diff)} · [see the diff]({link}#data-diff)")
@@ -332,7 +332,9 @@ def summarize(conn: Conn, base_url: str, run: dict[str, Any]) -> tuple[str, str,
     if len(failing) > 20:
         text += f"\n- …and more; see [the run]({link})."
     if report:
-        text = "\n".join(filter(None, [text, *_flight_details(base_url, report, link, len(text.encode()))]))
+        text = "\n".join(
+            filter(None, [text, *_flight_details(_runs_url(base_url, run), report, link, len(text.encode()))])
+        )
     return title, "\n\n".join(lines), text
 
 
@@ -348,12 +350,12 @@ class Reporter:
 
     def _run(self, run_id: int) -> dict[str, Any] | None:
         run = self.conn.execute(
-            "select r.id, r.kind, r.status::text as status, r.pr_number, r.pr_sha, r.installation_id,"
+            "select r.id, r.number, r.kind, r.status::text as status, r.pr_number, r.pr_sha, r.installation_id,"
             " r.check_run_id, r.error, r.started_at, r.finished_at, r.schema_override, r.database_override,"
             " r.guides_report, r.flights_report, r.dives_report, r.deploy_report, j.name as job_name, e.project_id,"
-            " e.id as environment_id, e.name as environment_name"
+            " e.id as environment_id, e.name as environment_name, p.slug as project_slug"
             " from runs r join jobs j on j.id = r.job_id join environments e on e.id = r.environment_id"
-            " where r.id = %s and r.kind = 'job'",
+            " join projects p on p.id = r.project_id where r.id = %s and r.kind = 'job'",
             (run_id,),
         ).fetchone()
         if run is None or run["pr_number"] is None or run["installation_id"] is None:
@@ -374,7 +376,7 @@ class Reporter:
                 name=check_name(run["job_name"]),
                 head_sha=run["pr_sha"],
                 status=status,
-                details_url=f"{self.base_url}/runs/{run_id}",
+                details_url=_run_url(self.base_url, run),
                 external_id=str(run_id),
             )
         except GitHubError as e:
@@ -413,7 +415,7 @@ class Reporter:
                     head_sha=run["pr_sha"],
                     status="completed",
                     conclusion=CONCLUSIONS.get(run["status"], "failure"),
-                    details_url=f"{self.base_url}/runs/{run_id}",
+                    details_url=_run_url(self.base_url, run),
                     external_id=str(run_id),
                     output=output,
                 )
@@ -463,16 +465,16 @@ class Reporter:
 
     def comment_body(self, number: int) -> str:
         latest = self.conn.execute(
-            "select distinct on (r.job_id) r.id, r.status::text as status, r.pr_sha, r.flights_report,"
+            "select distinct on (r.job_id) r.id, r.number, r.status::text as status, r.pr_sha, r.flights_report,"
             " r.guides_report, r.dives_report, r.deploy_report,"
-            " j.name as job_name"
-            " from runs r join jobs j on j.id = r.job_id"
+            " j.name as job_name, p.slug as project_slug"
+            " from runs r join jobs j on j.id = r.job_id join projects p on p.id = r.project_id"
             " where r.project_id = %s and r.pr_number = %s and r.kind = 'job' order by r.job_id, r.id desc",
             (self.project_id, number),
         ).fetchall()
         rows = [
             f"| {r['job_name']} | {LABELS.get(r['status'], r['status'])} | `{(r['pr_sha'] or '')[:7]}` |"
-            f" [Run #{r['id']}]({self.base_url}/runs/{r['id']}) |"
+            f" [Run #{r['number']}]({_run_url(self.base_url, r)}) |"
             for r in sorted(latest, key=lambda r: r["job_name"])
         ]
         lines = [
@@ -505,6 +507,15 @@ class Reporter:
         return "\n".join(lines)
 
 
+def _runs_url(base_url: str, run: dict[str, Any]) -> str:
+    """Where the pages of the run's project's runs are."""
+    return f"{base_url}/{run['project_slug']}/runs"
+
+
+def _run_url(base_url: str, run: dict[str, Any]) -> str:
+    return f"{_runs_url(base_url, run)}/{run['number']}"
+
+
 def docs_preview_path(projects: int, project_slug: str, environment_slug: str, number: int) -> str:
     """Where a pull request's preview of an environment's docs is served (see web/routes_docs.py)."""
     base = f"/docs/{environment_slug}/" if projects == 1 else f"/docs/{project_slug}/{environment_slug}/"
@@ -520,7 +531,7 @@ def diff_section(conn: Conn, base_url: str, run: dict[str, Any]) -> list[str]:
     diff = diffs.load(conn, run["id"])
     if diff is None:
         return []
-    link = f"{base_url}/runs/{run['id']}#data-diff"
+    link = f"{_run_url(base_url, run)}#data-diff"
     out = [
         "",
         f"#### Data diff: {_cell(run['job_name'])}",
@@ -593,7 +604,7 @@ def published_section(base_url: str, run: dict[str, Any], noun: str) -> list[str
     report = run["guides_report" if noun == "guide" else "dives_report"]
     if not report or "problems" not in report:
         return []
-    link = f"{base_url}/runs/{run['id']}"
+    link = _run_url(base_url, run)
     out = ["", f"#### {noun.capitalize()}s: {_cell(run['job_name'])}", "", _published_title(report, noun)]
     shown = report.get("previews") or []
     if shown:
@@ -645,21 +656,21 @@ def flight_runs_section(base_url: str, run: dict[str, Any]) -> list[str]:
     report = run["flights_report"]
     if not report or not report["flights"]:
         return []
-    link = f"{base_url}/runs/{run['id']}"
+    link = _run_url(base_url, run)
     return [
         "",
         f"#### Flights: {_cell(run['job_name'])}",
         "",
-        *_flight_rows(base_url, report, COMMENT_FLIGHTS, link),
+        *_flight_rows(_runs_url(base_url, run), report, COMMENT_FLIGHTS, link),
     ]
 
 
-def _flight_rows(base_url: str, report: dict[str, Any], limit: int, link: str) -> list[str]:
+def _flight_rows(runs_url: str, report: dict[str, Any], limit: int, link: str) -> list[str]:
     shown = report["flights"][:limit]
     if any(f.get("run") for f in report["flights"]):
         rows = ["| Flight | Change | Pull Request Run |", "| --- | --- | --- |"]
         rows += [
-            f"| {_cell(f['name'])} | {_cell(flights.change_words(f))} | {_flight_run_link(base_url, f.get('run'))} |"
+            f"| {_cell(f['name'])} | {_cell(flights.change_words(f))} | {_flight_run_link(runs_url, f.get('run'))} |"
             for f in shown
         ]
     else:
@@ -670,17 +681,17 @@ def _flight_rows(base_url: str, report: dict[str, Any], limit: int, link: str) -
     return rows
 
 
-def _flight_run_link(base_url: str, run: dict[str, Any] | None) -> str:
+def _flight_run_link(runs_url: str, run: dict[str, Any] | None) -> str:
     if not run:
         return ""
     words = _cell(flight_checks.status_words(run))
-    return f"[{words}]({base_url}/runs/{run['check_run']}/flights/{run['id']})" if "id" in run else words
+    return f"[{words}]({runs_url}/{run['check_run_number']}/flights/{run['id']})" if "id" in run else words
 
 
-def _flight_run_details(base_url: str, f: dict[str, Any]) -> list[str]:
+def _flight_run_details(runs_url: str, f: dict[str, Any]) -> list[str]:
     """One flight's pull request run in the check's text: what it did, its rows beside production's, and warnings."""
     run = f["run"]
-    out = ["", f"### {f['name']}", "", _flight_run_link(base_url, run)]
+    out = ["", f"### {f['name']}", "", _flight_run_link(runs_url, run)]
     for note in flight_checks.notes(run):
         out.append(f"- {_cell(note)}")
     out += [f"- ⚠️ {_cell(w)}" for w in run.get("warnings") or []]
@@ -697,13 +708,13 @@ def _flight_run_details(base_url: str, f: dict[str, Any]) -> list[str]:
     return out
 
 
-def _flight_details(base_url: str, report: dict[str, Any], link: str, used: int) -> list[str]:
+def _flight_details(runs_url: str, report: dict[str, Any], link: str, used: int) -> list[str]:
     """Each flight run's details, failures first. GitHub refuses a text over its limit, so whatever doesn't fit after
     what's already there is left to the run's page."""
     text: list[str] = []
     ran = [f for f in report["flights"] if f.get("run")]
     for f in sorted(ran, key=lambda f: f["run"]["status"] in flight_checks.PASSED):
-        details = _flight_run_details(base_url, f)
+        details = _flight_run_details(runs_url, f)
         if used + len("\n".join(text + details).encode()) > CHECK_TEXT:
             return [*text, "", f"The rest is on [the run]({link})."]
         text += details
@@ -719,7 +730,7 @@ def flights_section(base_url: str, run: dict[str, Any]) -> list[str]:
     report = run.get("deploy_report")
     if report is None:
         return []
-    link = f"{base_url}/runs/{run['id']}"
+    link = _run_url(base_url, run)
     out = ["", f"#### Flights Deploy: {_cell(run['job_name'])}", "", _flights_title(report)]
     problems = _deploy_problems(report)
     if problems:
@@ -729,6 +740,6 @@ def flights_section(base_url: str, run: dict[str, Any]) -> list[str]:
             "",
             f"Compared with what's deployed in {_cell(report.get('environment') or '')}, deploying would change:",
             "",
-            *_flight_rows(base_url, report, COMMENT_FLIGHTS, link),
+            *_flight_rows(_runs_url(base_url, run), report, COMMENT_FLIGHTS, link),
         ]
     return out

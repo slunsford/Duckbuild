@@ -17,7 +17,8 @@ BUILT = ("model", "seed", "snapshot")
 
 def environments(conn: Conn, project_id: int | None) -> list[dict[str, Any]]:
     envs = conn.execute(
-        "select e.*, (select max(finished_at) from runs r where r.environment_id = e.id and r.kind = 'job'"
+        "select e.*, (select slug from projects where id = e.project_id) as project_slug,"
+        " (select max(finished_at) from runs r where r.environment_id = e.id and r.kind = 'job'"
         f"   and r.pr_number is null and r.finished_at is not null and {steps.BUILT_SQL}) as last_built"
         " from environments e where e.project_id = %s and e.for_viewers and e.active order by e.production desc, e.name",
         (project_id,),
@@ -33,15 +34,15 @@ def environments(conn: Conn, project_id: int | None) -> list[dict[str, Any]]:
         env["jobs"] = [
             job
             for job in conn.execute(
-                "select j.*, last.id as last_id, last.status as last_status, last.finished_at as last_finished,"
-                " ok.id as ok_id, ok.finished_at as last_success,"
+                "select j.*, last.id as last_id, last.number as last_number, last.status as last_status,"
+                " last.finished_at as last_finished, ok.id as ok_id, ok.number as ok_number, ok.finished_at as last_success,"
                 " (select min(s.next_run_at) from job_schedules s where s.job_id = j.id and s.enabled"
                 "   and not j.schedules_paused) as next_run_at"
                 " from jobs j"
-                " left join lateral (select id, status::text as status, finished_at from runs where job_id = j.id"
+                " left join lateral (select id, number, status::text as status, finished_at from runs where job_id = j.id"
                 "   and pr_number is null and kind = 'job' and status not in ('queued', 'running')"
                 "   order by id desc limit 1) last on true"
-                " left join lateral (select r.id, r.finished_at from runs r where r.job_id = j.id"
+                " left join lateral (select r.id, r.number, r.finished_at from runs r where r.job_id = j.id"
                 "   and r.pr_number is null and r.kind = 'job' and r.status = 'success'"
                 "   order by r.id desc limit 1) ok on true"
                 ' where j.environment_id = %s and j.enabled and j.steps @> \'[{"kind": "dbt"}]\' order by j.name',

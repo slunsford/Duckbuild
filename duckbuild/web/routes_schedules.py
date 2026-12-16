@@ -40,12 +40,12 @@ def show_job(job_id: int, ctx: Operator) -> Response:
     """What the job did, and when it runs next."""
     job = _job(ctx.conn, job_id)
     triggers = ctx.conn.execute(
-        "select at, kind, due_at, outcome, reason, run_id from trigger_log"
-        " where job_id = %s order by id desc limit 50",
+        "select t.at, t.kind, t.due_at, t.outcome, t.reason, t.run_id, r.number as run_number from trigger_log t"
+        " left join runs r on r.id = t.run_id where t.job_id = %s order by t.id desc limit 50",
         (job_id,),
     ).fetchall()
     recent = ctx.conn.execute(
-        "select r.id, r.status::text as status, r.trigger, r.pr_number, r.queued_at, r.started_at, r.finished_at, r.git_sha,"
+        "select r.id, r.number, r.status::text as status, r.trigger, r.pr_number, r.queued_at, r.started_at, r.finished_at, r.git_sha,"
         " p.repo_url, u.display_name as triggered_by_name, e.ref_kind::text as ref_kind, e.ref_name, r.git_ref,"
         " pr.title as pr_title, pr.url as pr_url"
         " from runs r join environments e on e.id = r.environment_id join projects p on p.id = e.project_id"

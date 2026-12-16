@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from duckbuild import flight_charts, flights, landings, run_artifacts
+from duckbuild import flight_charts, flights, landings, run_artifacts, runs
 from duckbuild.db import Conn
 
 # A log this long is close enough to the limit to warn about.
@@ -138,6 +138,7 @@ def outcome(
         "run_number": row["run_number"],
         # The check that ran it: an earlier one's, when nothing it runs with has changed since.
         "check_run": row["run_id"],
+        "check_run_number": runs.numbered(conn, row["run_id"])["number"],
         "reused": row["run_id"] != check_run,
         "status": status,
         "error": row["error"],
@@ -250,7 +251,7 @@ def status_words(run: dict[str, Any]) -> str:
     if run.get("external"):
         words += f", possibly external ({run['external']})"
     if run.get("reused"):
-        words += f" in run #{run['check_run']}"
+        words += f" in run #{run['check_run_number']}"
     if n := len(run.get("warnings") or []):
         words += f", {n} warning{'s' if n != 1 else ''}"
     return words
@@ -267,7 +268,7 @@ def notes(run: dict[str, Any]) -> list[str]:
         return []
     out: list[str] = []
     if run["reused"]:
-        out.append(f"Not run again: nothing it runs with has changed since run #{run['check_run']}.")
+        out.append(f"Not run again: nothing it runs with has changed since run #{run['check_run_number']}.")
     if run["error"]:
         out.append(run["error"])
     production = run["production"]

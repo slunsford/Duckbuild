@@ -60,6 +60,8 @@ RESERVED_SLUGS = frozenset(
     }
 )
 FIRST_SEGMENT = re.compile(r"^/([^/]+)")
+# A run's pages, /<project>/runs/<number>: always the full path, which no environment's page can be.
+RUN_PAGE = re.compile(r"^/[^/]+/runs/")
 
 
 def resolve(conn: Conn, first: str, cookie_project: str | None, signed_in: bool) -> tuple[str, str] | None:
@@ -105,7 +107,7 @@ class EnvironmentPathMiddleware:
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         match = FIRST_SEGMENT.match(scope["path"]) if scope["type"] == "http" else None
         first = match.group(1) if match else ""
-        if not first or "." in first or first in RESERVED_SLUGS:
+        if not first or "." in first or first in RESERVED_SLUGS or RUN_PAGE.match(scope["path"]):
             await self.app(scope, receive, send)
             return
         request = Request(scope)

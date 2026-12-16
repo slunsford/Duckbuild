@@ -165,7 +165,8 @@ def take(conn: Conn, place_id: int) -> str | None:
     with conn.transaction():
         lock(conn)
         ahead = conn.execute(
-            "select a.run_id from queue_places p join queue_places a on a.environment_id = p.environment_id"
+            "select a.run_id, (select number from runs where id = a.run_id) as number from queue_places p"
+            " join queue_places a on a.environment_id = p.environment_id"
             " and a.queue = p.queue and a.id <> p.id and (a.holding or a.id < p.id)"
             " where p.id = %s order by a.holding desc, a.id limit 1",
             (place_id,),
@@ -173,4 +174,4 @@ def take(conn: Conn, place_id: int) -> str | None:
         if ahead is None:
             conn.execute("update queue_places set holding = true, since = now() where id = %s", (place_id,))
             return None
-    return f"run #{ahead['run_id']}" if ahead["run_id"] else "a maintenance task"
+    return f"run #{ahead['number']}" if ahead["run_id"] else "a maintenance task"

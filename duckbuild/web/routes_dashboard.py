@@ -118,19 +118,21 @@ def dashboard(ctx: Viewer, range: int = 30, environment: str | None = None) -> R
     pid = {"p": ctx.project_id}
     days = range if range in trends.RANGES else 30
     active = conn.execute(
-        "select r.id, r.kind, r.status::text as status, r.queued_at, r.started_at, e.name as environment_name,"
-        " e.slug, j.name as job_name, r.job_id,"
+        "select r.id, r.number, r.kind, r.status::text as status, r.queued_at, r.started_at, e.name as environment_name,"
+        " e.slug, p.slug as project_slug, j.name as job_name, r.job_id,"
         f" {step_sql.FIRST_SQL} as first_step"
-        " from runs r join environments e on e.id = r.environment_id left join jobs j on j.id = r.job_id"
+        " from runs r join environments e on e.id = r.environment_id join projects p on p.id = e.project_id"
+        " left join jobs j on j.id = r.job_id"
         " where r.status in ('queued', 'running') and e.project_id = %(p)s and e.active order by r.status desc, r.id",
         pid,
     ).fetchall()
     # Jobs and flights together, the longest failing first.
     failing = conn.execute(
-        "select 'job' as kind, j.id, j.name, e.name as environment_name, null as project_slug, null as slug,"
-        " j.failing_since_run_id as since_id, j.failing_since_run_id as since_number,"
+        "select 'job' as kind, j.id, j.name, e.name as environment_name, p.slug as project_slug, null as slug,"
+        " j.failing_since_run_id as since_id,"
+        " (select number from runs where id = j.failing_since_run_id) as since_number,"
         " (select finished_at from runs where id = j.failing_since_run_id) as since"
-        " from jobs j join environments e on e.id = j.environment_id"
+        " from jobs j join environments e on e.id = j.environment_id join projects p on p.id = e.project_id"
         " where j.alert_state = 'failing' and e.project_id = %(p)s and e.active"
         " union all"
         " select 'flight', f.id, f.name, e.name, p.slug, e.slug, x.id, x.run_number, coalesce(x.ended_at, x.created_at)"
@@ -151,7 +153,7 @@ def dashboard(ctx: Viewer, range: int = 30, environment: str | None = None) -> R
         pid,
     ).fetchall()
     recent = conn.execute(
-        "select r.id, r.kind, r.status::text as status, r.trigger, r.pr_number, r.finished_at, r.queued_at,"
+        "select r.id, r.number, r.kind, r.status::text as status, r.trigger, r.pr_number, r.finished_at, r.queued_at,"
         " e.name as environment_name, e.slug, p.slug as project_slug, e.ref_kind::text as ref_kind, e.ref_name,"
         " r.git_ref, j.name as job_name, u.display_name as triggered_by_name,"
         f" {step_sql.FIRST_SQL} as first_step"

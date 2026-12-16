@@ -36,7 +36,7 @@
   {% if flight.delete_error %}<p class="form-error" role="alert">MotherDuck didn't delete it: {{ flight.delete_error }}</p>{% endif %}
   <dl class="details">
     <dt>Version</dt><dd>{{ flight.version or "—" }}</dd>
-    <dt>Deployed</dt><dd>{% if flight.deployed_at %}{{ datetime(flight.deployed_at) }}{% if flight.deployed_sha %} from <code>{{ flight.deployed_sha[:12] }}</code>{% endif %}{% if flight.deployed_run_id %} by <a href="/runs/{{ flight.deployed_run_id }}">run #{{ flight.deployed_run_id }}</a>{% endif %}{% else %}—{% endif %}</dd>
+    <dt>Deployed</dt><dd>{% if flight.deployed_at %}{{ datetime(flight.deployed_at) }}{% if flight.deployed_sha %} from <code>{{ flight.deployed_sha[:12] }}</code>{% endif %}{% if flight.deployed_run_number %} by <a href="{{ run_url(flight.project_slug, flight.deployed_run_number) }}">run #{{ flight.deployed_run_number }}</a>{% endif %}{% else %}—{% endif %}</dd>
     <dt>MotherDuck ID</dt><dd>{% if flight.flight_id %}<code>{{ flight.flight_id }}</code>{% else %}Not deployed to {{ flight.environment_name }} yet{% endif %}</dd>
   </dl>
 </section>

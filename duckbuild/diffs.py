@@ -105,8 +105,8 @@ def load(conn: Conn, run_id: int) -> dict[str, Any] | None:
     """The run's diff with its models, most interesting first, after any raw tables its flights loaded. None if the
     run has none."""
     diff = conn.execute(
-        "select run_id, status, base_run_id, note, created_at, save_run_id, saved_to, saved_tables from data_diffs"
-        " where run_id = %s",
+        "select run_id, status, base_run_id, (select number from runs where id = base_run_id) as base_run_number,"
+        " note, created_at, save_run_id, saved_to, saved_tables from data_diffs where run_id = %s",
         (run_id,),
     ).fetchone()
     if diff is None:
