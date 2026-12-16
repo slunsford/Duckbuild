@@ -1,5 +1,6 @@
 {% if lines %}<span hx-swap-oob="beforeend:#log-lines">{% for l in lines %}{{ l.line|log_line }}
 {% endfor %}</span>{% endif %}
+{% if timeline %}{% with oob = true %}{% include "runs/_timeline.html" %}{% endwith %}{% endif %}
 {% if buckets %}{% with oob = true %}{% include "runs/_results.html" %}{% endwith %}{% endif %}
 {% if flight_runs %}{% with oob = true %}{% include "runs/_flight_runs.html" %}{% endwith %}{% endif %}
 {% with oob = true %}{% include "runs/_waiting.html" %}{% endwith %}

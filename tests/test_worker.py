@@ -1,6 +1,7 @@
 import json
 import threading
 import time
+from datetime import UTC
 from pathlib import Path
 
 import pytest
@@ -644,3 +645,28 @@ def test_a_run_attaches_a_kept_share_from_its_owner_and_never_another_of_its_nam
     account = FakeAccountConnection(shared=[("ingest", OLD_SHARE)])
     prepare(account, [plain])
     assert account.attached == [f"attach '{OLD_SHARE}' as \"ingest\""]
+
+
+def test_nodes_keep_when_they_ran(worker, sql, keys):
+    """The live feed's times from dbt's log, else run_results' timing, for the run's timeline."""
+    run_id = runs.enqueue_job(sql, make_job(sql, make_env(sql, keys)), "manual")
+    worker.run_once()
+    nodes = sql.execute(
+        "select unique_id, started_at, finished_at from run_nodes where run_id = %s order by unique_id",
+        (run_id,),
+    ).fetchall()
+    times = {
+        n["unique_id"]: (
+            n["started_at"].astimezone(UTC).isoformat(),
+            n["finished_at"].astimezone(UTC).isoformat(),
+        )
+        for n in nodes
+    }
+    assert times["model.analytics.orders"] == (
+        "2026-12-16T08:26:02.250000+00:00",
+        "2026-12-16T08:26:03.500000+00:00",
+    )
+    assert times["test.analytics.not_null_orders_id"] == (
+        "2026-12-16T08:26:03.600000+00:00",
+        "2026-12-16T08:26:03.800000+00:00",
+    )

@@ -36,7 +36,7 @@ from duckbuild import (
     steps,
 )
 from duckbuild.db import Conn
-from duckbuild.web import ansi, health, results, routes_dives
+from duckbuild.web import ansi, health, results, routes_dives, timeline
 from duckbuild.web.context import Admin, Ctx, NotFound, Operator, Viewer
 
 router = APIRouter()
@@ -594,6 +594,10 @@ def _command(step: dict[str, Any]) -> str:
     return steps.run_line(step["kind"], step["args"])
 
 
+def _step_names(run_steps: list[dict[str, Any]]) -> dict[int, str]:
+    return {s["position"]: steps.shown(_command(s)) for s in run_steps}
+
+
 def _results(conn: Conn, run_id: int, run_steps: list[dict[str, Any]]) -> dict[str, Any]:
     """The results panel's context: node results grouped for the page, and how many there are.
 
@@ -613,6 +617,7 @@ def _results(conn: Conn, run_id: int, run_steps: list[dict[str, Any]]) -> dict[s
         else None,
         "buckets": results.group(nodes, {s["position"]: _command(s) for s in run_steps}),
         "result_total": len(nodes),
+        "timeline": timeline.build(conn, run_id, _step_names(run_steps)),
     }
 
 
@@ -805,7 +810,8 @@ def run_log(run_id: int, ctx: Operator, after: int = 0, results_seen: int = 0) -
         return HTMLResponse("", headers={"HX-Refresh": "true"})
     count = ctx.conn.execute("select count(*) as n from run_nodes where run_id = %s", (run_id,)).fetchone()
     total = count["n"] if count else 0
-    panel = _results(ctx.conn, run_id, _steps(ctx.conn, run_id)) if total != results_seen else {}
+    run_steps = _steps(ctx.conn, run_id)
+    panel = _results(ctx.conn, run_id, run_steps) if total != results_seen else {}
     return ctx.render(
         "runs/_log_update.html",
         run=run,
@@ -814,6 +820,8 @@ def run_log(run_id: int, ctx: Operator, after: int = 0, results_seen: int = 0) -
         lines=lines,
         last_seq=lines[-1]["seq"] if lines else after,
         **(panel or {"result_total": total}),
+        # Every poll, since a node that starts adds no result, and a running one's bar grows.
+        **({} if panel else {"timeline": timeline.build(ctx.conn, run_id, _step_names(run_steps))}),
     )
 
 

@@ -123,6 +123,18 @@
   code { overflow-wrap: anywhere; }
 }
 
+/* Timeline: each node a bar from start to finish, in lanes; the chart styles come from dashboard.css. */
+.timeline {
+  .timeline-chart { margin-top: 0.75rem; min-height: 1px; }
+  .timeline-bar { cursor: pointer; }
+  .timeline-name { fill: #fff; font-size: 11px; font-weight: 500; pointer-events: none; }
+  .timeline-step { font-weight: 600; }
+  .timeline-divider { stroke: var(--chart-baseline); stroke-width: 1; stroke-dasharray: 3 3; shape-rendering: crispEdges; }
+  .timeline-bar.is-running .chart-mark { animation: timeline-running 1.6s ease-in-out infinite; }
+}
+@keyframes timeline-running { 50% { opacity: 0.6; } }
+@media (prefers-reduced-motion: reduce) { .timeline-bar.is-running .chart-mark { animation: none; } }
+
 /* Results: sections by outcome, each collapsible, with its count and what it holds in the header. */
 .results {
   .result-total { margin-left: 0.4rem; color: var(--text-muted); font-size: 0.85em; font-weight: 500; font-variant-numeric: tabular-nums; }

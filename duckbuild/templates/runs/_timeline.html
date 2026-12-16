@@ -1,0 +1,18 @@
+{#- When each dbt node ran, packed into lanes as the threads ran them; timeline.js draws it from the JSON. While the run
+    goes, every poll swaps in a fresh copy (oob). Every node is also a row under Results. -#}
+{%- set types = timeline.nodes|map(attribute="type")|unique|list %}
+{%- set statuses = timeline.nodes|map(attribute="status")|unique|list %}
+<section class="panel timeline" id="timeline"{% if oob %} hx-swap-oob="outerHTML"{% endif %}>
+  <h2>Timeline</h2>
+  <ul class="chart-legend">
+    {% if "model" in types %}<li><span class="key key-rect series-1"></span>Model</li>{% endif %}
+    {% if "seed" in types %}<li><span class="key key-rect series-3"></span>Seed</li>{% endif %}
+    {% if "snapshot" in types %}<li><span class="key key-rect series-7"></span>Snapshot</li>{% endif %}
+    {% if "test" in types or "unit_test" in types %}<li><span class="key key-rect series-other"></span>Test</li>{% endif %}
+    {% if "warn" in statuses %}<li><span class="key key-rect series-4"></span>Warning</li>{% endif %}
+    {% if statuses|select("in", ["error", "fail", "runtime error", "cancelled"])|list %}<li><span class="key key-rect series-failure"></span>Failed</li>{% endif %}
+  </ul>
+  <div class="timeline-chart" role="img" aria-label="When each node ran, in lanes as they ran side by side">
+    <script type="application/json">{{ timeline|tojson }}</script>
+  </div>
+</section>

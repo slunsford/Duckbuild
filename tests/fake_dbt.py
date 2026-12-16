@@ -43,7 +43,12 @@ if log_path := os.environ.get("DBT_LOG_PATH"):
         for name in ("NodeStart", "LogStartLine", "NodeFinished"):
             event = {
                 "data": {
-                    "node_info": {"unique_id": "model.analytics.orders", "resource_type": "model"},
+                    "node_info": {
+                        "unique_id": "model.analytics.orders",
+                        "resource_type": "model",
+                        "node_started_at": "2026-12-16T08:26:02.250000Z",
+                        "node_finished_at": "2026-12-16T08:26:03.500000Z" if name == "NodeFinished" else "",
+                    },
                     "run_result": {"status": status, "execution_time": 1.25},
                     "total": 2,
                 },
@@ -74,7 +79,18 @@ target = project_dir / "target"
                     "relation_name": '"analytics_prod"."main"."orders"',
                     "adapter_response": {"rows_affected": 0},
                 },
-                {"unique_id": "test.analytics.not_null_orders_id", "status": "pass", "execution_time": 0.2},
+                {
+                    "unique_id": "test.analytics.not_null_orders_id",
+                    "status": "pass",
+                    "execution_time": 0.2,
+                    "timing": [
+                        {
+                            "name": "execute",
+                            "started_at": "2026-12-16T08:26:03.600000Z",
+                            "completed_at": "2026-12-16T08:26:03.800000Z",
+                        }
+                    ],
+                },
             ]
         }
     )

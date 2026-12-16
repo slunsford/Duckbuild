@@ -1,0 +1,163 @@
+// A run's timeline: each dbt node as a bar from when it started to when it finished, packed into lanes the way the
+// threads ran them. Each node goes in the first lane free when it starts, so there are as many lanes as nodes ever
+// ran at once, and a bar never moves once placed. Each dbt step is its own stretch of the axis, in order, so time
+// spent between steps (installing packages, waiting on flights) isn't drawn.
+//
+// The data is JSON in the panel (web/timeline.py). While the run goes, each poll swaps in a fresh panel, and bars
+// still running grow toward now between polls. Uses charts.js's svgEl, tooltip and formatting helpers.
+(() => {
+  const LANE = 24;
+  const BAR = 18;
+  const AXIS = 22;
+  const STEP_LABEL = 20;
+  const STEP_GAP = 24;
+  const STEP_MIN = 96; // A short step still gets room for its label and a bar or two.
+  const BAR_RADIUS = 4;
+  const TEXT_PAD = 6;
+
+  const SERIES = { model: "1", seed: "3", snapshot: "7", test: "other", unit_test: "other" };
+  const FAILED = new Set(["error", "fail", "runtime error", "cancelled"]);
+
+  function series(node) {
+    if (FAILED.has(node.status)) return "failure";
+    if (node.status === "warn") return "4";
+    return SERIES[node.type] || "other";
+  }
+
+  function roundedRect(x, y, w, h, r) {
+    r = Math.min(r, w / 2, h / 2);
+    return `M${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h - r}Q${x + w},${y + h} ${x + w - r},${y + h}H${x + r}Q${x},${y + h} ${x},${y + h - r}V${y + r}Q${x},${y} ${x + r},${y}Z`;
+  }
+
+  // Open the node's row in the Results panel, and the groups it sits in, and bring it into view.
+  function reveal(node) {
+    const row = document.querySelector(`#results details[data-key="${CSS.escape(`row:${node.step}:${node.id}`)}"]`);
+    if (!row) return;
+    for (let d = row; d; d = d.parentElement?.closest("details")) d.open = true;
+    row.scrollIntoView({ behavior: "smooth", block: "center" });
+    row.querySelector("summary")?.focus({ preventScroll: true });
+  }
+
+  function draw(container, data, now) {
+    const width = Math.max(320, container.clientWidth);
+    const multi = data.steps.length > 1;
+
+    // Each step's stretch of the axis, and its nodes in lanes.
+    const parts = data.steps.map((s) => {
+      const nodes = data.nodes.filter((n) => n.step === s.step).map((n) => ({ ...n, until: n.end ?? Math.max(now, n.start) }));
+      const from = Math.min(...nodes.map((n) => n.start));
+      const to = Math.max(...nodes.map((n) => n.until));
+      const lanes = [];
+      for (const n of nodes) {
+        let lane = lanes.findIndex((free) => free <= n.start);
+        if (lane < 0) lane = lanes.push(0) - 1;
+        lanes[lane] = n.until;
+        n.lane = lane;
+      }
+      return { ...s, nodes, from, to: Math.max(to, from + 1), lanes: lanes.length };
+    });
+    // Width in proportion to time, except that a short step gets STEP_MIN and the rest share what's left.
+    const room = width - STEP_GAP * (parts.length - 1);
+    let short = new Set();
+    let perMs;
+    for (;;) {
+      const long = parts.filter((p) => !short.has(p));
+      perMs = (room - short.size * STEP_MIN) / long.reduce((sum, p) => sum + (p.to - p.from), 0);
+      const more = long.filter((p) => (p.to - p.from) * perMs < STEP_MIN);
+      if (!more.length || more.length === long.length) break;
+      short = new Set([...short, ...more]);
+    }
+    for (const p of parts) p.perMs = short.has(p) ? STEP_MIN / (p.to - p.from) : perMs;
+    const top = (multi ? STEP_LABEL : 0) + AXIS;
+    const height = top + Math.max(...parts.map((p) => p.lanes)) * LANE;
+    const svg = svgEl("svg", { width, height, viewBox: `0 0 ${width} ${height}`, class: "chart-svg timeline-svg" });
+
+    let left = 0;
+    parts.forEach((part, i) => {
+      const span = (part.to - part.from) * part.perMs;
+      const x = (t) => left + (t - part.from) * part.perMs;
+      if (i) svgEl("line", { x1: left - STEP_GAP / 2, x2: left - STEP_GAP / 2, y1: 0, y2: height, class: "timeline-divider" }, svg);
+      if (multi) {
+        const label = svgEl("text", { x: left, y: 12, class: "chart-category-label timeline-step" }, svg);
+        label.textContent = truncate(part.label, Math.max(0, span - 4), container);
+      }
+      // Seconds from the step's first node, along the top.
+      const seconds = (part.to - part.from) / 1000;
+      const { ticks } = niceScale(seconds, "duration", Math.max(1, Math.floor(span / 90)));
+      for (const t of ticks) {
+        if (t > seconds) break;
+        const tx = left + t * 1000 * part.perMs;
+        svgEl("line", { x1: tx, x2: tx, y1: top - 4, y2: height, class: "chart-gridline" }, svg);
+        if (t === 0 && i && span < 40) continue;
+        const tick = svgEl("text", { x: tx, y: top - 9, class: "chart-axis-label", "text-anchor": t ? "middle" : "start" }, svg);
+        tick.textContent = t ? formatAxisDuration(t) : "0";
+      }
+      for (const node of part.nodes) {
+        const bx = x(node.start);
+        const bw = Math.max(2, x(node.until) - bx);
+        const by = top + node.lane * LANE + (LANE - BAR) / 2;
+        const running = node.end == null;
+        const group = svgEl("g", { class: `chart-mark-group timeline-bar series-${series(node)}${running ? " is-running" : ""}` }, svg);
+        svgEl("path", { d: roundedRect(bx, by, bw, BAR, BAR_RADIUS), class: "chart-mark" }, group);
+        if (bw > 40 && !SERIES[node.type]?.startsWith("other")) {
+          const name = svgEl("text", { x: bx + TEXT_PAD, y: by + BAR / 2, class: "timeline-name", "dominant-baseline": "central" }, group);
+          name.textContent = truncate(node.name, bw - TEXT_PAD * 2, container);
+        }
+        group.addEventListener("pointermove", (event) => {
+          group.classList.add("is-hover");
+          const took = (node.until - node.start) / 1000;
+          tooltip.show(event.clientX, event.clientY, node.name, [
+            { value: formatDuration(took), label: running ? "so far" : node.status },
+            { value: formatDuration((node.start - part.from) / 1000), label: `into ${part.label}` },
+          ]);
+        });
+        group.addEventListener("pointerleave", () => {
+          group.classList.remove("is-hover");
+          tooltip.hide();
+        });
+        group.addEventListener("click", () => {
+          tooltip.hide();
+          reveal(node);
+        });
+      }
+      left += span + STEP_GAP;
+    });
+    return svg;
+  }
+
+  function render(container) {
+    const script = container.querySelector("script[type='application/json']");
+    if (!script) return;
+    const data = JSON.parse(script.textContent);
+    if (!data.nodes.length) return;
+    // The server's clock, carried forward: a running bar grows to the server's now, not this machine's.
+    const skew = Date.now() - data.now;
+    const paint = () => {
+      container.querySelector("svg")?.remove();
+      container.append(draw(container, data, Date.now() - skew));
+    };
+    paint();
+    clearInterval(container.timelineTimer);
+    if (data.nodes.some((n) => n.end == null)) {
+      container.timelineTimer = setInterval(() => (container.isConnected ? paint() : clearInterval(container.timelineTimer)), 1000);
+    }
+  }
+
+  const resized = new ResizeObserver((entries) => {
+    for (const entry of entries) {
+      const width = String(Math.round(entry.contentRect.width));
+      if (entry.target.dataset.renderedWidth === width) continue;
+      entry.target.dataset.renderedWidth = width;
+      render(entry.target);
+    }
+  });
+
+  function attach(root) {
+    for (const chart of root.querySelectorAll(".timeline-chart")) resized.observe(chart);
+  }
+
+  attach(document);
+  document.addEventListener("htmx:load", (event) => {
+    if (event.target.id === "timeline") attach(event.target);
+  });
+})();

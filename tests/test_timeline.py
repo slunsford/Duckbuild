@@ -1,0 +1,70 @@
+from datetime import UTC, datetime, timedelta
+
+from duckbuild import runs
+from duckbuild.web import timeline
+from tests.test_worker import make_env, make_job
+
+T0 = datetime(2026, 12, 16, 8, 0, tzinfo=UTC)
+
+
+def at(seconds):
+    return T0 + timedelta(seconds=seconds)
+
+
+def node(sql, run_id, unique_id, start, end, status="success", step=1):
+    sql.execute(
+        "insert into run_nodes (run_id, step, unique_id, resource_type, status, started_at, finished_at)"
+        " values (%s, %s, %s, %s, %s, %s, %s)",
+        (run_id, step, unique_id, unique_id.split(".")[0], status, at(start), at(end)),
+    )
+
+
+def started(sql, run_id, unique_id, start, step=1):
+    sql.execute(
+        "insert into run_node_starts (run_id, step, unique_id, resource_type, started_at) values (%s, %s, %s, %s, %s)",
+        (run_id, step, unique_id, unique_id.split(".")[0], at(start)),
+    )
+
+
+def test_timeline_has_finished_and_running_nodes(sql, keys):
+    run_id = runs.enqueue_job(sql, make_job(sql, make_env(sql, keys)), "manual")
+    assert timeline.build(sql, run_id, {}) is None  # Nothing has started.
+
+    node(sql, run_id, "model.shop.orders", 0, 6)
+    node(sql, run_id, "test.shop.not_null_orders_id.c1cebc1440", 6, 6.2, status="fail")
+    started(sql, run_id, "model.shop.orders", 0)  # Finished since: its run_nodes row takes over.
+    started(sql, run_id, "model.shop.customers", 1)
+    sql.execute("update run_steps set status = 'running' where run_id = %s", (run_id,))
+
+    t = timeline.build(sql, run_id, {1: "dbt build"})
+    assert t["steps"] == [{"step": 1, "label": "dbt build"}]
+    assert [(n["name"], n["type"], n["status"], n["end"] is None) for n in t["nodes"]] == [
+        ("orders", "model", "success", False),
+        ("customers", "model", "running", True),
+        ("not_null_orders_id", "test", "fail", False),
+    ]
+    assert t["nodes"][0]["end"] - t["nodes"][0]["start"] == 6000
+
+    # A step that ends with a node still going (killed, cancelled) ends that node with it.
+    sql.execute(
+        "update run_steps set status = 'cancelled', finished_at = %s where run_id = %s", (at(9), run_id)
+    )
+    customers = next(n for n in timeline.build(sql, run_id, {})["nodes"] if n["name"] == "customers")
+    assert customers["status"] == "cancelled" and customers["end"] - customers["start"] == 8000
+
+
+def test_run_page_shows_the_timeline(admin, sql, keys):
+    browser, _ = admin
+    run_id = runs.enqueue_job(sql, make_job(sql, make_env(sql, keys)), "manual")
+    sql.execute("update runs set status = 'running', started_at = now() where id = %s", (run_id,))
+    page = browser.get(f"/runs/{run_id}").text
+    assert '<div id="timeline" hidden></div>' in page  # Where it goes once a node starts.
+
+    started(sql, run_id, "model.shop.orders", 0)
+    poll = browser.get(f"/runs/{run_id}/log?after=0&results_seen=0").text
+    assert 'id="timeline" hx-swap-oob="outerHTML"' in poll and "model.shop.orders" in poll
+
+    node(sql, run_id, "model.shop.orders", 0, 6)
+    sql.execute("update runs set status = 'success', finished_at = now() where id = %s", (run_id,))
+    page = browser.get(f"/runs/{run_id}").text
+    assert '<section class="panel timeline" id="timeline">' in page and "Model</li>" in page

@@ -68,6 +68,13 @@
 <div id="flight-runs" hidden></div>
 {% endif %}
 
+{% if timeline %}
+{% include "runs/_timeline.html" %}
+{% elif builds and not finished %}
+{# Where the timeline goes once the first node starts. #}
+<div id="timeline" hidden></div>
+{% endif %}
+
 {% if buckets %}
 {% include "runs/_results.html" %}
 {% elif not finished %}

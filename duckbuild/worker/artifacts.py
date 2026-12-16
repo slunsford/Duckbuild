@@ -72,6 +72,21 @@ def _tidy_sql(sql: str | None) -> str | None:
     return text if len(text) <= MAX_SQL else f"{text[:MAX_SQL]}\n-- (cut: longer than {MAX_SQL} characters)"
 
 
+def _moment(value: Any) -> datetime | None:
+    """A time dbt wrote, such as "2026-12-16T08:26:02.243Z"; None for "" or anything else."""
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")) if value else None
+    except AttributeError, ValueError:
+        return None
+
+
+def _span(timing: list[dict[str, Any]] | None) -> tuple[datetime | None, datetime | None]:
+    """When a result's work started and finished, from its run_results timing."""
+    starts = [m for t in timing or [] if (m := _moment(t.get("started_at")))]
+    ends = [m for t in timing or [] if (m := _moment(t.get("completed_at")))]
+    return (min(starts) if starts else None, max(ends) if ends else None)
+
+
 def _seconds(timing: list[dict[str, Any]] | None) -> dict[str, float]:
     out: dict[str, float] = {}
     for step in timing or []:
@@ -141,6 +156,7 @@ def load_results(
     rows = []
     for result in data.get("results", []):
         unique_id = result.get("unique_id", "")
+        started, finished = _span(result.get("timing"))
         rows.append(
             (
                 run_id,
@@ -152,17 +168,23 @@ def load_results(
                 result.get("message"),
                 result.get("failures"),
                 Jsonb(node_detail(result, nodes.get(unique_id))),
+                started,
+                finished,
             )
         )
     with conn.cursor() as cur:
         cur.executemany(
             "insert into run_nodes"
-            " (run_id, step, unique_id, resource_type, status, execution_time, message, failures, detail)"
-            " values (%s, %s, %s, %s, %s, %s, %s, %s, %s)"
-            # Replaces what the live feed recorded mid-step with dbt's full result.
+            " (run_id, step, unique_id, resource_type, status, execution_time, message, failures, detail,"
+            " started_at, finished_at)"
+            " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+            # Replaces what the live feed recorded mid-step with dbt's full result. The feed's times stay: they're
+            # the same clock as the other nodes', where run_results' are measured a little differently.
             " on conflict (run_id, step, unique_id) do update set resource_type = excluded.resource_type,"
             " status = excluded.status, execution_time = excluded.execution_time, message = excluded.message,"
-            " failures = excluded.failures, detail = excluded.detail",
+            " failures = excluded.failures, detail = excluded.detail,"
+            " started_at = coalesce(run_nodes.started_at, excluded.started_at),"
+            " finished_at = coalesce(run_nodes.finished_at, excluded.finished_at)",
             rows,
         )
 
@@ -171,7 +193,8 @@ class NodeFeed:
     """Records each node's result as dbt finishes it, so the run page fills in while a step runs.
 
     dbt writes a JSON log file beside its console output (DBT_LOG_FORMAT_FILE=json); each NodeFinished event
-    carries a node's status, time and failing count, and each LogStartLine how many nodes the step runs. Messages and details come from run_results.json once the
+    carries a node's status, time, failing count and when it started and finished, each NodeStart when one starts
+    (for the timeline, while it runs), and each LogStartLine how many nodes the step runs. Messages and details come from run_results.json once the
     step ends, which `load_results` writes over these rows. A step that's killed keeps what finished.
     """
 
@@ -203,9 +226,14 @@ class NodeFeed:
             return
         self.offset += end
         rows = []
+        starts = []
         total = self.total
         for raw in chunk[:end].splitlines():
-            if b'"NodeFinished"' not in raw and (total or b'"LogStartLine"' not in raw):
+            if (
+                b'"NodeFinished"' not in raw
+                and b'"NodeStart"' not in raw
+                and (total or b'"LogStartLine"' not in raw)
+            ):
                 continue
             try:
                 event = json.loads(raw)
@@ -216,9 +244,21 @@ class NodeFeed:
             if name == "LogStartLine":
                 # 0 for an ephemeral model, which dbt leaves out of its count.
                 total = total or data.get("total") or 0
+            node = data.get("node_info") or {}
+            if name == "NodeStart":
+                if (unique_id := node.get("unique_id")) and (started := _moment(node.get("node_started_at"))):
+                    starts.append(
+                        (
+                            self.run_id,
+                            self.step,
+                            unique_id,
+                            node.get("resource_type") or unique_id.split(".", 1)[0] or "unknown",
+                            started,
+                        )
+                    )
+                continue
             if name != "NodeFinished":
                 continue
-            node = data.get("node_info") or {}
             result = data.get("run_result") or {}
             unique_id = node.get("unique_id")
             status = result.get("status") or node.get("node_status")
@@ -234,6 +274,8 @@ class NodeFeed:
                     str(status),
                     result.get("execution_time"),
                     failures if isinstance(failures, int) else None,
+                    _moment(node.get("node_started_at")),
+                    _moment(node.get("node_finished_at")),
                 )
             )
         if total != self.total:
@@ -242,13 +284,20 @@ class NodeFeed:
                 "update run_steps set node_total = %s where run_id = %s and position = %s",
                 (total, self.run_id, self.step),
             )
-        if not rows:
-            return
         with self.conn.cursor() as cur:
-            cur.executemany(
-                "insert into run_nodes (run_id, step, unique_id, resource_type, status, execution_time, failures)"
-                " values (%s, %s, %s, %s, %s, %s, %s)"
-                " on conflict (run_id, step, unique_id) do update set status = excluded.status,"
-                " execution_time = excluded.execution_time, failures = excluded.failures",
-                rows,
-            )
+            if starts:
+                cur.executemany(
+                    "insert into run_node_starts (run_id, step, unique_id, resource_type, started_at)"
+                    " values (%s, %s, %s, %s, %s) on conflict (run_id, step, unique_id) do nothing",
+                    starts,
+                )
+            if rows:
+                cur.executemany(
+                    "insert into run_nodes (run_id, step, unique_id, resource_type, status, execution_time, failures,"
+                    " started_at, finished_at)"
+                    " values (%s, %s, %s, %s, %s, %s, %s, %s, %s)"
+                    " on conflict (run_id, step, unique_id) do update set status = excluded.status,"
+                    " execution_time = excluded.execution_time, failures = excluded.failures,"
+                    " started_at = excluded.started_at, finished_at = excluded.finished_at",
+                    rows,
+                )
