@@ -601,7 +601,13 @@ def _command(step: dict[str, Any]) -> str:
 
 
 def _step_names(run_steps: list[dict[str, Any]]) -> dict[int, str]:
-    return {s["position"]: steps.shown(_command(s)) for s in run_steps}
+    """The timeline's step labels, shortened as the Steps panel shows them: a selection of many sources is "…"."""
+    return {
+        s["position"]: f"dbt {' '.join(short)}"
+        if (short := landings.shortened(s["args"]))
+        else steps.shown(_command(s))
+        for s in run_steps
+    }
 
 
 def _results(conn: Conn, run_id: int, run_steps: list[dict[str, Any]]) -> dict[str, Any]:

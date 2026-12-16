@@ -217,6 +217,9 @@ form.header-actions {
   position: fixed;
   z-index: 10;
   min-width: 9rem;
+  /* Never wider than the window, so it can always be placed whole; a long name wraps. */
+  max-width: min(28rem, calc(100vw - 1rem));
+  overflow-wrap: anywhere;
   padding: 0.5rem 0.65rem;
   pointer-events: none;
   font-size: 0.8rem;

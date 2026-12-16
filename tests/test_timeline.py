@@ -72,7 +72,24 @@ def test_run_page_shows_the_timeline(admin, sql, keys):
     assert "Hide Tests" not in page  # Only when there are tests to hide.
     node(sql, run_id, "test.shop.not_null_orders_id.c1cebc1440", 6, 6.2, "warn")
     page = browser.get(f"/runs/{run_id}").text
-    assert 'class="button button-small timeline-tests" data-morph="keep" aria-pressed="false">Hide Tests' in page
+    assert (
+        'class="button button-small timeline-tests" data-morph="keep" aria-pressed="false">Hide Tests' in page
+    )
     # Only a test warned, so the Warning key hides with the tests, as the Test key does.
     assert '<li class="timeline-test-key"><span class="key key-rect series-4"></span>Warning</li>' in page
     assert '<li class="timeline-test-key"><span class="key key-rect series-other"></span>Test</li>' in page
+
+
+def test_a_step_narrowed_to_many_sources_is_labelled_short():
+    from duckbuild import steps
+    from duckbuild.web.routes_runs import _step_names
+
+    many = ["build", "--select", "source:shop.orders+", "source:shop.customers+", "source:fx.rates+"]
+    names = _step_names(
+        [
+            {"position": 1, "kind": steps.DBT, "args": many},
+            {"position": 2, "kind": steps.DBT, "args": ["seed"]},
+        ]
+    )
+    # As the Steps panel shows it, not every source in the tooltip.
+    assert names == {1: "dbt build --select …", 2: "dbt seed"}
