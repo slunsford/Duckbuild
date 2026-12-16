@@ -119,6 +119,8 @@ def test_successful_build(worker, sql, keys, repo):
     assert "md:analytics_prod" in log and "alias: ingest" in log and "read_only: true" in log
     env_keys = next(line for line in log.splitlines() if line.startswith("env keys:"))
     assert "MOTHERDUCK_TOKEN" in env_keys and "DUCKBUILD" not in env_keys
+    # dbt v2 would warn on every command that it can't validate the semantic manifest without the dbt platform.
+    assert "DBT_ENGINE_NO_WARN_SEMANTIC_MANIFEST_VALIDATION" in env_keys
 
     kept = worker.settings.artifacts_dir / "runs" / str(run_id)
     assert (kept / "manifest.json").is_file() and (kept / "metadata" / "nodes.parquet").is_file()

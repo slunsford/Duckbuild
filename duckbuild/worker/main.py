@@ -1916,6 +1916,10 @@ class Worker:
             "LANG": "C.UTF-8",
             "DO_NOT_TRACK": "1",
             "DBT_SEND_ANONYMOUS_USAGE_STATS": "false",
+            # dbt v2 validates the semantic manifest only against the dbt platform (a dbt_cloud.yml), which a run
+            # here never has, so without this every command with semantic models ends with the same warning. It
+            # hides the message; nothing validates the manifest either way.
+            "DBT_ENGINE_NO_WARN_SEMANTIC_MANIFEST_VALIDATION": "true",
             # dbt only colors a terminal by default; the run page renders these codes as colors.
             "FORCE_COLOR": "1",
             "CLICOLOR_FORCE": "1",
