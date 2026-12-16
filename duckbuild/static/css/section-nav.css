@@ -366,8 +366,8 @@
   }
   .section-nav-body { padding-bottom: calc(5rem + env(safe-area-inset-bottom)); }
   /* Over the sheet until it has slid all the way back. */
-  .tab-bar { transition: z-index 0s 240ms; }
-  :root.drawer-open .tab-bar { z-index: 61; transition: none; }
+  .tab-dock { transition: z-index 0s 240ms; }
+  :root.drawer-open .tab-dock { z-index: 61; transition: none; }
   .tab-bar a .drawer-caret { left: calc(50% + 0.8rem); }
   .has-section .sidebar, .has-section .sidebar-middle { display: contents; }
   .has-section .sidebar > :not(.sidebar-middle, .drawer-scrim),
@@ -394,7 +394,7 @@
   .drawer-leaving { pointer-events: none; }
   .section-nav.drawer-leaving { visibility: visible; animation: section-sheet-down 240ms cubic-bezier(0.3, 0.7, 0.3, 1) both; }
   .drawer-scrim.drawer-leaving { animation: section-scrim-out 240ms both; }
-  body:has(> .drawer-leaving) .tab-bar { z-index: 61; }
+  body:has(> .drawer-leaving) .tab-dock { z-index: 61; }
 }
 @keyframes section-sheet-down { from { translate: 0 0; } to { translate: 0 100%; } }
 @keyframes section-scrim-out { from { opacity: 1; } to { opacity: 0; } }

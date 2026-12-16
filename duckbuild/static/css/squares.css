@@ -54,7 +54,7 @@ body:has(.auth-card)::before {
 }
 @media (width >= 64rem), (width >= 40rem) and (height >= 40rem) { .has-sidebar::before { display: block; } }
 /* Solid, so no square shows through it. */
-.account-menu .avatar { background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--sidebar-bg); }
+.account-menu .avatar, .topbar-account .avatar { background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--sidebar-bg); }
 
 /* A phone's top bar, between the name and the buttons. */
 .topbar::before {

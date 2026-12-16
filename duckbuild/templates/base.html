@@ -116,12 +116,12 @@
 </head>
 <body hx-ext="morph" class="{{ 'has-sidebar' if user else 'no-sidebar' }}{{ ' has-section' if section_nav }}">
   {% if user %}
-  {#- Phones and narrow windows get a top bar (brand, project, search) and a tab bar along the bottom in place of the
-      sidebar. Wide screens show the sidebar. #}
+  {#- Phones and narrow windows get a top bar (brand, project, account) and a tab bar along the bottom, with search
+      floating beside it, in place of the sidebar. Wide screens show the sidebar. #}
   <header class="topbar">
     {{ brand_link() }}
     {{ project_picker('topbar-picker') }}
-    <button class="palette-button" type="button" data-palette-open aria-label="Go To…"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i></button>
+    <a class="topbar-account" href="/account" aria-label="Account" {% if path.startswith('/account') %}aria-current="page"{% endif %}>{{ avatar(user) }}</a>
   </header>
   <aside class="sidebar" id="sidebar" aria-label="Main Menu">
     <div class="sidebar-head">
@@ -174,6 +174,7 @@
       </a>
     </div>
   </aside>
+  <div class="tab-dock">
   <nav class="tab-bar" aria-label="Main">
     <a href="/" title="Dashboard" {% if path == '/' %}aria-current="page"{% endif %}><i class="fa-solid fa-gauge-high" aria-hidden="true"></i><span>Dashboard</span></a>
     {% if user.role != "viewer" %}<a href="/runs" title="Deploy" {% if in_deploy %}aria-current="page"{% endif %}><i class="fa-solid fa-rocket" aria-hidden="true"></i><span>Deploy</span></a>{% endif %}
@@ -181,8 +182,9 @@
     {% if user.role == "admin" %}
     <a href="/admin/projects" title="Settings" {% if path.startswith('/admin') %}aria-current="page"{% endif %}{{ opens_drawer('settings') }}{{ arrives('settings') }}><i class="fa-solid fa-gear" aria-hidden="true"></i><span>Settings</span>{{ drawer_caret('settings', 'up') }}</a>
     {% endif %}
-    <a href="/account" title="Account" {% if path.startswith('/account') %}aria-current="page"{% endif %}>{% if user.photo_version %}{{ avatar(user, "tab-avatar") }}{% else %}<i class="fa-regular fa-circle-user" aria-hidden="true"></i>{% endif %}<span>Account</span></a>
   </nav>
+  <button class="tab-search" type="button" data-palette-open aria-label="Go To…"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i></button>
+  </div>
   {#- The palette's commands start on the environment the page is about. #}
   {%- set command_environment = (env.id if env is defined and env and (env.target_database or env.raw_database) else flight.environment_id if flight is defined and flight and flight.environment_id is defined else job.environment_id if job is defined and job else run.environment_id if run is defined and run and run.environment_id is defined else environment if environment is defined and environment is string else "")|string %}
   {#- The command palette (⌘K or Ctrl+K): its entries load from /palette the first time it opens. For an operator, `!`

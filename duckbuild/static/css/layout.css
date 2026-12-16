@@ -41,6 +41,21 @@
   .brand { flex: 0 1 auto; min-width: 0; }
   .topbar-picker { flex: none; margin-left: auto; }
 }
+/* The person's photo or initial, the size of the project picker beside it (its 1.6rem tile, 0.2rem padding and
+   border), ringed in the accent on Account. */
+.topbar-account {
+  flex: none;
+  margin-left: auto;
+  border-radius: 50%;
+  -webkit-tap-highlight-color: transparent;
+
+  .avatar { width: calc(2rem + 2px); height: calc(2rem + 2px); box-shadow: inset 0 0 0 1px var(--border); }
+  .avatar:has(img) { box-shadow: none; }
+  &:hover { text-decoration: none; }
+  &[aria-current="page"] .avatar { box-shadow: 0 0 0 2px var(--accent-mark); }
+  &:focus-visible { outline: 2px solid var(--accent-mark); outline-offset: 2px; }
+}
+.topbar .topbar-picker ~ .topbar-account { margin-left: 0; }
 
 .sidebar {
   display: none;
@@ -333,27 +348,38 @@
   }
 }
 
-/* Narrow: a tab bar floating in a capsule above the bottom edge (and the home indicator); the page leaves room. */
-.tab-bar {
+/* Narrow: a tab bar floating in a capsule above the bottom edge (and the home indicator), with search in a round
+   button at its right; the page leaves room. */
+.tab-dock {
   position: fixed;
-  left: 50%;
-  bottom: calc(0.3rem + env(safe-area-inset-bottom));
+  inset: auto 0 calc(0.3rem + env(safe-area-inset-bottom));
   z-index: 10;
   display: flex;
-  gap: 0.15rem;
-  width: min(22rem, calc(100vw - 2rem));
-  padding: 0.35rem;
-  translate: -50% 0;
+  gap: 0.5rem;
+  width: fit-content;
+  max-width: calc(100vw - 2rem);
+  margin-inline: auto;
+}
+.tab-bar, .tab-search {
   background: color-mix(in oklab, var(--sidebar-bg), transparent 18%);
   backdrop-filter: saturate(1.8) blur(18px);
   -webkit-backdrop-filter: saturate(1.8) blur(18px);
   border: 1px solid var(--border);
   border-radius: 999px;
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12), var(--shadow-float);
+}
+.tab-bar {
+  position: relative;
+  display: flex;
+  flex: 0 1 auto;
+  gap: 0.15rem;
+  min-width: 0;
+  padding: 0.35rem;
 
   /* Icons only; each label stays for screen readers and shows as a tooltip. */
   a {
-    flex: 1 1 0;
+    flex: 0 1 auto;
+    width: 4.25rem;
     display: grid;
     place-items: center;
     min-width: 0;
@@ -369,16 +395,29 @@
     &[aria-current="page"] { color: var(--accent-strong); background: var(--accent-soft); }
     &:focus-visible { outline: 2px solid var(--accent-mark); outline-offset: -2px; }
   }
-  /* With a photo, Account shows it in place of the icon, ringed in the accent while current. */
-  .tab-avatar { width: 1.6rem; height: 1.6rem; }
-  [aria-current="page"] .tab-avatar { box-shadow: 0 0 0 2px var(--accent-mark); }
+}
+/* As tall as the capsule, so it's a circle beside it. */
+.tab-search {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: calc(3.6rem + 2px);
+  height: calc(3.6rem + 2px);
+  padding: 0;
+  color: var(--text-muted);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+
+  i { font-size: 1.2rem; }
+  &:hover { color: var(--text); }
+  &:focus-visible { outline: 2px solid var(--accent-mark); outline-offset: -4px; }
 }
 @media (width < 40rem), (width < 64rem) and (height < 40rem) {
   .has-sidebar .page { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
 }
 /* Declared after the tab bar, so it wins: where the sidebar shows, there's no tab bar. */
 @media (width >= 64rem), (width >= 40rem) and (height >= 40rem) {
-  .tab-bar { display: none; }
+  .tab-dock { display: none; }
 }
 
 .page {

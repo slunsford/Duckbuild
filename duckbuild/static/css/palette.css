@@ -60,33 +60,6 @@ kbd {
   .shortcut-hint, .picker-number { display: none; }
 }
 
-.palette-button {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 2.25rem;
-  height: 2.25rem;
-  padding: 0;
-  color: var(--text-muted);
-  background: none;
-  border: 0;
-  border-radius: var(--radius);
-  cursor: pointer;
-  &:hover { color: var(--text); background: var(--hover); }
-}
-/* On a phone it's a bordered square the size of the project picker beside it (its 1.6rem tile, 0.2rem padding and
-   border), like it in every way. */
-.topbar .palette-button {
-  width: calc(2rem + 2px);
-  height: calc(2rem + 2px);
-  margin-left: auto;
-  color: var(--text);
-  background: color-mix(in oklab, var(--sidebar-raised), var(--sidebar-bg) 30%);
-  border: 1px solid var(--border);
-  i { font-size: 0.95rem; }
-}
-.topbar .topbar-picker ~ .palette-button { margin-left: 0; }
-
 .palette {
   width: min(36rem, calc(100vw - 2rem));
   max-height: min(32rem, calc(100dvh - 6rem));
