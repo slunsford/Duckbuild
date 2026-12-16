@@ -91,6 +91,9 @@ MOST_BESIDE = 10
 STOP_SECONDS = 10.0
 # A reconcile read or apply that hasn't finished in this long was left by a worker that stopped.
 RECONCILE_STALE_AFTER = "15 minutes"
+# Seconds before the worker first looks for webhook deliveries that didn't arrive, and between looks.
+REDELIVER_FIRST = 60.0
+REDELIVER_EVERY = 300.0
 # A run's environment with its project and the connection it runs as: the sealed token, never opened here.
 ENVIRONMENT_FOR_RUN = (
     "select e.*, e.ref_kind::text as ref_kind, c.name as connection_name, c.username, s.sealed,"
@@ -394,6 +397,9 @@ class Worker:
         self.paused: set[int] = set()
         self.github_transport = github.urllib_transport
         self._github_app: tuple[tuple[str, bytes], github.GitHubApp] | None = None
+        # When to next look for webhook deliveries that didn't arrive (a monotonic time). Not at once: after an
+        # update, the web app may not be back yet.
+        self.redeliver_at = time.monotonic() + REDELIVER_FIRST
 
     def connect(self, autocommit: bool = True) -> Conn:
         return Conn.connect(self.settings.database_url, autocommit=autocommit, row_factory=dict_row)
@@ -579,6 +585,10 @@ class Worker:
                 except Exception:
                     log.exception("Handling GitHub webhooks failed; retrying shortly")
                 try:
+                    self.redeliver_webhooks()
+                except Exception:
+                    log.exception("Looking for GitHub webhooks that didn't arrive failed; retrying later")
+                try:
                     while True:
                         self.beside = [t for t in self.beside if t.is_alive()]
                         if len(self.beside) >= MOST_BESIDE or not self.run_once(beside=True):
@@ -668,6 +678,17 @@ class Worker:
         with self.connect() as conn:
             webhooks.prune(conn)
             return webhooks.process(conn, self.github_config)
+
+    def redeliver_webhooks(self) -> int:
+        """Every few minutes, have GitHub send again the deliveries that didn't reach the web app."""
+        if time.monotonic() < self.redeliver_at:
+            return 0
+        self.redeliver_at = time.monotonic() + REDELIVER_EVERY
+        with self.connect() as conn:
+            app = self.github_config(conn).app
+            if app is None:
+                return 0
+            return webhooks.redeliver_missed(conn, app, self.settings.rp_id, datetime.now(UTC))
 
     def _repo_token(self, conn: Conn, repo_url: str, log_writer: process.RunLog) -> str | None:
         """A GitHub App token for reading the repository, so a private one works. None means go without.

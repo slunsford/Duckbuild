@@ -191,14 +191,14 @@ class AppHub(FakeGitHub):
         self.calls.append((method, path, None))
         for fragment, status in self.fail.items():
             if fragment in path:
-                return status, {"message": "nope"}
+                return status, {"message": "nope"}, {}
         if path == "/app":
-            return 200, self.app
+            return 200, self.app, {}
         if path == "/app/hook/config":
-            return 200, self.hook
+            return 200, self.hook, {}
         if path.endswith("/installation"):
-            return 200, {"id": 555, "permissions": dict(ALL_PERMISSIONS)}
-        return 404, {"message": "Not Found"}
+            return 200, {"id": 555, "permissions": dict(ALL_PERMISSIONS)}, {}
+        return 404, {"message": "Not Found"}, {}
 
 
 def test_github_validate(admin, worker, sql, github_setup):  # noqa: F811

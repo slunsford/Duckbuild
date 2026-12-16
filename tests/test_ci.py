@@ -43,11 +43,11 @@ class FakeGitHub:
         self.calls.append((method, path, payload))
         for fragment, status in self.fail.items():
             if fragment in path:
-                return status, {"message": "nope"}
+                return status, {"message": "nope"}, {}
         if path.endswith("/access_tokens"):
-            return 201, {"token": "ghs_installation_token"}
+            return 201, {"token": "ghs_installation_token"}, {}
         self.next_id += 1
-        return 201 if method == "POST" else 200, {"id": self.next_id}
+        return 201 if method == "POST" else 200, {"id": self.next_id}, {}
 
     def to(self, fragment: str, method: str | None = None) -> list[Any]:
         return [p for m, path, p in self.calls if fragment in path and (method is None or m == method)]

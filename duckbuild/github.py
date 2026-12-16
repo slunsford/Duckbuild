@@ -7,10 +7,12 @@ import base64
 import hashlib
 import hmac
 import json
+import re
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from datetime import datetime
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -28,8 +30,10 @@ class GitHubError(Exception):
         self.status = status
 
 
-# (method, url, headers, body) -> (status, parsed JSON or None)
-type Transport = Callable[[str, str, dict[str, str], bytes | None], tuple[int, Any]]
+# (method, url, headers, body) -> (status, parsed JSON or None, response headers with lowercase names)
+type Transport = Callable[[str, str, dict[str, str], bytes | None], tuple[int, Any, Mapping[str, str]]]
+
+NEXT_PAGE = re.compile(r'<([^>]+)>;\s*rel="next"')
 
 
 def repo_full_name(repo_url: str | None) -> str | None:
@@ -94,13 +98,15 @@ def urllib_transport(method: str, url: str, headers: dict[str, str], body: bytes
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
             raw = response.read()
-            return response.status, json.loads(raw) if raw else None
+            found = {k.lower(): v for k, v in response.headers.items()}
+            return response.status, json.loads(raw) if raw else None, found
     except urllib.error.HTTPError as e:
         raw = e.read()
+        found = {k.lower(): v for k, v in e.headers.items()}
         try:
-            return e.code, json.loads(raw) if raw else None
+            return e.code, json.loads(raw) if raw else None, found
         except ValueError:
-            return e.code, {"message": raw.decode(errors="replace")[:200]}
+            return e.code, {"message": raw.decode(errors="replace")[:200]}, found
     except OSError as e:
         raise GitHubError(f"Couldn't reach GitHub: {e}") from e
 
@@ -123,6 +129,12 @@ class GitHubApp:
         self._installations: dict[str, int] = {}
 
     def _request(self, method: str, path: str, token: str, payload: dict[str, Any] | None = None) -> Any:
+        return self._send(method, path, token, payload)[0]
+
+    def _send(
+        self, method: str, path: str, token: str, payload: dict[str, Any] | None = None
+    ) -> tuple[Any, Mapping[str, str]]:
+        """The answer and its headers, for a call whose answer comes in pages."""
         headers = {
             "Accept": "application/vnd.github+json",
             "Authorization": f"Bearer {token}",
@@ -133,13 +145,13 @@ class GitHubApp:
         if payload is not None:
             body = json.dumps(payload).encode()
             headers["Content-Type"] = "application/json"
-        status, data = self.transport(method, self.api_url + path, headers, body)
+        status, data, found = self.transport(method, self.api_url + path, headers, body)
         if status >= 400:
             message = data.get("message") if isinstance(data, dict) else None
             raise GitHubError(
                 f"GitHub answered {status} to {method} {path}: {message or 'no reason given'}", status
             )
-        return data
+        return data, found
 
     def installation_token(self, installation_id: int) -> str:
         cached = self._tokens.get(installation_id)
@@ -178,6 +190,35 @@ class GitHubApp:
         """Send the app's webhooks to a new URL, as when the instance moves to a new host."""
         self._request(
             "PATCH", "/app/hook/config", app_jwt(self.app_id, self.key_pem, self.clock()), {"url": url}
+        )
+
+    def hook_deliveries(self, since: datetime) -> list[dict[str, Any]]:
+        """The app's webhook deliveries made since a time, newest first, each redelivery listed as one of its own."""
+        token = app_jwt(self.app_id, self.key_pem, self.clock())
+        found: list[dict[str, Any]] = []
+        path: str | None = "/app/hook/deliveries?per_page=100"
+        while path:
+            page, headers = self._send("GET", path, token)
+            for delivery in page or []:
+                if datetime.fromisoformat(delivery["delivered_at"]) < since:
+                    return found
+                found.append(delivery)
+            following = NEXT_PAGE.search(headers.get("link", ""))
+            path = following.group(1).removeprefix(self.api_url) if following else None
+        return found
+
+    def hook_delivery(self, delivery_id: int) -> dict[str, Any]:
+        """One delivery in full, with the payload it carried."""
+        return self._request(
+            "GET", f"/app/hook/deliveries/{delivery_id}", app_jwt(self.app_id, self.key_pem, self.clock())
+        )
+
+    def redeliver(self, delivery_id: int) -> None:
+        """Have GitHub send a delivery again, with the same delivery id."""
+        self._request(
+            "POST",
+            f"/app/hook/deliveries/{delivery_id}/attempts",
+            app_jwt(self.app_id, self.key_pem, self.clock()),
         )
 
     def installation(self, repo: str) -> dict[str, Any]:
