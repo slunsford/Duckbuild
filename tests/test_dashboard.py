@@ -47,6 +47,10 @@ def test_jobs_page_lists_every_environment(app, admin, sql):
 
     page = browser.get("/jobs").text
     assert "Nightly" in page and "Hourly" in page and "+ 1 more" not in page
+    # Production's jobs first, though another environment's name sorts before it.
+    sql.execute("update environments set production = (slug = 'staging')")
+    page = browser.get("/jobs").text
+    assert page.index("Hourly") < page.index("Nightly")
     filtered = browser.get("/jobs?environment=staging").text
     assert "Hourly" in filtered and "Nightly" not in filtered
 

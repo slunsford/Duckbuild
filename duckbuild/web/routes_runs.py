@@ -299,7 +299,7 @@ def list_jobs(ctx: Operator, environment: str | None = None) -> Response:
         " left join lateral (select id, status::text as status, finished_at from runs r where r.job_id = j.id"
         "   order by r.id desc limit 1) last on true"
         " where (%(env)s::text is null or e.slug = %(env)s) and e.project_id = %(project)s"
-        " order by e.name, j.name",
+        " order by e.production desc, e.name, j.name",
         {"env": environment, "project": ctx.project_id},
     ).fetchall()
     environments = ctx.conn.execute(
