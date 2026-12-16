@@ -22,6 +22,12 @@ Failing:
 {% endif %}
 
 {{ m.link_label }}: {{ m.link }}
+{% if m.prompt %}
+
+Debug Prompt
+
+{{ m.prompt }}
+{% endif %}
 {% if m.note %}
 
 {{ m.note }}

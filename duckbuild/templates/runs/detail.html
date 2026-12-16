@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import commit, copy_button, datetime, run_breadcrumbs with context %}
+{% from "_macros.html" import commit, copy_button, datetime, prompt_button, run_breadcrumbs with context %}
 {% from "_status.html" import run_started, run_status %}
 {% from "runs/_landed.html" import landed_rows %}
 {% block title %}Run #{{ run.number }}{% endblock %}
@@ -10,18 +10,21 @@
     <h1>Run #{{ run.number }} {{ run_status(run.status) }}</h1>
     <p class="page-subtitle">{% if not run.job_name %}{{ run|run_label }} · {% endif %}{{ run_started(run) }}</p>
   </div>
-  {% if not finished and ctx.can("operator") %}
-  <form method="post" action="{{ run_url(run.project_slug, run.number) }}/cancel">
-    <button class="button button-danger" {% if run.cancel_requested %}disabled{% endif %}>{% if run.cancel_requested %}Cancelling…{% else %}<i class="fa-solid fa-stop" aria-hidden="true"></i>Cancel Run{% endif %}</button>
-  </form>
-  {% elif can_rerun and ctx.can("operator") %}
-  <form method="post" action="{{ run_url(run.project_slug, run.number) }}/rerun">
-    <button class="button"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i>Rerun</button>
-  </form>
-  {% elif run_blocker and ctx.can("operator") %}
-  {#- It could be rerun but for the repository, so the button stays, off, saying why. -#}
-  <button class="button" disabled title="{{ run_blocker.reason }}"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i>Rerun</button>
-  {% endif %}
+  <div class="header-actions">
+    {% if debug_prompt %}{{ prompt_button(debug_prompt) }}{% endif %}
+    {% if not finished and ctx.can("operator") %}
+    <form method="post" action="{{ run_url(run.project_slug, run.number) }}/cancel">
+      <button class="button button-danger" {% if run.cancel_requested %}disabled{% endif %}>{% if run.cancel_requested %}Cancelling…{% else %}<i class="fa-solid fa-stop" aria-hidden="true"></i>Cancel Run{% endif %}</button>
+    </form>
+    {% elif can_rerun and ctx.can("operator") %}
+    <form method="post" action="{{ run_url(run.project_slug, run.number) }}/rerun">
+      <button class="button"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i>Rerun</button>
+    </form>
+    {% elif run_blocker and ctx.can("operator") %}
+    {#- It could be rerun but for the repository, so the button stays, off, saying why. -#}
+    <button class="button" disabled title="{{ run_blocker.reason }}"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i>Rerun</button>
+    {% endif %}
+  </div>
 </header>
 
 {#- The tabs switch on the page (run-live.js), with the tab in the address, so the live updates reach every tab. #}

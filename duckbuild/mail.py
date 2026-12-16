@@ -94,6 +94,8 @@ class Message:
     nodes: list[Node] = field(default_factory=list)
     more_nodes: bool = False
     note: str | None = None
+    # A failure's prompt for a coding agent, to select and copy (prompts.py).
+    prompt: str | None = None
 
 
 @cache

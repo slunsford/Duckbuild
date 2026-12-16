@@ -13,6 +13,7 @@ from duckbuild import (
     flights,
     moves,
     operations,
+    prompts,
     runs,
     schedules,
     steps,
@@ -173,6 +174,7 @@ def show_past_flight_run(run_id: int, ctx: Operator) -> Response:
         return RedirectResponse(f"{url}/runs/{run_id}", status_code=303)
     return ctx.render(
         "flights/run.html",
+        debug_prompt=prompts.for_flight_run(ctx.conn, run["id"], ctx.settings.base_url),
         workflow=flight_charts.for_run(ctx.conn, "flight_runs", run, run["motherduck_flight_id"]),
         flight=None,
         environment_here=_environment_here(ctx.conn, run),
@@ -455,6 +457,7 @@ def show_flight_run(project: str, slug: str, name: str, run_id: int, ctx: Operat
     run = _flight_run(ctx.conn, flight, run_id)
     return ctx.render(
         "flights/run.html",
+        debug_prompt=prompts.for_flight_run(ctx.conn, run["id"], ctx.settings.base_url),
         workflow=flight_charts.for_run(ctx.conn, "flight_runs", run, run["motherduck_flight_id"]),
         flight=flight,
         run=run,

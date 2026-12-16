@@ -28,6 +28,7 @@ from duckbuild import (
     job_types,
     landings,
     operations,
+    prompts,
     reconcile,
     reruns,
     run_artifacts,
@@ -725,6 +726,7 @@ def show_pr_flight_run(project: str, number: int, flight_run_id: int, ctx: Opera
     return ctx.render(
         "runs/flight.html",
         run={**run, "log": row["log"], "log_truncated": row["log_truncated"]},
+        debug_prompt=prompts.for_flight_run(ctx.conn, flight_run_id, ctx.settings.base_url),
         flight_run=row,
         status=flight_checks.shown_status(row),
         f=f,
@@ -758,6 +760,7 @@ def show_run(project: str, number: int, ctx: Viewer) -> Response:
     return ctx.render(
         "runs/detail.html",
         run=run,
+        debug_prompt=prompts.for_run(ctx.conn, run_id, ctx.settings.base_url),
         lines=lines,
         last_seq=lines[-1]["seq"] if lines else 0,
         **_results(ctx.conn, run_id, run_steps),

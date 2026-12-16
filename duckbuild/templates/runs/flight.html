@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import breadcrumbs, datetime with context %}
+{% from "_macros.html" import breadcrumbs, datetime, prompt_button with context %}
 {% from "_status.html" import flight_status %}
 {% block title %}{{ flight_run.name }} · Run #{{ run.number }}{% endblock %}
 {% block content %}
@@ -15,7 +15,10 @@
     <h1>{{ flight_run.name }} {{ flight_status(status) }}</h1>
     <p class="page-subtitle">Run for pull request #{{ run.pr_number }}</p>
   </div>
-  {% if motherduck_url %}<div class="header-actions"><a class="button" href="{{ motherduck_url }}" target="_blank" rel="noopener"><i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>Open in MotherDuck</a></div>{% endif %}
+  <div class="header-actions">
+    {% if debug_prompt %}{{ prompt_button(debug_prompt) }}{% endif %}
+    {% if motherduck_url %}<a class="button" href="{{ motherduck_url }}" target="_blank" rel="noopener"><i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>Open in MotherDuck</a>{% endif %}
+  </div>
 </header>
 
 {% if flight_run.error %}<p class="form-error run-error" role="alert">{{ flight_run.error }}</p>{% endif %}

@@ -32,6 +32,12 @@
 </form>
 {%- endmacro %}
 
+{# A failed run's prompt for a coding agent (prompts.py): a button that copies it, from a hidden field. #}
+{% macro prompt_button(prompt) -%}
+<button type="button" class="button" data-copy-target="#debug-prompt"><i class="fa-regular fa-copy" aria-hidden="true"></i>Copy Debug Prompt</button>
+<textarea id="debug-prompt" hidden readonly>{{ prompt }}</textarea>
+{%- endmacro %}
+
 {# A read-only text the user will paste elsewhere, with a button that copies it. #}
 {% macro copy_field(value, label, copy_label) -%}
 <div class="copy-row" data-copy-scope>

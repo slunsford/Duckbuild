@@ -2,7 +2,8 @@
 // nearest [data-copy-scope] (or the page). Delegated, so buttons that htmx loads later work too.
 //
 // navigator.clipboard only exists on secure pages (https or localhost), so a plain-http address falls back
-// to selecting the text and copying the selection. If both fail, the text stays selected for Cmd/Ctrl+C.
+// to selecting the text (or, for a hidden field, a stand-in for it) and copying the selection. If both fail,
+// the text stays selected for Cmd/Ctrl+C.
 
 const LABEL_MS = 1800;
 
@@ -36,12 +37,27 @@ async function copy({ node, text }) {
   } catch {
     // Refused (no permission or no user gesture); try the fallback.
   }
-  select(node);
+  // A hidden field (a run's debug prompt) can't be selected, so a stand-in off screen is.
+  const hidden = node.hidden;
+  const source = hidden ? standIn(text) : node;
+  select(source);
   try {
     return document.execCommand("copy");
   } catch {
     return false;
+  } finally {
+    if (hidden) source.remove();
   }
+}
+
+function standIn(text) {
+  const field = document.createElement("textarea");
+  field.value = text;
+  field.readOnly = true;
+  field.style.position = "fixed";
+  field.style.left = "-9999px";
+  document.body.append(field);
+  return field;
 }
 
 function say(button, icon, label) {
@@ -75,6 +91,8 @@ document.addEventListener("click", async (event) => {
   if (!found) return;
   if (await copy(found)) {
     say(button, "fa-solid fa-check", "Copied");
+  } else if (found.node.hidden) {
+    say(button, "fa-solid fa-xmark", "Couldn't Copy");
   } else {
     select(found.node);
     say(button, "fa-regular fa-hand-pointer", "Selected. Press Ctrl+C to copy");

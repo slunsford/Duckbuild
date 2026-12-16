@@ -18,7 +18,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import quote
 
-from duckbuild import flight_starts, mail, runs, sealing, steps
+from duckbuild import flight_starts, mail, prompts, runs, sealing, steps
 from duckbuild.db import Conn
 from duckbuild.settings import Settings
 
@@ -135,6 +135,22 @@ def test_message(conn: Conn, base_url: str) -> mail.Message:
         link=f"{base_url}/admin/email",
         link_label="Open Email Settings",
         note="You won't get another email for this job until it succeeds again.",
+        prompt="\n".join(
+            [
+                "Help me fix a failed dbt run.",
+                "",
+                f"Run #128 of the job {where} failed with exit code 1.",
+                f"Run page: {base_url}/admin/email",
+                "Commit: 3f2a9c1e8b7d on main",
+                "Failed step: 2 of 2, dbt build --select tag:nightly",
+                "",
+                "Failing nodes:",
+                "- model.analytics.orders (error) in models/marts/orders.sql: Binder Error: Referenced column"
+                ' "amount" not found in FROM clause!',
+                "",
+                "This is an example from a test email: nothing failed.",
+            ]
+        ),
     )
 
 
@@ -317,6 +333,7 @@ def on_flight_run_finished(
             link=link,
             link_label="View Run",
             note="You won't get another email for this flight until it succeeds again.",
+            prompt=prompts.for_flight_run(conn, run["id"], base_url, full=False),
         )
     told = _told_by_job(
         conn, run["id"] if run["status"] != "succeeded" else changed["since_id"], run["status"]
@@ -393,12 +410,8 @@ def _failure(conn: Conn, run: dict[str, Any], base_url: str) -> mail.Message:
     where = f"{run['job_name']} in {run['environment_name']}"
     link = base_url + runs.path(run["project_slug"], run["number"])
     facts = _run_facts(run, link)
-    step = conn.execute(
-        f"select s.position, s.kind, {steps.LINE_SQL} as line, (select count(*) from run_steps where run_id = %s)"
-        " as total from run_steps s where s.run_id = %s and s.status in ('failed', 'error') order by s.position limit 1",
-        (run["id"], run["id"]),
-    ).fetchone()
-    if step:
+    failure = prompts.what_failed(conn, run["id"], run["error"])
+    if step := failure.step:
         facts.insert(
             1,
             mail.Fact(
@@ -407,36 +420,7 @@ def _failure(conn: Conn, run: dict[str, Any], base_url: str) -> mail.Message:
                 code=step["kind"] == steps.DBT,
             ),
         )
-    error = run["error"]
-    if step and step["kind"] == steps.RUN_FLIGHTS:
-        failed = conn.execute(
-            "select x.flight_name, x.run_number, x.status, x.exit_code from run_flight_runs w"
-            " join flight_runs x on x.id = w.flight_run_id where w.run_id = %s"
-            " and x.status not in ('succeeded', 'requested', 'pending', 'running') order by lower(x.flight_name)",
-            (run["id"],),
-        ).fetchall()
-        error = (
-            "\n".join(
-                f"{f['flight_name']}: {f['status']}"
-                + (f" with exit code {f['exit_code']}" if f["exit_code"] else "")
-                + (f" (run {f['run_number']})" if f["run_number"] else "")
-                for f in failed
-            )
-            or error
-        )
-    elif step and step["kind"] != steps.DBT:
-        # Its log names what it couldn't deploy or publish, and why.
-        lines = conn.execute(
-            "select line from run_logs where run_id = %s and (line like 'Couldn''t %%' or line like 'Didn''t %%')"
-            " order by seq limit 10",
-            (run["id"],),
-        ).fetchall()
-        error = "\n".join(r["line"] for r in lines) or error
-    failing = conn.execute(
-        "select unique_id, status, message from run_nodes where run_id = %s"
-        " and status in ('error', 'fail', 'runtime error') order by step, unique_id limit 11",
-        (run["id"],),
-    ).fetchall()
+    error, failing = failure.error, failure.nodes
     return mail.Message(
         kind="failure",
         instance_name=instance["name"],
@@ -457,6 +441,7 @@ def _failure(conn: Conn, run: dict[str, Any], base_url: str) -> mail.Message:
         link=link,
         link_label="View Run",
         note="You won't get another email for this job until it succeeds again.",
+        prompt=None if blocked else prompts.for_run(conn, run["id"], base_url, full=False),
     )
 
 
