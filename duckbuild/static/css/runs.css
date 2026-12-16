@@ -127,7 +127,8 @@
 /* Timeline: each node a bar from start to finish, in lanes; the chart styles come from dashboard.css. */
 .timeline {
   /* Redrawn every second while a node runs, so nothing in it is a scroll anchor for the page. */
-  .timeline-chart { margin-top: 0.75rem; min-height: 1px; overflow-anchor: none; }
+  /* A run too long to fit at the least scale scrolls sideways. */
+  .timeline-chart { margin-top: 0.75rem; min-height: 1px; overflow-anchor: none; overflow-x: auto; overscroll-behavior-x: contain; }
   [data-hide-tests] & .timeline-test-key { display: none; }
   .timeline-bar { cursor: pointer; }
   .timeline-name { fill: #fff; font-size: 11px; font-weight: 500; pointer-events: none; }

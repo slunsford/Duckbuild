@@ -9,7 +9,7 @@
   <header class="panel-header">
     <h2>Timeline</h2>
     {#- Kept as the reader set it when a poll morphs the panel; timeline.js remembers it. #}
-    {% if "test" in types or "unit_test" in types %}<button type="button" class="button button-small timeline-tests" data-morph="keep" aria-pressed="false">Hide Tests</button>{% endif %}
+    {% if "test" in types or "unit_test" in types %}<button type="button" class="button button-small timeline-tests" data-morph="keep" aria-pressed="false"><i class="fa-solid fa-filter" aria-hidden="true"></i><span>Hide Tests</span></button>{% endif %}
   </header>
   <ul class="chart-legend">
     {% if "model" in types %}<li><span class="key key-rect series-1"></span>Model</li>{% endif %}

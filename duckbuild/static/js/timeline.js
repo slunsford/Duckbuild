@@ -12,6 +12,10 @@
   const STEP_LABEL = 20;
   const STEP_GAP = 24;
   const STEP_MIN = 96; // A short step still gets room for its label and a bar or two.
+  // The least room a second gets: a run too long to fit at this scale scrolls sideways rather than squeezing its
+  // bars. A 5-second model is 100px, enough for its name.
+  const MIN_PER_MS = 20 / 1000;
+  const SLACK = 8; // Pixels from the end that still count as scrolled to it.
   const BAR_RADIUS = 4;
   const TEXT_PAD = 6;
 
@@ -44,7 +48,7 @@
   }
 
   function draw(container, data, now) {
-    const width = Math.max(320, container.clientWidth);
+    let width = Math.max(320, container.clientWidth);
     const multi = data.steps.length > 1;
 
     // Each step's stretch of the axis, and its nodes in lanes.
@@ -72,7 +76,14 @@
       if (!more.length || more.length === long.length) break;
       short = new Set([...short, ...more]);
     }
+    if (!(perMs >= MIN_PER_MS)) {
+      // Too long for the width: draw at the least scale, wider than the panel, and let it scroll.
+      perMs = MIN_PER_MS;
+      short = new Set(parts.filter((p) => (p.to - p.from) * perMs < STEP_MIN));
+    }
     for (const p of parts) p.perMs = short.has(p) ? STEP_MIN / (p.to - p.from) : perMs;
+    const drawn = parts.reduce((sum, p) => sum + (p.to - p.from) * p.perMs, 0) + STEP_GAP * (parts.length - 1);
+    width = Math.max(width, Math.ceil(drawn));
     const top = (multi ? STEP_LABEL : 0) + AXIS;
     const height = top + Math.max(...parts.map((p) => p.lanes)) * LANE;
     const svg = svgEl("svg", { width, height, viewBox: `0 0 ${width} ${height}`, class: "chart-svg timeline-svg" });
@@ -148,11 +159,15 @@
     // The new chart is drawn while the old one is still in place, then takes its place in one step. Removing the old
     // one first would leave the panel empty while draw() measures it, and Safari's scroll anchoring would then move
     // the page down by the chart's height each time a running bar grows.
+    // A chart wider than its panel scrolls; one scrolled to its end stays there as running bars grow it.
     const paint = () => {
+      const { scrollLeft } = container;
+      const atEnd = container.scrollWidth - scrollLeft - container.clientWidth <= SLACK;
       const next = draw(container, data, Date.now() - skew);
       const old = container.querySelector("svg");
       if (old) old.replaceWith(next);
       else container.append(next);
+      container.scrollLeft = atEnd && scrollLeft ? container.scrollWidth : scrollLeft;
     };
     paint();
     clearInterval(container.timelineTimer);
@@ -180,7 +195,7 @@
     document.documentElement.toggleAttribute("data-hide-tests", hidingTests());
     for (const button of root.querySelectorAll(".timeline-tests")) {
       button.setAttribute("aria-pressed", String(hidingTests()));
-      button.textContent = hidingTests() ? "Show Tests" : "Hide Tests";
+      button.querySelector("span").textContent = hidingTests() ? "Show Tests" : "Hide Tests";
     }
   }
 

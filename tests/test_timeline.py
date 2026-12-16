@@ -73,7 +73,7 @@ def test_run_page_shows_the_timeline(admin, sql, keys):
     node(sql, run_id, "test.shop.not_null_orders_id.c1cebc1440", 6, 6.2, "warn")
     page = browser.get(f"/runs/{run_id}").text
     assert (
-        'class="button button-small timeline-tests" data-morph="keep" aria-pressed="false">Hide Tests' in page
+        'class="button button-small timeline-tests" data-morph="keep" aria-pressed="false"><i class="fa-solid fa-filter" aria-hidden="true"></i><span>Hide Tests</span>' in page
     )
     # Only a test warned, so the Warning key hides with the tests, as the Test key does.
     assert '<li class="timeline-test-key"><span class="key key-rect series-4"></span>Warning</li>' in page
