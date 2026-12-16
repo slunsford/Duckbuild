@@ -16,6 +16,10 @@
   const TEXT_PAD = 6;
 
   const SERIES = { model: "1", seed: "3", snapshot: "7", test: "other", unit_test: "other" };
+  const TESTS = new Set(["test", "unit_test"]);
+  // Whether tests are hidden: the reader's choice, kept for every run's timeline.
+  const KEY = "duckbuild.timeline.hideTests";
+  const hidingTests = () => localStorage.getItem(KEY) === "true";
   const FAILED = new Set(["error", "fail", "runtime error", "cancelled"]);
 
   function series(node) {
@@ -29,10 +33,11 @@
     return `M${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h - r}Q${x + w},${y + h} ${x + w - r},${y + h}H${x + r}Q${x},${y + h} ${x},${y + h - r}V${y + r}Q${x},${y} ${x + r},${y}Z`;
   }
 
-  // Open the node's row in the Results panel, and the groups it sits in, and bring it into view.
+  // Open the node's row in the Results panel, on the Overview tab, and the groups it sits in, and bring it into view.
   function reveal(node) {
     const row = document.querySelector(`#results details[data-key="${CSS.escape(`row:${node.step}:${node.id}`)}"]`);
     if (!row) return;
+    document.querySelector('.run-tabs a[data-tab="overview"]')?.click();
     for (let d = row; d; d = d.parentElement?.closest("details")) d.open = true;
     row.scrollIntoView({ behavior: "smooth", block: "center" });
     row.querySelector("summary")?.focus({ preventScroll: true });
@@ -129,7 +134,15 @@
     const script = container.querySelector("script[type='application/json']");
     if (!script) return;
     const data = JSON.parse(script.textContent);
-    if (!data.nodes.length) return;
+    if (hidingTests()) {
+      data.nodes = data.nodes.filter((n) => !TESTS.has(n.type));
+      data.steps = data.steps.filter((s) => data.nodes.some((n) => n.step === s.step));
+    }
+    if (!data.nodes.length) {
+      // Every node was a test, and tests are hidden.
+      container.querySelector("svg")?.remove();
+      return;
+    }
     // The server's clock, carried forward: a running bar grows to the server's now, not this machine's.
     const skew = Date.now() - data.now;
     // The new chart is drawn while the old one is still in place, then takes its place in one step. Removing the old
@@ -159,12 +172,29 @@
 
   function attach(root) {
     for (const chart of root.querySelectorAll(".timeline-chart")) resized.observe(chart);
+    showChoice(root);
   }
+
+  function showChoice(root) {
+    // On the root, which no poll morphs, so the legend's Test key stays hidden with the tests.
+    document.documentElement.toggleAttribute("data-hide-tests", hidingTests());
+    for (const button of root.querySelectorAll(".timeline-tests")) {
+      button.setAttribute("aria-pressed", String(hidingTests()));
+      button.textContent = hidingTests() ? "Show Tests" : "Hide Tests";
+    }
+  }
+
+  document.addEventListener("click", (event) => {
+    if (!event.target.closest(".timeline-tests")) return;
+    localStorage.setItem(KEY, String(!hidingTests()));
+    showChoice(document);
+    for (const chart of document.querySelectorAll(".timeline-chart")) render(chart);
+  });
 
   attach(document);
   // A poll morphs the panel in place and hands the chart its new data (morph.js).
   document.addEventListener("timeline:data", (event) => render(event.target));
   document.addEventListener("htmx:load", (event) => {
-    if (event.target.id === "timeline") attach(event.target);
+    if (event.target.id === "run-timeline") attach(event.target);
   });
 })();

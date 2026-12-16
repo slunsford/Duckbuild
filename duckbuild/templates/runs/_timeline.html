@@ -2,15 +2,22 @@
     goes, every poll morphs in a fresh copy (oob), and the chart takes its new data (morph.js). Every node is also a row under Results. -#}
 {%- set types = timeline.nodes|map(attribute="type")|unique|list %}
 {%- set statuses = timeline.nodes|map(attribute="status")|unique|list %}
-<section class="panel timeline" id="timeline"{% if oob %} hx-swap-oob="morph"{% endif %}>
-  <h2>Timeline</h2>
+{#- A key that only tests have hides with them (timeline-test-key). #}
+{%- set others = timeline.nodes|rejectattr("type", "in", ["test", "unit_test"])|map(attribute="status")|unique|list %}
+{%- set failures = ["error", "fail", "runtime error", "cancelled"] %}
+<section class="panel timeline" id="run-timeline"{% if oob %} hx-swap-oob="morph"{% endif %}>
+  <header class="panel-header">
+    <h2>Timeline</h2>
+    {#- Kept as the reader set it when a poll morphs the panel; timeline.js remembers it. #}
+    {% if "test" in types or "unit_test" in types %}<button type="button" class="button button-small timeline-tests" data-morph="keep" aria-pressed="false">Hide Tests</button>{% endif %}
+  </header>
   <ul class="chart-legend">
     {% if "model" in types %}<li><span class="key key-rect series-1"></span>Model</li>{% endif %}
     {% if "seed" in types %}<li><span class="key key-rect series-3"></span>Seed</li>{% endif %}
     {% if "snapshot" in types %}<li><span class="key key-rect series-7"></span>Snapshot</li>{% endif %}
-    {% if "test" in types or "unit_test" in types %}<li><span class="key key-rect series-other"></span>Test</li>{% endif %}
-    {% if "warn" in statuses %}<li><span class="key key-rect series-4"></span>Warning</li>{% endif %}
-    {% if statuses|select("in", ["error", "fail", "runtime error", "cancelled"])|list %}<li><span class="key key-rect series-failure"></span>Failed</li>{% endif %}
+    {% if "test" in types or "unit_test" in types %}<li class="timeline-test-key"><span class="key key-rect series-other"></span>Test</li>{% endif %}
+    {% if "warn" in statuses %}<li{% if "warn" not in others %} class="timeline-test-key"{% endif %}><span class="key key-rect series-4"></span>Warning</li>{% endif %}
+    {% if statuses|select("in", failures)|list %}<li{% if not others|select("in", failures)|list %} class="timeline-test-key"{% endif %}><span class="key key-rect series-failure"></span>Failed</li>{% endif %}
   </ul>
   <div class="timeline-chart" role="img" aria-label="When each node ran, in lanes as they ran side by side">
     <script type="application/json">{{ timeline|tojson }}</script>

@@ -21,9 +21,18 @@
   {% endif %}
 </header>
 
+{#- The tabs switch on the page (run-live.js), with the tab in the address, so the live updates reach every tab. #}
+<nav class="tabs run-tabs" aria-label="Run">
+  <a href="#overview" data-tab="overview" aria-current="page">Overview</a>
+  {% if builds %}<a href="#timeline" data-tab="timeline">Timeline</a>{% endif %}
+  <a href="#log" data-tab="log">Log</a>
+  {% if artifacts %}<a href="#artifacts" data-tab="artifacts">Artifacts</a>{% endif %}
+</nav>
+
 {% if blocked %}{% include "runs/_blocked.html" %}
 {% elif run.error %}<p class="form-error run-error" role="alert">{{ run.error }}</p>{% endif %}
 
+<div class="run-tab" data-tab-panel="overview">
 <section class="panel">
   <dl class="details">
     <dt>Commit</dt><dd>{% if run.git_sha %}<code>{{ run.git_ref }}</code> at {{ commit(run, 12) }}{% else %}—{% endif %}</dd>
@@ -68,13 +77,6 @@
 <div id="flight-runs" hidden></div>
 {% endif %}
 
-{% if timeline %}
-{% include "runs/_timeline.html" %}
-{% elif builds and not finished %}
-{# Where the timeline goes once the first node starts. #}
-<div id="timeline" hidden></div>
-{% endif %}
-
 {% if buckets %}
 {% include "runs/_results.html" %}
 {% elif not finished %}
@@ -87,7 +89,22 @@
 {% endif %}
 
 {% if dive_shares %}{% include "environments/_dive_shares.html" %}{% endif %}
+</div>
 
+{% if builds %}
+<div class="run-tab" data-tab-panel="timeline" hidden>
+{% if timeline %}{% include "runs/_timeline.html" %}
+{% else %}
+{#- Until a node starts; a poll morphs the timeline in over it. #}
+<section class="panel timeline" id="run-timeline">
+  <h2>Timeline</h2>
+  <p class="muted">{% if finished %}No nodes ran.{% else %}Nothing has started yet.{% endif %}</p>
+</section>
+{% endif %}
+</div>
+{% endif %}
+
+<div class="run-tab" data-tab-panel="log" hidden>
 <section class="panel">
   <h2>Log</h2>
   <div class="code-block" data-copy-scope>
@@ -100,7 +117,9 @@
   </div>
   {% if not finished %}{% include "runs/_log_poller.html" %}{% endif %}
 </section>
+</div>
 {% if artifacts %}
+<div class="run-tab" data-tab-panel="artifacts" hidden>
 <section class="panel">
   <h2>Artifacts</h2>
   <ul class="artifact-list">
@@ -109,5 +128,6 @@
     {% endfor %}
   </ul>
 </section>
+</div>
 {% endif %}
 {% endblock %}
