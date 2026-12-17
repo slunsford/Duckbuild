@@ -86,6 +86,8 @@ claude mcp add --transport http duckbuild https://<your host>/mcp --header "Auth
 
 The JSON API names resources by path: `GET /api/v1/projects`, `GET /api/v1/projects/<project>/runs?status=failed`, `POST /api/v1/jobs/<id>/runs` and so on, with the token in an `Authorization: Bearer` header. `GET /api/v1` lists the routes a token may call, and the **API Reference** page in the app documents each one.
 
+An agent working in a project's repository starts with `get_development_guide`: how the repository fits Duckbuild, the project's own settings, and any that need fixing, each with the call an admin would make. [Writing guides](duckbuild/guides_guide.md) and [writing dives](duckbuild/dives_guide.md) are also served as `get_guides_guide` and `get_dives_guide`.
+
 ## Development
 
 Needs [uv](https://docs.astral.sh/uv/) and Postgres 18 (`brew install postgresql@18` on macOS; tests start their own throwaway server).

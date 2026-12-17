@@ -19,6 +19,7 @@ from duckbuild import (
     cadence,
     checks,
     ci,
+    development,
     diff_queries,
     diffs,
     flight_starts,
@@ -212,6 +213,111 @@ def get_pages_guide(call: Call) -> dict[str, Any]:
 )
 def get_flights_guide(call: Call) -> dict[str, Any]:
     return {"guide": flights_module.guide()}
+
+
+@tool(
+    "get_guides_guide",
+    "read",
+    "Get the Guide to Writing MotherDuck Guides",
+    "What Duckbuild reads from a MotherDuck guide in the repository, as Markdown: files and topics, front matter,"
+    " references, [[title]] mentions, and how they're checked, published and previewed in pull requests. Read it"
+    " before writing or changing a file in a project's guides directory.",
+    read_only=True,
+    idempotent=True,
+)
+def get_guides_guide(call: Call) -> dict[str, Any]:
+    return {"guide": development.guides_guide()}
+
+
+@tool(
+    "get_dives_guide",
+    "read",
+    "Get the Guide to Writing Dives",
+    "What Duckbuild reads from a MotherDuck dive in the repository, as Markdown: its folder, dive.metadata.json,"
+    " REQUIRED_DATABASES, how its queries are checked, and how it's published and previewed in pull requests. Read"
+    " it before writing or changing a dive in a project's dives directory.",
+    read_only=True,
+    idempotent=True,
+)
+def get_dives_guide(call: Call) -> dict[str, Any]:
+    return {"guide": development.dives_guide()}
+
+
+@tool(
+    "get_development_guide",
+    "read",
+    "Get the Guide to Developing a Project",
+    "How a dbt repository and its work fit Duckbuild, as Markdown: what's code and what's settings, the repository's"
+    " directories, how sources name raw data, developing locally, job steps, pull requests, merges and releases."
+    " With it, the project's own settings the work depends on (directories, each environment's databases and source"
+    " name, jobs and their steps, local targets) and warnings about settings that stop that workflow working, each"
+    " with the admin tool call that would fix it. Nothing is changed. Read it before setting up or changing a"
+    " project's sources, CI, jobs or local development.",
+    {"project": PROJECT},
+    read_only=True,
+)
+def get_development_guide(call: Call) -> dict[str, Any]:
+    project = _project(call, call.text("project"))
+    row = call.conn.execute(
+        "select flights_dir, guides_dir, dives_dir, pages_dir from projects where id = %s", (project["id"],)
+    ).fetchone()
+    assert row is not None
+    envs = development.environments(call.conn, project["id"])
+    names = {e["id"]: e["slug"] for e in envs}
+    jobs = development.jobs(call.conn, project["id"])
+    found = development.warnings(call.conn, project, envs, jobs)
+    return {
+        "project": {
+            "slug": project["slug"],
+            "name": project["name"],
+            "repository": project["repo_url"],
+            "dbt_project_dir": project["dbt_project_dir"],
+            "flights_dir": row["flights_dir"],
+            "guides_dir": row["guides_dir"],
+            "dives_dir": row["dives_dir"],
+            "pages_dir": row["pages_dir"],
+        },
+        "environments": [
+            {
+                "name": e["name"],
+                "slug": e["slug"],
+                "active": e["active"],
+                "production": e["production"],
+                "follows": _follows(e),
+                "database": e["target_database"],
+                "schema": e["dbt_schema"],
+                "raw_database": e["raw_database"],
+                "source_name": e["source_name"],
+                "flight_database_key": e["flight_database_key"],
+                "reads_raw_data_as": development.reads_as(call.conn, e) if e["target_database"] else [],
+            }
+            for e in envs
+        ],
+        "jobs": [
+            {
+                "id": j["id"],
+                "name": j["name"],
+                "environment": names[j["environment_id"]],
+                "type": job_types.label(j) or "Scheduled",
+                "enabled": j["enabled"],
+                "steps": steps.lines(j["steps"]),
+            }
+            for j in jobs
+        ],
+        "local_targets": [
+            {k: t[k] for k in ("name", "default", "builds_into", "database", "schema")}
+            for t in local.describe_targets(call.conn, project["id"])
+        ],
+        "warnings": found,
+        **(
+            {
+                "fixes": "Each warning's fix is a call for an admin token to make, after checking it with the person."
+            }
+            if found
+            else {}
+        ),
+        "guide": development.guide(),
+    }
 
 
 # Projects, environments and connections

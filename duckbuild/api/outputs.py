@@ -347,9 +347,78 @@ FLIGHT_RUN = obj(
     url=URL,
 )
 
+DEVELOPMENT_GUIDE = obj(
+    project=obj(
+        slug=field("string"),
+        name=field("string"),
+        repository=field("string"),
+        dbt_project_dir=field("string", "Where dbt_project.yml is, from the repository's root."),
+        flights_dir=field("string", "Where its flights are, from the repository's root."),
+        guides_dir=field("string", "Where its MotherDuck guides are, from the repository's root."),
+        dives_dir=field("string", "Where its dives are, from the repository's root."),
+        pages_dir=field("string", "Where its hand-written docs pages are, from the repository's root."),
+    ),
+    environments=items(
+        obj(
+            name=field("string"),
+            slug=field("string"),
+            active=field("boolean"),
+            production=field("boolean"),
+            follows=field("string"),
+            database=field("string?", "Where dbt builds, if it does."),
+            schema=field("string?"),
+            raw_database=field("string?", "Where its flights write, if it has any."),
+            source_name=field("string?", "What dbt sources call its raw database: database: <source_name>."),
+            flight_database_key=field("string?", "The flight config key a deploy sets to its raw database."),
+            reads_raw_data_as=items(
+                field("string"),
+                "The names its builds attach raw data under: its own, then other environments'.",
+            ),
+        )
+    ),
+    jobs=items(
+        obj(
+            id=field("integer"),
+            name=field("string"),
+            environment=field("string", "Its environment's slug."),
+            type=field("string", "Scheduled, CI, Merge or Release."),
+            enabled=field("boolean"),
+            steps=items(field("string"), "Its steps, as lines."),
+        )
+    ),
+    local_targets=items(
+        obj(
+            name=field("string"),
+            default=field("boolean"),
+            builds_into=field("string", "motherduck or file."),
+            database=field("string"),
+            schema=field("string?"),
+        ),
+        "The targets of the profile developers download. Empty when local development isn't set up.",
+    ),
+    warnings=items(
+        obj(
+            problem=field("string", "What's wrong, in a sentence."),
+            environment=field("string", "The environment it's about, by slug."),
+            job_id=field("integer", "The job it's about."),
+            fix=obj(
+                "A call that would fix it. It needs an admin token, and isn't made for you.",
+                tool=field("string"),
+                arguments=field("object"),
+            ),
+        ),
+        "Settings that stop the usual workflow working. Empty when there are none.",
+    ),
+    fixes=field("string", "How to treat the fixes, when there are warnings."),
+    guide=field("string", "The guide, as Markdown."),
+)
+
 OUTPUTS: dict[str, dict[str, Any]] = {
     "get_pages_guide": obj(guide=field("string", "The guide, as Markdown.")),
     "get_flights_guide": obj(guide=field("string", "The guide, as Markdown.")),
+    "get_guides_guide": obj(guide=field("string", "The guide, as Markdown.")),
+    "get_dives_guide": obj(guide=field("string", "The guide, as Markdown.")),
+    "get_development_guide": DEVELOPMENT_GUIDE,
     "list_projects": obj(
         projects=items(
             obj(
