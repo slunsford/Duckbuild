@@ -43,7 +43,7 @@ def test_a_failure_alert_carries_a_short_prompt(worker, sql, repo, job):  # noqa
     sent = deliveries(sql)[0]
     n = number(sql, run_id)
     # Without the log or SQL, but saying where to find them.
-    assert "Debug Prompt\n\nHelp me fix a failed dbt run." in sent["body"]
+    assert "Debug Prompt\n\nFix a failed dbt run." in sent["body"]
     assert "- model.analytics.orders (error)" in sent["body"]
     assert f'get_run_results (project "main", run {n}, and name for one node)' in sent["body"]
     assert "The end of the log" not in sent["body"]

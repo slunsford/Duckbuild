@@ -90,7 +90,7 @@ def for_run(conn: Conn, run_id: int, base_url: str, *, full: bool = True) -> str
     )
     how = f"failed with exit code {run['exit_code']}" if run["exit_code"] else "failed"
     out = [
-        "Help me fix a failed dbt run.",
+        "Fix a failed dbt run.",
         "",
         f"{what} in {where} {how}.",
         f"Run page: {base_url}{runs.path(run['project_slug'], run['number'])}",
@@ -177,7 +177,7 @@ def for_flight_run(conn: Conn, flight_run_id: int, base_url: str, *, full: bool 
     }.get(run["status"], f"failed with exit code {run['exit_code']}" if run["exit_code"] else "failed")
     source = run["path"] or f"the flight named {run['name']} under {run['flights_dir']}"
     out = [
-        "Help me fix a failed MotherDuck flight.",
+        "Fix a failed MotherDuck flight.",
         "",
         f"{label} of the flight {run['name']} in {run['project_name']} › {run['environment_name']}"
         + (f", for pull request #{run['pr_number']}," if run["pr_number"] else "")
