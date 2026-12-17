@@ -447,6 +447,22 @@ def unrecorded(found: list[Guide], published: list[dict[str, Any]]) -> list[Guid
     return out
 
 
+def restated_references(found: list[Guide], published: list[dict[str, Any]]) -> set[str]:
+    """The guides with a record whose stated references differ from what was stated at their last publish. A check
+    asks MotherDuck about these too, since references the file now states can be the ones the guide already has."""
+    rows = {r["path"]: r for r in published}
+    unasked = {g.path for g in unrecorded(found, published)}
+    out = set()
+    for guide in found:
+        row = rows.get(guide.path)
+        if row is None or guide.path in unasked:
+            continue
+        after = stated(guide)["references"]
+        if after is not None and after != row["stated"].get("references"):
+            out.add(guide.path)
+    return out
+
+
 def compare(
     found: list[Guide],
     published: list[dict[str, Any]],
@@ -461,7 +477,9 @@ def compare(
     differ), back (a file that had left the repository), gone (no longer in the repository; it stays in MotherDuck
     until a person deletes it), unknown (no record, and MotherDuck couldn't be asked) or error (couldn't be
     published, with why). A field the file leaves out keeps MotherDuck's, so it's never a change. Edits made in
-    MotherDuck by hand aren't seen for a guide that has a record.
+    MotherDuck by hand aren't seen for a guide that has a record, except that changed references (see
+    restated_references) are checked against MotherDuck's when `looked_up` has the guide, and aren't a change when
+    they match.
     """
     rows = {r["path"]: r for r in published}
     ask = {g.path for g in unrecorded(found, published)}
@@ -483,6 +501,10 @@ def compare(
         before, after = row["stated"], stated(guide)
         fields = [k for k in STATED_FIELDS if after[k] is not None or k in ("title", "topic")]
         fields = [k for k in fields if after[k] != before.get(k)]
+        if "references" in fields and looked_up is not None and guide.path in looked_up:
+            live = looked_up[guide.path]
+            if live is None or (live.get("change") == "changed" and "references" not in live["fields"]):
+                fields.remove("references")
         if row.get("missing_since"):
             changes.append({"path": guide.path, "title": guide.title, "change": "back", "fields": fields})
         elif fields:

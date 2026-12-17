@@ -24,6 +24,7 @@ class FakeAccount:
         self.deleted: list[str] = []
         self.tokens: list[str] = []
         self.fail_create: str | None = None
+        self.fail_grant: str | None = None
         self.grants: dict[str, set] = {}
 
     @contextlib.contextmanager
@@ -85,6 +86,8 @@ class FakeAccount:
         self.guides[str(guide_id)]["access"] = access
 
     def grant(self, guide_id, grantees):
+        if self.fail_grant:
+            raise RunError(self.fail_grant)
         self.grants.setdefault(str(guide_id), set()).update(grantees)
 
     def delete(self, guide_id):
@@ -921,3 +924,97 @@ def test_a_preview_compares_unpublished_guides_with_motherduck(worker, sql, keys
     # A guide that couldn't be published there fails the step, though each still gets its preview.
     assert run_row(sql, run_id)["status"] == "failed"
     assert len(account.guides) == 6
+
+
+def test_a_preview_that_cant_be_shared_stays_private_and_is_kept(worker, sql, keys, repo):
+    account = FakeAccount()
+    account.fail_grant = 'Parser Error: syntax error at or near "GUIDE"'
+    worker.guide_api = account.open
+    dev = preview_env(sql, keys, "publish guides")
+    write(repo, "joins.md", "# Joins\n")
+    sha = guides_branch(repo, "edit", {"joins.md": "# Joins\n\nEdited.\n"})
+    sql.execute(
+        "insert into pull_requests (project_id, number, title, url, head_sha, state)"
+        " select project_id, 7, 't', 'u', %s, 'open' from environments where id = %s",
+        (sha, dev),
+    )
+    job = sql.execute("select id from jobs where environment_id = %s", (dev,)).fetchone()["id"]
+    first = ci.enqueue_build(sql, job, 7, sha, None)
+    assert worker.run_once()
+    log = log_text(sql, first)
+    # The preview is still published and recorded, so a later run updates it and closing the pull request deletes it.
+    assert run_row(sql, first)["status"] == "success", log
+    assert (
+        "Couldn't share the preview of joins.md with role builders, user ana, so only dev_sa can open it:"
+        ' Parser Error: syntax error at or near "GUIDE"' in log
+    ), log
+    assert "Previews are shared with" not in log
+    [preview] = account.guides.values()
+    assert preview["access"] == "user" and account.grants == {}
+    assert sql.execute("select count(*) as n from pull_request_previews").fetchone()["n"] == 1
+    second = ci.enqueue_build(sql, job, 7, sha, None)
+    assert worker.run_once()
+    assert "Updated the preview of joins.md" in log_text(sql, second)
+    assert len(account.guides) == 1
+
+
+def test_stated_references_that_match_motherduck_arent_a_change(worker, sql, keys, repo):
+    account = FakeAccount()
+    worker.guide_api = account.open
+    prod = guides_env(sql, keys, name="Production")
+    shipping_job(sql, prod, "publish guides")
+    write(repo, "joins.md", "# Joins\n")
+    write(repo, "churn.md", "# Churn\n\nSee [[Joins]].\n")
+    write(repo, "orders.md", "# Orders\n")
+    publish(worker, sql, prod)
+    ids = {g["title"]: g["id"] for g in account.guides.values()}
+    dev = preview_env(sql, keys, "publish guides")
+    # The pull request writes down the references the guides already have, and gives one a new one.
+    sha = guides_branch(
+        repo,
+        "state-references",
+        {
+            "churn.md": f"---\nreferences:\n  - type: guide\n    uuid: {ids['Joins'].upper()}\n---\n"
+            "# Churn\n\nSee [[Joins]].\n",
+            "orders.md": f"---\nreferences:\n  - type: guide\n    uuid: {ids['Joins']}\n---\n# Orders\n",
+        },
+    )
+    sql.execute(
+        "insert into pull_requests (project_id, number, title, url, head_sha, state)"
+        " select project_id, 7, 't', 'u', %s, 'open' from environments where id = %s",
+        (sha, prod),
+    )
+    job = sql.execute("select id from jobs where environment_id = %s", (dev,)).fetchone()["id"]
+    run_id = ci.enqueue_build(sql, job, 7, sha, None)
+    assert worker.run_once()
+    report = sql.execute("select guides_report from runs where id = %s", (run_id,)).fetchone()[
+        "guides_report"
+    ]
+    assert [(c["path"], guides.change_words(c)) for c in report["changes"]] == [
+        ("orders.md", "Changes references")
+    ]
+    assert report["unchanged"] == 2
+
+
+def test_compare_checks_changed_references_against_motherduck():
+    joins = str(uuid.uuid4())
+    before = guides.Guide(path="churn.md", title="Churn", topic=None, content="x\n")
+    after = guides.Guide(
+        path="churn.md",
+        title="Churn",
+        topic=None,
+        content="x\n",
+        references=[{"type": "guide", "uuid": joins}],
+    )
+    published = [
+        {"path": "churn.md", "title": "Churn", "stated": guides.stated(before), "missing_since": None}
+    ]
+    assert guides.restated_references([after], published) == {"churn.md"}
+    assert guides.restated_references([before], published) == set()
+    changed = [{"path": "churn.md", "title": "Churn", "change": "changed", "fields": ["references"]}]
+    # Without MotherDuck's references the stated change stands; with them, it's a change only if they differ.
+    assert guides.compare([after], published)["changes"] == changed
+    assert guides.compare([after], published, None)["changes"] == changed
+    assert guides.compare([after], published, {"churn.md": None}) == {"changes": [], "unchanged": 1}
+    looked_up = {"churn.md": {"change": "changed", "fields": ["references"]}}
+    assert guides.compare([after], published, looked_up)["changes"] == changed

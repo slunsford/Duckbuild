@@ -159,8 +159,9 @@ def _look_up(
     log_writer: process.RunLog,
 ) -> dict[str, dict[str, Any] | None] | None:
     """What a publish would do to each guide the environment has no record of, as compare takes it, or None when
-    MotherDuck couldn't be asked. Only reads."""
-    ask = {g.path for g in guides.unrecorded(found, published)}
+    MotherDuck couldn't be asked. Only reads. Guides whose stated references changed are asked about too, so
+    references that match MotherDuck's aren't reported as changed."""
+    ask = {g.path for g in guides.unrecorded(found, published)} | guides.restated_references(found, published)
     if not ask:
         return {}
     try:
@@ -169,7 +170,7 @@ def _look_up(
         with worker.guide_api(token, worker.settings.work_dir) as api:
             targets = _targets(conn, api, env, found, ask)
     except Exception as e:
-        log_writer.write(f"Couldn't ask MotherDuck about the guides {env['name']} hasn't published yet: {e}")
+        log_writer.write(f"Couldn't ask MotherDuck about {env['name']}'s guides to compare with: {e}")
         return None
     ids = {path: t.guide_id for path, t in targets.items() if t.guide_id}
     ids |= {r["path"]: str(r["guide_id"]) for r in published if r.get("guide_id") and r["path"] not in ids}

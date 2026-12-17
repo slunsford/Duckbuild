@@ -178,6 +178,7 @@ def publish_guides(
     kept = _kept(conn, env, number, "guide")
     ok = True
     previews: list[dict[str, Any]] = []
+    unshared: list[str] = []
     with worker.guide_api(token, worker.settings.work_dir) as api:
         ids: dict[str, str] = {path: str(row["motherduck_id"]) for path, row in kept.items()}
         # Make the missing ones first, so a guide's mention of another preview references it.
@@ -234,8 +235,6 @@ def publish_guides(
                         "topic": guide.topic or "",
                     },
                 )
-                if shared:
-                    api.grant(guide_id, shared)
             except RunError as e:
                 log_writer.write(f"Couldn't publish a preview of {guide.path}: {e}")
                 ok = False
@@ -252,8 +251,10 @@ def publish_guides(
                 f"{'Published' if guide.path in made else 'Updated'} the preview of {guide.path}:"
                 f" {url('guide', guide_id, title(number, guide.title))}"
             )
+            if shared and not _share(api, guide_id, shared, guide.path, env, log_writer):
+                unshared.append(guide.path)
         ok = _remove_left(conn, api, kept, {g.path for g in found}, "guide", log_writer) and ok
-    _say_shared(log_writer, env, shared, previews, "guide")
+    _say_shared(log_writer, env, shared, previews, unshared, "guide")
     report["previews"] = previews
     conn.execute("update runs set guides_report = %s where id = %s", (Jsonb(report), run["id"]))
     failed = any(c["change"] == "error" for c in report["changes"])
@@ -308,6 +309,7 @@ def publish_dives(
     kept = _kept(conn, env, number, "dive")
     ok = True
     previews: list[dict[str, Any]] = []
+    unshared: list[str] = []
     with worker.dive_api(token, worker.settings.work_dir) as api:
         for dive in found:
             row = kept.get(dive.path)
@@ -331,8 +333,6 @@ def publish_dives(
                     version = api.update(dive_id, dive.content, dive.resources, guides.change_comment(sha))
                     api.update_metadata(dive_id, {"title": name, "description": dive.description or ""})
                     verb = "Updated"
-                if shared:
-                    api.grant(dive_id, shared)
             except RunError as e:
                 log_writer.write(f"Couldn't publish a preview of {dive.path}: {e}")
                 ok = False
@@ -340,8 +340,10 @@ def publish_dives(
             _keep(conn, run, env, "dive", dive.path, dive_id, dive.title, version)
             previews.append({"path": dive.path, "title": dive.title, "url": url("dive", dive_id, name)})
             log_writer.write(f"{verb} the preview of {dive.path}: {url('dive', dive_id, name)}")
+            if shared and not _share(api, dive_id, shared, dive.path, env, log_writer):
+                unshared.append(dive.path)
         ok = _remove_left(conn, api, kept, {d.path for d in found}, "dive", log_writer) and ok
-    _say_shared(log_writer, env, shared, previews, "dive")
+    _say_shared(log_writer, env, shared, previews, unshared, "dive")
     report["previews"] = previews
     conn.execute("update runs set dives_report = %s where id = %s", (Jsonb(report), run["id"]))
     failed = any(c["change"] == "error" for c in report["changes"])
@@ -380,14 +382,36 @@ def delete(conn: Conn, api: Any, row: dict[str, Any], log_writer: process.RunLog
     return True
 
 
+def _share(
+    api: Any,
+    motherduck_id: Any,
+    shared: list[tuple[str, str]],
+    path: str,
+    env: dict[str, Any],
+    log_writer: process.RunLog,
+) -> bool:
+    """Share a preview with the environment's grantees. A preview that can't be shared stays private to the account,
+    which isn't a reason to fail the step: some MotherDuck clients can't parse the GRANT statement. Returns whether
+    it's shared."""
+    try:
+        api.grant(motherduck_id, shared)
+    except RunError as e:
+        log_writer.write(
+            f"Couldn't share the preview of {path} with {_who(shared)}, so only {env['username']} can open it: {e}"
+        )
+        return False
+    return True
+
+
 def _say_shared(
     log_writer: process.RunLog,
     env: dict[str, Any],
     shared: list[tuple[str, str]],
     previews: list[Any],
+    unshared: list[str],
     noun: str,
 ) -> None:
-    if not previews:
+    if not previews or (shared and len(unshared) == len(previews)):
         return
     if shared:
         log_writer.write(f"Previews are shared with {_who(shared)}, as {env['name']}'s databases are.")
