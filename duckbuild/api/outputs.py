@@ -30,7 +30,7 @@ def obj(about: str = "", /, *, null: bool = False, **properties: dict[str, Any])
     return out | ({"description": about} if about else {})
 
 
-URL = field("string", "Its page in Duckbuild.")
+URL = field("string", "Its page in {{app}}.")
 DIFF_MODEL = obj(
     model=field("string"),
     unique_id=field("string"),
@@ -178,7 +178,7 @@ ENVIRONMENT = obj(
     ),
     flight_check_minutes=field(
         "integer",
-        "With a raw database only: how often, in minutes, to look for flight runs started outside Duckbuild while"
+        "With a raw database only: how often, in minutes, to look for flight runs started outside {{app}} while"
         " none is going.",
     ),
     source_databases=items(
@@ -230,7 +230,7 @@ FLIGHT_SCHEDULE_CHANGE = obj(
     flight=field("string"),
     result=RESULT,
     schedule=FLIGHT_SCHEDULE,
-    url=field("string", "The flight's schedule in Duckbuild."),
+    url=field("string", "The flight's schedule in {{app}}."),
 )
 
 JOB = obj(
@@ -327,11 +327,11 @@ RESULT_ROW = obj(
 
 FLIGHT_RUN_STATUS = field(
     "string",
-    "requested (Duckbuild hasn't started it yet), pending, running, succeeded, failed, interrupted (ended with"
-    " no exit code), cancelled, or error (it didn't start, or never finished while Duckbuild waited).",
+    "requested ({{app}} hasn't started it yet), pending, running, succeeded, failed, interrupted (ended with"
+    " no exit code), cancelled, or error (it didn't start, or never finished while {{app}} waited).",
 )
 FLIGHT_RUN = obj(
-    id=field("integer", "Duckbuild's id for the run."),
+    id=field("integer", "{{app}}'s id for the run."),
     run_number=field("integer?", "MotherDuck's number for it, once it has started."),
     environment=field("string", "The environment it ran in, which may have been deleted since."),
     pull_request=field("integer?", "The pull request whose CI job ran it; null for any other run."),
@@ -340,7 +340,7 @@ FLIGHT_RUN = obj(
     started_by=field("string?"),
     flight_version=field("integer?"),
     exit_code=field("integer?"),
-    error=field("string?", "Why it didn't start, or why Duckbuild doesn't know how it ended."),
+    error=field("string?", "Why it didn't start, or why {{app}} doesn't know how it ended."),
     created_at=field("date-time"),
     started_at=field("date-time?"),
     ended_at=field("date-time?"),
@@ -733,7 +733,7 @@ OUTPUTS: dict[str, dict[str, Any]] = {
     "run_command": obj(
         run=field("integer", "Follow it with get_run."),
         status=RUN_STATUS,
-        command=field("string", "The command as it runs, without what Duckbuild adds."),
+        command=field("string", "The command as it runs, without what {{app}} adds."),
         url=URL,
     ),
     "cancel_run": obj(run=field("integer"), result=RESULT),
@@ -801,7 +801,7 @@ OUTPUTS: dict[str, dict[str, Any]] = {
     ),
     "set_flight_schedule": FLIGHT_SCHEDULE_CHANGE,
     "set_flight_cadence": obj(
-        flight=field("string"), cadence=CADENCE, url=field("string", "The flight's cadence in Duckbuild.")
+        flight=field("string"), cadence=CADENCE, url=field("string", "The flight's cadence in {{app}}.")
     ),
     "pause_flight_schedule": FLIGHT_SCHEDULE_CHANGE,
     "resume_flight_schedule": FLIGHT_SCHEDULE_CHANGE,
@@ -819,7 +819,7 @@ OUTPUTS: dict[str, dict[str, Any]] = {
                 "type": ["array", "null"],
                 "items": field("string"),
                 "description": "The tables it wrote, as database.schema.table, once it has succeeded; null when"
-                " Duckbuild couldn't tell.",
+                " {{app}} couldn't tell.",
             },
             "no_rows": items(
                 field("string"), "Those it said got no rows, which a build of what landed leaves out."

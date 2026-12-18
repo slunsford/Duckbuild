@@ -287,7 +287,7 @@ def notes(run: dict[str, Any]) -> list[str]:
         size += f". {beside(run)}'s last successful run: {_size_words(production)}"
     out.append(size + ".")
     if run["status"] == "succeeded" and not run["known"]:
-        out.append("Duckbuild couldn't tell which tables it wrote.")
+        out.append("Couldn't tell which tables it wrote.")
     if run["no_rows"]:
         out.append(f"Got no rows, so left out of a build: {_list(run['no_rows'])}.")
     for build in run["builds"]:

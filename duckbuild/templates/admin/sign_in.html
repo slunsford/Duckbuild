@@ -29,7 +29,7 @@
 
 <section class="panel" id="provider">
   <h2>Identity Provider</h2>
-  <p class="panel-intro">Register Duckbuild with your OpenID Connect provider as a web app, with this redirect URI:</p>
+  <p class="panel-intro">Register {{ instance.name }} with your OpenID Connect provider as a web app, with this redirect URI:</p>
   {{ copy_field(redirect_uri, "Redirect URI", "Copy Redirect URI") }}
   <form class="form provider-form" method="post" action="/admin/sign-in/provider" data-save-bar="/admin/sign-in" autocomplete="off">
     {% with locked = oidc_on %}{% include "auth/_provider_fields.html" %}{% endwith %}

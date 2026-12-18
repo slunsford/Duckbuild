@@ -127,7 +127,7 @@ def github_findings(
     out.append(
         finding("Permissions", False, "The app is missing " + ", ".join(missing) + ".")
         if missing
-        else finding("Permissions", True, "The app has every permission Duckbuild needs.")
+        else finding("Permissions", True, "The app has every permission it needs.")
     )
     events = [e for e in GITHUB_EVENTS if e not in (app.get("events") or [])]
     out.append(
@@ -223,7 +223,7 @@ def run_blocker(instance: dict[str, Any], project: dict[str, Any]) -> dict[str, 
         return None
     if install["state"] == "missing":
         return {
-            "reason": f"{install['repo']} is private, and Duckbuild reads it as the GitHub App, which isn't set up.",
+            "reason": f"{install['repo']} is private, and {instance.get('name') or 'Duckbuild'} reads it as the GitHub App, which isn't set up.",
             "link": {"label": "Set Up the GitHub App", "href": "/admin/github"},
         }
     if install["state"] == "failed" and install["finding"].get("link"):
@@ -244,7 +244,8 @@ def project_run_blocker(conn: Conn, project_id: int) -> dict[str, Any] | None:
     """`run_blocker` for a project by id."""
     row = conn.execute(
         "select p.repo_url, p.repo_public, i.github_app_id, i.github_key_secret_id, i.github_check_requested_at,"
-        " i.github_check_started_at, i.github_checked_at, i.github_check from projects p, instance i where p.id = %s",
+        " i.github_check_started_at, i.github_checked_at, i.github_check, i.name"
+        " from projects p, instance i where p.id = %s",
         (project_id,),
     ).fetchone()
     return run_blocker(row, row) if row else None

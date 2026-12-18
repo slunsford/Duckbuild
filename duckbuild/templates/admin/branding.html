@@ -12,7 +12,7 @@
       <button class="button">Save</button>
     </div>
     {% if errors.get('name') %}<p class="field-error" id="name-help">{{ errors.name }}</p>
-    {% else %}<p class="field-hint" id="name-help">Shown in the header, page titles and email.</p>{% endif %}
+    {% else %}<p class="field-hint" id="name-help">Shown in the header, page titles, email, CI checks and to agents. Renaming changes the checks' names, so update any branch protection rule that requires one.</p>{% endif %}
   </div>
 </form>
 

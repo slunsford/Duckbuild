@@ -63,7 +63,7 @@ def callback(
             return response
         if login["purpose"] == "test":
             if ctx.user is None or ctx.user["id"] != login["user_id"]:
-                raise OIDCError("Sign in to Duckbuild as the admin who started the test.")
+                raise OIDCError(f"Sign in to {ctx.instance['name']} as the admin who started the test.")
             oidc.finish_test(ctx.conn, login, identity)
             oidc.signed_in(ctx.conn, ctx.user["id"], identity)
             audit.record(

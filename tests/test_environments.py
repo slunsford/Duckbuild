@@ -123,7 +123,7 @@ def test_invalid_environment_is_rejected(admin, sql):
     assert sql.execute("select count(*) as n from environments").fetchone()["n"] == 0
     for name, what in (
         ("my_db", "MotherDuck&#39;s default database"),
-        ("duckbuild", "where Duckbuild copies run"),
+        ("duckbuild", "where run history is copied"),
     ):
         protected = browser.post("/projects/main/environments", data={**ENV, "target_database": name})
         assert protected.status_code == 422 and what in protected.text

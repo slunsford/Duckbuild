@@ -169,7 +169,7 @@ def test_the_history_environment_owns_duckbuild_and_can_share_it(admin, sql):
 
     # It's never recorded as one of the environment's databases.
     recorded = browser.post(f"{owned}/databases", data={"name": "duckbuild"})
-    assert recorded.status_code == 422 and "copies run history" in recorded.text
+    assert recorded.status_code == 422 and "run history is copied" in recorded.text
 
 
 def test_finished_flight_runs_are_copied_too(worker, sql, keys, duck):

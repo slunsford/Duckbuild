@@ -98,17 +98,17 @@ STATE = {"build", "run", "seed", "snapshot"}
 DEFERRABLE = {"build", "clone", "compile", "list", "ls", "run", "seed", "show", "snapshot", "test"}
 # Flags the worker sets.
 RESERVED = {
-    "--project-dir": "Duckbuild sets the project directory.",
-    "--profiles-dir": "Duckbuild writes the profile for each run.",
-    "--profile": "Duckbuild writes the profile for each run.",
+    "--project-dir": "Each run sets its own project directory.",
+    "--profiles-dir": "Each run writes its own profile.",
+    "--profile": "Each run writes its own profile.",
     "--target": "The environment sets the target.",
     "-t": "The environment sets the target.",
-    "--target-path": "Duckbuild keeps each run's artifacts.",
-    "--log-path": "Duckbuild keeps each run's log.",
-    "--state": "Duckbuild sets it for a command that needs it.",
-    "--defer-state": "Duckbuild sets it for a command that needs it.",
-    "--defer": "Duckbuild sets it for a command that needs it.",
-    "--no-defer": "Duckbuild sets it for a command that needs it.",
+    "--target-path": "Each run's artifacts are kept for it.",
+    "--log-path": "Each run's log is kept for it.",
+    "--state": "It's set for a command that needs it.",
+    "--defer-state": "It's set for a command that needs it.",
+    "--defer": "It's set for a command that needs it.",
+    "--no-defer": "It's set for a command that needs it.",
 }
 MAX_STEPS = 20
 MAX_LENGTH = 2000

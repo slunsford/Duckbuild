@@ -8,7 +8,7 @@
   {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
 
   <h2>1. Register the App</h2>
-  <p>In your identity provider, such as Microsoft Entra ID, Okta or Keycloak, register Duckbuild as a web app with this redirect URI:</p>
+  <p>In your identity provider, such as Microsoft Entra ID, Okta or Keycloak, register {{ instance.name }} as a web app with this redirect URI:</p>
   {{ copy_field(redirect_uri, "Redirect URI", "Copy Redirect URI") }}
 
   <h2>2. Enter the App's Details</h2>
@@ -26,7 +26,7 @@
 
   {% if key %}
   <h2 id="certificate">3. Upload the Certificate</h2>
-  <p>Duckbuild proves itself to the provider with a certificate instead of a client secret. Upload it to the app registration (in Entra ID, under Certificates &amp; secrets), or give a provider that reads keys from a URL this one:</p>
+  <p>{{ instance.name }} proves itself to the provider with a certificate instead of a client secret. Upload it to the app registration (in Entra ID, under Certificates &amp; secrets), or give a provider that reads keys from a URL this one:</p>
   {{ copy_field(jwks_url, "JWKS URL", "Copy JWKS URL") }}
   <p class="setup-thumbprint">Thumbprint <code>{{ thumbprint }}</code></p>
   <a class="button" href="/setup/sso/certificate.pem" download><i class="fa-solid fa-download" aria-hidden="true"></i>Download Certificate</a>

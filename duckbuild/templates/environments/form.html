@@ -82,7 +82,7 @@
     {{ field("source_name", "dbt Source Name", values, errors, hint="What dbt sources call the raw database. Defaults to its name.", attrs='autocomplete="off" spellcheck="false"') }}
     {{ field("flight_database_key", "Database Config Key", values, errors, hint="Set to the raw database in each flight's config.", attrs='autocomplete="off" spellcheck="false" placeholder="TARGET_DATABASE"') }}
     {{ field("pr_flight_minutes", "Pull Request Run Limit (Minutes)", values, errors, type="number", attrs='min="1" max="240"') }}
-    {{ field("flight_check_minutes", "Idle Run Check (Minutes)", values, errors, type="number", hint="How often to look for runs started outside Duckbuild while none is going. Each look wakes the account's duckling.", attrs='min="1" max="1440"') }}
+    {{ field("flight_check_minutes", "Idle Run Check (Minutes)", values, errors, type="number", hint="How often to look for runs started outside " ~ instance.name ~ " while none is going. Each look wakes the account's duckling.", attrs='min="1" max="1440"') }}
     {{ field("snapshot_keep_days", "Snapshot Retention (Days)", values, errors, type="number", attrs='min="1" max="3650"') }}
     <div class="field">
       <label class="check"><input type="checkbox" name="deploy_without_snapshot" {% if values.get('deploy_without_snapshot') %}checked{% endif %}> Allow deploys without a snapshot</label>

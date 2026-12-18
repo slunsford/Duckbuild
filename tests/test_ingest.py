@@ -68,7 +68,7 @@ def test_an_environment_with_flights_holds_raw_data_and_keeps_a_share(admin, sql
 
     # Duckbuild keeps the share, so it can't be removed or changed by hand. People can still be granted.
     owned = "/ingest/owned"
-    assert "keeps this share" in browser.post(f"{owned}/shares/{1}/remove").text
+    assert "share is kept" in browser.post(f"{owned}/shares/{1}/remove").text
     assert (
         browser.post(
             f"{owned}/shares/1/grants", data={"grantee_type": "role", "grantee": "analysts"}

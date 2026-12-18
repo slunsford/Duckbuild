@@ -28,7 +28,7 @@
 <section class="panel">
   <h2>Run History</h2>
   {% if not history.on %}
-  <p class="muted">Kept in Duckbuild only. <a href="/admin/projects/{{ project.slug }}/edit">Copy it to MotherDuck</a>.</p>
+  <p class="muted">Kept in {{ instance.name }} only. <a href="/admin/projects/{{ project.slug }}/edit">Copy it to MotherDuck</a>.</p>
   {% else %}
   <dl class="details">
     <dt>Copied To</dt><dd><a href="{{ env_url(project.slug, history.environment_slug) }}/settings/databases"><code>{{ history.database }}</code></a>, owned by {{ history.environment_name }} as {{ history.connection_name }} <span class="muted">{{ history.username }}</span></dd>

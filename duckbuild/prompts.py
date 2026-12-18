@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
 
-from duckbuild import flights, runs, steps
+from duckbuild import branding, flights, runs, steps
 from duckbuild.db import Conn
 from duckbuild.web import ansi, results
 
@@ -30,6 +30,11 @@ class Failure:
     step: dict[str, Any] | None  # position, kind, line, total
     error: str | None
     nodes: list[dict[str, Any]]  # The failing ones, at most NODES + 1 so a reader can tell there are more.
+
+
+def _server(conn: Conn) -> str:
+    """The MCP server as an agent knows it: by the name `claude mcp add` gives it, from the instance's name."""
+    return branding.server_slug(branding.instance_name(conn))
 
 
 def what_failed(conn: Conn, run_id: int, error: str | None) -> Failure:
@@ -111,6 +116,7 @@ def for_run(conn: Conn, run_id: int, base_url: str, *, full: bool = True) -> str
         if len(failure.nodes) > NODES:
             out.append("- …and more")
     tools = f'project "{run["project_slug"]}", run {run["number"]}'
+    server = _server(conn)
     if full:
         lines = conn.execute(
             "select line from (select seq, line from run_logs where run_id = %s order by seq desc limit %s) t"
@@ -121,13 +127,13 @@ def for_run(conn: Conn, run_id: int, base_url: str, *, full: bool = True) -> str
             out += ["", "The end of the log:", *_fence("\n".join(ansi.strip(r["line"]) for r in lines))]
         out += [
             "",
-            "Find the cause in the project and suggest a fix. If you have Duckbuild's MCP tools, get_run_results"
+            f"Find the cause in the project and suggest a fix. If you have the {server} MCP server's tools, get_run_results"
             f" and get_run_log ({tools}) have the rest of the results and the whole log.",
         ]
     else:
         out += [
             "",
-            "Look up the rest before suggesting a fix. With Duckbuild's MCP tools: get_run_results"
+            f"Look up the rest before suggesting a fix. With the {server} MCP server's tools: get_run_results"
             f" ({tools}, and name for one node) has each failing node's file and compiled SQL, and get_run_log the"
             " log. Without them, ask me to paste what you need from the run page.",
         ]
@@ -196,19 +202,21 @@ def for_flight_run(conn: Conn, flight_run_id: int, base_url: str, *, full: bool 
     if run["error"]:
         out += ["", "Error:", *_fence(run["error"])]
     tools = f"flight_run_id {run['id']}"
+    server = _server(conn)
     if full:
         if run["log"]:
             lines = run["log"].splitlines()[-LOG_LINES:]
             out += ["", "The end of its log:", *_fence("\n".join(ansi.strip(line) for line in lines))]
         out += [
             "",
-            "Find the cause in the flight's code and suggest a fix. If you have Duckbuild's MCP tools, read"
+            "Find the cause in the flight's code and suggest a fix. If you have the"
+            f" {server} MCP server's tools, read"
             f" get_flights_guide before changing the flight; get_flight_run ({tools}) has the run.",
         ]
     else:
         out += [
             "",
-            f"Look up the rest before suggesting a fix. With Duckbuild's MCP tools: get_flight_run ({tools}) has its"
+            f"Look up the rest before suggesting a fix. With the {server} MCP server's tools: get_flight_run ({tools}) has its"
             " log, and read get_flights_guide before changing the flight. Without them, ask me to paste the log from"
             " the run page.",
         ]

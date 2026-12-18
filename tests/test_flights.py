@@ -302,7 +302,7 @@ def test_scan_reads_each_flight_directory(tmp_path):
         "flowchart TD\n  a --> b",
     )
     assert flight.notes == [
-        "Left its schedule alone: Duckbuild doesn't deploy schedules from the repository.",
+        "Left its schedule alone: schedules aren't deployed from the repository.",
         "Ignored colour in flight.metadata.json.",
     ]
     assert flights.scan(tmp_path, "../elsewhere") == (

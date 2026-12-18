@@ -157,7 +157,7 @@
       </select>
       <p class="field-hint" id="isolation-help">Dropped when the pull request closes.</p>
     </div>
-    {{ field("diff_samples", "Diff Sample Rows", values, errors, type="number", hint="Kept in Duckbuild's database. Use 0 for data that shouldn't leave MotherDuck.", attrs='min="0" max="100"') }}
+    {{ field("diff_samples", "Diff Sample Rows", values, errors, type="number", hint="Kept in " ~ instance.name ~ "'s database. Use 0 for data that shouldn't leave MotherDuck.", attrs='min="0" max="100"') }}
     </div>
     <div class="field">
       <label class="check"><input type="checkbox" name="diff_skip_time_columns" aria-describedby="time-columns-help" {% if values.get('diff_skip_time_columns') %}checked{% endif %}> Skip time-based columns in the diff</label>

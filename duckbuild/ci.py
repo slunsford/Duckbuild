@@ -19,7 +19,7 @@ import logging
 from collections.abc import Iterable
 from typing import Any
 
-from duckbuild import diffs, flight_checks, flights, guides, runs, tasks
+from duckbuild import branding, diffs, flight_checks, flights, guides, runs, tasks
 from duckbuild.db import Conn
 from duckbuild.github import GitHubApp, GitHubError
 
@@ -82,8 +82,10 @@ def _built_into(run: dict[str, Any]) -> str | None:
     return f"schema `{run['schema_override']}`" if run["schema_override"] else None
 
 
-def check_name(job_name: str) -> str:
-    return f"Duckbuild: {job_name}"
+def check_name(app_name: str, job_name: str) -> str:
+    """A job's check run on a pull request, under the instance's name. Branch protection requires checks by this
+    name, so renaming the instance means updating a rule that requires one."""
+    return f"{app_name}: {job_name}"
 
 
 def enqueue_build(
@@ -247,14 +249,15 @@ class Dispatcher:
             check = self.app.create_check_run(
                 installation,
                 self.repo,
-                name=check_name(job_name),
+                name=check_name(branding.instance_name(self.conn), job_name),
                 head_sha=sha,
                 status="completed",
                 conclusion="neutral",
                 output={
                     "title": "Skipped: the pull request is from a fork",
-                    "summary": "Builds run with the environment's credentials, so Duckbuild only builds "
-                    "branches in this repository. Push the branch here to run CI.",
+                    "summary": "Builds run with the environment's credentials, so"
+                    f" {branding.instance_name(self.conn)} only builds branches in this repository. Push the branch"
+                    " here to run CI.",
                 },
             )
             log.info("Check run %s: skipped a fork's pull request", check)
@@ -373,7 +376,7 @@ class Reporter:
             check = self.app.create_check_run(
                 run["installation_id"],
                 self.repo,
-                name=check_name(run["job_name"]),
+                name=check_name(branding.instance_name(self.conn), run["job_name"]),
                 head_sha=run["pr_sha"],
                 status=status,
                 details_url=_run_url(self.base_url, run),
@@ -411,7 +414,7 @@ class Reporter:
                 check = self.app.create_check_run(
                     run["installation_id"],
                     self.repo,
-                    name=check_name(run["job_name"]),
+                    name=check_name(branding.instance_name(self.conn), run["job_name"]),
                     head_sha=run["pr_sha"],
                     status="completed",
                     conclusion=CONCLUSIONS.get(run["status"], "failure"),
@@ -479,7 +482,7 @@ class Reporter:
         ]
         lines = [
             COMMENT_MARKER,
-            "### Duckbuild CI",
+            f"### {branding.instance_name(self.conn)} CI",
             "",
             "| Job | Result | Commit | |",
             "| --- | --- | --- | --- |",

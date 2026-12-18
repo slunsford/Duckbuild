@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from psycopg.types.json import Jsonb
 
-from duckbuild import guides
+from duckbuild import branding, guides
 from duckbuild.db import Conn
 from duckbuild.worker import process
 from duckbuild.worker.errors import RunError
@@ -48,7 +48,16 @@ def publish(
         log_writer.write(f"There are no guides in {env['guides_dir']}/ at {sha[:12]}.")
     with worker.guide_api(token, worker.settings.work_dir) as api:
         tag = ref.removeprefix("tags/") if env["ref_kind"] in ("release", "prerelease", "tag") else None
-        ok = _push(conn, api, env, run, sha, guides.change_comment(sha, tag), found, log_writer)
+        ok = _push(
+            conn,
+            api,
+            env,
+            run,
+            sha,
+            guides.change_comment(branding.instance_name(conn), sha, tag),
+            found,
+            log_writer,
+        )
     _missing(conn, env, found, log_writer)
     return "success" if ok else "failed"
 

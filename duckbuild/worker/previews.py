@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from psycopg.types.json import Jsonb
 
-from duckbuild import dives, guides, steps
+from duckbuild import branding, dives, guides, steps
 from duckbuild.db import Conn
 from duckbuild.worker import dives as dive_work
 from duckbuild.worker import guides as guide_work
@@ -206,7 +206,7 @@ def publish_guides(
                         "references": guide.references,
                     },
                     sha,
-                    guides.change_comment(sha),
+                    guides.change_comment(branding.instance_name(conn), sha),
                 )
             except RunError as e:
                 log_writer.write(f"Couldn't publish a preview of {guide.path}: {e}")
@@ -225,7 +225,7 @@ def publish_guides(
                     guide.content,
                     guides.with_mentions(guide, ids) or [],
                     sha,
-                    guides.change_comment(sha),
+                    guides.change_comment(branding.instance_name(conn), sha),
                 )["current_version"]
                 api.update_metadata(
                     guide_id,
@@ -330,7 +330,12 @@ def publish_dives(
                     api.set_access(dive_id, "owner")
                     verb = "Published"
                 else:
-                    version = api.update(dive_id, dive.content, dive.resources, guides.change_comment(sha))
+                    version = api.update(
+                        dive_id,
+                        dive.content,
+                        dive.resources,
+                        guides.change_comment(branding.instance_name(conn), sha),
+                    )
                     api.update_metadata(dive_id, {"title": name, "description": dive.description or ""})
                     verb = "Updated"
             except RunError as e:

@@ -5,7 +5,7 @@
   <p class="check-summary">
     {{ check_status(state) }}
     {% if state == "checking" %}Signing in to GitHub as the app…
-    {%- elif state == "unchecked" %}Validate to sign in as the app and compare its settings with what Duckbuild needs.{% endif %}
+    {%- elif state == "unchecked" %}Validate to sign in as the app and compare its settings with what {{ instance.name }} needs.{% endif %}
     {% if state in ("valid", "failed") %}<span class="muted">{{ datetime(check.github_checked_at) }}</span>{% endif %}
   </p>
   {% if state in ("valid", "failed") %}

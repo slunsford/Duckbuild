@@ -79,7 +79,7 @@ def settings_problem(access: str, visibility: str, update_mode: str) -> str | No
 # project copies its history as owns duckbuild without recording it, so it can share it.
 PROTECTED_DATABASES = {
     "my_db": "MotherDuck's default database",
-    history.DATABASE: "where Duckbuild copies run history",
+    history.DATABASE: "where run history is copied",
 }
 
 
@@ -90,9 +90,9 @@ def is_protected(name: str) -> bool:
 def protected_problem(name: str) -> str | None:
     """Why a database can't be one an environment owns, or None if it can."""
     if name.lower() == history.DATABASE:
-        return f"{name} is where Duckbuild copies run history. Choose this environment for it in the project's settings."
+        return f"{name} is where run history is copied. Choose this environment for it in the project's settings."
     what = PROTECTED_DATABASES.get(name.lower())
-    return f"{name} is {what}, which Duckbuild leaves alone." if what else None
+    return f"{name} is {what}, which is left alone." if what else None
 
 
 def is_pr_database(name: str, targets: set[str]) -> bool:

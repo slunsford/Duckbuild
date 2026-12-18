@@ -543,11 +543,11 @@ def describe(changed: dict[str, Any]) -> str:
     return ", ".join(changed)
 
 
-def change_comment(sha: str, tag: str | None = None) -> str:
-    """A version's change comment. Its external id is the commit; the comment names the release or tag too, when
-    the environment follows one, so a version can be traced to it."""
+def change_comment(app_name: str, sha: str, tag: str | None = None) -> str:
+    """A version's change comment, under the instance's name. Its external id is the commit; the comment names the
+    release or tag too, when the environment follows one, so a version can be traced to it."""
     return (
-        f"Published by Duckbuild from {tag} ({sha[:12]})"
+        f"Published by {app_name} from {tag} ({sha[:12]})"
         if tag
-        else f"Published by Duckbuild from {sha[:12]}"
+        else f"Published by {app_name} from {sha[:12]}"
     )

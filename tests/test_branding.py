@@ -169,3 +169,17 @@ def test_the_default_og_image_fits_any_name():
     assert branding._wordmark("Acme 🦆", 720)[0] == ["Acme"]
     assert branding._wordmark("株式会社", 720)[0] == []  # Not in the font, so it's the icon alone.
     assert branding.default_og_image(branding.DEFAULT_ICON.data, "株式会社", "#ffffff")
+
+
+def test_what_others_see_is_named_for_the_instance():
+    from duckbuild import ci, guides
+
+    assert ci.check_name("Acme Data", "PR build") == "Acme Data: PR build"
+    assert guides.change_comment("Acme Data", "a" * 40) == f"Published by Acme Data from {'a' * 12}"
+    assert (
+        guides.change_comment("Acme Data", "a" * 40, "v1.2")
+        == f"Published by Acme Data from v1.2 ({'a' * 12})"
+    )
+    assert branding.server_slug("Acme Data") == "acme-data"
+    assert branding.server_slug("Café Ops 2") == "cafe-ops-2"
+    assert branding.server_slug("!!!") == "duckbuild"

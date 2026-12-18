@@ -39,8 +39,11 @@ def test_a_failed_runs_page_copies_everything_to_start_debugging(admin, worker, 
 
 def test_a_failure_alert_carries_a_short_prompt(worker, sql, repo, job):  # noqa: F811
     set_behaviour(repo, exit=1)
+    # The prompt names the MCP server as `claude mcp add` does, from the instance's name.
+    sql.execute("update instance set name = 'Acme Data'")
     run_id = run_job(worker, sql, job)
     sent = deliveries(sql)[0]
+    assert "With the acme-data MCP server's tools: get_run_results" in sent["body"]
     n = number(sql, run_id)
     # Without the log or SQL, but saying where to find them.
     assert "Debug Prompt\n\nFix a failed dbt run." in sent["body"]

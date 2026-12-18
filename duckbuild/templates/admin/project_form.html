@@ -53,7 +53,7 @@
     <div class="field {% if errors.get('history_environment_id') %}has-error{% endif %}">
       <label for="history_environment_id">Environment</label>
       <select id="history_environment_id" name="history_environment_id">
-        <option value="">None: keep it in Duckbuild only</option>
+        <option value="">None: keep it in {{ instance.name }} only</option>
         {% for e in history_environments %}<option value="{{ e.id }}" {% if values.get('history_environment_id') == e.id %}selected{% endif %}>{{ e.name }} ({{ e.connection_name }})</option>{% endfor %}
       </select>
       {% if errors.get('history_environment_id') %}<p class="field-error">{{ errors.history_environment_id }}</p>
@@ -74,7 +74,7 @@
 <section class="panel danger-zone">
   <h2>Delete Project</h2>
   {% if errors.get("delete") %}<p class="field-error">{{ errors.delete }}</p>{% endif %}
-  <p>This removes Duckbuild's record of the project. The repository and MotherDuck are left as they are. A project with environments can't be deleted.</p>
+  <p>This removes {{ instance.name }}'s record of the project. The repository and MotherDuck are left as they are. A project with environments can't be deleted.</p>
   <form class="inline-form" method="post" action="/admin/projects/{{ project.slug }}/delete">
     <div class="field">
       <label for="confirm">Type <code>{{ project.slug }}</code> to confirm</label>

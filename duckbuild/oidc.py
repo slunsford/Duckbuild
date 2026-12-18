@@ -452,7 +452,7 @@ def finish(
     if "private_key_jwt" not in methods:
         raise OIDCError(
             "This provider doesn't accept a certificate in place of a client secret (private_key_jwt),"
-            " so Duckbuild can't sign in with it."
+            " so it can't be used to sign in here."
         )
     tokens = fetch(
         doc["token_endpoint"],

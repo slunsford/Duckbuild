@@ -156,9 +156,7 @@ def read(directory: Path, path: str) -> Flight:
                 raise ValueError(f"{key} must be true or false.")
             setattr(flight, key, meta[key])
     if SCHEDULE_KEYS & meta.keys():
-        flight.notes.append(
-            "Left its schedule alone: Duckbuild doesn't deploy schedules from the repository."
-        )
+        flight.notes.append("Left its schedule alone: schedules aren't deployed from the repository.")
     known = (
         IGNORED
         | SCHEDULE_KEYS

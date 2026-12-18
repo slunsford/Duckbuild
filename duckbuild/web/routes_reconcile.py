@@ -268,9 +268,9 @@ def _claimed_elsewhere(ctx: Ctx, env: dict[str, Any], kind: str, name: str) -> b
     return name in claim[kind] and name not in mine
 
 
-KEPT = "Duckbuild keeps this share for the environments that read from it. Change the database on the Environment tab instead."
+KEPT = "This share is kept for the environments that read from it. Change the database on the Environment tab instead."
 KEPT_FOR_HISTORY = (
-    "Duckbuild keeps this share for the environments that read run history. Change what they read instead."
+    "This share is kept for the environments that read run history. Change what they read instead."
 )
 
 

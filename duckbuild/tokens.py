@@ -114,7 +114,7 @@ def validate(
     if values["control_scope"] and values["control_scope"] not in scopes_for(role):
         errs["control_scope"] = "Choose what it may do, up to what the role allows."
     elif not values["control_scope"] and not values["query"]:
-        errs["control_scope"] = "Choose what it may do: see Duckbuild, query metrics, or both."
+        errs["control_scope"] = "Choose what it may do: see settings and runs, query metrics, or both."
     if values["expires"] not in ("", *(str(d) for d in EXPIRY_DAYS)):
         errs["expires"] = "Choose when it expires."
     return values, errs

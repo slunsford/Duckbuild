@@ -22,7 +22,7 @@ from typing import Any
 
 import yaml
 
-from duckbuild import history, ingest, operations
+from duckbuild import branding, history, ingest, operations
 from duckbuild.db import Conn
 from duckbuild.reconcile import quote, supersede
 from duckbuild.worker.profiles import output
@@ -543,7 +543,7 @@ def build(conn: Conn, project_id: int, target: str | None = None) -> dict[str, A
     entry_yaml = yaml.safe_dump({name: {"target": default, "outputs": outputs}}, sort_keys=False)
     changed = changed_at(conn, project)
     header = (
-        f"# dbt profile for {_one_line(project['name'])}, from Duckbuild.\n"
+        f"# dbt profile for {_one_line(project['name'])}, from {_one_line(branding.instance_name(conn))}.\n"
         f"# Built from settings last changed {changed:%Y-%m-%d %H:%M %Z}. Download it again when they change.\n"
         f"# It holds no token: DuckDB reads {TOKEN_VARIABLE} from your environment.\n"
     )

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import token_scope_field %}
+{% from "_macros.html" import token_scope_field with context %}
 {% from "_macros.html" import project_choice with context %}
 {% block title %}{% if oauth_request %}Connect {{ oauth_request.client_name }}{% else %}Connect an App{% endif %}{% endblock %}
 {% block page_class %}page-narrow{% endblock %}
