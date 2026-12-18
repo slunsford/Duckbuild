@@ -1,8 +1,9 @@
 """The MCP server at /mcp, over streamable HTTP, built on the official SDK's low-level server.
 
 The SDK speaks both the current, stateless protocol and the older handshake one, so any MCP client can connect.
-Each request carries an API token as a bearer header, checked here before the SDK sees the request; the tool
-handlers read who's calling from it. tools/list answers with only the tools the token's scopes allow, so an agent
+Each request carries an API token or an OAuth access token as a bearer header, checked here before the SDK sees the
+request; the tool handlers read who's calling from it. A request without a usable one gets a 401 that points to the
+OAuth metadata (RFC 9728), which is how a client such as claude.ai finds where to send a person to approve it. tools/list answers with only the tools the token's scopes allow, so an agent
 with a read token never sees the tools that change anything.
 """
 
@@ -25,7 +26,7 @@ from mcp.types import (
 from starlette.requests import Request
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from duckbuild import tokens
+from duckbuild import oauth, tokens
 from duckbuild.api import registry
 from duckbuild.api import tools as _tools  # noqa: F401  (registers the tools)
 from duckbuild.api.http import unauthorized
@@ -126,6 +127,10 @@ class BearerAuth:
         try:
             identity = await anyio.to_thread.run_sync(check)
         except tokens.TokenError as e:
-            await unauthorized(str(e))(scope, receive, send)
+            sent = bool(request.headers.get("authorization"))
+            challenge = (', error="invalid_token"' if sent else "") + (
+                f', resource_metadata="{oauth.resource_metadata_url(self.app_state.settings)}"'
+            )
+            await unauthorized(str(e), challenge)(scope, receive, send)
             return
         await self.app({**scope, IDENTITY: identity}, receive, send)

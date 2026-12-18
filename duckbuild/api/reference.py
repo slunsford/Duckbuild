@@ -219,6 +219,8 @@ def markdown(data: dict[str, Any], mcp_url: str, api_url: str) -> str:
         f"- MCP server: `{mcp_url}`",
         f"- JSON API: `{api_url}`",
         "- Token: an API token from your account page, sent as `Authorization: Bearer <token>`. Never a session cookie.",
+        "- OAuth: MCP clients such as claude.ai and ChatGPT need only the MCP server's address: they ask you to"
+        " approve them, and are listed under Connected Apps on your account page.",
         "",
         "Add Duckbuild to Claude Code:",
         "",

@@ -156,8 +156,9 @@ def error(status: int, kind: str, message: str, headers: dict[str, str] | None =
     return JSONResponse({"error": {"kind": kind, "message": message}}, status_code=status, headers=headers)
 
 
-def unauthorized(message: str) -> JSONResponse:
-    return error(401, "unauthorized", message, {"WWW-Authenticate": 'Bearer realm="duckbuild"'})
+def unauthorized(message: str, challenge: str = "") -> JSONResponse:
+    """A 401 with its Bearer challenge, to which the MCP server adds where to find how to sign in by OAuth."""
+    return error(401, "unauthorized", message, {"WWW-Authenticate": f'Bearer realm="duckbuild"{challenge}'})
 
 
 def identify(request: Request) -> tokens.Identity:

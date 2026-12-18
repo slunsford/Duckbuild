@@ -196,20 +196,33 @@
     align-items: start;
     .field { margin-bottom: 1rem; }
     .button { grid-column: 1; justify-self: start; }
-
-    /* What each scope can do: its name, then what it adds to the one before. */
-    .scope-hints {
-      display: grid;
-      grid-template-columns: max-content 1fr;
-      gap: 0.2rem 0.75rem;
-      margin: 0.4rem 0 0;
-      font-size: 0.85em;
-      color: var(--text-muted);
-      dt { font-weight: 500; color: var(--text); }
-      dd { margin: 0; }
-    }
     @media (width < 48rem) { grid-template-columns: 1fr; }
   }
+}
+
+/* What each scope can do: its name, then what it adds to the one before. On the token form and the approval page. */
+.scope-hints {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.2rem 0.75rem;
+  margin: 0.4rem 0 0;
+  font-size: 0.85em;
+  color: var(--text-muted);
+  dt { font-weight: 500; color: var(--text); }
+  dd { margin: 0; }
+}
+
+/* Connected apps on the account page: the address to add as a connector, then the apps approved. */
+.connected-apps {
+  .copy-row { max-width: 32rem; margin-bottom: 1.25rem; }
+  .data-table { margin-bottom: 0; }
+}
+
+/* Approving an MCP client: what it may do and reach, then Approve or Deny side by side. */
+.oauth-approve {
+  .approve-form { margin-top: 1.5rem; }
+  .field { margin-bottom: 1rem; }
+  .form-actions { display: grid; grid-template-columns: 1fr 1fr; margin-top: 1.5rem; }
 }
 
 /* Setup through single sign-on: numbered steps down one card. */

@@ -43,6 +43,7 @@ RESERVED_SLUGS = frozenset(
         "logout",
         "manifest",
         "mcp",
+        "oauth",
         "oidc",
         "palette",
         "passkeys",

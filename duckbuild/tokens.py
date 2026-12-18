@@ -8,6 +8,9 @@ into BI, so their tokens hold only the semantic layer's query scope.
 A service account's tokens work the same way: its role caps them, and disabling it ends them. Only an admin makes
 those, on the service account's page.
 
+A grant to an MCP client through OAuth (oauth.py) is a token too, with a short-lived access token in place of the
+secret, so it acts and is capped the same way.
+
 A token can also be limited to some projects: it then sees and acts on nothing outside them. Otherwise it reaches
 every project, as people do.
 
@@ -175,7 +178,8 @@ def for_user(conn: Conn, user_id: int) -> list[dict[str, Any]]:
         "select t.*, t.expires_at is not null and t.expires_at <= now() as expired,"
         " array(select p.name from api_token_projects tp join projects p on p.id = tp.project_id"
         "   where tp.token_id = t.id order by lower(p.name)) as project_names"
-        " from api_tokens t where t.user_id = %s and t.revoked_at is null order by t.created_at desc",
+        " from api_tokens t where t.user_id = %s and t.revoked_at is null and t.oauth_client_id is null"
+        " order by t.created_at desc",
         (user_id,),
     ).fetchall()
 
@@ -184,7 +188,7 @@ def revoke(conn: Conn, user_id: int, token_id: int, actor_id: int | None = None)
     """Revoke one of `user_id`'s tokens. `actor_id` is who did, when that's an admin revoking a service account's."""
     row = conn.execute(
         "update api_tokens set revoked_at = now() where id = %s and user_id = %s and revoked_at is null"
-        " returning id, label",
+        " returning id, label, oauth_client_id",
         (token_id, user_id),
     ).fetchone()
     if row:
@@ -207,6 +211,9 @@ def authenticate(conn: Conn, header: str | None) -> Identity:
     now = datetime.now(UTC)
     if row is None or row["revoked_at"] is not None:
         raise TokenError("That token isn't valid. It may have been revoked.")
+    if row["access_expires_at"] is not None and row["access_expires_at"] <= now:
+        # An OAuth access token, which its client refreshes.
+        raise TokenError("That access token has expired.")
     if row["expires_at"] is not None and row["expires_at"] <= now:
         raise TokenError("That token has expired. Make a new one on your account page.")
     if row["disabled_at"] is not None:

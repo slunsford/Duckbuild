@@ -1,13 +1,8 @@
 {#- API tokens, for agents and apps to use the API and MCP server as their owner: a person, on the Account page, or a
 service account, on its page. Set token_action (where the form posts, and revokes under), token_intro, token_cap (why
 a token's scope is narrowed) and token_placeholder. #}
-{% from "_macros.html" import copy_button, copy_field, datetime, confirm_button %}
+{% from "_macros.html" import copy_button, copy_field, datetime, confirm_button, token_scope_field %}
 {% from "_macros.html" import project_choice with context %}
-{% set scope_hints = {
-  "read": "Sees settings, jobs, runs, logs and results",
-  "operate": "Also sees data diffs, and starts, cancels and pauses runs, jobs and schedules",
-  "admin": "Also changes jobs and environments",
-} %}
 {#- Viewers hold no control scope: their tokens only query metrics through the semantic layer. #}
 <section class="panel api-tokens" id="api-tokens">
   <header class="panel-header">
@@ -61,31 +56,7 @@ a token's scope is narrowed) and token_placeholder. #}
       <input id="token-label" name="label" maxlength="80" required value="{{ token_form.get('label', '') }}" placeholder="{{ token_placeholder }}">
       {% if token_errors.get('label') %}<p class="field-error">{{ token_errors.label }}</p>{% endif %}
     </div>
-    <div class="field {% if token_errors.get('control_scope') %}has-error{% endif %}">
-      <label for="token-scope">Scope</label>
-      {% if token_scopes %}
-      <select id="token-scope" name="control_scope">
-        {% for scope in token_scopes %}<option value="{{ scope }}" {% if token_form.get('control_scope') == scope %}selected{% endif %}>{{ scope|capitalize }}</option>{% endfor %}
-        <option value="" {% if token_form.get('control_scope') == '' %}selected{% endif %}>None</option>
-      </select>
-      <label class="check"><input type="checkbox" name="query" {% if token_form.get('query') %}checked{% endif %}> Query metrics</label>
-      {% else %}
-      {#- A viewer's token can only query metrics, so there's nothing to choose. #}
-      <input type="hidden" name="control_scope" value="">
-      <input type="hidden" name="query" value="on">
-      <input id="token-scope" value="Query Metrics" readonly>
-      {% endif %}
-      {% if token_errors.get('control_scope') %}<p class="field-error">{{ token_errors.control_scope }}</p>
-      {% elif token_scopes %}
-      <dl class="scope-hints">
-        {% for scope in token_scopes %}<dt>{{ scope|capitalize }}</dt><dd>{{ scope_hints[scope] }}</dd>{% endfor %}
-        <dt>None</dt><dd>Sees nothing of Duckbuild itself</dd>
-        <dt>Query metrics</dt><dd>Lists metrics and runs metric queries through the semantic layer. Separate from the rest: no other scope includes it</dd>
-      </dl>
-      {% else %}
-      <p class="field-hint">Lists metrics and runs metric queries through the semantic layer: all a viewer's token can do.</p>
-      {% endif %}
-    </div>
+    {{ token_scope_field(token_form, token_errors, token_scopes) }}
     <div class="field {% if token_errors.get('expires') %}has-error{% endif %}">
       <label for="token-expires">Expires</label>
       <select id="token-expires" name="expires">

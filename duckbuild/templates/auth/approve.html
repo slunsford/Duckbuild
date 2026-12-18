@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% from "_macros.html" import token_scope_field %}
+{% from "_macros.html" import project_choice with context %}
+{% block title %}{% if oauth_request %}Connect {{ oauth_request.client_name }}{% else %}Connect an App{% endif %}{% endblock %}
+{% block page_class %}page-narrow{% endblock %}
+{% block content %}
+<section class="auth-card oauth-approve">
+  {% if oauth_request %}
+  <h1>Connect {{ oauth_request.client_name }}</h1>
+  <p><strong>{{ oauth_request.client_name }}</strong> wants to use {{ instance.name }} as you, {{ user.email or user.display_name }}, and will be sent back to <strong>{{ destination }}</strong>.</p>
+  <form class="approve-form" method="post">
+    <input type="hidden" name="request" value="{{ secret }}">
+    {{ token_scope_field(token_form, token_errors, token_scopes) }}
+    {{ project_choice("Reaches", token_form, token_errors) }}
+    <div class="form-actions">
+      <button class="button button-primary" name="decision" value="approve">Approve</button>
+      <button class="button" name="decision" value="deny">Deny</button>
+    </div>
+  </form>
+  <p class="auth-help">Revoke it any time under Connected Apps on your <a href="/account#connected-apps">account page</a>.</p>
+  {% else %}
+  <h1>This Request Can't Be Used</h1>
+  <p>It expired or was already answered. Connect again from the app.</p>
+  {% endif %}
+</section>
+{% endblock %}

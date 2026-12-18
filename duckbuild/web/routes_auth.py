@@ -8,7 +8,7 @@ from typing import Annotated
 from fastapi import APIRouter, Form, Request, UploadFile
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
-from duckbuild import audit, auth, branding, oidc, passkeys, personal_tokens, push, tokens
+from duckbuild import audit, auth, branding, oauth, oidc, passkeys, personal_tokens, push, tokens
 from duckbuild.passkeys import CEREMONY_COOKIE, PasskeyError
 from duckbuild.web import routes_local
 from duckbuild.web.context import Ctx, NotFound, Operator, Public, Viewer
@@ -352,6 +352,7 @@ def _account_page(
         motherduck_form=motherduck_form or {"reach": "all", "projects": []},
         motherduck_errors=motherduck_errors or {},
         api_tokens=tokens.for_user(ctx.conn, ctx.user["id"]),
+        connected_apps=oauth.connected_apps(ctx.conn, ctx.user["id"]),
         push_devices=push.devices(ctx.conn, ctx.user["id"]),
         push_key=push.public_key(ctx.conn, ctx.settings),
         token_scopes=tokens.scopes_for(ctx.user["role"]),
@@ -396,9 +397,12 @@ async def create_token(ctx: Viewer) -> Response:
 @router.post("/account/tokens/{token_id}/revoke")
 def revoke_token(token_id: int, ctx: Viewer) -> Response:
     assert ctx.user is not None
-    if tokens.revoke(ctx.conn, ctx.user["id"], token_id) is None:
+    row = tokens.revoke(ctx.conn, ctx.user["id"], token_id)
+    if row is None:
         raise NotFound()
-    return RedirectResponse("/account#api-tokens", status_code=303)
+    return RedirectResponse(
+        "/account#connected-apps" if row["oauth_client_id"] else "/account#api-tokens", status_code=303
+    )
 
 
 # Their own MotherDuck tokens, for creating the databases they develop in.

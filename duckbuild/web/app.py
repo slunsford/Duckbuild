@@ -24,6 +24,7 @@ from duckbuild import (
     github,
     hosts,
     job_types,
+    oauth,
     oidc,
     reconcile,
     runs,
@@ -49,6 +50,7 @@ from duckbuild.web import (
     routes_github,
     routes_guides,
     routes_local,
+    routes_oauth,
     routes_palette,
     routes_portable,
     routes_projects,
@@ -72,9 +74,9 @@ log = logging.getLogger(__name__)
 
 PACKAGE = Path(str(resources.files("duckbuild")))
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
-# Paths that authenticate each request themselves, without the session cookie: GitHub's signed webhooks, and
-# the API and MCP server's bearer tokens.
-TOKEN_PATHS = ("/webhooks/", "/api/", mcp_server.PATH)
+# Paths that authenticate each request themselves, without the session cookie: GitHub's signed webhooks, the API
+# and MCP server's bearer tokens, and the OAuth endpoints MCP clients call.
+TOKEN_PATHS = ("/webhooks/", "/api/", mcp_server.PATH, *oauth.CLIENT_PATHS)
 # Where Caddy asks whether a host is one the instance moved from. Only Caddy reaches it, on the internal network.
 OLD_HOST_PATH = "/internal/old-host"
 
@@ -229,6 +231,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(routes_reference.router)
     # The exact path, so a client posting to /mcp isn't redirected to /mcp/.
     app.router.routes.append(Route(mcp_server.PATH, mcp_app, methods=["GET", "POST", "DELETE"]))
+    app.router.routes.extend(oauth.routes(app.state))
+    app.include_router(routes_oauth.router)
     app.include_router(routes_auth.router)
     app.include_router(routes_push.router)
     app.include_router(routes_sign_in.router)
