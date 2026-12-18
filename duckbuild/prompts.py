@@ -90,14 +90,11 @@ def for_run(conn: Conn, run_id: int, base_url: str, *, full: bool = True) -> str
         return None
     failure = what_failed(conn, run_id, run["error"])
     where = f"{run['project_name']} › {run['environment_name']}"
-    what = (
-        f"Run #{run['number']} of the job {run['job_name']}" if run["job_name"] else f"Run #{run['number']}"
-    )
-    how = f"failed with exit code {run['exit_code']}" if run["exit_code"] else "failed"
+    job = f" of the job {run['job_name']}" if run["job_name"] else ""
+    how = f" It exited with code {run['exit_code']}." if run["exit_code"] else ""
     out = [
-        "Fix a failed dbt run.",
+        f"Fix the failed dbt run #{run['number']}{job} in {where}.{how}",
         "",
-        f"{what} in {where} {how}.",
         f"Run page: {base_url}{runs.path(run['project_slug'], run['number'])}",
         *_repository(run["repo_url"], run["dbt_project_dir"]),
     ]
@@ -175,19 +172,19 @@ def for_flight_run(conn: Conn, flight_run_id: int, base_url: str, *, full: bool 
         )
     else:
         page = f"/runs/flights/{run['id']}"
-    label = f"Run #{run['run_number']}" if run["run_number"] else "A run"
+    label = f"run #{run['run_number']}" if run["run_number"] else "run"
     how = {
-        "interrupted": "was interrupted: it ended without an exit code, so something outside the flight stopped it,"
-        " such as its time limit or running out of memory",
-        "error": "couldn't start",
-    }.get(run["status"], f"failed with exit code {run['exit_code']}" if run["exit_code"] else "failed")
+        "interrupted": " It was interrupted: it ended without an exit code, so something outside the flight stopped"
+        " it, such as its time limit or running out of memory.",
+        "error": " It couldn't start.",
+    }.get(run["status"], f" It exited with code {run['exit_code']}." if run["exit_code"] else "")
     source = run["path"] or f"the flight named {run['name']} under {run['flights_dir']}"
     out = [
-        "Fix a failed MotherDuck flight.",
+        f"Fix the failed flight {label} of {run['name']} in {run['project_name']}"
+        f" › {run['environment_name']}"
+        + (f", for pull request #{run['pr_number']}" if run["pr_number"] else "")
+        + f".{how}",
         "",
-        f"{label} of the flight {run['name']} in {run['project_name']} › {run['environment_name']}"
-        + (f", for pull request #{run['pr_number']}," if run["pr_number"] else "")
-        + f" {how}.",
         f"Run page: {base_url}{page}",
     ]
     if run["run_number"] and run["motherduck_flight_id"]:

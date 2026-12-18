@@ -24,7 +24,10 @@ def test_a_failed_runs_page_copies_everything_to_start_debugging(admin, worker, 
     n = number(sql, failed)
     prompt = prompts.for_run(sql, failed, BASE)
     assert prompt is not None
-    assert f"Run #{n} of the job Nightly in Main › Staging failed with exit code 1." in prompt
+    assert (
+        f"Fix the failed dbt run #{n} of the job Nightly in Main › Staging. It exited with code 1.\n\n"
+        in prompt
+    )
     assert f"Run page: {BASE}/main/runs/{n}" in prompt
     assert "Failed step: 1 of 1, dbt build" in prompt
     assert "- model.analytics.orders (error)" in prompt
@@ -46,7 +49,7 @@ def test_a_failure_alert_carries_a_short_prompt(worker, sql, repo, job):  # noqa
     assert "With the acme-data MCP server's tools: get_run_results" in sent["body"]
     n = number(sql, run_id)
     # Without the log or SQL, but saying where to find them.
-    assert "Debug Prompt\n\nFix a failed dbt run." in sent["body"]
+    assert f"Debug Prompt\n\nFix the failed dbt run #{n} of the job Nightly" in sent["body"]
     assert "- model.analytics.orders (error)" in sent["body"]
     assert f'get_run_results (project "main", run {n}, and name for one node)' in sent["body"]
     assert "The end of the log" not in sent["body"]
@@ -73,7 +76,9 @@ def test_a_failed_flight_run_has_a_prompt_on_its_page(admin, sql, keys):
     ).fetchone()["id"]
     prompt = prompts.for_flight_run(sql, failed, BASE)
     assert prompt is not None
-    assert "Run #4 of the flight orders in Main › " in prompt and "failed with exit code 1." in prompt
+    assert (
+        "Fix the failed flight run #4 of orders in Main › " in prompt and "It exited with code 1." in prompt
+    )
     assert f"Run page: {BASE}/main/{env}/flights/orders/runs/{failed}" in prompt
     assert "Source: flights/orders/main.py" in prompt
     assert "KeyError: 'id'" in prompt and f"get_flight_run (flight_run_id {failed})" in prompt

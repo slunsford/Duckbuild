@@ -137,9 +137,8 @@ def test_message(conn: Conn, base_url: str) -> mail.Message:
         note="You won't get another email for this job until it succeeds again.",
         prompt="\n".join(
             [
-                "Fix a failed dbt run.",
+                f"Fix the failed dbt run #128 of the job {where}. It exited with code 1.",
                 "",
-                f"Run #128 of the job {where} failed with exit code 1.",
                 f"Run page: {base_url}/admin/email",
                 "Commit: 3f2a9c1e8b7d on main",
                 "Failed step: 2 of 2, dbt build --select tag:nightly",
