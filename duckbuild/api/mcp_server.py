@@ -17,6 +17,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import (
     CallToolRequestParams,
     CallToolResult,
+    Icon,
     ListToolsResult,
     PaginatedRequestParams,
     TextContent,
@@ -26,7 +27,7 @@ from mcp.types import (
 from starlette.requests import Request
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from duckbuild import branding, oauth, tokens
+from duckbuild import branding, oauth, tokens, updates
 from duckbuild.api import registry
 from duckbuild.api import tools as _tools  # noqa: F401  (registers the tools)
 from duckbuild.api.http import unauthorized
@@ -127,6 +128,7 @@ class BearerAuth:
         self.app = app
         self.app_state = app_state
         self.server = server
+        self.about: dict[str, Any] | None = None
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -134,14 +136,20 @@ class BearerAuth:
             return
         request = Request(scope)
 
-        def check() -> tuple[tokens.Identity, str]:
+        def check() -> tuple[tokens.Identity, dict[str, Any]]:
             with self.app_state.pool.connection() as conn:
-                return tokens.authenticate(
-                    conn, request.headers.get("authorization")
-                ), branding.instance_name(conn)
+                identity = tokens.authenticate(conn, request.headers.get("authorization"))
+                instance = conn.execute(
+                    "select name, icon_version, built_in_icon, update_running_version from instance"
+                ).fetchone()
+                return identity, instance or {
+                    "name": "Duckbuild",
+                    "icon_version": None,
+                    "built_in_icon": None,
+                }
 
         try:
-            identity, name = await anyio.to_thread.run_sync(check)
+            identity, instance = await anyio.to_thread.run_sync(check)
         except tokens.TokenError as e:
             sent = bool(request.headers.get("authorization"))
             challenge = (', error="invalid_token"' if sent else "") + (
@@ -149,10 +157,33 @@ class BearerAuth:
             )
             await unauthorized(str(e), challenge)(scope, receive, send)
             return
-        # One instance, one name, so every request sets the same: the handshake reads them from the server.
-        if self.server.name != name:
-            self.server.name = name
-            self.server.instructions = instructions(name)
+        name = instance["name"]
+        # One instance, one identity, so every request sets the same: the handshake reads it from the server.
+        about = server_info(self.app_state.settings, instance)
+        if about != self.about:
+            self.about = about
+            for key, value in about.items():
+                setattr(self.server, key, value)
             # The SDK keeps the serverInfo it stamps on newer protocol results, as if a server's name never changed.
             self.server.__dict__.pop("_server_info_stamp_source", None)
         await self.app({**scope, IDENTITY: identity, APP_NAME: name}, receive, send)
+
+
+def server_info(settings: Settings, instance: dict[str, Any]) -> dict[str, Any]:
+    """What the handshake says about this server: the slug `claude mcp add` uses as its name, the instance's own name
+    as its title, its icon, its address and the version it runs."""
+    base = settings.base_url.rstrip("/")
+    return {
+        "name": branding.server_slug(instance["name"]),
+        "title": instance["name"],
+        "instructions": instructions(instance["name"]),
+        "version": instance.get("update_running_version")
+        or updates.describe(settings.version, settings.revision),
+        "website_url": base + "/",
+        "icons": [
+            Icon(
+                src=base + branding.icon_url(instance, file), mime_type="image/png", sizes=[f"{side}x{side}"]
+            )
+            for file, side in (("icon-192.png", 192), ("icon-512.png", 512))
+        ],
+    }

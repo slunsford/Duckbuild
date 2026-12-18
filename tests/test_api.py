@@ -1152,7 +1152,12 @@ def test_agents_know_the_instance_by_its_name(app, admin, sql):
         return (client.server_info, client.instructions), tools, guide
 
     hello, tools, guide = mcp(app, token, look)
-    assert hello[0].name == "Acme Data"
+    about = hello[0]
+    assert about.name == "acme-data" and about.title == "Acme Data"
+    assert about.website_url and about.website_url.endswith("/") and about.version
+    assert about.icons and [i.sizes for i in about.icons] == [["192x192"], ["512x512"]]
+    icon = agent(app, token).get(about.icons[0].src.removeprefix(about.website_url.rstrip("/")))
+    assert icon.status_code == 200 and icon.headers["content-type"] == "image/png"
     assert hello[1].startswith("Acme Data runs dbt on MotherDuck with Duckbuild.")
     assert tools["get_flights_guide"].description.startswith("What Acme Data reads from a flight")
     assert (
@@ -1172,4 +1177,8 @@ def test_agents_know_the_instance_by_its_name(app, admin, sql):
     # Renamed again, the server follows at once.
     sql.execute("update instance set name = 'Duckbuild'")
     hello, _, _ = mcp(app, token, look)
-    assert hello[0].name == "Duckbuild" and hello[1].startswith("Duckbuild runs dbt on MotherDuck.")
+    assert (
+        hello[0].name == "duckbuild"
+        and hello[0].title == "Duckbuild"
+        and hello[1].startswith("Duckbuild runs dbt on MotherDuck.")
+    )
