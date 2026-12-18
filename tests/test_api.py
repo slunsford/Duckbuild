@@ -1152,10 +1152,7 @@ def test_agents_know_the_instance_by_its_name(app, admin, sql):
         ).text
     )
     assert "claude mcp add --scope user --transport http acme-data " in page
-    assert "claude mcp add --scope project --transport http acme-data " in page
-    assert (
-        "'Authorization: Bearer ${ACME_DATA_TOKEN}'" in page and "export ACME_DATA_TOKEN=duckbuild_" in page
-    )
+    assert "claude mcp add --transport http acme-data " in page and "--scope project" not in page
 
     async def look(client):
         tools = {t.name: t for t in (await client.list_tools()).tools}

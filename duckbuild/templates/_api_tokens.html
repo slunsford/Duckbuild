@@ -17,20 +17,15 @@ a token's scope is narrowed) and token_placeholder. #}
     <p><strong>{{ new_token.label }}</strong> is ready. Copy it now: it isn't shown again.</p>
     {{ copy_field(new_token.secret, "API Token", "Copy Token") }}
     {%- set server = mcp_server_name(instance.name) %}
-    {%- set variable = server | upper | replace("-", "_") ~ "_TOKEN" %}
-    <p class="field-hint">To add {{ instance.name }} to Claude Code for you, in every project:</p>
+    <p class="field-hint">To add {{ instance.name }} to Claude Code, run this in the project:</p>
+    <div class="code-block" data-copy-scope>
+      <div class="code-actions">{{ copy_button("Copy Command", "pre") }}</div>
+      <pre><code>claude mcp add --transport http {{ server }} {{ ctx.settings.base_url }}/mcp --header "Authorization: Bearer {{ new_token.secret }}"</code></pre>
+    </div>
+    <p class="field-hint">Or for every project:</p>
     <div class="code-block" data-copy-scope>
       <div class="code-actions">{{ copy_button("Copy Command", "pre") }}</div>
       <pre><code>claude mcp add --scope user --transport http {{ server }} {{ ctx.settings.base_url }}/mcp --header "Authorization: Bearer {{ new_token.secret }}"</code></pre>
-    </div>
-    <p class="field-hint">Or for one project, in its shared <code>.mcp.json</code>, which reads each person's token from <code>{{ variable }}</code>:</p>
-    <div class="code-block" data-copy-scope>
-      <div class="code-actions">{{ copy_button("Copy Command", "pre") }}</div>
-      <pre><code>claude mcp add --scope project --transport http {{ server }} {{ ctx.settings.base_url }}/mcp --header 'Authorization: Bearer ${{ '{' }}{{ variable }}}'</code></pre>
-    </div>
-    <div class="code-block" data-copy-scope>
-      <div class="code-actions">{{ copy_button("Copy Command", "pre") }}</div>
-      <pre><code>export {{ variable }}={{ new_token.secret }}</code></pre>
     </div>
     <p class="field-hint">Or call the JSON API, with the token in an <code>Authorization: Bearer</code> header:</p>
     <dl class="api-endpoints">
