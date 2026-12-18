@@ -1,5 +1,6 @@
 """The API and MCP server: tokens, scopes, the tools, and the MCP protocol on top."""
 
+import html
 import re
 import threading
 from datetime import UTC, datetime, timedelta
@@ -1145,6 +1146,16 @@ def test_agents_know_the_instance_by_its_name(app, admin, sql):
     browser, _ = admin
     sql.execute("update instance set name = 'Acme Data'")
     token = make_token(browser)
+    page = html.unescape(
+        browser.post(
+            "/account/tokens", data={"label": "Laptop", "control_scope": "read", "expires": "90"}
+        ).text
+    )
+    assert "claude mcp add --scope user --transport http acme-data " in page
+    assert "claude mcp add --scope project --transport http acme-data " in page
+    assert (
+        "'Authorization: Bearer ${ACME_DATA_TOKEN}'" in page and "export ACME_DATA_TOKEN=duckbuild_" in page
+    )
 
     async def look(client):
         tools = {t.name: t for t in (await client.list_tools()).tools}
