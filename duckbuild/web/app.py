@@ -196,6 +196,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.templates.env.filters["github_check"] = checks.github_state
     app.state.templates.env.globals["commit_url"] = github.commit_url
     app.state.templates.env.globals["icon_url"] = branding.icon_url
+    app.state.templates.env.globals["mcp_server_name"] = branding.server_slug
     app.state.templates.env.globals["reconcile_alter_url"] = reconcile.alter_url
     app.state.templates.env.globals["og_image_url"] = branding.og_image_url
     app.state.templates.env.globals["env_url"] = _env_url

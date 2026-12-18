@@ -515,6 +515,7 @@ def test_the_updates_page_shows_an_available_update_and_starts_it(admin, sql, up
     up.tick(NOON)
     page = browser.get("/admin/updates").text
     assert "Install main · <code>2222222</code>" in page
+    assert "Duckbuild main · <code>1111111</code>" in page and "Duckbuild main · <code>2222222</code>" in page
     browser.post("/admin/updates/install")
     assert instance(sql)["update_install_requested_at"] is not None
     up.tick(NOON)

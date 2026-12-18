@@ -206,6 +206,6 @@ Leave a blank line inside each `<div>`, as with `<details>`, so its Markdown is 
 
 ## What's Removed
 
-Pages are shown to people signed in to Duckbuild, so anything that could run is removed when the docs are built: scripts, `<style>` elements, event handlers such as `onclick`, `javascript:` links, forms, frames, embedded objects and inline `<svg>`. Inline `style` attributes keep only colors, spacing, borders, sizes and simple grid or flex layout.
+Pages are shown to people signed in to {{app}}, so anything that could run is removed when the docs are built: scripts, `<style>` elements, event handlers such as `onclick`, `javascript:` links, forms, frames, embedded objects and inline `<svg>`. Inline `style` attributes keep only colors, spacing, borders, sizes and simple grid or flex layout.
 
 Use the classes on this page rather than inline styles, so pages match the app and its dark theme.

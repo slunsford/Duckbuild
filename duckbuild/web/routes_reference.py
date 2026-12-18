@@ -5,7 +5,7 @@ from fastapi import APIRouter
 from fastapi.responses import Response
 from markupsafe import Markup
 
-from duckbuild import tokens
+from duckbuild import branding, tokens
 from duckbuild.api import reference
 from duckbuild.api import tools as _tools  # noqa: F401  (registers the tools)
 from duckbuild.api.mcp_server import PATH as MCP_PATH
@@ -20,12 +20,16 @@ def api_reference(ctx: Viewer) -> Response:
     assert ctx.user is not None
     base = ctx.settings.base_url
     mcp_url, api_url = f"{base}{MCP_PATH}", f"{base}/api/v1"
-    data = reference.build(base)
+    name = ctx.instance["name"]
+    data = branding.named(reference.build(base), name)
     return ctx.render(
         "api_reference.html",
         # Anyone can make a token that queries metrics; the role caps the rest.
         my_scopes=["query", *tokens.scopes_for(ctx.user["role"])],
-        markdown=reference.markdown(data, mcp_url=mcp_url, api_url=api_url),
+        markdown=branding.named(
+            reference.markdown(data, mcp_url=mcp_url, api_url=api_url, server=branding.server_slug(name)),
+            name,
+        ),
         mcp_url=mcp_url,
         api_url=api_url,
         **data,
@@ -34,7 +38,7 @@ def api_reference(ctx: Viewer) -> Response:
 
 @router.get("/writing-pages")
 def writing_pages(ctx: Operator) -> Response:
-    text = content.pages_guide()
+    text = branding.named(content.pages_guide(), ctx.instance["name"])
     _, body = content.front_matter(text)
     html, contents = content.anchor_headings(content.markdown(body))
     return ctx.render(

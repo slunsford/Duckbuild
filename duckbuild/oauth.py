@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 
 import anyio
 from mcp.server.auth.handlers.authorize import AuthorizationHandler
-from mcp.server.auth.handlers.metadata import MetadataHandler, ProtectedResourceMetadataHandler
+from mcp.server.auth.handlers.metadata import MetadataHandler
 from mcp.server.auth.handlers.register import RegistrationHandler
 from mcp.server.auth.handlers.token import TokenHandler
 from mcp.server.auth.middleware.client_auth import AuthenticationError, ClientAuthenticator
@@ -42,7 +42,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route, request_response
 from starlette.types import ASGIApp
 
-from duckbuild import audit, auth, tokens
+from duckbuild import audit, auth, branding, tokens
 from duckbuild.db import Conn
 from duckbuild.settings import Settings
 
@@ -531,20 +531,32 @@ def routes(app_state: Any) -> list[Route]:
         code_challenge_methods_supported=["S256"],
         service_documentation=base + "/api",
     )
-    protected = ProtectedResourceMetadata(
-        resource=resource(settings),
-        authorization_servers=[base],
-        scopes_supported=list(SCOPES),
-        resource_name="Duckbuild",
-        resource_documentation=base + "/api",
-    )
+
+    async def protected(request: Request) -> Response:
+        """The protected resource metadata, under the instance's name, which clients show while connecting."""
+
+        def name() -> str:
+            with app_state.pool.connection() as conn:
+                return branding.instance_name(conn)
+
+        metadata = ProtectedResourceMetadata(
+            resource=resource(settings),
+            authorization_servers=[base],
+            scopes_supported=list(SCOPES),
+            resource_name=await anyio.to_thread.run_sync(name),
+            resource_documentation=base + "/api",
+        )
+        return JSONResponse(
+            metadata.model_dump(mode="json", exclude_none=True), headers={"Cache-Control": "no-cache"}
+        )
+
     registration = RegistrationHandler(
         provider,
         ClientRegistrationOptions(enabled=True, valid_scopes=list(SCOPES), default_scopes=list(SCOPES)),
     )
     read = ["GET", "OPTIONS"]
     post = ["POST", "OPTIONS"]
-    resource_doc = _for_clients(request_response(ProtectedResourceMetadataHandler(protected).handle), read)
+    resource_doc = _for_clients(request_response(protected), read)
     return [
         Route(
             SERVER_METADATA_PATH,

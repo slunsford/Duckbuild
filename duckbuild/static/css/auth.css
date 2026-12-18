@@ -173,17 +173,6 @@
     border-radius: var(--radius);
     p { margin: 0; }
     .field-hint { margin-top: 0.25rem; }
-    pre {
-      margin: 0;
-      /* Clear of the copy button in the block's corner. */
-      padding: 0.75rem 3.25rem 0.75rem 1rem;
-      overflow-x: auto;
-      font-size: 0.8rem;
-      line-height: 1.5;
-      color: var(--log-fg);
-      background: var(--log-bg);
-      border-radius: var(--radius);
-    }
   }
 
   .data-table { margin-bottom: 1.25rem; }
@@ -210,6 +199,19 @@
   color: var(--text-muted);
   dt { font-weight: 500; color: var(--text); }
   dd { margin: 0; }
+}
+
+/* The command to copy with a new API token, `claude mcp add`. */
+.api-tokens .new-token pre {
+  margin: 0;
+  /* Clear of the copy button in the block's corner. */
+  padding: 0.75rem 3.25rem 0.75rem 1rem;
+  overflow-x: auto;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: var(--log-fg);
+  background: var(--log-bg);
+  border-radius: var(--radius);
 }
 
 /* Connected apps on the account page: the address to add as a connector, then the apps approved. */

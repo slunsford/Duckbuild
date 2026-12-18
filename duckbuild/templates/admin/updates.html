@@ -16,7 +16,7 @@
   <h2>Version</h2>
   <dl class="details">
     <dt>Running</dt>
-    <dd>{{ build(running or i.update_running_version or "A development build") }}</dd>
+    <dd>{% if running or i.update_running_version %}Duckbuild {{ build(running or i.update_running_version) }}{% else %}A development build of Duckbuild{% endif %}</dd>
     {% if i.update_image %}
     <dt>Image</dt>
     <dd><code>{{ i.update_image }}</code></dd>
@@ -37,7 +37,7 @@
     {% endif %}
     {% if available %}
     <dt>Available</dt>
-    <dd><span class="status status-type"><span>{{ build(i.update_available_version) }}</span></span></dd>
+    <dd><span class="status status-type"><span>Duckbuild {{ build(i.update_available_version) }}</span></span></dd>
     {% elif i.update_checked_at and not i.update_check_error %}
     <dt>Available</dt>
     <dd>Up to date</dd>

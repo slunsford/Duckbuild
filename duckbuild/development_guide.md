@@ -1,10 +1,10 @@
 # Developing a Project
 
-Duckbuild runs a dbt project on MotherDuck: it deploys and runs the project's flights, builds its models, publishes its guides and dives, and serves its docs. This guide covers how a repository and its work fit Duckbuild. `get_development_guide` returns it with the project's own settings and anything in them that needs fixing.
+{{app}} runs a dbt project on MotherDuck: it deploys and runs the project's flights, builds its models, publishes its guides and dives, and serves its docs. This guide covers how a repository and its work fit {{app}}. `get_development_guide` returns it with the project's own settings and anything in them that needs fixing.
 
 ## Settings and Code
 
-The repository holds code only: the dbt project, flights, guides, dives and docs pages. Everything else is set in Duckbuild, by an admin in the UI or with the admin tools: environments, their databases and connections, jobs and their steps, schedules, local development targets and secrets. There's no Duckbuild config file in the repository, so don't add one, and don't put database names or tokens in code.
+The repository holds code only: the dbt project, flights, guides, dives and docs pages. Everything else is set in {{app}}, by an admin in the UI or with the admin tools: environments, their databases and connections, jobs and their steps, schedules, local development targets and secrets. There's no {{app}} config file in the repository, so don't add one, and don't put database names or tokens in code.
 
 ## The Repository
 
@@ -57,7 +57,7 @@ A flight under development writes to your own database: set its database config 
 
 ## Job Steps
 
-A job is a list of steps that all work from one checkout of one commit: dbt commands, typed as they would be after `dbt`, and `check flights`, `deploy flights`, `run flights`, `publish guides` and `publish dives`. Duckbuild sets the project directory, profile, target, log and target paths, and `--state` and `--defer`, so a step never sets them. A project with `packages.yml` or `dependencies.yml` gets `dbt deps` first on its own.
+A job is a list of steps that all work from one checkout of one commit: dbt commands, typed as they would be after `dbt`, and `check flights`, `deploy flights`, `run flights`, `publish guides` and `publish dives`. {{app}} sets the project directory, profile, target, log and target paths, and `--state` and `--defer`, so a step never sets them. A project with `packages.yml` or `dependencies.yml` gets `dbt deps` first on its own.
 
 ## Pull Requests
 

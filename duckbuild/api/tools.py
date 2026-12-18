@@ -16,6 +16,7 @@ from starlette.datastructures import FormData, UploadFile
 
 from duckbuild import (
     alerts,
+    branding,
     cadence,
     checks,
     ci,
@@ -198,56 +199,56 @@ def _limit(call: Call) -> int:
     idempotent=True,
 )
 def get_pages_guide(call: Call) -> dict[str, Any]:
-    return {"guide": docs_content.pages_guide()}
+    return {"guide": branding.named(docs_content.pages_guide(), branding.instance_name(call.conn))}
 
 
 @tool(
     "get_flights_guide",
     "read",
     "Get the Guide to Writing Flights",
-    "What Duckbuild reads from a flight in the repository: its files and flight.metadata.json, the config key that"
+    "What {{app}} reads from a flight in the repository: its files and flight.metadata.json, the config key that"
     " names its database, pull request runs, and the @flight-run lines that say which tables it loaded and how"
     " many rows, which decide what a job building what landed builds. Read it before writing or changing a flight.",
     read_only=True,
     idempotent=True,
 )
 def get_flights_guide(call: Call) -> dict[str, Any]:
-    return {"guide": flights_module.guide()}
+    return {"guide": branding.named(flights_module.guide(), branding.instance_name(call.conn))}
 
 
 @tool(
     "get_guides_guide",
     "read",
     "Get the Guide to Writing MotherDuck Guides",
-    "What Duckbuild reads from a MotherDuck guide in the repository, as Markdown: files and topics, front matter,"
+    "What {{app}} reads from a MotherDuck guide in the repository, as Markdown: files and topics, front matter,"
     " references, [[title]] mentions, and how they're checked, published and previewed in pull requests. Read it"
     " before writing or changing a file in a project's guides directory.",
     read_only=True,
     idempotent=True,
 )
 def get_guides_guide(call: Call) -> dict[str, Any]:
-    return {"guide": development.guides_guide()}
+    return {"guide": branding.named(development.guides_guide(), branding.instance_name(call.conn))}
 
 
 @tool(
     "get_dives_guide",
     "read",
     "Get the Guide to Writing Dives",
-    "What Duckbuild reads from a MotherDuck dive in the repository, as Markdown: its folder, dive.metadata.json,"
+    "What {{app}} reads from a MotherDuck dive in the repository, as Markdown: its folder, dive.metadata.json,"
     " REQUIRED_DATABASES, how its queries are checked, and how it's published and previewed in pull requests. Read"
     " it before writing or changing a dive in a project's dives directory.",
     read_only=True,
     idempotent=True,
 )
 def get_dives_guide(call: Call) -> dict[str, Any]:
-    return {"guide": development.dives_guide()}
+    return {"guide": branding.named(development.dives_guide(), branding.instance_name(call.conn))}
 
 
 @tool(
     "get_development_guide",
     "read",
     "Get the Guide to Developing a Project",
-    "How a dbt repository and its work fit Duckbuild, as Markdown: what's code and what's settings, the repository's"
+    "How a dbt repository and its work fit {{app}}, as Markdown: what's code and what's settings, the repository's"
     " directories, how sources name raw data, developing locally, job steps, pull requests, merges and releases."
     " With it, the project's own settings the work depends on (directories, each environment's databases and source"
     " name, jobs and their steps, local targets) and warnings about settings that stop that workflow working, each"
@@ -316,7 +317,7 @@ def get_development_guide(call: Call) -> dict[str, Any]:
             if found
             else {}
         ),
-        "guide": development.guide(),
+        "guide": branding.named(development.guide(), branding.instance_name(call.conn)),
     }
 
 
@@ -1340,7 +1341,7 @@ def run_job(call: Call) -> dict[str, Any]:
     "Queue one dbt command (e.g. `dbt build --select my_model+`), or flights by name (e.g. `flight orders+`), to run"
     " once in an environment without a job. A + after a flight builds everything downstream of what it loaded once the"
     " flights have run; without one, the flights only run. A dbt command builds what the environment follows, waits in"
-    " its queue like any other run and writes to MotherDuck as the environment's MotherDuck account. Duckbuild sets the"
+    " its queue like any other run and writes to MotherDuck as the environment's MotherDuck account. {{app}} sets the"
     " project, profile and target, and --state and --defer to the environment's last build when the command compares"
     " with it, as state:modified does. Returns the run's number; follow it with get_run.",
     {
@@ -1903,7 +1904,7 @@ ENVIRONMENT_CHANGES = {
     "flight_check_minutes": {
         "type": "integer",
         "description": "With a raw database: how often, in minutes (1 to 1,440), to look for flight runs started"
-        " outside Duckbuild while none is going. Each look wakes the account's duckling.",
+        " outside {{app}} while none is going. Each look wakes the account's duckling.",
     },
 }
 
@@ -2346,7 +2347,7 @@ def delete_job(call: Call) -> dict[str, Any]:
     "delete_environment",
     "admin",
     "Delete an Environment",
-    "Delete an environment from Duckbuild, with its jobs, runs and history there. Only Duckbuild's record goes: its"
+    "Delete an environment from {{app}}, with its jobs, runs and history there. Only {{app}}'s record goes: its"
     " databases, shares, flights, guides and dives in MotherDuck are left alone, and its connection stays."
     " confirm must be the environment's slug.",
     {
@@ -2373,8 +2374,8 @@ def delete_environment(call: Call) -> dict[str, Any]:
     "delete_project",
     "admin",
     "Delete a Project",
-    "Delete a project from Duckbuild once it has no environments (delete_environment removes them). Only"
-    " Duckbuild's record goes: the repository and MotherDuck are left alone. confirm must be the project's slug.",
+    "Delete a project from {{app}} once it has no environments (delete_environment removes them). Only"
+    " {{app}}'s record goes: the repository and MotherDuck are left alone. confirm must be the project's slug.",
     {
         "project": PROJECT | {"description": "The project's slug."},
         "confirm": {"type": "string", "description": "The project's slug again.", "examples": ["analytics"]},
@@ -2404,7 +2405,7 @@ def delete_project(call: Call) -> dict[str, Any]:
     "delete_connection",
     "admin",
     "Delete a Connection",
-    "Delete a connection that no environment and no project's semantic layer uses, with the token Duckbuild keeps"
+    "Delete a connection that no environment and no project's semantic layer uses, with the token {{app}} keeps"
     " for it. The MotherDuck account and its tokens there are left alone. confirm must be the connection's name."
     " A token limited to some projects can't delete one, since connections are shared across projects.",
     {
@@ -2574,7 +2575,7 @@ FLIGHT = {
 }
 FLIGHT_RUN_ID = {
     "type": "integer",
-    "description": "Duckbuild's id for a flight run, from list_flight_runs or run_flight.",
+    "description": "{{app}}'s id for a flight run, from list_flight_runs or run_flight.",
     "examples": [88],
 }
 
@@ -2694,7 +2695,7 @@ def list_flights(call: Call) -> dict[str, Any]:
     "list_flight_runs",
     "read",
     "List a Flight's Runs",
-    "A flight's runs in MotherDuck, newest first, as Duckbuild last read them (about once a minute, more often"
+    "A flight's runs in MotherDuck, newest first, as {{app}} last read them (about once a minute, more often"
     " while one is going). With pull_request, the finished runs its CI jobs made of the flight instead.",
     {
         "project": PROJECT,
@@ -2965,7 +2966,7 @@ def refresh_docs(call: Call) -> dict[str, Any]:
     "operate",
     "Run a Flight",
     "Start a run of a flight in MotherDuck now. It runs as the environment's MotherDuck account, with the flight's"
-    " own settings and secrets. Returns Duckbuild's id for the run; follow it with get_flight_run.",
+    " own settings and secrets. Returns {{app}}'s id for the run; follow it with get_flight_run.",
     {"project": PROJECT, "environment": ENVIRONMENT, "flight": FLIGHT},
     ("environment", "flight"),
     read_only=False,
@@ -3128,7 +3129,7 @@ def _flight_schedule_result(
     "set_flight_schedule",
     "operate",
     "Set a Flight's Schedule",
-    "Set a flight's own schedule: its cron in MotherDuck, which starts it without Duckbuild. A flight has one, in UTC,"
+    "Set a flight's own schedule: its cron in MotherDuck, which starts it without {{app}}. A flight has one, in UTC,"
     " so this replaces what it had; one that's paused stays paused. To run a flight in another time zone, on several"
     " schedules, around blackout windows or before a build, use a job with a `run flights` step instead (create_job).",
     {

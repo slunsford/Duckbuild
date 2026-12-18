@@ -17,7 +17,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-from duckbuild import tokens
+from duckbuild import branding, tokens
 from duckbuild.api import registry
 from duckbuild.api import tools as _tools  # noqa: F401  (registers the tools)
 
@@ -166,6 +166,11 @@ def identify(request: Request) -> tokens.Identity:
         return tokens.authenticate(conn, request.headers.get("authorization"))
 
 
+def app_name(request: Request) -> str:
+    with request.app.state.pool.connection() as conn:
+        return branding.instance_name(conn)
+
+
 def typed(tool: registry.Tool, name: str, raw: str) -> Any:
     """A path or query value as the type the tool's argument takes. Raises ToolError if it isn't one."""
     kind = (tool.properties.get(name) or {}).get("type")
@@ -211,6 +216,7 @@ async def list_routes(request: Request) -> JSONResponse:
     except tokens.TokenError as e:
         return unauthorized(str(e))
     allowed = {t.name for t in registry.available(identity)}
+    name = await run_in_threadpool(app_name, request)
     return JSONResponse(
         {
             "version": VERSION,
@@ -219,7 +225,7 @@ async def list_routes(request: Request) -> JSONResponse:
                 "owner": identity.user["email"] or identity.user["display_name"],
                 "scopes": identity.scopes,
             },
-            "routes": [describe(r) for r in ROUTES if r.tool in allowed],
+            "routes": [branding.named(describe(r), name) for r in ROUTES if r.tool in allowed],
         }
     )
 

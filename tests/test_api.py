@@ -1139,3 +1139,37 @@ def test_an_environment_that_builds_elsewhere_forgets_its_last_build(app, admin,
 
     assert remembered(lambda: rename(name="Another", username="other_sa"))
     assert not remembered(lambda: rename(name="Another", username="new_sa"))
+
+
+def test_agents_know_the_instance_by_its_name(app, admin, sql):
+    browser, _ = admin
+    sql.execute("update instance set name = 'Acme Data'")
+    token = make_token(browser)
+
+    async def look(client):
+        tools = {t.name: t for t in (await client.list_tools()).tools}
+        guide = await client.call_tool("get_flights_guide", {})
+        return (client.server_info, client.instructions), tools, guide
+
+    hello, tools, guide = mcp(app, token, look)
+    assert hello[0].name == "Acme Data"
+    assert hello[1].startswith("Acme Data runs dbt on MotherDuck with Duckbuild.")
+    assert tools["get_flights_guide"].description.startswith("What Acme Data reads from a flight")
+    assert (
+        "{{app}}" not in guide.structured_content["guide"]
+        and "Acme Data" in guide.structured_content["guide"]
+    )
+    # The product keeps its own name where it's meant.
+    assert "new version of Duckbuild" in tools["get_updates"].description
+
+    routes = agent(app, token).get("/api/v1").json()["routes"]
+    assert not any("{{app}}" in str(r) for r in routes)
+    reference = browser.get("/api").text
+    assert "{{app}}" not in reference and "What Acme Data reads" in reference
+    resource = agent(app, token).get("/.well-known/oauth-protected-resource/mcp").json()
+    assert resource["resource_name"] == "Acme Data"
+
+    # Renamed again, the server follows at once.
+    sql.execute("update instance set name = 'Duckbuild'")
+    hello, _, _ = mcp(app, token, look)
+    assert hello[0].name == "Duckbuild" and hello[1].startswith("Duckbuild runs dbt on MotherDuck.")

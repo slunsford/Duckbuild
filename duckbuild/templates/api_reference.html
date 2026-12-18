@@ -25,10 +25,16 @@
     <dt>Token</dt><dd>An API token from your account page, sent as <code>Authorization: Bearer &lt;token&gt;</code>. Never a session cookie.</dd>
     <dt>OAuth</dt><dd>MCP clients such as claude.ai and ChatGPT need only the MCP server's address: they ask you to approve them, and are listed under <a href="/account#connected-apps">Connected Apps</a>.</dd>
   </dl>
-  <p class="reference-lead">Add Duckbuild to Claude Code:</p>
+  {% set server = mcp_server_name(instance.name) %}
+  <p class="reference-lead">Add {{ instance.name }} to Claude Code, then approve it when <code>/mcp</code> asks:</p>
   <div class="code-block" data-copy-scope>
     <div class="code-actions">{{ copy_button("Copy Command", "pre") }}</div>
-    <pre><code>claude mcp add --transport http duckbuild {{ mcp_url }} --header "Authorization: Bearer $DUCKBUILD_TOKEN"</code></pre>
+    <pre><code>claude mcp add --transport http {{ server }} {{ mcp_url }}</code></pre>
+  </div>
+  <p class="reference-lead">Or with an API token:</p>
+  <div class="code-block" data-copy-scope>
+    <div class="code-actions">{{ copy_button("Copy Command", "pre") }}</div>
+    <pre><code>claude mcp add --transport http {{ server }} {{ mcp_url }} --header "Authorization: Bearer $DUCKBUILD_TOKEN"</code></pre>
   </div>
 
   <h3>The JSON API</h3>

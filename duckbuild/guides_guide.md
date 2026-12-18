@@ -1,6 +1,6 @@
 # Writing Guides
 
-MotherDuck guides are Markdown documents that agents read to answer an organization's data questions correctly: metric definitions, join and filter conventions, pitfalls. Duckbuild publishes them from the repository with a Publish Guides step, so they're reviewed in pull requests and change with the models they describe. This guide covers what Duckbuild reads from a guide.
+MotherDuck guides are Markdown documents that agents read to answer an organization's data questions correctly: metric definitions, join and filter conventions, pitfalls. {{app}} publishes them from the repository with a Publish Guides step, so they're reviewed in pull requests and change with the models they describe. This guide covers what {{app}} reads from a guide.
 
 ## Files
 

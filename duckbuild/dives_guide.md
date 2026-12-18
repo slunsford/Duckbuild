@@ -1,6 +1,6 @@
 # Writing Dives
 
-Dives are MotherDuck's React data apps: one `.tsx` file whose default export is the dive's component, reading live data with `useSQLQuery`. Duckbuild publishes them from the repository with a Publish Dives step, instead of `motherduck dive push`, so a dive is reviewed in a pull request and changes with the models it reads. This guide covers what Duckbuild reads from a dive. MotherDuck's own guide covers writing the component.
+Dives are MotherDuck's React data apps: one `.tsx` file whose default export is the dive's component, reading live data with `useSQLQuery`. {{app}} publishes them from the repository with a Publish Dives step, instead of `motherduck dive push`, so a dive is reviewed in a pull request and changes with the models it reads. This guide covers what {{app}} reads from a dive. MotherDuck's own guide covers writing the component.
 
 ## Files
 
@@ -22,7 +22,7 @@ dives/
 - `status`: `draft`, `ready`, `endorsed` or `archived`. Endorsing needs an organization admin.
 - `access`: `organization` (the default for a new dive) or `owner`.
 
-A field it leaves out (description, status, access) keeps whatever MotherDuck has. The title and source always follow the repository. Nothing is written back: a new dive's id is kept in Duckbuild.
+A field it leaves out (description, status, access) keeps whatever MotherDuck has. The title and source always follow the repository. Nothing is written back: a new dive's id is kept in {{app}}.
 
 ## Required Databases
 

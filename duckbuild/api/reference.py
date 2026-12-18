@@ -207,10 +207,10 @@ def _cell(text: Any) -> str:
     return " ".join(str(text).split()).replace("|", "\\|")
 
 
-def markdown(data: dict[str, Any], mcp_url: str, api_url: str) -> str:
+def markdown(data: dict[str, Any], mcp_url: str, api_url: str, server: str = "duckbuild") -> str:
     """The whole reference as Markdown, for pasting into an agent's context or a README."""
     out = [
-        "# Duckbuild API",
+        "# {{app}} API",
         "",
         "Each route of the JSON API is also an MCP tool.",
         "",
@@ -222,10 +222,16 @@ def markdown(data: dict[str, Any], mcp_url: str, api_url: str) -> str:
         "- OAuth: MCP clients such as claude.ai and ChatGPT need only the MCP server's address: they ask you to"
         " approve them, and are listed under Connected Apps on your account page.",
         "",
-        "Add Duckbuild to Claude Code:",
+        "Add {{app}} to Claude Code, then approve it when `/mcp` asks:",
         "",
         "```sh",
-        f'claude mcp add --transport http duckbuild {mcp_url} --header "Authorization: Bearer $DUCKBUILD_TOKEN"',
+        f"claude mcp add --transport http {server} {mcp_url}",
+        "```",
+        "",
+        "Or with an API token:",
+        "",
+        "```sh",
+        f'claude mcp add --transport http {server} {mcp_url} --header "Authorization: Bearer $DUCKBUILD_TOKEN"',
         "```",
         "",
         "## The JSON API",

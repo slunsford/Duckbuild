@@ -8,6 +8,7 @@ import hashlib
 import io
 import math
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from functools import lru_cache
 from importlib import resources
@@ -351,3 +352,33 @@ def check_photo(data: bytes) -> Checked:
     square.save(out, "WEBP", quality=85, method=6)
     result.renditions.append(Rendition("photo", "image/webp", out.getvalue(), PHOTO_SIDE, PHOTO_SIDE))
     return result
+
+
+# The instance's name where agents read about it. Text written for them says {{app}} where it means this instance, and
+# Duckbuild only where it means the product (a new version of Duckbuild), so an instance named Acme Data is Acme Data
+# throughout its MCP server, tools and guides.
+
+APP = "{{app}}"
+
+
+def instance_name(conn: Any) -> str:
+    row = conn.execute("select name from instance").fetchone()
+    return row["name"] if row else "Duckbuild"
+
+
+def named(value: Any, name: str) -> Any:
+    """`value` with {{app}} replaced by the instance's name, in every string of a dict or list."""
+    if isinstance(value, str):
+        return value.replace(APP, name)
+    if isinstance(value, dict):
+        return {k: named(v, name) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [named(v, name) for v in value]
+    return value
+
+
+def server_slug(name: str) -> str:
+    """The instance's name as a name for its MCP server in a client's config, such as `claude mcp add acme-data`:
+    lowercase ASCII letters and digits, with hyphens between words."""
+    ascii_name = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]+", "-", ascii_name.lower()).strip("-") or "duckbuild"

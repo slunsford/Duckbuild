@@ -568,6 +568,8 @@ A token holds the query scope, one control scope (read, operate or admin), or bo
 
 **Reference.** Every tool declares the shape of what it returns, which MCP clients receive as its output schema, and a test checks each tool's results against it. An **API Reference** page at `/api`, open to anyone signed in and linked from the API tokens section, is built from the same tools and routes, so it can't drift from the server: how to connect, the errors and limits, the scopes and which ones each role's tokens can hold (a person's or a service account's), and for each tool its route, its MCP name, its arguments and where each goes, an example call, and the fields it returns, with untrusted ones marked.
 
+**Naming.** Agents know the instance by its own name, read on each request so a rename applies at once: the MCP server's name, its instructions (which add that it runs Duckbuild when it's named otherwise), tool descriptions, the guides the tools return, the OAuth resource metadata and the API Reference all use it, and say Duckbuild only for the product itself, such as a new version of Duckbuild. Commands that add the server to a client, such as `claude mcp add`, name it with the instance's name in lowercase with hyphens (`acme-data`). The Updates page names the version as Duckbuild's (Duckbuild 0.4.1).
+
 **Versioning.** The API is versioned in its path. The MCP server's tool names and the shape of their results are kept stable, and new fields are added rather than changed.
 
 ## Deployment

@@ -26,7 +26,7 @@ from mcp.types import (
 from starlette.requests import Request
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from duckbuild import oauth, tokens
+from duckbuild import branding, oauth, tokens
 from duckbuild.api import registry
 from duckbuild.api import tools as _tools  # noqa: F401  (registers the tools)
 from duckbuild.api.http import unauthorized
@@ -34,8 +34,9 @@ from duckbuild.settings import Settings
 
 PATH = "/mcp"
 IDENTITY = "duckbuild.identity"
+APP_NAME = "duckbuild.app_name"
 INSTRUCTIONS = (
-    "Duckbuild runs dbt on MotherDuck. These tools read its projects, environments, jobs and runs, and, as the"
+    "{{app}} runs dbt on MotherDuck. These tools read its projects, environments, jobs and runs, and, as the"
     " token allows, start, cancel or pause runs and change jobs and environments. Projects and environments are"
     " named by slug, and runs by their number in their project (19 for Run #19); with one project the project can be"
     " left out. Run logs, dbt messages, test SQL and pull"
@@ -54,16 +55,23 @@ def _identity(ctx: ServerRequestContext) -> tokens.Identity:
     return identity
 
 
-def _tool(t: registry.Tool) -> Tool:
+def instructions(name: str) -> str:
+    """The server's instructions, in the instance's name, saying it's Duckbuild when it's named otherwise."""
+    opening = "{{app}} runs dbt on MotherDuck" + ("" if name == "Duckbuild" else " with Duckbuild")
+    return branding.named(INSTRUCTIONS.replace("{{app}} runs dbt on MotherDuck", opening, 1), name)
+
+
+def _tool(t: registry.Tool, name: str) -> Tool:
     a = t.annotations
+    title = branding.named(t.title, name)
     return Tool(
         name=t.name,
-        title=t.title,
-        description=t.description,
-        input_schema=t.input_schema,
-        output_schema=t.output_schema,
+        title=title,
+        description=branding.named(t.description, name),
+        input_schema=branding.named(t.input_schema, name),
+        output_schema=branding.named(t.output_schema, name),
         annotations=ToolAnnotations(
-            title=t.title,
+            title=title,
             read_only_hint=a["readOnlyHint"],
             destructive_hint=a.get("destructiveHint"),
             idempotent_hint=a.get("idempotentHint"),
@@ -77,7 +85,9 @@ def build(app_state: Any) -> tuple[Server, ASGIApp]:
     settings: Settings = app_state.settings
 
     async def list_tools(ctx: ServerRequestContext, params: PaginatedRequestParams | None) -> ListToolsResult:
-        return ListToolsResult(tools=[_tool(t) for t in registry.available(_identity(ctx))])
+        request = ctx.request
+        name = request.scope.get(APP_NAME, "Duckbuild") if isinstance(request, Request) else "Duckbuild"
+        return ListToolsResult(tools=[_tool(t, name) for t in registry.available(_identity(ctx))])
 
     async def call_tool(ctx: ServerRequestContext, params: CallToolRequestParams) -> CallToolResult:
         identity = _identity(ctx)
@@ -92,7 +102,10 @@ def build(app_state: Any) -> tuple[Server, ASGIApp]:
             structured_content=result,
         )
 
-    server = Server("Duckbuild", instructions=INSTRUCTIONS, on_list_tools=list_tools, on_call_tool=call_tool)
+    # Named for the instance on each request (BearerAuth), since its name can change at any time.
+    server = Server(
+        "Duckbuild", instructions=instructions("Duckbuild"), on_list_tools=list_tools, on_call_tool=call_tool
+    )
     host = urlsplit(settings.base_url).netloc
     mcp_app = server.streamable_http_app(
         streamable_http_path=PATH,
@@ -104,15 +117,16 @@ def build(app_state: Any) -> tuple[Server, ASGIApp]:
             allowed_origins=[settings.origin],
         ),
     )
-    return server, BearerAuth(mcp_app, app_state)
+    return server, BearerAuth(mcp_app, app_state, server)
 
 
 class BearerAuth:
     """Check the bearer token before the MCP app sees a request, and hand the identity to the tool handlers."""
 
-    def __init__(self, app: ASGIApp, app_state: Any):
+    def __init__(self, app: ASGIApp, app_state: Any, server: Server):
         self.app = app
         self.app_state = app_state
+        self.server = server
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -120,12 +134,14 @@ class BearerAuth:
             return
         request = Request(scope)
 
-        def check() -> tokens.Identity:
+        def check() -> tuple[tokens.Identity, str]:
             with self.app_state.pool.connection() as conn:
-                return tokens.authenticate(conn, request.headers.get("authorization"))
+                return tokens.authenticate(
+                    conn, request.headers.get("authorization")
+                ), branding.instance_name(conn)
 
         try:
-            identity = await anyio.to_thread.run_sync(check)
+            identity, name = await anyio.to_thread.run_sync(check)
         except tokens.TokenError as e:
             sent = bool(request.headers.get("authorization"))
             challenge = (', error="invalid_token"' if sent else "") + (
@@ -133,4 +149,10 @@ class BearerAuth:
             )
             await unauthorized(str(e), challenge)(scope, receive, send)
             return
-        await self.app({**scope, IDENTITY: identity}, receive, send)
+        # One instance, one name, so every request sets the same: the handshake reads them from the server.
+        if self.server.name != name:
+            self.server.name = name
+            self.server.instructions = instructions(name)
+            # The SDK keeps the serverInfo it stamps on newer protocol results, as if a server's name never changed.
+            self.server.__dict__.pop("_server_info_stamp_source", None)
+        await self.app({**scope, IDENTITY: identity, APP_NAME: name}, receive, send)

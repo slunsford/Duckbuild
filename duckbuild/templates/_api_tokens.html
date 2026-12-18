@@ -15,10 +15,10 @@ a token's scope is narrowed) and token_placeholder. #}
   <div class="new-token" role="status">
     <p><strong>{{ new_token.label }}</strong> is ready. Copy it now: it isn't shown again.</p>
     {{ copy_field(new_token.secret, "API Token", "Copy Token") }}
-    <p class="field-hint">To add Duckbuild to Claude Code:</p>
+    <p class="field-hint">To add {{ instance.name }} to Claude Code:</p>
     <div class="code-block" data-copy-scope>
       <div class="code-actions">{{ copy_button("Copy Command", "pre") }}</div>
-      <pre><code>claude mcp add --transport http duckbuild {{ ctx.settings.base_url }}/mcp --header "Authorization: Bearer {{ new_token.secret }}"</code></pre>
+      <pre><code>claude mcp add --transport http {{ mcp_server_name(instance.name) }} {{ ctx.settings.base_url }}/mcp --header "Authorization: Bearer {{ new_token.secret }}"</code></pre>
     </div>
     <p class="field-hint">Or call the JSON API, with the token in an <code>Authorization: Bearer</code> header:</p>
     <dl class="api-endpoints">
