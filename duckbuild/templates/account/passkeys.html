@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% from "_macros.html" import datetime, confirm_button %}
+{% block title %}Passkeys · Your Account{% endblock %}
+{% block content %}
+{% include "account/_header.html" %}
+
+{% set sso = instance.sign_in_method == "oidc" %}
+{% if sso %}
+<section class="panel">
+  <h2>Sign-in</h2>
+  <p class="panel-intro">You sign in with {{ sso_name(instance) }}, as {{ user.email }}. Your password and second factor are managed there.</p>
+</section>
+{% endif %}
+<section class="panel">
+  <h2>Passkeys</h2>
+  {% if sso %}<p class="panel-intro">A passkey also signs you in, for {{ passkey_days }} days after you last sign in with {{ sso_name(instance) }}, so you can still get in if it's down.{% if passkeys and passkeys_until %} Yours work until {{ datetime(passkeys_until, exact=True) }}.{% endif %}</p>{% endif %}
+  {% if request.query_params.get("error") == "last-passkey" %}
+  <p class="form-error" role="alert">You can't remove your only passkey.</p>
+  {% endif %}
+  {% if passkeys %}
+  <table class="data-table">
+    <thead><tr><th>Passkey</th><th>Added</th><th>Last Used</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+    <tbody>
+      {% for key in passkeys %}
+      {% set p = key.provider %}
+      <tr id="passkey-{{ key.id }}">
+        <td><div class="passkey-name">
+          {%- if p and p.icon_light %}
+          <picture class="passkey-icon">
+            <source srcset="{{ p.icon_dark }}" data-dark-source media="{{ {'light': 'not all', 'dark': 'all'}.get(request.cookies.get('duckbuild_theme'), '(prefers-color-scheme: dark)') }}">
+            <img src="{{ p.icon_light }}" alt="" width="20" height="20">
+          </picture>
+          {%- else %}
+          <span class="passkey-icon"><i class="fa-solid fa-key" aria-hidden="true"></i></span>
+          {%- endif %}
+          {% if key.id == renaming %}
+          <form class="passkey-rename" method="post" action="/account/passkeys/{{ key.id }}/rename">
+            <input name="label" value="{{ key.label }}" maxlength="64" aria-label="Passkey Name" placeholder="{{ p.name if p else 'Passkey' }}" autofocus>
+            <button class="button button-small button-primary">Save</button>
+            <a class="button button-small" href="/account/passkeys">Cancel</a>
+          </form>
+          {% else %}
+          <span class="passkey-label">{{ key.label }}{% if p and p.name != key.label %}<span class="passkey-provider">{{ p.name }}</span>{% endif %}</span>
+          {%- if not key.here %} <span class="status status-muted" title="It only works there">For {{ key.rp_id }}</span>{% endif %}
+          {% endif %}
+        </div></td>
+        <td data-label="Added">{{ datetime(key.created_at) }}</td>
+        <td data-label="Last Used">{{ datetime(key.last_used_at) }}</td>
+        <td class="row-actions">
+          {#- Remove asks first (confirm.js): it reads Confirm, with Cancel in Rename's place. Each pair shares one
+              slot as wide as the wider of the two, so nothing in the row moves when they swap. #}
+          {% if key.id != renaming and key.removable %}
+          <span class="swap">
+            <a class="button button-small button-icon" href="/account/passkeys?rename={{ key.id }}#passkey-{{ key.id }}" aria-label="Rename" title="Rename"><i class="fa-regular fa-pen-to-square" aria-hidden="true"></i></a>
+            <button type="button" class="button button-small button-icon" data-confirm-cancel aria-label="Cancel" title="Cancel"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+          </span>
+          {%- elif key.id != renaming %}
+          <a class="button button-small button-icon" href="/account/passkeys?rename={{ key.id }}#passkey-{{ key.id }}" aria-label="Rename" title="Rename"><i class="fa-regular fa-pen-to-square" aria-hidden="true"></i></a>
+          {%- endif %}
+          {%- if key.removable -%}
+          {{ confirm_button("/account/passkeys/" ~ key.id ~ "/delete", "Remove") }}
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  <form class="passkey-form" data-passkey="register" data-options-url="/account/passkeys/options" data-finish-url="/passkeys/register">
+    <p class="form-error" role="alert" hidden></p>
+    <button class="button"><i class="fa-solid fa-key" aria-hidden="true"></i>Add a Passkey</button>
+  </form>
+</section>
+{% endblock %}

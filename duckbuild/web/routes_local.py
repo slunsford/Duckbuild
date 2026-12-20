@@ -285,4 +285,4 @@ def create_database(slug: str, ctx: Operator, token: Annotated[int, Form()]) -> 
         raise NotFound()
     if ctx.request.headers.get("HX-Request"):
         return _create_database(ctx, _profile(ctx, slug))
-    return RedirectResponse("/account", status_code=303)
+    return RedirectResponse("/account/local", status_code=303)

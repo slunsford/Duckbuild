@@ -1190,3 +1190,14 @@ def test_agents_know_the_instance_by_its_name(app, admin, sql):
         and hello[0].title == "Duckbuild"
         and hello[1].startswith("Duckbuild runs dbt on MotherDuck.")
     )
+
+
+def test_the_account_page_opens_on_api_and_agents(admin):
+    browser, _ = admin
+    page = browser.get("/account").text
+    tabs = page.split('<nav class="tabs" aria-label="Account">')[1].split("</nav>")[0]
+    assert tabs.index("API &amp; Agents") < tabs.index("Local Development") < tabs.index("Notifications")
+    assert tabs.index("Notifications") < tabs.index("Passkeys") and 'id="api-tokens"' in page
+    # Its earlier address still works, anchors and all, since the browser keeps the fragment across the redirect.
+    moved = browser.get("/account/api", follow_redirects=False)
+    assert moved.status_code == 308 and moved.headers["location"] == "/account"

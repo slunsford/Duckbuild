@@ -53,7 +53,7 @@
       });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(body.error || "Couldn't turn notifications on. Please try again.");
-      window.location.assign("/account#notifications");
+      window.location.assign("/account/notifications");
       window.location.reload();
     } catch (e) {
       show(e.message);

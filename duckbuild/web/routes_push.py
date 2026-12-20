@@ -114,7 +114,7 @@ def send_test(device_id: int, ctx: Viewer) -> Response:
     assert ctx.user is not None
     _device(ctx, device_id)
     push.queue_test(ctx.conn, ctx.user["id"], device_id, ctx.settings.base_url, ctx.instance["name"])
-    return RedirectResponse("/account?push=test#notifications", status_code=303)
+    return RedirectResponse("/account/notifications?push=test", status_code=303)
 
 
 @router.post("/account/push/{device_id}/delete")
@@ -123,4 +123,4 @@ def remove(device_id: int, ctx: Viewer) -> Response:
     device = _device(ctx, device_id)
     ctx.conn.execute("delete from push_subscriptions where id = %s", (device_id,))
     audit.record(ctx.conn, ctx.user["id"], "push.remove", "user", ctx.user["id"], {"device": device["label"]})
-    return RedirectResponse("/account#notifications", status_code=303)
+    return RedirectResponse("/account/notifications", status_code=303)

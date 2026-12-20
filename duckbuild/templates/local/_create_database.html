@@ -18,6 +18,6 @@
   </form>
   {% if latest and latest.state == "failed" %}<p class="field-error">{{ latest.error }}</p>{% endif %}
   {% else %}
-  <p class="field-hint">Or <a href="/account#motherduck">add a MotherDuck token</a> for this project to create {{ "them" if several else "it" }} from here.</p>
+  <p class="field-hint">Or <a href="/account/local#motherduck">add a MotherDuck token</a> for this project to create {{ "them" if several else "it" }} from here.</p>
   {% endif %}
 </div>

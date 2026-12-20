@@ -22,7 +22,6 @@ PAGES = [
         "fa-solid fa-layer-group",
         "databases shares profiles.yml local reconcile",
     ),
-    ("/account", "Account", "fa-regular fa-circle-user", "profile display name passkeys api tokens sign out"),
     ("/api", "API Reference", "fa-solid fa-book", "api mcp tools tokens json endpoints agents claude code"),
     (
         "/writing-pages",
@@ -49,6 +48,26 @@ def _docs_pages(ctx: Ctx) -> list[tuple[str, str, str, str]]:
         )
         for s in sites
     ]
+
+
+# The Account page's tabs, each hinted "Account" so they don't read as the settings pages of the same names. Local
+# Development is for operators.
+ACCOUNT = [
+    (
+        "/account",
+        "API & Agents",
+        "fa-solid fa-code",
+        "api tokens connected apps mcp oauth claude code profile photo sign out",
+    ),
+    (
+        "/account/local",
+        "Local Development",
+        "fa-solid fa-laptop-code",
+        "motherduck tokens profiles.yml setup",
+    ),
+    ("/account/notifications", "Notifications", "fa-solid fa-bell", "push devices phone alerts"),
+    ("/account/passkeys", "Passkeys", "fa-solid fa-key", "sign in security keys"),
+]
 
 
 TOKEN = ("/account#new-api-token", "New API Token", "fa-solid fa-key", "", "add create make mcp agents")
@@ -122,7 +141,8 @@ def palette(ctx: Viewer, docs: str = "") -> Response:
         # Viewers have the dashboard, docs and their account; jobs, runs and environments are for operators.
         return ctx.render(
             "_palette.html",
-            pages=[PAGES[0], *_docs_pages(ctx), *[p for p in PAGES if p[0] == "/account"]],
+            pages=[PAGES[0], *_docs_pages(ctx)],
+            account=[a for a in ACCOUNT if a[0] != "/account/local"],
             settings=[],
             actions=_actions(ctx, []),
             environments=[],
@@ -148,6 +168,7 @@ def palette(ctx: Viewer, docs: str = "") -> Response:
             *_docs_pages(ctx),
             *[p for p in PAGES[1:] if p[0] != "/flights" or any(t[0] == p[0] for t in ctx.deploy_tabs)],
         ],
+        account=ACCOUNT,
         settings=SETTINGS_SECTIONS if admin else [],
         actions=_actions(ctx, environments),
         environments=environments,

@@ -203,7 +203,7 @@ async def register_passkey(request: Request, ctx: Public) -> Response:
             return _error("Sign in again to add a passkey.", 403)
         passkeys.save_passkey(ctx.conn, ctx.settings, ctx.user["id"], verified, transports)
         audit.record(ctx.conn, ctx.user["id"], "passkey.add", "user", ctx.user["id"])
-        return JSONResponse({"redirect": "/account"})
+        return JSONResponse({"redirect": "/account/passkeys"})
 
     if ceremony["purpose"] == "recover":
         recovery = auth.open_recovery(ctx.conn, context["recovery_token"], lock=True)
@@ -214,7 +214,7 @@ async def register_passkey(request: Request, ctx: Public) -> Response:
         )
         passkeys.save_passkey(ctx.conn, ctx.settings, recovery["user_id"], verified, transports)
         audit.record(ctx.conn, recovery["user_id"], "passkey.recover", "user", recovery["user_id"])
-        response = JSONResponse({"redirect": "/account"})
+        response = JSONResponse({"redirect": "/account/passkeys"})
         _set_session(response, ctx, auth.create_session(ctx.conn, recovery["user_id"]))
         response.delete_cookie(CEREMONY_COOKIE)
         return response
@@ -301,21 +301,49 @@ def logout(request: Request, ctx: Public) -> Response:
     return response
 
 
-# Account
+# Account: a shared header (photo, name, Sign Out) over four tabs, each its own page.
+
+TABS = {
+    "api": "/account",
+    "local": "/account/local",
+    "notifications": "/account/notifications",
+    "passkeys": "/account/passkeys",
+}
 
 
-def _account_page(
-    ctx: Ctx,
-    *,
-    rename: int | None = None,
-    photo_errors=(),
-    status: int = 200,
-    token_form: dict | None = None,
-    token_errors: dict | None = None,
-    new_token: dict | None = None,
-    motherduck_form: dict | None = None,
-    motherduck_errors: dict | None = None,
-) -> Response:
+def _shows_local(ctx: Ctx) -> bool:
+    """Local Development is for operators, and for anyone who still has a MotherDuck token to remove."""
+    assert ctx.user is not None
+    return ctx.can("operator") or bool(personal_tokens.for_user(ctx.conn, ctx.user["id"]))
+
+
+def _tab(ctx: Ctx, tab: str) -> str:
+    """The tab a photo change came from, to go back to; API & Agents for one it doesn't know or can't show."""
+    return tab if tab in TABS and (tab != "local" or _shows_local(ctx)) else "api"
+
+
+def _account_page(ctx: Ctx, tab: str, *, photo_errors=(), status: int = 200, **values) -> Response:
+    assert ctx.user is not None
+    shows_local = _shows_local(ctx)
+    if tab == "local" and not shows_local:
+        raise NotFound()
+    shown = {
+        "passkeys": _passkeys_tab,
+        "notifications": _notifications_tab,
+        "api": _api_tab,
+        "local": _local_tab,
+    }
+    return ctx.render(
+        f"account/{tab}.html",
+        tab=tab,
+        shows_local=shows_local,
+        photo_errors=list(photo_errors),
+        status_code=status,
+        **shown[tab](ctx, **values),
+    )
+
+
+def _passkeys_tab(ctx: Ctx, rename: int | None = None) -> dict:
     assert ctx.user is not None
     keys = ctx.conn.execute(
         "select id, label, aaguid, rp_id, created_at, last_used_at from passkeys where user_id = %s"
@@ -331,38 +359,87 @@ def _account_page(
         key["removable"] = sso or not key["here"] or usable > 1
     # Under single sign-on, when this person's passkeys stop working unless they sign in at the provider again.
     passkeys_until = None
-    if ctx.instance["sign_in_method"] == "oidc":
+    if sso:
         me = ctx.conn.execute(
             "select oidc_signed_in_at from users where id = %s and oidc_issuer = %s",
             (ctx.user["id"], ctx.instance["oidc_issuer"]),
         ).fetchone()
         if me and me["oidc_signed_in_at"]:
             passkeys_until = me["oidc_signed_in_at"] + oidc.PASSKEY_WINDOW
+    return {
+        "passkeys": keys,
+        "passkeys_until": passkeys_until,
+        "passkey_days": oidc.PASSKEY_WINDOW.days,
+        "renaming": rename,
+    }
+
+
+def _notifications_tab(ctx: Ctx) -> dict:
+    assert ctx.user is not None
+    return {
+        "push_devices": push.devices(ctx.conn, ctx.user["id"]),
+        "push_key": push.public_key(ctx.conn, ctx.settings),
+    }
+
+
+def _api_tab(
+    ctx: Ctx, token_form: dict | None = None, token_errors: dict | None = None, new_token: dict | None = None
+) -> dict:
+    assert ctx.user is not None
+    return {
+        "api_tokens": tokens.for_user(ctx.conn, ctx.user["id"]),
+        "connected_apps": oauth.connected_apps(ctx.conn, ctx.user["id"]),
+        "token_scopes": tokens.scopes_for(ctx.user["role"]),
+        "token_expiry": tokens.EXPIRY_DAYS,
+        "token_form": token_form or tokens.blank_form(ctx.user["role"]),
+        "token_errors": token_errors or {},
+        "new_token": new_token,
+    }
+
+
+def _local_tab(ctx: Ctx, motherduck_form: dict | None = None, motherduck_errors: dict | None = None) -> dict:
+    assert ctx.user is not None
     # The current project's profile, so a developer can set up their machine from here. Viewers don't build the
     # project, so they aren't offered it.
     developing = routes_local.profile_for(ctx, ctx.project) if ctx.project and ctx.can("operator") else None
-    return ctx.render(
-        "account.html",
-        passkeys=keys,
-        passkeys_until=passkeys_until,
-        passkey_days=oidc.PASSKEY_WINDOW.days,
-        renaming=rename,
-        photo_errors=list(photo_errors),
-        motherduck_tokens=personal_tokens.for_user(ctx.conn, ctx.user["id"]),
-        motherduck_form=motherduck_form or {"reach": "all", "projects": []},
-        motherduck_errors=motherduck_errors or {},
-        api_tokens=tokens.for_user(ctx.conn, ctx.user["id"]),
-        connected_apps=oauth.connected_apps(ctx.conn, ctx.user["id"]),
-        push_devices=push.devices(ctx.conn, ctx.user["id"]),
-        push_key=push.public_key(ctx.conn, ctx.settings),
-        token_scopes=tokens.scopes_for(ctx.user["role"]),
-        token_expiry=tokens.EXPIRY_DAYS,
-        token_form=token_form or tokens.blank_form(ctx.user["role"]),
-        token_errors=token_errors or {},
-        new_token=new_token,
-        status_code=status,
+    return {
+        "motherduck_tokens": personal_tokens.for_user(ctx.conn, ctx.user["id"]),
+        "motherduck_form": motherduck_form or {"reach": "all", "projects": []},
+        "motherduck_errors": motherduck_errors or {},
         **(developing or {}),
+    }
+
+
+@router.get("/account")
+def account_page(ctx: Viewer) -> Response:
+    return _account_page(ctx, "api")
+
+
+@router.get("/account/api")
+def api_page() -> Response:
+    """The tab's own address before it became the one the page opens on; links to it, anchors and all, still work."""
+    return RedirectResponse("/account", status_code=308)
+
+
+@router.get("/account/passkeys")
+def passkeys_page(ctx: Viewer, rename: int | None = None) -> Response:
+    return _account_page(ctx, "passkeys", rename=rename)
+
+
+@router.get("/account/notifications")
+def notifications_page(ctx: Viewer) -> Response:
+    return _account_page(ctx, "notifications")
+
+
+@router.get("/account/local")
+def local_page(ctx: Viewer, motherduck: int | None = None) -> Response:
+    assert ctx.user is not None
+    # One of their MotherDuck tokens, to edit.
+    editing = next(
+        (t for t in personal_tokens.for_user(ctx.conn, ctx.user["id"]) if t["id"] == motherduck), None
     )
+    form = {**editing, "reach": "some" if editing["limited"] else "all"} if editing else None
+    return _account_page(ctx, "local", motherduck_form=form)
 
 
 # API tokens, for agents and apps. A token is shown once, here, right after it's made.
@@ -380,7 +457,7 @@ async def create_token(ctx: Viewer) -> Response:
         {p["id"] for p in ctx.projects},
     )
     if errs:
-        return _account_page(ctx, token_form=values, token_errors=errs, status=422)
+        return _account_page(ctx, "api", token_form=values, token_errors=errs, status=422)
     row, secret = tokens.create(
         ctx.conn,
         ctx.user["id"],
@@ -391,7 +468,7 @@ async def create_token(ctx: Viewer) -> Response:
         query=values["query"],
     )
     # Rendered rather than redirected, so the token is never in a URL or a later page.
-    return _account_page(ctx, new_token={"secret": secret, **row})
+    return _account_page(ctx, "api", new_token={"secret": secret, **row})
 
 
 @router.post("/account/tokens/{token_id}/revoke")
@@ -430,8 +507,8 @@ async def add_motherduck_token(ctx: Operator) -> Response:
     token = str((await ctx.request.form()).get("token") or "")
     errs = personal_tokens.add(ctx.conn, ctx.settings, ctx.user["id"], form["name"], token, form["limit"])
     if errs:
-        return _account_page(ctx, motherduck_form=form, motherduck_errors=errs, status=422)
-    return RedirectResponse("/account#motherduck", status_code=303)
+        return _account_page(ctx, "local", motherduck_form=form, motherduck_errors=errs, status=422)
+    return RedirectResponse("/account/local#motherduck", status_code=303)
 
 
 @router.post("/account/motherduck/{token_id}")
@@ -442,8 +519,8 @@ async def update_motherduck_token(token_id: int, ctx: Operator) -> Response:
     if errs is None:
         raise NotFound()
     if errs:
-        return _account_page(ctx, motherduck_form=form, motherduck_errors=errs, status=422)
-    return RedirectResponse("/account#motherduck", status_code=303)
+        return _account_page(ctx, "local", motherduck_form=form, motherduck_errors=errs, status=422)
+    return RedirectResponse("/account/local#motherduck", status_code=303)
 
 
 @router.post("/account/motherduck/{token_id}/delete")
@@ -451,29 +528,19 @@ def remove_motherduck_token(token_id: int, ctx: Viewer) -> Response:
     assert ctx.user is not None
     if not personal_tokens.remove(ctx.conn, ctx.user["id"], token_id):
         raise NotFound()
-    return RedirectResponse("/account#motherduck", status_code=303)
-
-
-@router.get("/account")
-def account_page(ctx: Viewer, rename: int | None = None, motherduck: int | None = None) -> Response:
-    assert ctx.user is not None
-    # One of their MotherDuck tokens, to edit.
-    editing = next(
-        (t for t in personal_tokens.for_user(ctx.conn, ctx.user["id"]) if t["id"] == motherduck), None
-    )
-    form = {**editing, "reach": "some" if editing["limited"] else "all"} if editing else None
-    return _account_page(ctx, rename=rename, motherduck_form=form)
+    return RedirectResponse("/account/local#motherduck", status_code=303)
 
 
 # A profile photo, shown wherever the person is: the sidebar, the tab bar, People.
 
 
 @router.post("/account/photo")
-async def upload_photo(file: UploadFile, ctx: Viewer) -> Response:
+async def upload_photo(file: UploadFile, ctx: Viewer, tab: Annotated[str, Form()] = "api") -> Response:
     assert ctx.user is not None
+    tab = _tab(ctx, tab)
     result = branding.check_photo(await file.read(branding.MAX_UPLOAD_BYTES + 1))
     if not result.ok:
-        return _account_page(ctx, photo_errors=result.errors, status=422)
+        return _account_page(ctx, tab, photo_errors=result.errors, status=422)
     photo = result.renditions[0]
     ctx.conn.execute(
         "insert into user_photos (user_id, content_type, data, source) values (%s, %s, %s, 'upload')"
@@ -484,16 +551,17 @@ async def upload_photo(file: UploadFile, ctx: Viewer) -> Response:
     version = hashlib.sha256(photo.data).hexdigest()[:10]
     ctx.conn.execute("update users set photo_version = %s where id = %s", (version, ctx.user["id"]))
     audit.record(ctx.conn, ctx.user["id"], "user.photo", "user", ctx.user["id"])
-    return RedirectResponse("/account", status_code=303)
+    return RedirectResponse(TABS[tab], status_code=303)
 
 
 @router.post("/account/photo/remove")
-def remove_photo(ctx: Viewer) -> Response:
+def remove_photo(ctx: Viewer, tab: Annotated[str, Form()] = "api") -> Response:
     assert ctx.user is not None
+    tab = _tab(ctx, tab)
     ctx.conn.execute("delete from user_photos where user_id = %s", (ctx.user["id"],))
     ctx.conn.execute("update users set photo_version = null where id = %s", (ctx.user["id"],))
     audit.record(ctx.conn, ctx.user["id"], "user.photo_remove", "user", ctx.user["id"])
-    return RedirectResponse("/account", status_code=303)
+    return RedirectResponse(TABS[tab], status_code=303)
 
 
 @router.get("/avatars/{user_id}")
@@ -529,7 +597,7 @@ def rename_passkey(passkey_id: int, ctx: Viewer, label: Annotated[str, Form()] =
     )
     ctx.conn.execute("update passkeys set label = %s where id = %s", (label, passkey_id))
     audit.record(ctx.conn, ctx.user["id"], "passkey.rename", "user", ctx.user["id"], {"label": label})
-    return RedirectResponse("/account", status_code=303)
+    return RedirectResponse("/account/passkeys", status_code=303)
 
 
 @router.post("/account/passkeys/{passkey_id}/delete")
@@ -543,11 +611,11 @@ def delete_passkey(passkey_id: int, ctx: Viewer) -> Response:
     # Under single sign-on a passkey is a spare, so the last one can go too. One made for a host the instance has
     # moved from can always go: it doesn't work here.
     if ctx.instance["sign_in_method"] == "passkeys" and usable and usable["this_one"] and usable["n"] <= 1:
-        return RedirectResponse("/account?error=last-passkey", status_code=303)
+        return RedirectResponse("/account/passkeys?error=last-passkey", status_code=303)
     deleted = ctx.conn.execute(
         "delete from passkeys where id = %s and user_id = %s returning id", (passkey_id, ctx.user["id"])
     ).fetchone()
     if deleted is None:
         raise NotFound()
     audit.record(ctx.conn, ctx.user["id"], "passkey.delete", "user", ctx.user["id"])
-    return RedirectResponse("/account", status_code=303)
+    return RedirectResponse("/account/passkeys", status_code=303)

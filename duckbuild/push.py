@@ -178,7 +178,7 @@ def queue_test(conn: Conn, user_id: int, subscription_id: int, base_url: str, in
             f"[{instance_name}] Test notification",
             "Notifications are working",
             f"Failure and recovery alerts from {instance_name} arrive like this.",
-            f"{base_url}/account",
+            f"{base_url}/account/notifications",
         ),
     ).fetchone()
     assert alert is not None

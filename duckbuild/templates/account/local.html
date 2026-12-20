@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% from "_macros.html" import check_status, datetime, confirm_button %}
+{% from "_macros.html" import project_choice with context %}
+{% block title %}Local Development · Your Account{% endblock %}
+{% block content %}
+{% include "account/_header.html" %}
+
+{#- Their own MotherDuck tokens. Someone who's since become a viewer can still remove theirs. #}
+{% if ctx.can("operator") or motherduck_tokens %}
+<section class="panel motherduck-tokens" id="motherduck">
+  <h2>MotherDuck Tokens</h2>
+  <p class="panel-intro">Used only to create your own development databases, when you ask.</p>
+  {% if motherduck_tokens %}
+  <table class="data-table" id="motherduck-tokens"{% if motherduck_tokens|selectattr("state", "equalto", "checking")|list %} hx-get="/account/local" hx-trigger="every 2s" hx-select="#motherduck-tokens" hx-swap="morph"{% endif %}>
+    <thead><tr><th>Token</th><th>Account</th>{% if ctx.projects|length > 1 %}<th>Projects</th>{% endif %}<th>Added</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+    <tbody>
+      {% for t in motherduck_tokens %}
+      <tr>
+        <td class="card-head">{{ t.name }} <code class="muted">••••{{ t.hint }}</code></td>
+        <td data-label="Account">{% if t.state == "valid" %}<code>{{ t.signed_in_as }}</code>{% else %}{{ check_status(t.state) }}{% if t.error %} <span class="field-error">{{ t.error }}</span>{% endif %}{% endif %}</td>
+        {% if ctx.projects|length > 1 %}<td data-label="Projects">{% if not t.limited %}Every project{% elif t.project_names %}{{ t.project_names|join(", ") }}{% else %}<span class="muted">None</span>{% endif %}</td>{% endif %}
+        <td data-label="Added">{{ datetime(t.created_at) }}</td>
+        <td class="row-actions">
+          {% if ctx.can("operator") %}<a class="button button-small button-icon" href="/account/local?motherduck={{ t.id }}#motherduck" aria-label="Edit" title="Edit"><i class="fa-regular fa-pen-to-square" aria-hidden="true"></i></a>{% endif %}
+          {#- -#}{{ confirm_button("/account/motherduck/" ~ t.id ~ "/delete", "Remove") }}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  {% if ctx.can("operator") %}
+  <details class="add-item"{% if motherduck_errors or motherduck_form.id %} open{% endif %}>
+    <summary class="button"><i class="fa-solid fa-plus" aria-hidden="true"></i>Add a Token</summary>
+    <form method="post" action="/account/motherduck{% if motherduck_form.id %}/{{ motherduck_form.id }}{% endif %}#motherduck" autocomplete="off">
+      <div class="field {% if motherduck_errors.name %}has-error{% endif %}">
+        <label for="motherduck-name">Name</label>
+        <input id="motherduck-name" name="name" maxlength="60" required value="{{ motherduck_form.name or '' }}" placeholder="Work">
+        {% if motherduck_errors.name %}<p class="field-error">{{ motherduck_errors.name }}</p>{% endif %}
+      </div>
+      {% if not motherduck_form.id %}
+      <div class="field {% if motherduck_errors.token %}has-error{% endif %}">
+        <label for="motherduck-token">Access Token</label>
+        <input id="motherduck-token" name="token" type="password" required autocomplete="off">
+        {% if motherduck_errors.token %}<p class="field-error">{{ motherduck_errors.token }}</p>{% endif %}
+      </div>
+      {% endif %}
+      {{ project_choice("Projects", motherduck_form, motherduck_errors) }}
+      <div class="form-actions">
+        {% if motherduck_form.id %}<button class="button button-primary">Save</button><a class="button" href="/account/local#motherduck">Cancel</a>
+        {% else %}<button class="button button-primary">Add Token</button><button type="button" class="button" data-close-details>Cancel</button>{% endif %}
+      </div>
+    </form>
+  </details>
+  {% endif %}
+</section>
+{% endif %}
+
+{#- Developing the current project on your own machine: the profiles.yml its settings generate. #}
+{% if local_project %}{% with heading = "Develop " ~ local_project.name ~ " Locally" %}{% include "local/_profile.html" %}{% endwith %}{% endif %}
+{% endblock %}

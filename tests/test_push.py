@@ -38,7 +38,7 @@ class Browser:
 
 
 def turn_on(browser, device: Browser, user_agent=IPHONE):
-    browser.get("/account")  # Makes the instance's key, as opening the page does.
+    browser.get("/account/notifications")  # Makes the instance's key, as opening the page does.
     return browser.post("/account/push", json=device.subscription(), headers={"User-Agent": user_agent})
 
 
@@ -57,7 +57,7 @@ def failure_message():
 
 def test_a_device_is_turned_on_from_the_account_page(app, admin, sql, keys):
     browser, _ = admin
-    page = browser.get("/account").text
+    page = browser.get("/account/notifications").text
     assert 'id="notifications"' in page and "Turn On for This Device" in page
     instance = sql.execute("select vapid_public_key, vapid_secret_id from instance").fetchone()
     assert instance["vapid_public_key"] and f'data-push-key="{instance["vapid_public_key"]}"' in page
@@ -65,7 +65,7 @@ def test_a_device_is_turned_on_from_the_account_page(app, admin, sql, keys):
         "select sealed from secrets where id = %s", (instance["vapid_secret_id"],)
     ).fetchone()
     assert b"PRIVATE KEY" not in bytes(sealed["sealed"]), "the signing key is sealed"
-    browser.get("/account")
+    browser.get("/account/notifications")
     assert sql.execute("select count(*) as n from secrets where purpose = 'vapid'").fetchone()["n"] == 1
 
     device = Browser()
@@ -73,7 +73,7 @@ def test_a_device_is_turned_on_from_the_account_page(app, admin, sql, keys):
     assert response.status_code == 200, response.text
     row = sql.execute("select * from push_subscriptions").fetchone()
     assert row["label"] == "Home Screen app on iPhone" and row["endpoint"] == device.endpoint
-    assert device.endpoint in browser.get("/account").text
+    assert device.endpoint in browser.get("/account/notifications").text
 
     # The same browser again replaces its subscription rather than adding another.
     turn_on(browser, device, MAC_CHROME)
@@ -152,7 +152,7 @@ def test_a_device_the_push_service_has_forgotten_is_removed_and_failures_retry(
         "select status::text as s, last_error, next_attempt_at > now() as later from push_deliveries"
     ).fetchone()
     assert (row["s"], row["last_error"], row["later"]) == ("pending", "HTTP 503", True)
-    assert "Failing" in browser.get("/account").text
+    assert "Failing" in browser.get("/account/notifications").text
 
     sql.execute("update push_deliveries set next_attempt_at = now()")
     push.deliver_pending(sql, worker_settings, lambda **r: push.Result("gone", "HTTP 410"))

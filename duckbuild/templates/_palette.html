@@ -16,6 +16,7 @@
     <h2>Pages</h2>
     <ul>
       {% for href, label, glyph, terms in pages %}{{ entry(href, label, glyph, terms=terms) }}{% endfor %}
+      {% for href, label, glyph, terms in account %}{{ entry(href, label, glyph, "Account", terms) }}{% endfor %}
     </ul>
   </section>
   {% if actions %}

@@ -182,7 +182,7 @@ def test_set_up_test_switch_and_sign_in(app, admin, sql, provider):
 
     ada, landed = sign_in(app, provider, **ADA)
     assert landed.headers["location"] == "/account"
-    assert "You sign in with Example, as ada@example.com" in ada.get("/account").text
+    assert "You sign in with Example, as ada@example.com" in ada.get("/account/passkeys").text
 
     # The issuer and client ID can't change while people depend on them.
     browser.post(
@@ -384,7 +384,7 @@ def test_a_new_instance_set_up_with_single_sign_on_only(app, sql, provider):
     ).fetchone() == {"role": "admin", "oidc_subject": "ada-sub", "sign_in_method": "oidc", "used": True}
     assert sql.execute("select verified_at is not null as ok from oidc_keys").fetchone()["ok"]
     assert sql.execute("select count(*) as n from passkeys").fetchone()["n"] == 0
-    assert "You sign in with Example" in browser.get("/account").text
+    assert "You sign in with Example" in browser.get("/account/passkeys").text
     assert browser.get("/admin/sign-in").status_code == 200
 
     # Setup is over: its pages are gone, and a second person through the old flow gets nothing.
@@ -445,7 +445,7 @@ def test_use_passkeys_gives_admins_without_one_a_way_back_in(app, sql, provider)
     assert page.status_code == 200 and "ada@example.com" in page.text
 
     added = app.register(browser, path + "/options", {}, authenticator)
-    assert added.status_code == 200 and added.json() == {"redirect": "/account"}
+    assert added.status_code == 200 and added.json() == {"redirect": "/account/passkeys"}
     assert sql.execute("select u.email from passkeys p join users u on u.id = p.user_id").fetchall() == [
         {"email": "ada@example.com"}
     ]
@@ -477,7 +477,7 @@ def test_passkeys_alongside_single_sign_on(app, admin, sql, provider):
 
     # Ada signed in at the provider just now (the test), so her passkey works.
     assert app.sign_in(app.browser(), authenticator).status_code == 200
-    page = browser.get("/account").text
+    page = browser.get("/account/passkeys").text
     assert "Add a Passkey" in page and "Yours work until" in page
 
     # A month on without signing in at the provider, it doesn't: removing her there locks her out here too.

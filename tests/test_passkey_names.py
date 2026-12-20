@@ -28,7 +28,7 @@ def test_a_new_passkey_is_named_for_its_provider(app, admin, sql):
         {"label": "Passkey", "aaguid": uuid.UUID(int=0)},
         {"label": "1Password", "aaguid": ONE_PASSWORD},
     ]
-    page = browser.get("/account").text
+    page = browser.get("/account/passkeys").text
     assert "1Password" in page and 'class="passkey-icon"' in page and "fa-key" in page
 
 
@@ -37,7 +37,7 @@ def test_renaming_a_passkey(app, admin, sql):
     add_passkey(app, browser, ONE_PASSWORD)
     key_id = sql.execute("select id from passkeys where aaguid = %s", (ONE_PASSWORD,)).fetchone()["id"]
 
-    form = browser.get(f"/account?rename={key_id}").text
+    form = browser.get(f"/account/passkeys?rename={key_id}").text
     assert f'action="/account/passkeys/{key_id}/rename"' in form
 
     response = browser.post(
@@ -49,7 +49,7 @@ def test_renaming_a_passkey(app, admin, sql):
         == "Work laptop"
     )
     # Under a name of its own, the provider still shows beneath it.
-    page = browser.get("/account").text
+    page = browser.get("/account/passkeys").text
     assert "Work laptop" in page and '<span class="passkey-provider">1Password</span>' in page
 
     # A blank name goes back to the provider's.

@@ -1,0 +1,37 @@
+{#- The top of every tab of the Account page: the person's photo, name and Sign Out, then the tabs. Set `tab`. #}
+{% from "_macros.html" import avatar %}
+<header class="page-header">
+  <div class="account-identity">
+    {#- The photo is its own control: click it to choose a file, or drop an image on it (photo.js). #}
+    <div class="photo-field">
+      <form method="post" action="/account/photo" enctype="multipart/form-data" data-photo-drop>
+        <input type="hidden" name="tab" value="{{ tab }}">
+        <label class="photo-zone {{ 'has-photo' if user.photo_version }}" title="{{ 'Change Photo' if user.photo_version else 'Add a Photo' }}">
+          {% if user.photo_version %}{{ avatar(user, "avatar-large") }}
+          {% else %}<span class="avatar avatar-large photo-placeholder" aria-hidden="true"><i class="fa-solid fa-camera"></i></span>{% endif %}
+          <span class="photo-hover" aria-hidden="true"><i class="fa-solid fa-camera"></i></span>
+          <input class="visually-hidden" type="file" name="file" accept="image/png,image/jpeg,image/webp,image/gif"
+                 aria-label="{{ 'Change Photo' if user.photo_version else 'Add a Photo' }}" onchange="this.form.requestSubmit()">
+        </label>
+      </form>
+      {% if user.photo_version %}
+      <form class="photo-remove" method="post" action="/account/photo/remove">
+        <input type="hidden" name="tab" value="{{ tab }}">
+        <button aria-label="Remove Photo" title="Remove Photo"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+      </form>
+      {% endif %}
+    </div>
+    <div>
+      <h1>{{ user.display_name }}</h1>
+      <p class="page-subtitle">{{ user.email }} · {{ user.role }}</p>
+    </div>
+  </div>
+  <form class="header-actions" method="post" action="/logout"><button class="button"><i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i>Sign Out</button></form>
+</header>
+{% for error in photo_errors %}<p class="form-error photo-error" role="alert">{{ error }}</p>{% endfor %}
+<nav class="tabs" aria-label="Account">
+  <a href="/account" {% if tab == "api" %}aria-current="page"{% endif %}><i class="fa-solid fa-code" aria-hidden="true"></i>API &amp; Agents</a>
+  {% if shows_local %}<a href="/account/local" {% if tab == "local" %}aria-current="page"{% endif %}><i class="fa-solid fa-laptop-code" aria-hidden="true"></i>Local Development</a>{% endif %}
+  <a href="/account/notifications" {% if tab == "notifications" %}aria-current="page"{% endif %}><i class="fa-solid fa-bell" aria-hidden="true"></i>Notifications</a>
+  <a href="/account/passkeys" {% if tab == "passkeys" %}aria-current="page"{% endif %}><i class="fa-solid fa-key" aria-hidden="true"></i>Passkeys</a>
+</nav>

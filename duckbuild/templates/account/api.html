@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% from "_macros.html" import copy_field, datetime, confirm_button %}
+{% block title %}Your Account{% endblock %}
+{% block content %}
+{% include "account/_header.html" %}
+
+{#- Tokens for agents and apps, such as Claude Code, to use the API and MCP server as you. #}
+{% with token_action = "/account/tokens", token_intro = "Lets an agent or app use " ~ instance.name ~ " as you.", token_cap = "your role caps it", token_placeholder = "Claude Code on my laptop" %}
+{% include "_api_tokens.html" %}
+{% endwith %}
+
+{#- MCP clients such as claude.ai and ChatGPT, connected by OAuth and approved by this person (oauth.py). #}
+<section class="panel connected-apps" id="connected-apps">
+  <h2>Connected Apps</h2>
+  <p class="panel-intro">Add this address as a connector in Claude, ChatGPT or another MCP client, then approve it when it asks.</p>
+  {{ copy_field(ctx.settings.base_url ~ "/mcp", "MCP Server URL", "Copy URL") }}
+  {% if connected_apps %}
+  <table class="data-table">
+    <thead><tr><th>App</th><th>Can</th><th>Reaches</th><th>Last Used</th><th>Approved</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+    <tbody>
+      {% for t in connected_apps %}
+      <tr>
+        <td class="card-head">{{ t.label }}</td>
+        <td data-label="Can">{% set can = ([t.control_scope|capitalize] if t.control_scope else []) + (["Query Metrics"] if t.query else []) %}{{ can|join(", ") }}{% if t.control_scope and t.control_scope not in token_scopes %} <span class="muted">({% if token_scopes %}acts as {{ token_scopes[-1] }}{% else %}sees nothing of {{ instance.name }}{% endif %}: your role caps it)</span>{% endif %}</td>
+        <td data-label="Reaches">{% if not t.limited %}Every project{% elif t.project_names %}{{ t.project_names|join(", ") }}{% else %}<span class="muted">No project: its projects were deleted</span>{% endif %}</td>
+        <td data-label="Last Used">{{ datetime(t.last_used_at) if t.last_used_at else "Never" }}</td>
+        <td data-label="Approved">{{ datetime(t.created_at) }}</td>
+        <td class="row-actions">
+          {{ confirm_button("/account/tokens/" ~ t.id ~ "/revoke", "Revoke") }}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</section>
+{% endblock %}

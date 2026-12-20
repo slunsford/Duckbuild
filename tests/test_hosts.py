@@ -89,7 +89,7 @@ def test_a_move_emails_everyone_a_link_to_add_a_passkey_for_the_new_host(app, ad
     assert "1 person needs a passkey" in browser.get("/admin/projects").text
 
     # Grace's old passkey is marked, and can go even though it's one of two.
-    account = fresh.get("/account").text
+    account = fresh.get("/account/passkeys").text
     assert f"For {OLD}" in account
 
 

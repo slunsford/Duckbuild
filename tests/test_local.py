@@ -311,7 +311,7 @@ def test_operators_can_download_the_profile_and_viewers_are_not_offered_it(app, 
     # The profile and the account page's setup are for developers; the settings are for admins.
     assert viewer.get(TAB).status_code == 403
     assert viewer.get(PROFILE).status_code == 200
-    account = viewer.get("/account").text
+    account = viewer.get("/account/local").text
     assert "Develop Main Locally" in account and f'action="{PROFILE}"' in account
     # Viewers don't build the project, so they get neither.
     page = browser.post("/admin/users/invite", data={"email": "lin@example.com", "role": "viewer"})
@@ -319,7 +319,8 @@ def test_operators_can_download_the_profile_and_viewers_are_not_offered_it(app, 
     reader = app.browser()
     app.register(reader, f"{path}/options", {"display_name": "Lin"}, Authenticator(ORIGIN))
     assert reader.get(PROFILE).status_code == 403
-    assert "Develop Main Locally" not in reader.get("/account").text
+    assert reader.get("/account/local").status_code == 404
+    assert 'href="/account/local"' not in reader.get("/account").text
     assert app.browser().get(PROFILE, follow_redirects=False).status_code in (302, 303)
 
 
@@ -411,10 +412,10 @@ def test_people_create_their_databases_with_their_own_tokens(app, admin, worker,
     again = browser.post("/account/motherduck", data=token)
     assert again.status_code == 422 and "Another of your tokens" in again.text
     assert "md_personal_token" not in again.text
-    assert 'hx-select="#motherduck-tokens"' in browser.get("/account").text
+    assert 'hx-select="#motherduck-tokens"' in browser.get("/account/local").text
     # Adding one only signs in with it.
     assert check_work.answer_pending(worker) == 1 and ran == []
-    assert "<code>ada</code>" in browser.get("/account").text
+    assert "<code>ada</code>" in browser.get("/account/local").text
 
     token_id = sql.execute("select id from motherduck_tokens").fetchone()["id"]
     create = "/projects/main/create-database"
@@ -439,7 +440,7 @@ def test_people_create_their_databases_with_their_own_tokens(app, admin, worker,
         "insert into projects (slug, name, repo_url) values ('other', 'Other', 'https://example.com/o') returning id"
     ).fetchone()["id"]
     edit = f"/account/motherduck/{token_id}"
-    assert 'action="/account/motherduck/' in browser.get(f"/account?motherduck={token_id}").text
+    assert 'action="/account/motherduck/' in browser.get(f"/account/local?motherduck={token_id}").text
     assert "at least one project" in browser.post(edit, data={"name": "Work", "reach": "some"}).text
     browser.post(edit, data={"name": "Job", "reach": "some", "projects": [other_id]})
     assert browser.post(create, data={"token": token_id}).status_code == 404
@@ -457,7 +458,7 @@ def test_people_create_their_databases_with_their_own_tokens(app, admin, worker,
     assert other.post(f"/account/motherduck/{token_id}/delete").status_code == 404
     viewer = make_viewer(app, browser)
     assert viewer.post("/account/motherduck", data=token).status_code == 403
-    assert 'id="motherduck"' not in viewer.get("/account").text
+    assert viewer.get("/account/local").status_code == 404
 
     browser.post(f"/account/motherduck/{token_id}/delete")
     assert (
