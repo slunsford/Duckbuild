@@ -28,6 +28,7 @@ from typing import Any
 import duckdb
 from metricflow.engine.metricflow_engine import (
     MetricFlowEngine,
+    MetricFlowExplainResult,
     MetricFlowQueryRequest,
     OutputColumnOrderMode,
 )
@@ -43,6 +44,8 @@ log = logging.getLogger(__name__)
 
 MAX_ROWS = 5000
 DEFAULT_ROWS = 100
+# Each row of a page carries how many there are in all, under a name a query's own columns won't take.
+TOTAL_COLUMN = "duckbuild_total_rows__"
 # A page of list_metrics, and the fields it can return: a broad listing often needs only names and labels.
 MAX_LISTED = 500
 DEFAULT_LISTED = 100
@@ -366,9 +369,10 @@ class Service:
             raise ServiceError(
                 "not_found", f"There's no saved query {name.strip()}. list_saved_queries shows them."
             )
-        # Its own limit holds unless one is asked for, within the row cap, since the rows come back here.
+        # Its own limit caps the rows it returns in all, as part of what it asks; a page is that many rows unless
+        # a limit is asked for, within the row cap.
         own = found["limit"]
-        order_by, where, limit, times = self._shaping(
+        order_by, where, limit, offset, times = self._shaping(
             args, min(own, MAX_ROWS) if isinstance(own, int) and own > 0 else DEFAULT_ROWS
         )
         request = MetricFlowQueryRequest.create(
@@ -378,22 +382,23 @@ class Service:
             where_constraints=[where] if where else None,
             time_constraint_start=times["start_time"],
             time_constraint_end=times["end_time"],
-            # One row more than the limit, to tell whether there were more.
-            limit=limit + 1,
             output_column_order_mode=OutputColumnOrderMode.INPUT_ORDER,
         )
-        result = self._query(loaded, request, limit, sealed_token)
+        result = self._query(loaded, request, limit, offset, sealed_token)
         return {"saved_query": found["name"], "metrics": found["metrics"]} | result
 
     # Queries
 
-    def _request(self, args: dict[str, Any], spare: int = 0) -> tuple[MetricFlowQueryRequest, int]:
-        """MetricFlow's request for the tool's arguments, asking for `spare` more rows than the limit."""
+    def _request(
+        self, args: dict[str, Any], *, paged: bool = False
+    ) -> tuple[MetricFlowQueryRequest, int, int]:
+        """MetricFlow's request for the tool's arguments, with the page's limit and offset. A paged request leaves
+        the limit out of the SQL, for _query to take its page of the whole result."""
         metrics = _strings(args.get("metrics"), "metrics")
         if not metrics:
             raise ServiceError("invalid", "Name at least one metric. list_metrics shows them.")
         group_by = self._group_by(args)
-        order_by, where, limit, times = self._shaping(args, DEFAULT_ROWS)
+        order_by, where, limit, offset, times = self._shaping(args, DEFAULT_ROWS)
         request = MetricFlowQueryRequest.create(
             metric_names=metrics,
             group_by_names=group_by or None,
@@ -401,11 +406,11 @@ class Service:
             where_constraints=[where] if where else None,
             time_constraint_start=times["start_time"],
             time_constraint_end=times["end_time"],
-            limit=limit + spare,
+            limit=None if paged else limit,
             # Group-bys in the order asked for, then the metrics.
             output_column_order_mode=OutputColumnOrderMode.INPUT_ORDER,
         )
-        return request, limit
+        return request, limit, offset
 
     def _group_by(self, args: dict[str, Any]) -> list[str]:
         group_by: list[str] = []
@@ -427,8 +432,8 @@ class Service:
 
     def _shaping(
         self, args: dict[str, Any], default_limit: int
-    ) -> tuple[list[str], str | None, int, dict[str, dt.datetime | None]]:
-        """A query's order, filter, row limit and time window, as asked for."""
+    ) -> tuple[list[str], str | None, int, int, dict[str, dt.datetime | None]]:
+        """A query's order, filter, row limit, offset and time window, as asked for."""
         order_by: list[str] = []
         for item in args.get("order_by") or []:
             if isinstance(item, str) and item.strip():
@@ -445,6 +450,9 @@ class Service:
         limit = args.get("limit", default_limit)
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_ROWS:
             raise ServiceError("invalid", f"limit should be a whole number from 1 to {MAX_ROWS}.")
+        offset = args.get("offset", 0)
+        if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+            raise ServiceError("invalid", "offset should be a whole number, 0 or more.")
         times: dict[str, dt.datetime | None] = {}
         for key in ("start_time", "end_time"):
             value = args.get(key)
@@ -455,46 +463,86 @@ class Service:
                 times[key] = dt.datetime.fromisoformat(value)
             except TypeError, ValueError:
                 raise ServiceError("invalid", f"{key} should be a date or time, e.g. 2026-01-01.") from None
-        return order_by, where.strip() if where and where.strip() else None, limit, times
+        return order_by, where.strip() if where and where.strip() else None, limit, offset, times
 
-    def _compile(self, loaded: Loaded, request: MetricFlowQueryRequest) -> str:
+    def _explain(
+        self, loaded: Loaded, request: MetricFlowQueryRequest
+    ) -> tuple[MetricFlowExplainResult, str]:
+        """MetricFlow's plan for a request, and its SQL."""
         with self._plan_lock:
             try:
-                return loaded.engine.explain(request).sql_statement.without_descriptions.sql
+                explained = loaded.engine.explain(request)
+                return explained, explained.sql_statement.without_descriptions.sql
             except Exception as e:
                 raise ServiceError("invalid", str(e).strip() or type(e).__name__) from e
 
+    def _compile(self, loaded: Loaded, request: MetricFlowQueryRequest) -> str:
+        return self._explain(loaded, request)[1]
+
     def get_metrics_compiled_sql(self, run_id: int, args: dict[str, Any]) -> dict[str, Any]:
         loaded = self.load(run_id)
-        request, _ = self._request(args)
+        request, _, _ = self._request(args)
         sql = self._compile(loaded, request)
         guard.check(sql, loaded.allowed)
         return {"sql": sql}
 
     def query_metrics(self, run_id: int, args: dict[str, Any], sealed_token: str | None) -> dict[str, Any]:
         loaded = self.load(run_id)
-        # One row more than the limit, to tell whether there were more.
-        request, limit = self._request(args, spare=1)
-        return self._query(loaded, request, limit, sealed_token)
+        request, limit, offset = self._request(args, paged=True)
+        return self._query(loaded, request, limit, offset, sealed_token)
 
     def _query(
-        self, loaded: Loaded, request: MetricFlowQueryRequest, limit: int, sealed_token: str | None
+        self,
+        loaded: Loaded,
+        request: MetricFlowQueryRequest,
+        limit: int,
+        offset: int,
+        sealed_token: str | None,
     ) -> dict[str, Any]:
-        """Run a request made with one spare row, and return at most `limit` rows."""
-        sql = self._compile(loaded, request)
+        """Run a request with no limit of its own, and return the page of `limit` rows from `offset`, with how many
+        rows there are in all.
+
+        Each page runs the query again, so the rows are put in a total order: the one asked for, then every
+        group-by, which together name a row. Rows that tie on the order asked for then can't trade places between
+        pages."""
+        explained, sql = self._explain(loaded, request)
         try:
             guard.check(sql, loaded.allowed)
         except guard.Refused as e:
             raise ServiceError("forbidden", str(e)) from e
+        spec = explained.query_spec
+        # The columns come in this order (OutputColumnOrderMode.INPUT_ORDER), so they're ordered by position.
+        outputs = [*spec.input_spec_order.group_by_item_specs, *spec.input_spec_order.metric_specs]
+        keys: list[str] = []
+        for o in spec.order_by_specs:
+            if o.instance_spec in outputs:
+                keys.append(f"{outputs.index(o.instance_spec) + 1}{' desc' if o.descending else ''}")
+        asked = {k.split()[0] for k in keys}
+        keys += [
+            str(i)
+            for i in range(1, len(spec.input_spec_order.group_by_item_specs) + 1)
+            if str(i) not in asked
+        ]
+        paged = (
+            f"select *, count(*) over () as {TOTAL_COLUMN} from ({sql}) as metric_query"
+            + (f" order by {', '.join(keys)}" if keys else "")
+            + " limit ? offset ?"
+        )
         token = self._open(sealed_token)
         started = time.monotonic()
-        columns, rows = self._run(token, sql, limit + 1)
-        truncated = len(rows) > limit
+        columns, rows = self._run(token, paged, limit, [limit, offset])
+        # A page past the end has no row to count on; the rows end somewhere before it.
+        total = rows[0][-1] if rows else (0 if offset == 0 else None)
+        following = offset + len(rows)
+        more = total is not None and following < total
         return {
-            "columns": columns,
-            "rows": [_jsonable(list(r)) for r in rows[:limit]],
-            "row_count": min(len(rows), limit),
-            "truncated": truncated,
+            "columns": columns[:-1],
+            "rows": [_jsonable(list(r[:-1])) for r in rows],
+            "row_count": len(rows),
+            "total_rows": total,
+            "offset": offset,
+            "next_offset": following if more else None,
+            "truncated": more,
             "duration_ms": int((time.monotonic() - started) * 1000),
         }
 

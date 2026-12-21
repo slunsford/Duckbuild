@@ -28,8 +28,10 @@ from duckbuild.tokens import Identity
 
 # Responses larger than this are refused with a hint to ask for a smaller page.
 MAX_RESULT_BYTES = 256 * 1024
-# Calls per token per minute, across the JSON API and MCP.
+# Calls per token per minute, across the JSON API and MCP: the instance's api_rate_limit, set on the Service
+# Accounts page, within these bounds.
 RATE_LIMIT = 120
+RATE_LIMIT_MAX = 10000
 RATE_WINDOW = 60.0
 
 UNTRUSTED_NOTE = (
@@ -239,24 +241,26 @@ def available(identity: Identity) -> list[Tool]:
 
 
 class RateLimiter:
-    """At most RATE_LIMIT calls per token in any RATE_WINDOW seconds, per process."""
+    """At most `limit` calls per token in any `window` seconds, per process. A fixed limit, for tests, holds over the
+    one each call is checked against."""
 
-    def __init__(self, limit: int = RATE_LIMIT, window: float = RATE_WINDOW):
+    def __init__(self, limit: int | None = None, window: float = RATE_WINDOW):
         self.limit = limit
         self.window = window
         self.calls: dict[int, deque[float]] = {}
         self.lock = threading.Lock()
 
-    def check(self, token_id: int) -> None:
+    def check(self, token_id: int, limit: int = RATE_LIMIT) -> None:
+        limit = self.limit or limit
         now = time.monotonic()
         with self.lock:
             seen = self.calls.setdefault(token_id, deque())
             while seen and seen[0] <= now - self.window:
                 seen.popleft()
-            if len(seen) >= self.limit:
+            if len(seen) >= limit:
                 wait = int(seen[0] + self.window - now) + 1
                 raise ToolError(
-                    "rate", f"Too many calls: at most {self.limit} a minute. Try again in {wait}s.", wait
+                    "rate", f"Too many calls: at most {limit} a minute. Try again in {wait}s.", wait
                 )
             seen.append(now)
 
@@ -266,6 +270,13 @@ class RateLimiter:
 
 
 LIMITER = RateLimiter()
+
+
+def rate_limit(pool: ConnectionPool[Conn]) -> int:
+    """The instance's calls a minute per token, read for each call so a change holds at once."""
+    with pool.connection() as conn:
+        row = conn.execute("select api_rate_limit from instance").fetchone()
+    return row["api_rate_limit"] if row else RATE_LIMIT
 
 
 def jsonable(value: Any) -> Any:
@@ -317,7 +328,7 @@ def run(
         raise ToolError(
             "forbidden", f"This token's scopes ({', '.join(identity.scopes)}) don't allow {name}."
         )
-    LIMITER.check(identity.token_id)
+    LIMITER.check(identity.token_id, rate_limit(pool))
     args = args or {}
     if not isinstance(args, dict):
         raise ToolError("invalid", "Arguments should be a JSON object.")

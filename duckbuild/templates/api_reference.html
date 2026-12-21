@@ -60,6 +60,7 @@
   <ul class="reference-list">
     <li>At most {{ rate_limit }} calls a minute per token.</li>
     <li>Results are capped at {{ max_kb }} KB. Lists take a <code>limit</code> and give a <code>next</code> to pass back for the following page: as <code>before</code> for runs, as <code>after</code> for log lines.</li>
+    <li>Metric queries come a page at a time: <code>limit</code> rows from <code>offset</code>, with <code>total_rows</code> and a <code>next_offset</code> to pass back as <code>offset</code>.</li>
     <li>A call runs in one transaction: a tool that fails part way changes nothing.</li>
     <li>Every change is in the audit log, with the token and tool that made it.</li>
   </ul>

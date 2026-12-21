@@ -117,6 +117,14 @@
   .save-row input { flex: 1; }
 }
 
+/* Settings › Service Accounts: below the list and its Add button, a short number. */
+.rate-limit {
+  margin-top: 2rem;
+  .save-form { margin-top: 0; }
+  .save-row input { flex: 0 0 8rem; }
+  .field { margin-bottom: 0; }
+}
+
 .branding-accent { margin-top: 1.25rem; }
 
 .color-status {

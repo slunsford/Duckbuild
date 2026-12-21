@@ -499,6 +499,30 @@ def test_calls_are_rate_limited_per_token(app, admin, monkeypatch):
     assert limited.status_code == 429 and int(limited.headers["retry-after"]) >= 1
 
 
+def test_the_rate_limit_is_set_on_the_service_accounts_page(app, admin, sql):
+    browser, _ = admin
+    client = agent(app, make_token(browser))
+    assert 'value="120"' in browser.get("/admin/service-accounts").text
+    # An admin's change holds for the next call, from a token that already exists.
+    saved = browser.post(
+        "/admin/service-accounts/rate-limit", data={"api_rate_limit": "2"}, follow_redirects=False
+    )
+    assert saved.status_code == 303 and saved.headers["location"] == "/admin/service-accounts#rate-limit"
+    assert [call(client, "list_projects").status_code for _ in range(3)] == [200, 200, 429]
+    assert "At most 2 calls a minute per token." in browser.get("/api").text
+    detail = sql.execute("select detail from audit_log where action = 'instance.api_rate_limit'").fetchone()
+    assert detail["detail"] == {"from": 120, "to": 2}
+
+    for wrong in ("0", "10001", "lots", "1.5"):
+        refused = browser.post("/admin/service-accounts/rate-limit", data={"api_rate_limit": wrong})
+        assert refused.status_code == 422 and "A whole number from 1 to 10,000." in refused.text
+    operator = make_viewer(app, browser, "operator")
+    assert (
+        operator.post("/admin/service-accounts/rate-limit", data={"api_rate_limit": "500"}).status_code == 403
+    )
+    assert sql.execute("select api_rate_limit from instance").fetchone()["api_rate_limit"] == 2
+
+
 # MCP
 
 

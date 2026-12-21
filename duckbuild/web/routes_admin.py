@@ -9,6 +9,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from psycopg import sql
 
 from duckbuild import audit, auth, branding, directory, hosts, invites, service_accounts, tokens
+from duckbuild.api.registry import RATE_LIMIT_MAX
 from duckbuild.oidc import OIDCError
 from duckbuild.web.context import Admin, Ctx, NotFound, Public
 
@@ -394,7 +395,13 @@ def enable_user(user_id: int, ctx: Admin) -> Response:
 
 
 def _service_accounts_page(
-    ctx: Ctx, *, values: dict | None = None, errors: dict | None = None, status: int = 200
+    ctx: Ctx,
+    *,
+    values: dict | None = None,
+    errors: dict | None = None,
+    rate_value: str | None = None,
+    rate_error: str | None = None,
+    status: int = 200,
 ) -> Response:
     return ctx.render(
         "admin/service_accounts.html",
@@ -402,6 +409,9 @@ def _service_accounts_page(
         roles=auth.ROLES,
         values=values or {"role": "viewer"},
         errors=errors or {},
+        rate_value=rate_value,
+        rate_error=rate_error,
+        rate_max=RATE_LIMIT_MAX,
         status_code=status,
     )
 
@@ -423,6 +433,26 @@ async def create_service_account(ctx: Admin) -> Response:
         return _service_accounts_page(ctx, values=values, errors=errs, status=422)
     assert account is not None
     return RedirectResponse(f"/admin/service-accounts/{account['id']}", status_code=303)
+
+
+# Before the routes by account, which would take its name for an id.
+@router.post("/service-accounts/rate-limit")
+async def save_rate_limit(ctx: Admin) -> Response:
+    """How many calls a minute every token may make, a person's or a service account's."""
+    raw = str((await ctx.request.form()).get("api_rate_limit") or "").strip()
+    limit = int(raw) if raw.isdigit() else 0
+    if not 1 <= limit <= RATE_LIMIT_MAX:
+        return _service_accounts_page(
+            ctx, rate_value=raw, rate_error=f"A whole number from 1 to {RATE_LIMIT_MAX:,}.", status=422
+        )
+    old = ctx.instance["api_rate_limit"]
+    if limit != old:
+        ctx.conn.execute("update instance set api_rate_limit = %s", (limit,))
+        assert ctx.user is not None
+        audit.record(
+            ctx.conn, ctx.user["id"], "instance.api_rate_limit", "instance", None, {"from": old, "to": limit}
+        )
+    return RedirectResponse("/admin/service-accounts#rate-limit", status_code=303)
 
 
 def _service_account(ctx: Ctx, account_id: int) -> dict[str, Any]:

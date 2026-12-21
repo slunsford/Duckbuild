@@ -148,8 +148,10 @@ def test_a_query_runs_read_only_and_caps_its_rows(service, key):
     assert result["row_count"] == 3 and result["truncated"] is False
     assert service.tokens == ["md-read-token"]
 
+    assert result["total_rows"] == 3 and result["offset"] == 0 and result["next_offset"] is None
+
     capped = service.call("query_metrics", RUN, args | {"limit": 2}, sealed(key))
-    assert capped["row_count"] == 2 and capped["truncated"] is True
+    assert capped["row_count"] == 2 and capped["truncated"] is True and capped["next_offset"] == 2
 
     windowed = service.call(
         "query_metrics",
@@ -158,6 +160,30 @@ def test_a_query_runs_read_only_and_caps_its_rows(service, key):
         sealed(key),
     )
     assert windowed["rows"] == [[65.0]]
+
+
+def test_a_query_comes_a_page_at_a_time_in_a_stable_order(service, key):
+    # Ordered by month alone, January's two regions tie; the group-bys break the tie the same way on every page.
+    args = {
+        "metrics": ["revenue"],
+        "group_by": [{"name": "metric_time", "grain": "month"}, "customer__region"],
+        "order_by": ["-metric_time__month"],
+        "limit": 2,
+    }
+    first = service.call("query_metrics", RUN, args, sealed(key))
+    assert [(r[0][:7], r[1]) for r in first["rows"]] == [("2026-03", "US"), ("2026-02", "US")]
+    assert first["total_rows"] == 4 and first["next_offset"] == 2 and first["truncated"] is True
+    last = service.call("query_metrics", RUN, args | {"offset": first["next_offset"]}, sealed(key))
+    assert [(r[0][:7], r[1]) for r in last["rows"]] == [("2026-01", "CA"), ("2026-01", "US")]
+    assert last["offset"] == 2 and last["next_offset"] is None and last["truncated"] is False
+    assert [c["name"] for c in last["columns"]] == ["metric_time__month", "customer__region", "revenue"]
+
+    # Past the end there's nothing, and no total to read.
+    beyond = service.call("query_metrics", RUN, args | {"offset": 10}, sealed(key))
+    assert beyond["rows"] == [] and beyond["total_rows"] is None and beyond["next_offset"] is None
+    for bad in (-1, True, "2"):
+        with pytest.raises(ServiceError):
+            service.call("query_metrics", RUN, args | {"offset": bad}, sealed(key))
 
 
 def test_saved_queries_are_listed_and_run_by_name(service, key):
@@ -192,7 +218,14 @@ def test_saved_queries_are_listed_and_run_by_name(service, key):
     )
     assert us["rows"] == [["US", 85.0, 3]]
     capped = service.call("query_saved_query", RUN, {"name": "revenue_by_region", "limit": 1}, sealed(key))
-    assert capped["row_count"] == 1 and capped["truncated"] is True
+    assert capped["row_count"] == 1 and capped["truncated"] is True and capped["total_rows"] == 2
+    rest = service.call(
+        "query_saved_query",
+        RUN,
+        {"name": "revenue_by_region", "limit": 1, "offset": capped["next_offset"]},
+        sealed(key),
+    )
+    assert [capped["rows"][0][0], rest["rows"][0][0]] == ["CA", "US"] and rest["next_offset"] is None
 
     with pytest.raises(ServiceError) as missing:
         service.call("query_saved_query", RUN, {"name": "churn"}, sealed(key))
@@ -285,7 +318,7 @@ def test_a_slow_query_is_stopped(service, key):
     service.timeout = 0.05
     original = service._run
 
-    def slow(token, sql, cap):
+    def slow(token, sql, cap, params=None):
         # A query that takes a while, through the same path and its timeout.
         return original(token, "select count(*) from range(10000000000)", cap)
 

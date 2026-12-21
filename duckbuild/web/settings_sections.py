@@ -19,7 +19,7 @@ SETTINGS_SECTIONS = [
         "/admin/service-accounts",
         "Service Accounts",
         "fa-solid fa-robot",
-        "api tokens apps automation bots ci integrations bi metrics",
+        "api tokens apps automation bots ci integrations bi metrics rate limit",
     ),
     (
         "/admin/sign-in",

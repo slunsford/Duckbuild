@@ -9,7 +9,7 @@ from markupsafe import Markup, escape
 
 from duckbuild import tokens
 from duckbuild.api.http import BY_TOOL, PREFIX, Route
-from duckbuild.api.registry import MAX_RESULT_BYTES, RATE_LIMIT, REGISTRY, Tool, ToolError
+from duckbuild.api.registry import MAX_RESULT_BYTES, REGISTRY, Tool, ToolError
 
 SCOPES = (
     (
@@ -42,7 +42,7 @@ ERRORS = [
     (
         429,
         "rate",
-        f"More than {RATE_LIMIT} calls a minute from one token. Retry-After says when to try again.",
+        "More calls a minute from one token than the limit below. Retry-After says when to try again.",
     ),
     (503, "unavailable", "The semantic layer can't answer yet, e.g. its read-only token hasn't been made."),
     (504, "timeout", "A metric query ran past its timeout and was stopped."),
@@ -157,7 +157,8 @@ def hints(t: Tool) -> list[str]:
     return out
 
 
-def build(base_url: str) -> dict[str, Any]:
+def build(base_url: str, rate_limit: int) -> dict[str, Any]:
+    """The reference's content, with the instance's calls a minute per token."""
     groups = []
     for scope, label, about in SCOPES:
         tools = [t for t in REGISTRY.values() if t.scope == scope]
@@ -197,7 +198,7 @@ def build(base_url: str) -> dict[str, Any]:
         "groups": groups,
         "roles": roles,
         "errors": ERRORS,
-        "rate_limit": RATE_LIMIT,
+        "rate_limit": rate_limit,
         "max_kb": MAX_RESULT_BYTES // 1024,
     }
 
@@ -256,6 +257,8 @@ def markdown(data: dict[str, Any], mcp_url: str, api_url: str, server: str = "du
         f"- At most {data['rate_limit']} calls a minute per token.",
         f"- Results are capped at {data['max_kb']} KB. Lists take a `limit` and give a `next` to pass back for the"
         " following page: as `before` for runs, as `after` for log lines.",
+        "- Metric queries come a page at a time: `limit` rows from `offset`, with `total_rows` and a `next_offset` to"
+        " pass back as `offset`.",
         "- A call runs in one transaction: a tool that fails part way changes nothing.",
         "- Every change is in the audit log, with the token and tool that made it.",
         "",

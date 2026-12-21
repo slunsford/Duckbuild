@@ -49,7 +49,11 @@ QUERY = {
     },
     "start_time": {"type": "string", "description": "Only from this date or time on, e.g. 2026-01-01."},
     "end_time": {"type": "string", "description": "Only up to this date or time."},
-    "limit": {"type": "integer", "description": "At most this many rows, 1 to 5000. Default 100."},
+    "limit": {"type": "integer", "description": "Rows per page, 1 to 5000. Default 100."},
+    "offset": {
+        "type": "integer",
+        "description": "Rows to skip, to get a later page: the next_offset of the page before. Default 0.",
+    },
 }
 HIDDEN = "{name} has no semantic layer. An admin turns it on in the project's settings."
 
@@ -150,9 +154,11 @@ def get_entities(call: Call) -> dict[str, Any]:
     "query_metrics",
     "query",
     "Query Metrics",
-    "Run a metric query and return its rows: metrics grouped by dimensions or entities, filtered, ordered and"
-    " limited. It runs read-only in MotherDuck, as the project's semantic layer connection, against what the"
-    " environment last built, with a 60 second timeout. Read-only replicas can lag a build by a few minutes.",
+    "Run a metric query and return its rows: metrics grouped by dimensions or entities, filtered and ordered, a"
+    " page at a time. Pass next_offset as offset for the page after; total_rows says how many there are. Rows that"
+    " tie on the order asked for are ordered by the group-bys, so pages never overlap. It runs read-only in"
+    " MotherDuck, as the project's semantic layer connection, against what the environment last built, with a 60"
+    " second timeout for each page. Read-only replicas can lag a build by a few minutes.",
     QUERY,
     ("metrics",),
     read_only=True,
@@ -212,8 +218,9 @@ def list_saved_queries(call: Call) -> dict[str, Any]:
     "query_saved_query",
     "query",
     "Query a Saved Query",
-    "Run a saved query by name and return its rows, as query_metrics does, with the same timeout. A where is added"
-    " to the saved query's own filters; an order_by or limit replaces its own.",
+    "Run a saved query by name and return its rows a page at a time, as query_metrics does, with the same timeout."
+    " A where is added to the saved query's own filters, and an order_by replaces its own. Its own limit still caps"
+    " the rows it returns in all; limit sets the page size.",
     {
         "project": PROJECT,
         "environment": ENVIRONMENT,
@@ -225,8 +232,9 @@ def list_saved_queries(call: Call) -> dict[str, Any]:
         **{k: QUERY[k] for k in ("order_by", "where", "start_time", "end_time")},
         "limit": {
             "type": "integer",
-            "description": "At most this many rows, 1 to 5000. Default the saved query's own limit, or 100.",
+            "description": "Rows per page, 1 to 5000. Default the saved query's own limit, or 100.",
         },
+        "offset": QUERY["offset"],
     },
     ("name",),
     read_only=True,
@@ -291,7 +299,8 @@ def _log(
     "query",
     "Get a Metric Query's SQL",
     "The DuckDB SQL a metric query compiles to, without running it. Takes the same arguments as query_metrics.",
-    {k: v for k, v in QUERY.items()},
+    {k: v for k, v in QUERY.items() if k != "offset"}
+    | {"limit": {"type": "integer", "description": "The SQL's limit, 1 to 5000. Default 100."}},
     ("metrics",),
     read_only=True,
     open_world=True,

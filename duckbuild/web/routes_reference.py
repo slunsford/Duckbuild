@@ -21,7 +21,7 @@ def api_reference(ctx: Viewer) -> Response:
     base = ctx.settings.base_url
     mcp_url, api_url = f"{base}{MCP_PATH}", f"{base}/api/v1"
     name = ctx.instance["name"]
-    data = branding.named(reference.build(base), name)
+    data = branding.named(reference.build(base, ctx.instance["api_rate_limit"]), name)
     return ctx.render(
         "api_reference.html",
         # Anyone can make a token that queries metrics; the role caps the rest.
