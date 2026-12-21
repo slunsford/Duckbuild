@@ -21,6 +21,7 @@ from duckbuild.worker.errors import Blocked, RunError
 CREATED = "Created the database "
 # The in-memory catalog each session works in, so none depends on the account having a default database.
 LOCAL = "duckbuild_local"
+_attach_lock = threading.Lock()
 # A Validate check reads three small tables; past this it's stopped.
 CHECK_SECONDS = 30
 
@@ -54,7 +55,11 @@ def connect(token: str, work_dir: Path) -> duckdb.DuckDBPyConnection:
     except duckdb.Error as e:
         raise RunError(f"Couldn't connect to MotherDuck as the connection's account: {e}") from e
     try:
-        conn.execute(f"attach if not exists ':memory:' as {LOCAL}")
+        # Every connection for one account shares a DuckDB instance, and threads (runs beside each other, the flight
+        # watcher) open them at once. `attach if not exists` checks and then attaches, so two on a fresh instance
+        # can both see no catalog and the second fails with "already exists": take turns.
+        with _attach_lock:
+            conn.execute(f"attach if not exists ':memory:' as {LOCAL}")
         conn.execute(f"use {LOCAL}")
     except duckdb.Error as e:
         conn.close()
