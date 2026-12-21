@@ -8,7 +8,7 @@ from typing import Annotated
 from fastapi import APIRouter, Form, Request, UploadFile
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
-from duckbuild import audit, auth, branding, oauth, oidc, passkeys, personal_tokens, push, tokens
+from duckbuild import audit, auth, branding, entra, oauth, oidc, passkeys, personal_tokens, push, tokens
 from duckbuild.passkeys import CEREMONY_COOKIE, PasskeyError
 from duckbuild.web import routes_local
 from duckbuild.web.context import Ctx, NotFound, Operator, Public, Viewer
@@ -389,6 +389,7 @@ def _api_tab(
     return {
         "api_tokens": tokens.for_user(ctx.conn, ctx.user["id"]),
         "connected_apps": oauth.connected_apps(ctx.conn, ctx.user["id"]),
+        "entra_apps": entra.connected(ctx.conn, ctx.user["id"]),
         "token_scopes": tokens.scopes_for(ctx.user["role"]),
         "token_expiry": tokens.EXPIRY_DAYS,
         "token_form": token_form or tokens.blank_form(ctx.user["role"]),
@@ -478,8 +479,18 @@ def revoke_token(token_id: int, ctx: Viewer) -> Response:
     if row is None:
         raise NotFound()
     return RedirectResponse(
-        "/account#connected-apps" if row["oauth_client_id"] else "/account#api-tokens", status_code=303
+        "/account#connected-apps" if row["oauth_client_id"] or row["entra_app_id"] else "/account#api-tokens",
+        status_code=303,
     )
+
+
+@router.post("/account/tokens/{token_id}/allow")
+def allow_entra_app(token_id: int, ctx: Viewer) -> Response:
+    """Let an app the person revoked act for them with their Entra sign-in again."""
+    assert ctx.user is not None
+    if not entra.allow(ctx.conn, ctx.user["id"], token_id):
+        raise NotFound()
+    return RedirectResponse("/account#connected-apps", status_code=303)
 
 
 # Their own MotherDuck tokens, for creating the databases they develop in.

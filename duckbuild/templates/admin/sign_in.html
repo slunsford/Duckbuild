@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import copy_field, datetime %}
+{% from "_macros.html" import confirm_button, copy_field, datetime, field %}
 {% block title %}Sign-in{% endblock %}
 {% block content %}
 {% include "admin/_settings_header.html" %}
@@ -42,6 +42,38 @@
     <noscript><div class="form-actions"><button class="button button-primary">Save</button></div></noscript>
   </form>
 </section>
+
+{% if instance.oidc_provider == "entra" and instance.oidc_client_id %}
+{#- Apps that sign people in with Entra ID and call the API as them, with their access tokens (entra.py). #}
+<section class="panel entra-apps" id="api-access">
+  <h2>API Access</h2>
+  <p class="panel-intro">Apps that sign people in with Entra ID can call the API as them. In this app registration, expose an API with the scopes <code>query</code>, <code>read</code>, <code>operate</code> and <code>admin</code>, and set <code>requestedAccessTokenVersion</code> to 2 in its manifest.{% if not entra_accepted %} It works once people sign in with Entra ID.{% endif %}</p>
+  {{ copy_field("api://" ~ instance.oidc_client_id, "Application ID URI", "Copy URI") }}
+  {% if entra_apps %}
+  <table class="data-table">
+    <thead><tr><th>App</th><th>Client ID</th><th>Added</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+    <tbody>
+      {% for a in entra_apps %}
+      <tr>
+        <td class="card-head">{{ a.name }}</td>
+        <td data-label="Client ID"><code>{{ a.client_id }}</code></td>
+        <td data-label="Added">{{ datetime(a.created_at) }}</td>
+        <td class="row-actions">{{ confirm_button("/admin/sign-in/apps/" ~ a.id ~ "/remove", "Remove") }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  <details class="add-item"{% if app_errors %} open{% endif %}>
+    <summary class="button"><i class="fa-solid fa-plus" aria-hidden="true"></i>Add an App</summary>
+    <form class="form" method="post" action="/admin/sign-in/apps">
+      {{ field("app_name", "Name", app_form, app_errors, attrs='maxlength="80" required') }}
+      {{ field("app_client_id", "Client ID", app_form, app_errors, hint="The calling app's Application (client) ID.", attrs='required spellcheck="false" autocomplete="off"') }}
+      <div class="form-actions"><button class="button button-primary">Add App</button><button type="button" class="button" data-close-details>Cancel</button></div>
+    </form>
+  </details>
+</section>
+{% endif %}
 
 {% if keys %}
 <section class="panel" id="certificate">

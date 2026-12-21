@@ -9,7 +9,8 @@ A service account's tokens work the same way: its role caps them, and disabling 
 those, on the service account's page.
 
 A grant to an MCP client through OAuth (oauth.py) is a token too, with a short-lived access token in place of the
-secret, so it acts and is capped the same way.
+secret, so it acts and is capped the same way. So is a person's use of an app that sends their Entra ID access token
+(entra.py), which has no secret at all: the Entra token is checked instead.
 
 A token can also be limited to some projects: it then sees and acts on nothing outside them. Otherwise it reaches
 every project, as people do.
@@ -178,7 +179,7 @@ def for_user(conn: Conn, user_id: int) -> list[dict[str, Any]]:
         "select t.*, t.expires_at is not null and t.expires_at <= now() as expired,"
         " array(select p.name from api_token_projects tp join projects p on p.id = tp.project_id"
         "   where tp.token_id = t.id order by lower(p.name)) as project_names"
-        " from api_tokens t where t.user_id = %s and t.revoked_at is null and t.oauth_client_id is null"
+        " from api_tokens t where t.user_id = %s and t.revoked_at is null and t.oauth_client_id is null and t.entra_app_id is null"
         " order by t.created_at desc",
         (user_id,),
     ).fetchall()
@@ -188,7 +189,7 @@ def revoke(conn: Conn, user_id: int, token_id: int, actor_id: int | None = None)
     """Revoke one of `user_id`'s tokens. `actor_id` is who did, when that's an admin revoking a service account's."""
     row = conn.execute(
         "update api_tokens set revoked_at = now() where id = %s and user_id = %s and revoked_at is null"
-        " returning id, label, oauth_client_id",
+        " returning id, label, oauth_client_id, entra_app_id",
         (token_id, user_id),
     ).fetchone()
     if row:
@@ -203,6 +204,10 @@ def authenticate(conn: Conn, header: str | None) -> Identity:
     scheme, _, secret = (header or "").partition(" ")
     if scheme.lower() != "bearer" or not secret.strip():
         raise TokenError("Send an API token as Authorization: Bearer <token>. Make one on your account page.")
+    from duckbuild import entra  # It builds on this module, so it's imported here, not at the top.
+
+    if entra.looks_like_one(secret.strip()):
+        return entra.authenticate(conn, secret.strip())
     row = conn.execute(
         "select t.*, u.email, u.display_name, u.kind, u.role::text as role, u.disabled_at"
         " from api_tokens t join users u on u.id = t.user_id where t.token_hash = %s",

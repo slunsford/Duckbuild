@@ -222,6 +222,15 @@ def markdown(data: dict[str, Any], mcp_url: str, api_url: str, server: str = "du
         "- Token: an API token from your account page, sent as `Authorization: Bearer <token>`. Never a session cookie.",
         "- OAuth: MCP clients such as claude.ai and ChatGPT need only the MCP server's address: they ask you to"
         " approve them, and are listed under Connected Apps on your account page.",
+        *(
+            [
+                f"- Entra ID: an app that signs you in with Entra ID can send your access token, for"
+                f" `{data['entra_api']}/query` or `/read`, `/operate` and `/admin`, once an admin allows the app. It"
+                " acts as you and is listed under Connected Apps."
+            ]
+            if data.get("entra_api")
+            else []
+        ),
         "",
         "Add {{app}} to Claude Code, then approve it when `/mcp` asks:",
         "",

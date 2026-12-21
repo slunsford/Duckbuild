@@ -428,6 +428,9 @@ class Identity:
     name: str
     # Their photo at the provider, as it came, or None when there's none or it couldn't be fetched.
     photo: bytes | None = None
+    # Entra ID's object ID (oid), the same in every app's tokens, so an Entra access token can be matched to them
+    # (entra.py). None from other providers.
+    object_id: str | None = None
 
 
 def finish(
@@ -479,7 +482,10 @@ def finish(
         )
     name = str(claims.get("name") or "").strip() or email
     photo = _photo(instance, tokens, claims)
-    return Identity(issuer, str(claims["sub"]), email, name[:200], photo)
+    oid = claims.get("oid") if instance.get("oidc_provider") == "entra" else None
+    return Identity(
+        issuer, str(claims["sub"]), email, name[:200], photo, oid if isinstance(oid, str) else None
+    )
 
 
 # The person's photo at the provider. A photo is a nicety: anything that goes wrong fetching it leaves it out
@@ -691,10 +697,18 @@ def finish_setup(conn: Conn, login: dict[str, Any], identity: Identity) -> int:
 
 
 def signed_in(conn: Conn, user_id: int, identity: Identity) -> None:
-    """Someone signed in at the provider: note when, for their passkeys, and bring their photo up to date."""
+    """Someone signed in at the provider: note when, for their passkeys, keep their Entra object ID, and bring their
+    photo up to date."""
     conn.execute(
         "update users set last_sign_in_at = now(), oidc_signed_in_at = now() where id = %s", (user_id,)
     )
+    if identity.object_id:
+        # Unless someone else here holds it, which only a mistake at the provider could cause.
+        conn.execute(
+            "update users set oidc_object_id = %(oid)s where id = %(id)s and not exists"
+            " (select 1 from users o where o.oidc_issuer = %(issuer)s and o.oidc_object_id = %(oid)s and o.id <> %(id)s)",
+            {"oid": identity.object_id, "id": user_id, "issuer": identity.issuer},
+        )
     save_photo(conn, user_id, identity.photo)
 
 

@@ -14,7 +14,7 @@
   <h2>Connected Apps</h2>
   <p class="panel-intro">Add this address as a connector in Claude, ChatGPT or another MCP client, then approve it when it asks.</p>
   {{ copy_field(ctx.settings.base_url ~ "/mcp", "MCP Server URL", "Copy URL") }}
-  {% if connected_apps %}
+  {% if connected_apps or entra_apps %}
   <table class="data-table">
     <thead><tr><th>App</th><th>Can</th><th>Reaches</th><th>Last Used</th><th>Approved</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
     <tbody>
@@ -27,6 +27,23 @@
         <td data-label="Approved">{{ datetime(t.created_at) }}</td>
         <td class="row-actions">
           {{ confirm_button("/account/tokens/" ~ t.id ~ "/revoke", "Revoke") }}
+        </td>
+      </tr>
+      {% endfor %}
+      {#- Apps that send this person's Entra ID sign-in (entra.py): every project, as the person, until revoked. #}
+      {% for t in entra_apps %}
+      <tr {% if t.revoked_at %}class="is-disabled"{% endif %}>
+        <td class="card-head">{{ t.label }} <span class="status status-muted">{% if t.revoked_at %}Revoked{% else %}Entra ID{% endif %}</span></td>
+        <td data-label="Can">{% set can = ([t.control_scope|capitalize] if t.control_scope else []) + (["Query Metrics"] if t.query else []) %}{{ can|join(", ") }}{% if t.control_scope and t.control_scope not in token_scopes %} <span class="muted">({% if token_scopes %}acts as {{ token_scopes[-1] }}{% else %}sees nothing of {{ instance.name }}{% endif %}: your role caps it)</span>{% endif %}</td>
+        <td data-label="Reaches">Every project</td>
+        <td data-label="Last Used">{{ datetime(t.last_used_at) if t.last_used_at else "Never" }}</td>
+        <td data-label="Approved">{{ datetime(t.created_at) }}</td>
+        <td class="row-actions">
+          {% if t.revoked_at %}
+          <form method="post" action="/account/tokens/{{ t.id }}/allow"><button class="button button-small">Allow</button></form>
+          {% else %}
+          {{ confirm_button("/account/tokens/" ~ t.id ~ "/revoke", "Revoke") }}
+          {% endif %}
         </td>
       </tr>
       {% endfor %}

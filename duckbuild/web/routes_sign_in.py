@@ -1,11 +1,12 @@
 """How people sign in: the Sign-in settings, and single sign-on through an OIDC provider."""
 
+import re
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Form
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
-from duckbuild import audit, auth, hosts, oidc
+from duckbuild import audit, auth, entra, hosts, oidc
 from duckbuild.oidc import OIDCError
 from duckbuild.web.context import Admin, Ctx, NotFound, Public
 from duckbuild.web.routes_auth import _safe_next, _set_session
@@ -254,6 +255,8 @@ def _page(
     form: dict[str, Any] | None = None,
     error: str | None = None,
     notice: str | None = None,
+    app_form: dict[str, str] | None = None,
+    app_errors: dict[str, str] | None = None,
     status=200,
 ) -> Response:
     assert ctx.user is not None
@@ -287,6 +290,10 @@ def _page(
         redirect_uri=_redirect_uri(ctx),
         jwks_url=ctx.settings.base_url + "/oidc/jwks.json",
         provider=oidc.provider_name(ctx.instance),
+        entra_apps=ctx.conn.execute("select * from entra_apps order by lower(name)").fetchall(),
+        entra_accepted=entra.accepted(ctx.instance),
+        app_form=app_form or {"app_name": "", "app_client_id": ""},
+        app_errors=app_errors or {},
         error=error,
         notice=notice
         or (
@@ -353,6 +360,57 @@ def save_provider(
         {"provider": provider, "issuer": issuer, "client_id": client_id, "new_accounts": oidc_new_accounts},
     )
     return RedirectResponse("/admin/sign-in", status_code=303)
+
+
+GUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+@router.post("/admin/sign-in/apps")
+def add_entra_app(
+    ctx: Admin, app_name: Annotated[str, Form()] = "", app_client_id: Annotated[str, Form()] = ""
+) -> Response:
+    """Allow an app to call the API with the Entra ID access tokens of the people it signs in (entra.py)."""
+    form = {"app_name": app_name.strip(), "app_client_id": app_client_id.strip().lower()}
+    errors = {}
+    if not 1 <= len(form["app_name"]) <= 80:
+        errors["app_name"] = "Between 1 and 80 characters."
+    if not GUID.fullmatch(form["app_client_id"]):
+        errors["app_client_id"] = "An Application (client) ID, like 00000000-0000-0000-0000-000000000000."
+    elif form["app_client_id"] == (ctx.instance["oidc_client_id"] or "").lower():
+        errors["app_client_id"] = f"That's {ctx.instance['name']}'s own client ID. Add the app that calls it."
+    row = None
+    if not errors:
+        row = ctx.conn.execute(
+            "insert into entra_apps (name, client_id) values (%s, %s) on conflict do nothing returning id",
+            (form["app_name"], form["app_client_id"]),
+        ).fetchone()
+        if row is None:
+            errors["app_name"] = "Another app has this name or client ID."
+    if errors:
+        return _page(ctx, app_form=form, app_errors=errors, status=422)
+    assert ctx.user is not None and row is not None
+    audit.record(
+        ctx.conn,
+        ctx.user["id"],
+        "entra_app.add",
+        "entra_app",
+        row["id"],
+        {"name": form["app_name"], "client_id": form["app_client_id"]},
+    )
+    return RedirectResponse("/admin/sign-in#api-access", status_code=303)
+
+
+@router.post("/admin/sign-in/apps/{app_id}/remove")
+def remove_entra_app(app_id: int, ctx: Admin) -> Response:
+    """Stop taking an app's Entra tokens. Each person's token for it goes too."""
+    row = ctx.conn.execute(
+        "delete from entra_apps where id = %s returning name, client_id", (app_id,)
+    ).fetchone()
+    if row is None:
+        raise NotFound()
+    assert ctx.user is not None
+    audit.record(ctx.conn, ctx.user["id"], "entra_app.remove", "entra_app", app_id, dict(row))
+    return RedirectResponse("/admin/sign-in#api-access", status_code=303)
 
 
 @router.post("/admin/sign-in/keys")

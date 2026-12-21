@@ -24,6 +24,7 @@
     <dt>JSON API</dt><dd><code>{{ api_url }}</code></dd>
     <dt>Token</dt><dd>An API token from your account page, sent as <code>Authorization: Bearer &lt;token&gt;</code>. Never a session cookie.</dd>
     <dt>OAuth</dt><dd>MCP clients such as claude.ai and ChatGPT need only the MCP server's address: they ask you to approve them, and are listed under <a href="/account#connected-apps">Connected Apps</a>.</dd>
+    {% if entra_api %}<dt>Entra ID</dt><dd>An app that signs you in with Entra ID can send your access token, for <code>{{ entra_api }}/query</code> or <code>/read</code>, <code>/operate</code> and <code>/admin</code>, once an admin {% if user.role == "admin" %}<a href="/admin/sign-in#api-access">allows the app</a>{% else %}allows the app{% endif %}. It acts as you and is listed under <a href="/account#connected-apps">Connected Apps</a>.</dd>{% endif %}
   </dl>
   {% set server = mcp_server_name(instance.name) %}
   <p class="reference-lead">Add {{ instance.name }} to Claude Code, then approve it when <code>/mcp</code> asks:</p>
