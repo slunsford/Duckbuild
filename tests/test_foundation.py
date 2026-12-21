@@ -12,6 +12,12 @@ def test_migrations_apply_once(database_url):
     assert (name, method) == ("Duckbuild", "passkeys")
 
 
+def test_migrations_are_numbered_in_order():
+    # A new one takes the next number: a number used twice, or one below the last, means the name was guessed.
+    numbers = [f.name[:4] for f in db._migration_files()]
+    assert len(numbers) == len(set(numbers)) and numbers == [f"{i:04}" for i in range(1, len(numbers) + 1)]
+
+
 def test_sealed_secret_opens_only_with_private_key():
     keys = sealing.generate_keypair()
     sealed = sealing.seal(keys.public, "md_token_abcdef123456")
