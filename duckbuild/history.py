@@ -115,7 +115,9 @@ def waiting(conn: Conn, project_id: int, connection_id: int) -> dict[str, list[d
     steps = conn.execute(
         "select run_id, position, kind, 'dbt ' || nullif(array_to_string(args, ' '), '') as command,"
         " status::text as status,"
-        " exit_code, started_at, finished_at from run_steps where run_id = any(%s) order by run_id, position",
+        " exit_code, started_at, finished_at from run_steps where run_id = any(%s)"
+        # One an earlier run finished is in that run's.
+        " and from_run_id is null order by run_id, position",
         (ids,),
     ).fetchall()
     nodes = conn.execute(

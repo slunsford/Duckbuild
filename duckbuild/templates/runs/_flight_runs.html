@@ -1,15 +1,17 @@
 {# The flights a run ran or waited for, or a pull request's flights whose earlier run still stands. #}
 {% from "_status.html" import flight_status %}
+{% set detailed = flight_runs|selectattr("notes")|list or flight_runs|selectattr("run.warnings")|list %}
 <section class="panel" id="flight-runs"{% if oob %} hx-swap-oob="morph"{% endif %}>
   <h2>Flight Runs</h2>
   <table class="data-table">
-    <thead><tr><th>Flight</th><th>Status</th><th>Details</th></tr></thead>
+    <thead><tr><th>Flight</th><th>Status</th>{% if detailed %}<th>Details</th>{% endif %}</tr></thead>
     <tbody>
       {% for f in flight_runs %}
       <tr>
         <td class="card-head">{% if f.url %}<a href="{{ f.url }}">{{ f.name }}</a>{% else %}{{ f.name }}{% endif %}</td>
         <td class="card-head">{{ flight_status(f.run.status) }}</td>
-        <td data-label="Details">{% include "runs/_flight_notes.html" %}</td>
+        {% if f.notes or f.run.warnings %}<td data-label="Details">{% include "runs/_flight_notes.html" %}</td>
+        {% elif detailed %}<td></td>{% endif %}
       </tr>
       {% endfor %}
     </tbody>

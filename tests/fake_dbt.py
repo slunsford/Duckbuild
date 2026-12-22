@@ -31,6 +31,10 @@ print("token:", os.environ.get("MOTHERDUCK_TOKEN", "<none>"), flush=True)
 print("env keys:", ",".join(sorted(os.environ)), flush=True)
 print("profile:", json.dumps((profiles_dir / "profiles.yml").read_text()), flush=True)
 
+# It goes by the last command's results, and has nothing to go on without them.
+if args[0] == "retry" and not (project_dir / "target" / "run_results.json").exists():
+    sys.exit("no previous run")
+
 exit_code = behaviour.get("exit", 0)
 if behaviour.get("fail_on") == args[0]:
     exit_code = 1

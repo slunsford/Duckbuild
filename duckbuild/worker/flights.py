@@ -476,6 +476,14 @@ def run_flights(
     if step["which"] == steps.CHANGED:
         for name in _left_for_later(conn, env, run):
             log_writer.write(f"Didn't run {name}: its run_on_deploy is false.")
+    carried = _carried(conn, run)
+    for f in chosen:
+        if f["id"] in carried:
+            log_writer.write(f"Skipped {f['name']}: it succeeded before this rerun.")
+    left = [f for f in chosen if f["id"] not in carried]
+    if chosen and not left:
+        return "failed" if problems else "success"
+    chosen = left
     waiting = 0
     if step["which"] != steps.CHANGED and not step.get("every_run"):
         done = cadence.not_due(conn, chosen, datetime.now(UTC))
@@ -519,6 +527,19 @@ def run_flights(
         )
     ok = not problems and all(r["status"] == "succeeded" for r in results.values())
     return "success" if ok else "failed"
+
+
+def _carried(conn: Conn, run: dict[str, Any]) -> set[int]:
+    """The flights that succeeded in the step this rerun picks up at, unless they've changed since or load another raw
+    database now."""
+    rows = conn.execute(
+        "select f.id from run_flight_runs w join flight_runs r on r.id = w.flight_run_id"
+        " join flights f on f.id = r.flight_id and f.flight_id = r.motherduck_flight_id"
+        " where w.run_id = %s and w.carried and coalesce(r.flight_version >= f.code_version, true)"
+        " and (f.raw_since is null or r.created_at >= f.raw_since)",
+        (run["id"],),
+    ).fetchall()
+    return {r["id"] for r in rows}
 
 
 # Whether a flight `f` is changed: no run of it has succeeded since its code, requirements or config last did.
@@ -603,8 +624,9 @@ def _record_run(
     )
     assert row is not None
     conn.execute(
-        "insert into run_flight_runs (run_id, flight_run_id) values (%s, %s) on conflict do nothing",
-        (run["id"], row["id"]),
+        "insert into run_flight_runs (run_id, flight_run_id, step) values (%s, %s, (select position from run_steps"
+        " where run_id = %s and kind = 'run_flights' and status = 'running')) on conflict do nothing",
+        (run["id"], row["id"], run["id"]),
     )
 
 

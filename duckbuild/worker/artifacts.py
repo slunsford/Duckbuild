@@ -54,8 +54,19 @@ def collect(target_dir: Path, dest: Path, step: int = 1, project: bool = True) -
     return kept
 
 
+def unfinished(source: Path, step: int) -> bool:
+    """Whether a run kept what `dbt retry` needs of a step: its manifest, and results with something left to run."""
+    try:
+        results = json.loads((source / "steps" / str(step) / "run_results.json").read_text())["results"]
+    except OSError, ValueError, KeyError:
+        return False
+    return (source / "manifest.json").is_file() and any(r.get("status") not in FINISHED for r in results)
+
+
 # SQL is kept for tests (it is the check) and for anything that didn't pass, where it is what you'd read first.
 GOOD = {"success", "pass", "skipped", "no-op"}
+# A warning isn't a failure either.
+FINISHED = GOOD - {"skipped"} | {"warn"}
 MAX_SQL = 20_000
 
 

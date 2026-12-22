@@ -594,6 +594,9 @@ OUTPUTS: dict[str, dict[str, Any]] = {
                 position=field("integer"),
                 command=field("string"),
                 status=field("string", "pending, running, success, failed, error, skipped or cancelled."),
+                from_run=field(
+                    "integer?", "The earlier run that finished this step, when this one picked up after it."
+                ),
                 exit_code=field("integer?"),
                 started_at=field("date-time?"),
                 finished_at=field("date-time?"),

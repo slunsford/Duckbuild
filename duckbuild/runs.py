@@ -6,6 +6,8 @@ from duckbuild import steps as job_steps
 from duckbuild.db import Conn
 
 NOTIFY_CHANNEL = "duckbuild_runs"
+# What a run keeps of a step an earlier one finished.
+DONE_COLUMNS = ("kind", "args", "status", "exit_code", "started_at", "finished_at", "from_run_id")
 FINISHED = ("success", "failed", "error", "cancelled", "blocked")
 
 
@@ -62,13 +64,15 @@ def enqueue(
     installation_id: int | None = None,
     custom: bool = False,
     flight_command: str | None = None,
+    done: list[dict[str, Any]] | None = None,
 ) -> int:
     """Queue a run of the given steps, each the arguments after `dbt` or a step as a job keeps it.
 
     A pull request run builds `pr_sha` into `database_override` or `schema_override` instead of what the
     environment follows. A cleanup run has no steps: it drops what those name, which for a database is only
     one Duckbuild recorded making. A custom run is steps a person asked for, run without a job.
-    `flight_command` is what one that runs flights was asked for as.
+    `flight_command` is what one that runs flights was asked for as. `done` are the steps before these that an earlier
+    run finished, as `run_steps` rows: they're listed on the run and not run again.
     """
     if not steps and kind == "job":
         raise ValueError("A run needs at least one step.")
@@ -98,10 +102,16 @@ def enqueue(
         ),
     ).fetchone()
     assert row is not None
+    done = done or []
     with conn.cursor() as cur:
         cur.executemany(
+            f"insert into run_steps (run_id, position, {', '.join(DONE_COLUMNS)})"
+            " values (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            [(row["id"], i, *(s[c] for c in DONE_COLUMNS)) for i, s in enumerate(done, start=1)],
+        )
+        cur.executemany(
             "insert into run_steps (run_id, position, kind, args) values (%s, %s, %s, %s)",
-            [(row["id"], i, *_step(step)) for i, step in enumerate(steps, start=1)],
+            [(row["id"], i, *_step(step)) for i, step in enumerate(steps, start=len(done) + 1)],
         )
     # Wakes an idle worker; delivered when this transaction commits.
     conn.execute(f"notify {NOTIFY_CHANNEL}")

@@ -28,13 +28,14 @@ QUEUE_OF = {
     steps.PUBLISH_DIVES: DIVES,
 }
 WAIT_SECONDS = 1.0
-# The queues a queued run `q` or task `q` starts in, as SQL. A run starts in its first step's.
+# The queues a queued run `q` or task `q` starts in, as SQL. A run starts in the queue of the first step it
+# runs itself.
 RUN_QUEUES = (
     "case when q.kind = 'diff_save' then array['build']"
     " when q.kind <> 'job' then '{}'::text[]"
     " else (select case s.kind when 'dbt' then array['build'] when 'deploy_flights' then array['deploy']"
     "   when 'publish_guides' then array['guides'] when 'publish_dives' then array['dives'] else '{}'::text[] end"
-    "   from run_steps s where s.run_id = q.id order by s.position limit 1) end"
+    "   from run_steps s where s.run_id = q.id and s.from_run_id is null order by s.position limit 1) end"
 )
 TASK_QUEUES = "case q.kind when 'removal' then array['guides', 'dives'] else array['build'] end"
 

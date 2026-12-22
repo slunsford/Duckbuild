@@ -59,7 +59,8 @@
     {% for s in steps %}
     {% set outcome %}
       <span class="node-status node-status-{{ s.status }}">{{ s.status }}</span>
-      {% if s.started_at and s.finished_at %}<span class="muted">{{ (s.finished_at - s.started_at).total_seconds()|duration }}</span>{% endif %}
+      {% if s.from_run_number %}<a href="{{ run_url(run.project_slug, s.from_run_number) }}">Run #{{ s.from_run_number }}</a>
+      {% elif s.started_at and s.finished_at %}<span class="muted">{{ (s.finished_at - s.started_at).total_seconds()|duration }}</span>{% endif %}
     {% endset %}
     <li>
       {% if s.short %}

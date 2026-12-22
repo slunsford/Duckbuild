@@ -161,6 +161,8 @@ class DbtSteps:
         self.prepared = self.started = self.nothing_to_build = False
         self.kept_manifest = False
         self.ran: list[tuple[str, bool]] = []
+        # The dbt commands an earlier run finished for this one.
+        self.carried: list[str] = []
         self.expected = 0
 
     @property
@@ -169,7 +171,7 @@ class DbtSteps:
         return (
             len(self.ran) >= self.expected
             and all(ok for _, ok in self.ran)
-            and any(command in steps.STATE for command, _ in self.ran)
+            and any(command in steps.STATE for command in [*self.carried, *(c for c, _ in self.ran)])
         )
 
     def choose(self, online: bool) -> None:
@@ -250,7 +252,8 @@ class DbtSteps:
         """Write the profile and settle what the steps defer to, just before the first of them."""
         self.started = True
         counted = self.conn.execute(
-            "select count(*) as n from run_steps where run_id = %s and kind = 'dbt'", (self.run["id"],)
+            "select count(*) as n from run_steps where run_id = %s and kind = 'dbt' and from_run_id is null",
+            (self.run["id"],),
         ).fetchone()
         self.expected = counted["n"] if counted else 0
         profiles_dir = self.write_profile()
@@ -274,14 +277,47 @@ class DbtSteps:
         (profiles_dir / "profiles.yml").write_text(profiles.render(self.profile, self.env, attachments))
         return profiles_dir
 
-    def run_step(self, position: int, args: list[str]) -> tuple[str, int, str | None]:
-        """Run one dbt command. Returns the step's status, its exit code and an error when something stopped it."""
+    def retry(self, step: dict[str, Any], sha: str) -> Path | None:
+        """The step's results in the run it picks up from, when dbt retry can finish it: nothing it built can have
+        changed since. Otherwise the whole step runs."""
+        if step.get("retry_run_id") is None:
+            return None
+        same = self.conn.execute(
+            "select x.number, x.landed_until from runs x join environments e on e.id = x.environment_id"
+            " where x.id = %s and x.git_sha = %s and e.updated_at < x.started_at"
+            " and not exists (select 1 from run_flight_runs w join run_steps s on s.run_id = w.run_id"
+            "   and s.position = w.step where w.run_id = %s and s.from_run_id is null)",
+            (step["retry_run_id"], sha, self.run["id"]),
+        ).fetchone()
+        kept = artifacts.run_artifacts_dir(self.worker.settings.artifacts_dir, step["retry_run_id"])
+        if same is None or not artifacts.unfinished(kept, step["retry_step"]):
+            return None
+        # What it built hasn't got what has landed since.
+        self.conn.execute(
+            "update runs set landed_until = %s where id = %s", (same["landed_until"], self.run["id"])
+        )
+        self.log.write(f"Running only what failed or was skipped in run #{same['number']}.")
+        return kept
+
+    def run_step(
+        self, position: int, args: list[str], retry: tuple[Path, int] | None = None
+    ) -> tuple[str, int, str | None]:
+        """Run one dbt command, or finish it from `retry`, the artifacts and step of a run where it failed. Returns the step's status, its exit code and an error when something stopped it."""
         conn, run_id = self.conn, self.run["id"]
-        state_args = self.state_args if args[0] in steps.DEFERRABLE else []
+        # Retried, it needs no state: its nodes are chosen, and what they read is where it builds. --state would also
+        # have dbt look for the results there.
+        state_args = self.state_args if args[0] in steps.DEFERRABLE and not retry else []
+        command = ["retry"] if retry else args
         # Our flags go last, so they work after nested commands like `source freshness`.
-        argv = [str(self.binary), *args, *self.base, *state_args]
-        self.log.write("$ " + shown_command(args, self.env["dbt_target"], state_args))
-        (self.project_dir / "target" / "run_results.json").unlink(missing_ok=True)
+        argv = [str(self.binary), *command, *self.base, *state_args]
+        self.log.write("$ " + shown_command(command, self.env["dbt_target"], state_args))
+        target = self.project_dir / "target"
+        (target / "run_results.json").unlink(missing_ok=True)
+        if retry:
+            kept_dir, step = retry
+            target.mkdir(exist_ok=True)
+            shutil.copy2(kept_dir / "manifest.json", target / "manifest.json")
+            shutil.copy2(kept_dir / "steps" / str(step) / "run_results.json", target / "run_results.json")
         # dbt also writes its log as JSON lines, one folder per step, so results show as nodes finish.
         # Set by environment, not flags, so a command that doesn't take them still runs. No size limit: dbt
         # would start a new file every 10 MB, and the feed would lose its place.
@@ -508,7 +544,8 @@ class Worker:
                 if (
                     beside
                     and conn.execute(
-                        "select 1 from run_steps where run_id = %s and kind = 'run_flights' limit 1",
+                        "select 1 from run_steps where run_id = %s and kind = 'run_flights' and from_run_id is null"
+                        " limit 1",
                         (row["id"],),
                     ).fetchone()
                 ):
@@ -752,8 +789,21 @@ class Worker:
             ).fetchone()
             assert project is not None
             run_steps = conn.execute(
-                "select position, kind, args from run_steps where run_id = %s order by position", (run["id"],)
+                "select position, kind, args, retry_run_id, retry_step from run_steps"
+                " where run_id = %s and from_run_id is null"
+                " order by position",
+                (run["id"],),
             ).fetchall()
+            done = conn.execute(
+                "select s.kind, s.args, s.status::text as status, x.number, x.git_sha from run_steps s"
+                " join runs x on x.id = s.from_run_id where s.run_id = %s order by s.position",
+                (run["id"],),
+            ).fetchall()
+            if done:
+                numbers = landings.names([f"#{n}" for n in dict.fromkeys(s["number"] for s in done)])
+                log_writer.write(
+                    f"Picking up at step {len(done) + 1}. What comes before it finished in run {numbers}."
+                )
             shipping = any(step["kind"] != steps.DBT for step in run_steps)
             if run["pr_number"] is not None and any(
                 step["kind"] == steps.DEPLOY_FLIGHTS for step in run_steps
@@ -763,6 +813,9 @@ class Worker:
             dbt_steps = [step for step in run_steps if step["kind"] == steps.DBT]
             online = any(step["args"][0] not in steps.OFFLINE for step in dbt_steps)
             builder = DbtSteps(self, conn, run, env, project, run_dir, log_writer, heartbeat)
+            builder.carried = [
+                s["args"][0] for s in done if s["kind"] == steps.DBT and s["status"] == "success"
+            ]
             place = places.Places(self, conn, run, heartbeat, log_writer)
             if dbt_steps:
                 # First of all, so a dbt that can't run stops the run before it ships anything.
@@ -823,6 +876,16 @@ class Worker:
                     and run["pr_number"] is None
                     and builder.kept_manifest
                 ):
+                    if any(
+                        s["kind"] == steps.DBT and s["args"][0] in steps.STATE and s["git_sha"] != source.sha
+                        for s in done
+                    ):
+                        # Its manifest would say those models are as this commit has them.
+                        log_writer.write(
+                            "Part of this build is from an earlier commit, so later runs still compare with the build"
+                            " before it."
+                        )
+                        return
                     # Unless the environment has been pointed elsewhere since, where none of this is.
                     conn.execute(
                         "insert into environment_state (environment_id, run_id, git_sha)"
@@ -874,7 +937,7 @@ class Worker:
                     (run["id"], position),
                 )
                 log_writer.write(
-                    f"Step {position} of {len(run_steps)}"
+                    f"Step {position} of {len(done) + len(run_steps)}"
                     + (
                         " (installs the project's packages; every run does this first)"
                         if step.get("automatic")
@@ -884,7 +947,11 @@ class Worker:
                     )
                 )
                 if step["kind"] == steps.DBT:
-                    step_status, exit_code, error = builder.run_step(position, step["args"])
+                    assert source is not None
+                    kept = builder.retry(step, source.sha)
+                    step_status, exit_code, error = builder.run_step(
+                        position, step["args"], (kept, step["retry_step"]) if kept else None
+                    )
                     self.check_stopping()
                 else:
                     assert token is not None
@@ -1146,7 +1213,7 @@ class Worker:
             " where x.environment_id = r.environment_id and x.id <> r.id and x.kind = 'job' and x.pr_number is null"
             " and x.checked_out_at > r.checked_out_at"
             " and exists (select 1 from run_steps s where s.run_id = x.id and s.kind <> 'run_flights'"
-            "   and s.status not in ('pending', 'skipped', 'cancelled'))"
+            "   and s.from_run_id is null and s.status not in ('pending', 'skipped', 'cancelled'))"
             " order by x.checked_out_at desc limit 1",
             (run["id"],),
         ).fetchone()
@@ -1904,7 +1971,8 @@ class Worker:
         if run["pr_number"] is not None:
             return run["environment_id"]
         commands = conn.execute(
-            "select args from run_steps where run_id = %s and kind = 'dbt'", (run["id"],)
+            "select args from run_steps where run_id = %s and kind = 'dbt' and from_run_id is null",
+            (run["id"],),
         ).fetchall()
         return run["environment_id"] if any(steps.compares(c["args"]) for c in commands) else None
 
@@ -2050,8 +2118,11 @@ class Worker:
             "select landed_only, other_sources from jobs where id = %s", (run["job_id"],)
         ).fetchone()
         dbt_steps = [s for s in run_steps if s["kind"] == steps.DBT]
-        # Whatever it builds, the next run that builds what landed starts from here.
-        conn.execute("update runs set landed_until = now() where id = %s", (run["id"],))
+        # Whatever it builds, the next run that builds what landed starts from here, or from when an earlier run did the
+        # first of its build.
+        conn.execute(
+            "update runs set landed_until = coalesce(landed_until, now()) where id = %s", (run["id"],)
+        )
         if not job or not job["landed_only"] or run["trigger"] != "schedule":
             self._widen_to_own(conn, run, env, dbt_steps, log_writer)
             return True

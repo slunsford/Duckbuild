@@ -812,13 +812,14 @@ def _steps(call: Call, run_id: int) -> list[dict[str, Any]]:
             "position": s["position"],
             "command": _shown_step(steps.run_line(s["kind"], s["args"])),
             "status": s["status"],
+            "from_run": s["from_run"],
             "exit_code": s["exit_code"],
             "started_at": s["started_at"],
             "finished_at": s["finished_at"],
         }
         for s in call.conn.execute(
-            "select position, kind, args, status::text as status, exit_code, started_at, finished_at from run_steps"
-            " where run_id = %s order by position",
+            "select position, kind, args, status::text as status, exit_code, started_at, finished_at,"
+            " (select number from runs where id = from_run_id) as from_run from run_steps where run_id = %s order by position",
             (run_id,),
         )
     ]
@@ -1398,9 +1399,10 @@ def cancel_run(call: Call) -> dict[str, Any]:
     "rerun_run",
     "operate",
     "Rerun a Run",
-    "Run a finished run again, with its job's steps as they are now. A pull request's run builds the pull request's"
+    "Run a finished run again, with its job's steps as they are now. One that didn't succeed picks up at the step"
+    " it stopped at, without running the ones before it, or flights that succeeded in it, again; run_job runs them all. A pull request's run builds the pull request's"
     " newest commit and reports to it, so CI can be tried again without a push; only the latest run of each job or"
-    " check for an open pull request can be rerun. A run_command run runs its command again. Any other run builds"
+    " check for an open pull request can be rerun, and it always runs in full. A run_command run runs its command again. Any other run builds"
     " what its environment follows, as run_job does. It waits in the environment's queue. Returns the new run's number; follow it with get_run.",
     {"project": PROJECT, "run": RUN},
     ("run",),

@@ -61,8 +61,9 @@ FIRST_SQL = (
     f"coalesce(r.flight_command, (select {LINE_SQL} from run_steps s where s.run_id = r.id"
     " order by coalesce(s.args[1] = 'deps', false), s.position limit 1))"
 )
-# Whether a run `r` has a dbt step, so it built or checked models rather than only shipping flights, guides or dives.
-HAS_DBT_SQL = "exists (select 1 from run_steps ds where ds.run_id = r.id and ds.kind = 'dbt')"
+# Whether a run `r` has a dbt step of its own, not one an earlier run finished for it, so it built or checked models
+# rather than only shipping flights, guides or dives.
+HAS_DBT_SQL = "exists (select 1 from run_steps ds where ds.run_id = r.id and ds.kind = 'dbt' and ds.from_run_id is null)"
 
 # Whether a run `r` built: it has dbt steps and all of them succeeded, whatever came of its other steps.
 BUILT_SQL = (
@@ -146,6 +147,19 @@ def compares(args: list[str]) -> bool:
     selector from selectors.yml may."""
     return any(method in arg for arg in args for method in ("state:", "result:", "source_status:")) or any(
         arg.split("=", 1)[0] == "--selector" for arg in args
+    )
+
+
+# What dbt retry runs again as it was: it takes its nodes from the results, and the rest from what they record of the
+# command, which isn't every flag.
+RETRIED = {"build", "run", "seed", "snapshot", "test"}
+RETRIED_FLAGS = {"--select", "-s", "--models", "-m", "--exclude", "--selector", "--full-refresh"}
+
+
+def retries(args: list[str]) -> bool:
+    """Whether dbt retry can finish a dbt command that failed."""
+    return args[0] in RETRIED and all(
+        a.split("=", 1)[0] in RETRIED_FLAGS for a in args[1:] if a.startswith("-")
     )
 
 

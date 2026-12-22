@@ -12,7 +12,7 @@ from duckbuild.worker import places
 from tests.conftest import git
 from tests.test_flights import FakeAccount, deploy, flights_env, follow, ship, write_flight
 from tests.test_landings import SOURCES
-from tests.test_worker import log_text, make_job, run_row
+from tests.test_worker import log_text, make_job, run_row, set_behaviour
 
 LOADED = ["@flight-run load ok rows=4 effect=table:main.orders"]
 
@@ -406,6 +406,230 @@ def test_flights_are_offered_and_checked_before_they_run(worker, sql, keys, repo
     assert sent.status_code == 303
     run = browser.get(sent.headers["location"]).text
     assert '<span class="run-command">flight orders+</span>' in run
+
+
+# Reruns
+
+
+def rerun(sql, run_id) -> int:
+    user = sql.execute(
+        "insert into users (email, display_name, webauthn_id, role) values ('op@example.com', 'Op', 'op', 'operator')"
+        " on conflict (email) do update set display_name = excluded.display_name returning id"
+    ).fetchone()
+    return operations.rerun(sql, run_id, user["id"])
+
+
+def listed(sql, run_id) -> list[tuple]:
+    return [
+        (s["kind"], s["args"][:1], s["status"], s["from_run_id"])
+        for s in sql.execute(
+            "select kind, args, status::text as status, from_run_id from run_steps where run_id = %s order by position",
+            (run_id,),
+        )
+    ]
+
+
+def test_a_rerun_picks_up_at_the_step_that_failed(worker, sql, keys, repo, admin):
+    browser, _ = admin
+    account, env_id = pipeline(worker, sql, keys, repo)
+    follow(worker)
+    job_id = make_job(sql, env_id, steps=["run flights", "build --select state:modified+", "test"])
+    keep_sources(worker, sql, env_id, job_id)
+    says(account, LOADED)
+    set_behaviour(repo, fail_on="build")
+    first = runs.enqueue_job(sql, job_id, "manual")
+    worker.run_once()
+    assert step_statuses(sql, first) == ["success", "failed", "skipped"], log_text(sql, first)
+
+    # Failing again, it picks up at the same step again, and the flights are still the first run's.
+    set_behaviour(repo, fail_on="build", tried=2)
+    second = rerun(sql, first)
+    worker.run_once()
+    assert step_statuses(sql, second) == ["success", "failed", "skipped"], log_text(sql, second)
+    set_behaviour(repo)
+    third = rerun(sql, second)
+    worker.run_once()
+    log = log_text(sql, third)
+    assert run_row(sql, third)["status"] == "success", log
+    assert listed(sql, third) == [
+        ("run_flights", [], "success", first),
+        ("dbt", ["build"], "success", None),
+        ("dbt", ["test"], "success", None),
+    ]
+    assert (ran(account, "orders"), ran(account, "events")) == (1, 1)
+    assert "Picking up at step 2" in log and "Step 2 of 3" in log
+    # It still builds what those flights loaded.
+    assert "$ dbt build --select state:modified+ source:shop.orders+" in log
+    state = sql.execute(
+        "select run_id from environment_state where environment_id = %s", (env_id,)
+    ).fetchone()
+    assert state["run_id"] == third
+    number = sql.execute("select number from runs where id = %s", (first,)).fetchone()["number"]
+    new = sql.execute("select number from runs where id = %s", (third,)).fetchone()["number"]
+    assert f'<a href="/main/runs/{number}">Run #{number}</a>' in browser.get(f"/main/runs/{new}").text
+
+    # One that succeeded runs in full.
+    assert [s[2:] for s in listed(sql, rerun(sql, third))] == [("pending", None)] * 3
+
+
+def test_a_rerun_waits_in_the_queue_of_the_step_it_picks_up_at(worker, sql, keys, repo):
+    _, env_id = pipeline(worker, sql, keys, repo)
+    set_behaviour(repo, fail_on="build")
+    failed = runs.enqueue_job(sql, make_job(sql, env_id, steps=["run flights", "build"]), "manual")
+    worker.run_once()
+    building = start(sql, env_id, "build")
+    assert worker.claim(sql)[1]["id"] == building
+    rerun(sql, failed)
+    assert worker.claim(sql) is None
+
+
+def test_a_rerun_starts_over_when_the_job_no_longer_starts_the_same(worker, sql, keys, repo):
+    _, env_id = pipeline(worker, sql, keys, repo)
+    set_behaviour(repo, fail_on="build")
+    job_id = make_job(sql, env_id, steps=["run flights", "build"])
+    failed = runs.enqueue_job(sql, job_id, "manual")
+    worker.run_once()
+
+    def now(*lines: str) -> list[tuple]:
+        kept = json.dumps([steps.record(line) for line in lines])
+        sql.execute("update jobs set steps = %s::jsonb where id = %s", (kept, job_id))
+        again = rerun(sql, failed)
+        found = [s[2:] for s in listed(sql, again)]
+        runs.request_cancel(sql, again)
+        return found
+
+    # The step that failed can change, and still be where it picks up.
+    assert now("run flights", "build --select orders") == [("success", failed), ("pending", None)]
+    assert now("run flights --only orders", "build") == [("pending", None)] * 2
+    assert now("run flights") == [("pending", None)]
+
+
+def test_a_failed_flight_runs_its_step_again(worker, sql, keys, repo):
+    account, env_id = pipeline(worker, sql, keys, repo)
+    account.run_result = "FAILED"
+    run_id = runs.enqueue_job(sql, make_job(sql, env_id, steps=["run flights", "build"]), "manual")
+    worker.run_once()
+    # The build went on without it.
+    assert step_statuses(sql, run_id) == ["failed", "success"]
+    assert [s[2:] for s in listed(sql, rerun(sql, run_id))] == [("pending", None)] * 2
+
+
+def test_a_rerun_of_flights_leaves_out_those_that_succeeded(worker, sql, keys, repo):
+    account, env_id = pipeline(worker, sql, keys, repo)
+    follow(worker)
+    finish = account.finish
+    broken = {"events"}
+    account.finish = lambda name, number, status, exit_code=None, lines=None: (
+        finish(name, number, "FAILED", 1, [])
+        if name in broken
+        else finish(name, number, status, exit_code, LOADED)
+    )
+    job_id = make_job(
+        sql, env_id, steps=["run flights --if-one-fails stop", "build --select state:modified+"]
+    )
+    keep_sources(worker, sql, env_id, job_id)
+    first = runs.enqueue_job(sql, job_id, "manual")
+    worker.run_once()
+    assert step_statuses(sql, first) == ["failed", "skipped"], log_text(sql, first)
+
+    # It's left out for as long as the step keeps failing.
+    second = rerun(sql, first)
+    worker.run_once()
+    assert step_statuses(sql, second) == ["failed", "skipped"], log_text(sql, second)
+    assert (ran(account, "orders"), ran(account, "events")) == (1, 2)
+    broken.clear()
+    third = rerun(sql, second)
+    worker.run_once()
+    log = log_text(sql, third)
+    assert run_row(sql, third)["status"] == "success", log
+    assert (ran(account, "orders"), ran(account, "events")) == (1, 3)
+    assert "Skipped orders: it succeeded before this rerun." in log
+    assert "source:shop.orders+" in log
+
+    # One whose code has changed since runs again.
+    broken.add("events")
+    failed = runs.enqueue_job(sql, job_id, "manual")
+    worker.run_once()
+    sql.execute("update flights set code_version = 99 where name = 'orders'")
+    rerun(sql, failed)
+    worker.run_once()
+    assert ran(account, "orders") == 3, log_text(sql, failed)
+
+
+def test_a_rerun_of_a_failed_build_on_the_same_commit_retries_it(worker, sql, keys, repo):
+    _, env_id = pipeline(worker, sql, keys, repo)
+    set_behaviour(repo, fail_on="build")
+    job_id = make_job(sql, env_id, steps=["run flights", "build"])
+    first = runs.enqueue_job(sql, job_id, "manual")
+    worker.run_once()
+    until = run_row(sql, first)["landed_until"]
+
+    second = rerun(sql, first)
+    worker.run_once()
+    log = log_text(sql, second)
+    assert run_row(sql, second)["status"] == "success", log
+    assert "$ dbt retry --target prod" in log and "$ dbt build" not in log
+    # What it didn't build again hasn't got what landed since.
+    assert run_row(sql, second)["landed_until"] == until
+    state = sql.execute(
+        "select run_id from environment_state where environment_id = %s", (env_id,)
+    ).fetchone()
+    assert state["run_id"] == second
+
+
+@pytest.mark.parametrize("change", ["commit", "environment", "step", "cut short", "vars"])
+def test_a_rerun_of_a_failed_build_runs_it_in_full_when_it_must(worker, sql, keys, repo, change):
+    _, env_id = pipeline(worker, sql, keys, repo)
+    set_behaviour(repo, fail_on="build")
+    line = "build --vars '{a: 1}'" if change == "vars" else "build"
+    job_id = make_job(sql, env_id, steps=["run flights", line])
+    first = runs.enqueue_job(sql, job_id, "manual")
+    worker.run_once()
+    if change == "commit":
+        set_behaviour(repo)
+    elif change == "environment":
+        sql.execute("update environments set updated_at = now() where id = %s", (env_id,))
+    elif change == "step":
+        kept = json.dumps([steps.record("run flights"), steps.record("build --full-refresh")])
+        sql.execute("update jobs set steps = %s::jsonb where id = %s", (kept, job_id))
+    elif change == "cut short":
+        sql.execute("update run_steps set status = 'error' where run_id = %s and kind = 'dbt'", (first,))
+    second = rerun(sql, first)
+    worker.run_once()
+    log = log_text(sql, second)
+    assert "$ dbt build" in log and "$ dbt retry" not in log
+
+
+def test_a_build_split_across_commits_isnt_what_others_defer_to(worker, sql, keys, repo):
+    _, env_id = pipeline(worker, sql, keys, repo)
+    set_behaviour(repo, fail_on="test")
+    job_id = make_job(sql, env_id, steps=["build", "test"])
+    first = runs.enqueue_job(sql, job_id, "manual")
+    worker.run_once()
+    assert step_statuses(sql, first) == ["success", "failed"], log_text(sql, first)
+    until = run_row(sql, first)["landed_until"]
+    set_behaviour(repo)
+    second = rerun(sql, first)
+    worker.run_once()
+    run = run_row(sql, second)
+    assert run["status"] == "success" and "from an earlier commit" in log_text(sql, second)
+    assert (
+        sql.execute("select 1 from environment_state where environment_id = %s", (env_id,)).fetchone() is None
+    )
+    # What landed after the first run's build isn't in it, so the next scheduled run still takes it in.
+    assert until is not None and run["landed_until"] == until
+
+
+def test_flight_details_show_only_when_there_are_some(worker, sql, keys, repo, admin):
+    browser, _ = admin
+    _, env_id = pipeline(worker, sql, keys, repo)
+    run_id = start(sql, env_id, "run flights")
+    worker.run_once()
+    number = sql.execute("select number from runs where id = %s", (run_id,)).fetchone()["number"]
+    assert "Details</th>" not in browser.get(f"/main/runs/{number}").text
+    sql.execute("update flight_runs set error = 'It never started.' where flight_name = 'orders'")
+    page = browser.get(f"/main/runs/{number}").text
+    assert "<th>Details</th>" in page and page.count('data-label="Details"') == 1
 
 
 # Alerts

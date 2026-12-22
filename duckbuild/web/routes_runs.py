@@ -614,8 +614,8 @@ def _landed(ctx: Ctx, run_id: int) -> dict[str, Any] | None:
 
 def _steps(conn: Conn, run_id: int) -> list[dict[str, Any]]:
     return conn.execute(
-        "select position, kind, args, status::text as status, exit_code, started_at, finished_at, node_total"
-        " from run_steps where run_id = %s order by position",
+        "select position, kind, args, status::text as status, exit_code, started_at, finished_at, node_total,"
+        " from_run_id, (select number from runs where id = from_run_id) as from_run_number from run_steps where run_id = %s order by position",
         (run_id,),
     ).fetchall()
 
@@ -772,7 +772,7 @@ def show_run(project: str, number: int, ctx: Viewer) -> Response:
             }
             for s in run_steps
         ],
-        builds=any(s["kind"] == steps.DBT for s in run_steps),
+        builds=any(s["kind"] == steps.DBT and not s["from_run_id"] for s in run_steps),
         runs_flights=any(s["kind"] == steps.RUN_FLIGHTS for s in run_steps),
         waiting=runs.waiting_for(ctx.conn, run_id),
         flight_runs=_flight_runs(ctx, run),
