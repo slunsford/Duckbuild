@@ -104,7 +104,7 @@ def test_a_release_motherduck_cant_take_waits(installer, cdn, sql):
     assert "bundles DuckDB 1.6.0, newer than MotherDuck supports (1.5.6)" in i["dbt_blocked"]
 
 
-def test_notify_tells_admins_once_and_an_admin_installs(installer, cdn, sql, admin):
+def test_notify_alerts_once_and_an_admin_installs(installer, cdn, sql, admin):
     cdn.publish("2.0.13", "1.5.6", stable=True)
     installer.tick(NOON)
     sql.execute("update instance set dbt_mode = 'notify'")

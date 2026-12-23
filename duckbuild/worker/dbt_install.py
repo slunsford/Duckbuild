@@ -236,7 +236,7 @@ def wanted(conn: Conn) -> set[str]:
 def alert_available(conn: Conn, base_url: str, instance: dict[str, Any]) -> int | None:
     from duckbuild import alerts
 
-    to = updates.admin_emails(conn)
+    to = updates.recipients(conn)
     if not to:
         return None
     version = instance["dbt_available"]

@@ -6,7 +6,7 @@ from fastapi import APIRouter, Form
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from duckbuild import audit, dbt_versions, schedules, updates
-from duckbuild.web.context import Admin, Ctx
+from duckbuild.web.context import Admin, Ctx, NotFound
 
 router = APIRouter(prefix="/admin/updates")
 
@@ -32,11 +32,11 @@ def _page(
         modes=updates.MODES,
         tracks=updates.TRACKS,
         dbt_channels=dbt_versions.CHANNELS,
-        dbt_channel_hints=dbt_versions.CHANNEL_HINTS,
         dbt_modes=dbt_versions.MODES,
         dbt_available=dbt_versions.available(instance),
         dbt_installs={r["version"]: r for r in dbt_versions.installs(ctx.conn)},
         dbt_pinned=dbt_versions.pinned(ctx.conn),
+        alert_admins=updates.alert_admins(ctx.conn),
         timezones=schedules.timezones(),
         form=form
         or {
@@ -133,3 +133,23 @@ def install_dbt(ctx: Admin) -> Response:
     ctx.conn.execute("update instance set dbt_install_requested_at = now()")
     audit.record(ctx.conn, ctx.user["id"], "instance.dbt.install", "instance")
     return RedirectResponse("/admin/updates#dbt", status_code=303)
+
+
+def _set_recipient(ctx: Ctx, user_id: int, on: bool) -> Response:
+    email = updates.set_recipient(ctx.conn, user_id, on)
+    if email is None:
+        raise NotFound()
+    assert ctx.user is not None
+    action = "alert_recipient.add" if on else "alert_recipient.remove"
+    audit.record(ctx.conn, ctx.user["id"], action, "instance", None, {"email": email})
+    return RedirectResponse("/admin/updates#notifications", status_code=303)
+
+
+@router.post("/recipients")
+def add_recipient(ctx: Admin, user_id: Annotated[int, Form()]) -> Response:
+    return _set_recipient(ctx, user_id, True)
+
+
+@router.post("/recipients/{user_id}/delete")
+def remove_recipient(user_id: int, ctx: Admin) -> Response:
+    return _set_recipient(ctx, user_id, False)
