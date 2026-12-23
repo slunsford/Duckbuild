@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Check the migrations before an image is published: python3 bin/check-migrations
+
+Databases record the migrations they've run by file name, so once one is pushed its name has to stay:
+
+- Numbers are used once each and in order, so a wrong one is caught before it's pushed.
+- A pushed migration is never removed or renamed. If one has to be, leave a file under the old name holding only
+  "-- Renamed to <new name>.sql": the updater still finds the name in the image, and db.migrate moves the record over.
+
+The publish workflow runs this with no dependencies installed, so it uses only the standard library.
+"""
+
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+DIRECTORY = "duckbuild/migrations"
+# As in duckbuild/db.py.
+RENAMED = re.compile(r"\s*-- Renamed to (\S+\.sql)\s*")
+
+
+def git(root, *args):
+    result = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=False)
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def pushed(root):
+    """Every migration there has been in the history that's pushed, or an error."""
+    if git(root, "rev-parse", "--is-shallow-repository") != "false":
+        return set(), ["This needs the repository's full history: check it out with fetch-depth: 0."]
+    # What's committed but not pushed can still be renamed, and main may have moved on past this commit.
+    base = git(root, "merge-base", "HEAD", "origin/main") or "HEAD"
+    log = git(root, "log", "--no-renames", "--diff-filter=A", "--name-only", "--format=", base, "--", DIRECTORY)
+    if log is None:
+        return set(), ["Couldn't read the migrations' history from git."]
+    return {Path(line).name for line in log.splitlines() if line.endswith(".sql")}, []
+
+
+def problems(root):
+    files = {f.name: f.read_text() for f in (root / DIRECTORY).glob("*.sql")}
+    renamed = {name: m.group(1) for name, text in files.items() if (m := RENAMED.fullmatch(text))}
+    real = sorted(files.keys() - renamed.keys())
+    history, found = pushed(root)
+    for i, name in enumerate(real, 1):
+        if name[:5] != f"{i:04}_":
+            found.append(f"{name} should be number {i:04}: each number is used once, in order.")
+            break
+    for old, new in sorted(renamed.items()):
+        if new not in real:
+            found.append(f"{old} says it was renamed to {new}, which isn't a migration.")
+    for name in sorted(history - files.keys()):
+        found.append(
+            f"{name} was pushed, so databases may have run it under that name. Put it back, or leave a file"
+            f' there holding "-- Renamed to <new name>.sql".'
+        )
+    return found
+
+
+if __name__ == "__main__":
+    found = problems(Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent)
+    for problem in found:
+        print(problem, file=sys.stderr)
+    sys.exit(1 if found else 0)

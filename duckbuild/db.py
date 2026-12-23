@@ -1,6 +1,7 @@
 """Postgres connections and migrations."""
 
 import logging
+import re
 from importlib import resources
 from typing import Any
 
@@ -35,11 +36,26 @@ def open_pool(url: str) -> ConnectionPool[Conn]:
     return pool
 
 
-def _migration_files():
+# All a file holds once its migration has been renamed. It keeps the old name in the image, since the updater won't
+# install one that lacks a migration the database has run (bin/check-migrations).
+RENAMED = re.compile(r"\s*-- Renamed to (\S+\.sql)\s*")
+
+
+def _sql_files():
     return sorted(
         (f for f in resources.files("duckbuild.migrations").iterdir() if f.name.endswith(".sql")),
         key=lambda f: f.name,
     )
+
+
+def _renamed() -> dict[str, str]:
+    """Migrations that were renamed after they were published: the old name, and the new one."""
+    return {f.name: m.group(1) for f in _sql_files() if (m := RENAMED.fullmatch(f.read_text()))}
+
+
+def _migration_files():
+    renamed = _renamed()
+    return [f for f in _sql_files() if f.name not in renamed]
 
 
 class SchemaChanged(RuntimeError):
@@ -51,7 +67,7 @@ def check_schema(conn: psycopg.Connection[Any]) -> None:
 
     Without this, a worker started before an upgrade fails on every loop with confusing SQL errors.
     """
-    known = {f.name for f in _migration_files()}
+    known = {f.name for f in _sql_files()}
     with conn.cursor(row_factory=tuple_row) as cur:
         names = [r[0] for r in cur.execute("select name from schema_migrations").fetchall()]
     unknown = [name for name in names if name not in known]
@@ -75,6 +91,18 @@ def migrate(url: str) -> list[str]:
                 " (name text primary key, applied_at timestamptz not null default now())"
             )
             done = {r[0] for r in conn.execute("select name from schema_migrations")}
+            for old, new in _renamed().items():
+                if old not in done:
+                    continue
+                # It ran under its old name, so it has run.
+                with conn.transaction():
+                    conn.execute(
+                        "insert into schema_migrations (name, applied_at)"
+                        " select %s, applied_at from schema_migrations where name = %s on conflict do nothing",
+                        (new, old),
+                    )
+                    conn.execute("delete from schema_migrations where name = %s", (old,))
+                done.add(new)
             for f in files:
                 if f.name in done:
                     continue

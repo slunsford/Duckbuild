@@ -735,6 +735,16 @@ def test_an_image_behind_the_database_is_never_installed(up, sql, docker, admin)
     assert "behind the database" in page and "Install main" not in page
 
 
+def test_an_image_knows_the_migrations_it_renamed(up, sql, docker):
+    # The database ran one under the name it was first published with, which the image keeps a file for.
+    docker.migrations[NEW] = [f.name for f in db._sql_files()]
+    sql.execute(
+        "update schema_migrations set name = '0063_api_rate_limit.sql' where name = '0111_api_rate_limit.sql'"
+    )
+    up.tick(NOON)
+    assert instance(sql)["update_available_id"] == NEW and instance(sql)["update_blocked"] is None
+
+
 def test_the_helper_points_env_at_the_image(tmp_path: Path):
     (tmp_path / ".env").write_text(
         "DOMAIN=x\nDUCKBUILD_IMAGE=ghcr.io/acme/duckbuild:main\nPOSTGRES_PASSWORD=p\n"

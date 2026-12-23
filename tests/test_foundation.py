@@ -1,6 +1,12 @@
+import subprocess
+import sys
+from pathlib import Path
+
 import psycopg
 
 from duckbuild import db, sealing
+
+ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_migrations_apply_once(database_url):
@@ -12,10 +18,63 @@ def test_migrations_apply_once(database_url):
     assert (name, method) == ("Duckbuild", "passkeys")
 
 
-def test_migrations_are_numbered_in_order():
-    # A new one takes the next number: a number used twice, or one below the last, means the name was guessed.
-    numbers = [f.name[:4] for f in db._migration_files()]
-    assert len(numbers) == len(set(numbers)) and numbers == [f"{i:04}" for i in range(1, len(numbers) + 1)]
+def check_migrations(root: Path = ROOT) -> str:
+    """What bin/check-migrations finds wrong, as the publish workflow runs it before building an image."""
+    command = [sys.executable, str(ROOT / "bin/check-migrations"), str(root)]
+    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    assert (result.returncode == 0) == (not result.stderr), result.stderr
+    return result.stderr
+
+
+def test_the_migrations_can_be_published():
+    assert check_migrations() == ""
+
+
+def test_misnumbered_and_renamed_migrations_arent_published(tmp_path):
+    def git(*args):
+        identity = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+        subprocess.run(["git", "-C", str(tmp_path), *identity, *args], check=True, capture_output=True)
+
+    migrations = tmp_path / "duckbuild/migrations"
+    migrations.mkdir(parents=True)
+    for name in ("0001_a.sql", "0002_b.sql", "0002_c.sql"):
+        (migrations / name).write_text(f"select '{name}';\n")
+    git("init", "-b", "main")
+    git("add", ".")
+    git("commit", "-m", "One number twice")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+    assert "0002_c.sql should be number 0003" in check_migrations(tmp_path)
+
+    # Numbered right, but a database may have run it under the name it was pushed with.
+    (migrations / "0002_c.sql").rename(migrations / "0003_c.sql")
+    assert "0002_c.sql was pushed" in check_migrations(tmp_path)
+    git("add", ".")
+    git("commit", "-m", "Rename it")
+    assert "0002_c.sql was pushed" in check_migrations(tmp_path)
+    (migrations / "0002_c.sql").write_text("-- Renamed to 0003_d.sql\n")
+    assert "renamed to 0003_d.sql, which isn't a migration" in check_migrations(tmp_path)
+    (migrations / "0002_c.sql").write_text("-- Renamed to 0003_c.sql\n")
+    assert check_migrations(tmp_path) == ""
+
+    # One that's only committed here can still be renamed.
+    (migrations / "0004_d.sql").write_text("select 4;\n")
+    git("add", ".")
+    git("commit", "-m", "Not pushed")
+    (migrations / "0004_d.sql").rename(migrations / "0004_e.sql")
+    assert check_migrations(tmp_path) == ""
+
+
+def test_a_renamed_migration_that_ran_isnt_run_again(database_url):
+    old, new = "0063_api_rate_limit.sql", "0111_api_rate_limit.sql"
+    with psycopg.connect(database_url, autocommit=True) as conn:
+        names = "select name from schema_migrations where name like '%api_rate_limit.sql'"
+        assert conn.execute(names).fetchall() == [(new,)]  # A new database never has the old name.
+        conn.execute("update schema_migrations set name = %s where name = %s", (old, new))
+        conn.execute("update instance set api_rate_limit = 300")
+        db.check_schema(conn)
+        assert db.migrate(database_url) == []
+        assert conn.execute(names).fetchall() == [(new,)]
+        assert conn.execute("select api_rate_limit from instance").fetchone() == (300,)
 
 
 def test_sealed_secret_opens_only_with_private_key():

@@ -21,7 +21,18 @@ permissions:
   contents: read
 
 jobs:
+  # The whole test suite needs DuckDB, which takes half an hour to compile for this Python (see the Dockerfile), so
+  # it's run before pushing. This part needs nothing installed, and can't be put right once an image is out.
+  migrations:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+      - run: python3 bin/check-migrations
+
   image:
+    needs: migrations
     runs-on: ubuntu-latest
     permissions:
       contents: read
