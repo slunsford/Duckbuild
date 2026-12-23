@@ -83,7 +83,7 @@
     <thead><tr><th>Name</th><th>{{ second }}</th><th>Description</th></tr></thead>
     <tbody>
       {%- for i in items %}
-      <tr data-filter-row><td data-label="Name">{{ i.label or i.name }}{% if i.label %} <code class="docs-name">{{ i.name }}</code>{% endif %}</td><td data-label="{{ second }}">{{ i.agg if title == "Measures" else i.type }}</td><td data-label="Description">{{ i.description or "" }}</td></tr>
+      <tr data-filter-row><td data-label="Name">{{ i.label or i.name }}{% if i.label %} <code class="docs-name">{{ i.name }}</code>{% endif %}</td><td data-label="{{ second }}">{{ i.agg if title == "Measures" else i.type }}</td><td data-label="Description" class="docs-prose">{{ i.description_html }}</td></tr>
       {%- endfor %}
     </tbody>
   </table>

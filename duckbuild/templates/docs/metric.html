@@ -25,7 +25,7 @@
     <thead><tr><th>Dimension</th><th>Type</th><th>Description</th></tr></thead>
     <tbody>
       {%- for d in v.dimensions %}
-      <tr data-filter-row><td data-label="Dimension">{{ d.label or d.name }}{% if d.label %} <code class="docs-name">{{ d.name }}</code>{% endif %}</td><td data-label="Type">{{ d.type or "" }}</td><td data-label="Description">{{ d.description or "" }}</td></tr>
+      <tr data-filter-row><td data-label="Dimension">{{ d.label or d.name }}{% if d.label %} <code class="docs-name">{{ d.name }}</code>{% endif %}</td><td data-label="Type">{{ d.type or "" }}</td><td data-label="Description" class="docs-prose">{{ d.description_html }}</td></tr>
       {%- endfor %}
     </tbody>
   </table>

@@ -24,7 +24,7 @@ MANIFEST = {
             "package_name": "analytics",
             "original_file_path": "models/marts/orders.sql",
             "description": "One row per order. See [customers](model:customers).",
-            "columns": {"id": {"name": "id", "description": "The order's key", "data_type": "integer"}},
+            "columns": {"id": {"name": "id", "description": "The **order's** key", "data_type": "integer"}},
             "database": "analytics_prod",
             "schema": "main",
             "alias": "orders",
@@ -71,7 +71,14 @@ MANIFEST = {
         "semantic_model.analytics.orders": {
             "name": "orders",
             "depends_on": {"nodes": ["model.analytics.orders"]},
-            "dimensions": [{"name": "ordered_at", "type": "time", "label": "Ordered at"}],
+            "dimensions": [
+                {
+                    "name": "ordered_at",
+                    "type": "time",
+                    "label": "Ordered at",
+                    "description": "When it was `placed`, by a [customer](model:customers).",
+                }
+            ],
             "measures": [{"name": "order_total", "agg": "sum"}],
         }
     },
@@ -170,6 +177,17 @@ def test_the_site_has_a_page_per_resource_and_project_macros_only(tmp_path):
     resources = {r["path"]: r for r in data["resources"]}
     assert resources["models/orders/"]["result"]["rows"] == 1200
     assert resources["metrics/revenue/"]["domain"] == "Finance"
+
+
+def test_column_and_dimension_descriptions_are_markdown(tmp_path):
+    _, data = build(tmp_path)
+    orders = data["views"]["models/orders/"]
+    assert "<strong>order's</strong>" in orders["columns"][0]["description_html"]
+    on_model = orders["semantic_models"][0]["dimensions"][0]["description_html"]
+    on_metric = data["views"]["metrics/revenue/"]["dimensions"][0]["description_html"]
+    assert "<code>placed</code>" in on_model and 'href="../customers/"' in on_model
+    assert "<code>placed</code>" in on_metric and 'href="../../models/customers/"' in on_metric
+    assert orders["semantic_models"][0]["measures"][0]["description_html"] == ""
 
 
 def test_every_link_is_relative_so_the_site_works_wherever_it_is_served(tmp_path):
@@ -496,6 +514,8 @@ def test_pages_are_rendered_in_the_app_with_a_strict_policy(served):
     assert 'class="sidebar"' in page.text  # The app's own layout, with its navigation
     assert '<span aria-current="page">orders</span>' in page.text  # Its trail back to the site
     assert 'href="/main/runs/' in page.text  # Operators and admins can follow it to the run
+    assert "When it was <code>placed</code>" in page.text  # A dimension's description
+    assert "When it was <code>placed</code>" in served.get("/docs/prod/metrics/revenue/").text
     policy = page.headers["content-security-policy"]
     assert (
         "script-src 'self'" in policy

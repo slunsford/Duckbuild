@@ -24,7 +24,7 @@ from urllib.parse import unquote, urlsplit
 
 from duckbuild.docs import content, graph
 
-FORMAT = 4
+FORMAT = 5
 KINDS = ("model", "source", "seed", "snapshot", "metric", "macro")
 # What the project's lineage page shows. Metrics hang off semantic models and have their own graphs.
 LINEAGE_KINDS = ("model", "source", "seed", "snapshot")
@@ -578,6 +578,16 @@ def build_site(inputs: Inputs, out_dir: Path) -> Built:
     def describe(text: str | None, here: str) -> str:
         return content.markdown(text or "", linker.rewriter(None, here)) if text else ""
 
+    def part(item: dict[str, Any], here: str) -> dict[str, Any]:
+        """An entity, dimension or measure of a semantic model: just what its table shows."""
+        return {
+            "name": item.get("name"),
+            "label": item.get("label"),
+            "type": item.get("type"),
+            "agg": item.get("agg"),
+            "description_html": describe(item.get("description"), here),
+        }
+
     def lineage(uids: Iterable[str]) -> list[dict[str, Any]]:
         out = []
         for uid in uids:
@@ -716,9 +726,9 @@ def build_site(inputs: Inputs, out_dir: Path) -> Built:
                     {
                         "name": sm.get("name"),
                         "description_html": describe(sm.get("description"), here),
-                        "entities": [_part(e) for e in sm.get("entities") or []],
-                        "dimensions": [_part(d) for d in sm.get("dimensions") or []],
-                        "measures": [_part(m) for m in sm.get("measures") or []],
+                        "entities": [part(e, here) for e in sm.get("entities") or []],
+                        "dimensions": [part(d, here) for d in sm.get("dimensions") or []],
+                        "measures": [part(m, here) for m in sm.get("measures") or []],
                     }
                     for sm in semantic.get(r.unique_id, [])
                 ],
@@ -737,7 +747,7 @@ def build_site(inputs: Inputs, out_dir: Path) -> Built:
             dims = []
             if model_uid:
                 for sm in semantic.get(model_uid, []):
-                    dims += [_part(d) for d in sm.get("dimensions") or []]
+                    dims += [part(d, here) for d in sm.get("dimensions") or []]
             inputs_ = []
             for name in _metric_inputs(node):
                 found = by_uid.get(f"metric.{(node.get('package_name') or '')}.{name}")
@@ -836,17 +846,6 @@ def build_site(inputs: Inputs, out_dir: Path) -> Built:
     }
     (out_dir / "site.json").write_text(json.dumps(data, separators=(",", ":"), default=str))
     return Built(pages=len(views), broken_links=linker.broken)
-
-
-def _part(item: dict[str, Any]) -> dict[str, Any]:
-    """An entity, dimension or measure of a semantic model: just what its table shows."""
-    return {
-        "name": item.get("name"),
-        "label": item.get("label"),
-        "type": item.get("type"),
-        "agg": item.get("agg"),
-        "description": item.get("description"),
-    }
 
 
 def _metric_measures(node: dict[str, Any]) -> list[str]:
