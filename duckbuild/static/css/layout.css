@@ -281,6 +281,7 @@
 }
 
 .account-link {
+  position: relative;
   display: flex;
   flex: 1;
   align-items: center;
@@ -291,10 +292,46 @@
   color: var(--text);
   border-radius: var(--radius);
 
-  &:hover { text-decoration: none; background: var(--hover); }
-  &[aria-current="page"] { background: var(--sidebar-current); box-shadow: none; }
+  &:hover { background: var(--hover); }
+  &:has(a[aria-current="page"]) { background: var(--sidebar-current); }
+  a {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: inherit;
+    /* The rail fades the name out and takes the pointer from it, but the avatar is still the link. */
+    pointer-events: auto;
+    &:hover { text-decoration: none; }
+    &:focus-visible { outline: none; }
+    &::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius); }
+    &:focus-visible::after { outline: 2px solid var(--accent-mark); outline-offset: -2px; }
+  }
   .account-name { display: grid; min-width: 0; font-weight: 550; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .account-role { font-size: 0.78rem; font-weight: 400; color: var(--text-muted); }
+  /* Back to one's own role: above the link, with room round it to press that doesn't make the line taller. */
+  .view-back {
+    position: relative;
+    display: inline-grid;
+    justify-items: start;
+    z-index: 1;
+    margin: -0.35rem 0;
+    padding: 0.35rem 0.35rem 0.35rem 0;
+    font: inherit;
+    line-height: 1;
+    color: inherit;
+    background: none;
+    border: 0;
+    border-radius: 0.4rem;
+    cursor: pointer;
+    i { margin-right: 0.35rem; }
+    /* What's showing, and under the pointer what pressing it does. They share one place, so the line keeps its width
+       and the pointer never falls off it. */
+    span { grid-area: 1 / 1; }
+    &:not(:hover, :focus-visible) span:last-child, &:is(:hover, :focus-visible) span:first-child { visibility: hidden; }
+    &:hover { color: var(--text); }
+    &:focus-visible { outline: 2px solid var(--accent-mark); outline-offset: -2px; }
+    :root.rail & { visibility: hidden; }
+    @media (width < 64rem) { visibility: hidden; }
+  }
 }
 
 .avatar {

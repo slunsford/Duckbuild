@@ -342,19 +342,20 @@
   dialog.addEventListener("pointerdown", (e) => {
     if (environment?.open && !environment.contains(e.target)) environment.open = false;
   });
+  // "View as", for admins: the server shows every page as that role until the browser closes. In the menu, and beside
+  // the account to go back.
+  document.addEventListener("click", (e) => {
+    const role = e.target.closest?.("[data-view-as]")?.dataset.viewAs;
+    if (!role) return;
+    document.cookie = `duckbuild_view_as=${role}; path=/; samesite=lax`;
+    window.location.reload();
+  });
   results.addEventListener("click", (e) => {
     // Run Command, in the menu, is the same as typing `!`.
     if (e.target.closest("[data-command-mode]")) {
       input.value = "";
       commandMode(true);
       input.focus();
-      return;
-    }
-    // "View as", for admins: the server shows every page as that role until the browser closes.
-    const role = e.target.closest("[data-view-as]")?.dataset.viewAs;
-    if (role) {
-      document.cookie = `duckbuild_view_as=${role}; path=/; samesite=lax`;
-      window.location.reload();
       return;
     }
     const option = e.target.closest("[data-set-hints]");

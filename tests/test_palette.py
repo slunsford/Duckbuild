@@ -111,9 +111,11 @@ def test_admins_see_the_app_as_a_lower_role(app, admin):
     browser, _ = admin
     operator = make_viewer(app, browser, "operator")
     assert 'data-view-as="viewer"' in browser.get("/palette").text
-    assert "Viewing as" not in browser.get("/account").text
+    page = browser.get("/account").text
+    assert "Viewing as" not in page and "data-view-as" not in page
     browser.cookies.set("duckbuild_view_as", "viewer")
-    assert "Viewing as Viewer" in browser.get("/account").text
+    page = browser.get("/account").text
+    assert "Viewing as Viewer" in page and 'data-view-as="admin"' in page and "Back to Admin" in page
     assert browser.get("/admin/users").status_code == 403 and browser.get("/runs").status_code == 403
     menu = browser.get("/palette").text
     assert 'data-view-as="admin"' in menu and 'data-view-as="operator"' in menu

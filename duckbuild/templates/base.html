@@ -171,10 +171,15 @@
       <button class="rail-toggle" type="button" data-rail-toggle data-tip="Expand"><i class="fa-solid fa-angles-left" aria-hidden="true"></i><span>Collapse</span></button>
     </div>
     <div class="account-menu">
-      <a class="account-link" href="/account" data-tip="{{ user.display_name }}" {% if path.startswith('/account') %}aria-current="page"{% endif %}>
+      {#- The link covers the whole block, under the line that goes back to one's own role (palette.js). #}
+      <div class="account-link" data-tip="{{ user.display_name }}">
         {{ avatar(user) }}
-        <span class="account-name">{{ user.display_name }}<span class="account-role">{% if user.own_role and user.own_role != user.role %}Viewing as {% endif %}{{ user.role|capitalize }}</span></span>
-      </a>
+        <span class="account-name"><a href="/account" {% if path.startswith('/account') %}aria-current="page"{% endif %}>{{ user.display_name }}</a>
+          <span class="account-role">
+            {%- if user.own_role and user.own_role != user.role %}<button class="view-back" type="button" data-view-as="{{ user.own_role }}" aria-label="Viewing as {{ user.role|capitalize }}, Back to {{ user.own_role|capitalize }}"><span><i class="fa-solid fa-eye fa-fw" aria-hidden="true"></i>Viewing as {{ user.role|capitalize }}</span><span><i class="fa-solid fa-eye-slash fa-fw" aria-hidden="true"></i>Back to {{ user.own_role|capitalize }}</span></button>
+            {%- else %}{{ user.role|capitalize }}{% endif -%}
+          </span></span>
+      </div>
     </div>
   </aside>
   <div class="tab-dock">
