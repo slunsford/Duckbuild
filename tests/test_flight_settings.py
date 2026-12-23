@@ -110,10 +110,11 @@ def test_what_runs_a_flight(app, admin, sql):
     assert "Daily at 06:30" in page and "Not Scheduled" not in page and "Add a Schedule" not in page
     # A flight has one, so setting it again replaces it, and one that's paused stays paused.
     browser.post(f"{path}/schedule/pause")
-    edit = browser.get(f"{path}?edit=1").text
-    assert "Edit Schedule" in edit and 'value="06:30"' in edit
+    edit = browser.get(path).text
+    assert "Edit Schedule" in edit and 'value="06:30"' in edit and "data-reopen" not in edit
     bad = browser.post(f"{path}/schedule", data={"every": "cron", "cron": "nope"})
     assert bad.status_code == 422 and "Edit Schedule" in bad.text and 'value="nope"' in bad.text
+    assert 'id="flight-schedule" popover data-reopen' in bad.text
     browser.post(f"{path}/schedule", data={"every": "daily", "at": "07:00"})
     assert sql.execute("select cron, enabled from flight_schedules").fetchall() == [
         {"cron": "0 7 * * *", "enabled": False}

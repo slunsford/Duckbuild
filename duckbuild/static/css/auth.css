@@ -152,7 +152,6 @@
 
 .motherduck-tokens {
   .data-table { margin-bottom: 1.25rem; }
-  .add-item form { max-width: 24rem; }
 }
 
 /* API tokens on the account page: a new one shown once, the list, and the form to make one. */
@@ -176,17 +175,6 @@
   }
 
   .data-table { margin-bottom: 1.25rem; }
-
-  /* Name, scope and expiry side by side where there's room, then the button. */
-  .token-form {
-    display: grid;
-    grid-template-columns: minmax(12rem, 1.4fr) minmax(12rem, 1.4fr) minmax(9rem, 0.8fr);
-    gap: 0 1rem;
-    align-items: start;
-    .field { margin-bottom: 1rem; }
-    .button { grid-column: 1; justify-self: start; }
-    @media (width < 48rem) { grid-template-columns: 1fr; }
-  }
 }
 
 /* What each scope can do: its name, then what it adds to the one before. On the token form and the approval page. */

@@ -49,28 +49,14 @@
   <table class="data-table">
     <thead><tr><th>Started By</th><th>When</th><th>Next Run</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
     <tbody>
-      {% if own and editing %}
-      {#- The schedule being edited becomes its form, in its place in the list. #}
-      <tr class="editing-row">
-        <td colspan="4">
-          <form class="form schedule-form" id="schedule-form" method="post" action="{{ url }}/schedule">
-            <h3>Edit Schedule</h3>
-            {% include "jobs/_schedule_fields.html" %}
-            {% if errors.schedule %}<p class="form-error" role="alert">{{ errors.schedule }}</p>{% endif %}
-            <div class="form-actions">
-              <button class="button button-primary">Save Schedule</button><a class="button" href="{{ url }}#schedule">Cancel</a>
-            </div>
-          </form>
-        </td>
-      </tr>
-      {% elif own %}
+      {% if own %}
       <tr {% if own.paused %}class="is-disabled"{% endif %}>
         <td class="card-head">MotherDuck</td>
         <td data-label="When">{{ own.description }} <span class="muted">({{ "UTC"|zone }})</span><br><code class="muted">{{ own.cron }}</code></td>
         <td data-label="Next Run">{% if own.next_at %}{{ datetime(own.next_at) }}{% else %}Paused{% endif %}</td>
         <td class="row-actions">
           {% if ctx.can("operator") %}
-          <a class="button button-small button-icon" href="{{ url }}?edit=1#schedule-form" aria-label="Edit" title="Edit"><i class="fa-regular fa-pen-to-square" aria-hidden="true"></i></a>
+          <button class="button button-small button-icon" type="button" popovertarget="flight-schedule" aria-label="Edit" title="Edit"><i class="fa-regular fa-pen-to-square" aria-hidden="true"></i></button>
           {#- -#}<form method="post" action="{{ url }}/schedule/{{ 'resume' if own.paused else 'pause' }}">{% if not own.paused %}<button class="button button-small button-icon" aria-label="Pause" title="Pause"><i class="fa-solid fa-pause" aria-hidden="true"></i></button>{% else %}<button class="button button-small button-icon" aria-label="Resume" title="Resume"><i class="fa-solid fa-play" aria-hidden="true"></i></button>{% endif %}</form>
           {#- -#}{{ confirm_button(url ~ "/schedule/delete", "Delete") }}
           {% endif %}
@@ -91,21 +77,21 @@
   {% else %}
   <p class="muted">No schedule yet.</p>
   {% endif %}
-  {% if ctx.can("operator") and not own %}
-  {#- Closed until asked for, so its fields aren't mistaken for a schedule that already exists. #}
-  <details class="add-item add-schedule"{% if errors.schedule %} open{% endif %}>
-    <summary class="button"><i class="fa-solid fa-plus" aria-hidden="true"></i>Add a Schedule</summary>
-    <form class="form schedule-form" id="schedule-form" method="post" action="{{ url }}/schedule">
-      <h3>Add a Schedule</h3>
+  {% if ctx.can("operator") %}
+  {#- A flight has one schedule at most, so one form over the page adds it or edits it. #}
+  {% if not own %}<button class="button add-item add-schedule" type="button" popovertarget="flight-schedule"><i class="fa-solid fa-plus" aria-hidden="true"></i>Add a Schedule</button>{% endif %}
+  <div class="sheet" id="flight-schedule" popover{% if errors.schedule %} data-reopen{% endif %}>
+    <h2>{{ "Edit Schedule" if own else "Add a Schedule" }}</h2>
+    <form class="form schedule-form" method="post" action="{{ url }}/schedule">
       {% include "jobs/_schedule_fields.html" %}
-      <p class="field-hint">MotherDuck runs it in UTC. For another time zone, blackout windows or a build afterwards, run it from {% if ctx.can("admin") %}<a href="{{ env_url(flight.project_slug, flight.slug) }}/jobs/new">a job</a>{% else %}a job{% endif %}.</p>
+      {% if not own %}<p class="field-hint">MotherDuck runs it in UTC. For another time zone, blackout windows or a build afterwards, run it from {% if ctx.can("admin") %}<a href="{{ env_url(flight.project_slug, flight.slug) }}/jobs/new">a job</a>{% else %}a job{% endif %}.</p>{% endif %}
       {% if errors.schedule %}<p class="form-error" role="alert">{{ errors.schedule }}</p>{% endif %}
       <div class="form-actions">
-        <button class="button button-primary">Add Schedule</button>
-        <button type="button" class="button" data-close-details>Cancel</button>
+        <button class="button button-primary">{{ "Save" if own else "Add" }} Schedule</button>
+        <button class="button" type="button" popovertarget="flight-schedule" popovertargetaction="hide">Cancel</button>
       </div>
     </form>
-  </details>
+  </div>
   {% endif %}
   {% if ctx.can("operator") %}
   {#- How often the jobs above run it. The day and hour show only for a cadence that has them (forms.css). #}

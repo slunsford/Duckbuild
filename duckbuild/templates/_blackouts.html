@@ -15,21 +15,28 @@
   <p class="muted">No blackout windows.</p>
   {% endif %}
   {% if ctx.can("operator") %}
-  <details class="add-item"{% if errors.blackout %} open{% endif %}>
-  <summary class="button"><i class="fa-solid fa-plus" aria-hidden="true"></i>Add a Window</summary>
-  <form class="inline-form" method="post" action="{{ blackouts_url }}">
-    <div class="field"><label for="starts_at">From</label><input id="starts_at" name="starts_at" type="time" required value="{{ form.get('starts_at', '') }}"></div>
-    <div class="field"><label for="ends_at">Until</label><input id="ends_at" name="ends_at" type="time" required value="{{ form.get('ends_at', '') }}"></div>
-    <div class="field"><label for="blackout-timezone">Time Zone</label>{{ timezone_select("blackout-timezone", "timezone", timezones, form.get("timezone", "UTC")) }}</div>
-    <div class="field">
-      <label for="blackout-days">Days</label>
-      <select id="blackout-days" name="days">
-        {% for key, label in day_sets.items() %}<option value="{{ key }}" {% if form.get("days") == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
-      </select>
-    </div>
-    <div class="form-actions"><button class="button button-primary">Add Window</button><button type="button" class="button" data-close-details>Cancel</button></div>
-  </form>
-  {% if errors.blackout %}<p class="form-error" role="alert">{{ errors.blackout }}</p>{% endif %}
-  </details>
+  {% set sent = form if errors.blackout else {} %}
+  <button class="button add-item" type="button" popovertarget="new-blackout"><i class="fa-solid fa-plus" aria-hidden="true"></i>Add a Window</button>
+  <div class="sheet" id="new-blackout" popover{% if errors.blackout %} data-reopen{% endif %}>
+    <h2>Add a Blackout Window</h2>
+    <form class="form schedule-form" method="post" action="{{ blackouts_url }}">
+      <div class="schedule-row">
+        <div class="field"><label for="starts_at">From</label><input id="starts_at" name="starts_at" type="time" required value="{{ sent.get('starts_at', '') }}"></div>
+        <div class="field"><label for="ends_at">Until</label><input id="ends_at" name="ends_at" type="time" required value="{{ sent.get('ends_at', '') }}"></div>
+        <div class="field"><label for="blackout-timezone">Time Zone</label>{{ timezone_select("blackout-timezone", "timezone", timezones, sent.get("timezone", "UTC")) }}</div>
+        <div class="field">
+          <label for="blackout-days">Days</label>
+          <select id="blackout-days" name="days">
+            {% for key, label in day_sets.items() %}<option value="{{ key }}" {% if sent.get("days") == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+          </select>
+        </div>
+      </div>
+      {% if errors.blackout %}<p class="form-error" role="alert">{{ errors.blackout }}</p>{% endif %}
+      <div class="form-actions">
+        <button class="button button-primary">Add Window</button>
+        <button class="button" type="button" popovertarget="new-blackout" popovertargetaction="hide">Cancel</button>
+      </div>
+    </form>
+  </div>
   {% endif %}
 </section>

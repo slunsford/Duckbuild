@@ -323,6 +323,12 @@ def test_schedule_management(app, admin, sql):
         f"/jobs/{job}/blackouts",
         data={"starts_at": "22:00", "ends_at": "02:00", "timezone": "UTC", "days": "every_day"},
     )
+    refused = browser.post(
+        f"/jobs/{job}/blackouts",
+        data={"starts_at": "22:00", "ends_at": "22:00", "timezone": "UTC", "days": "every_day"},
+    )
+    assert refused.status_code == 422 and 'id="new-blackout" popover data-reopen' in refused.text
+    assert refused.text.count("data-reopen") == 1
     assert "Every Day 22:00–02:00 UTC" in browser.get(f"/jobs/{job}/settings/schedule").text
     assert "No recipients." in browser.get(f"/jobs/{job}/settings/alerts").text
 
@@ -364,14 +370,25 @@ def test_edit_a_schedule(app, admin, sql):
     browser, _ = admin
     job, schedule = make_scheduled_job(browser, sql)
 
-    page = browser.get(f"/jobs/{job}/settings/schedule?edit={schedule}").text
-    assert "Edit Schedule" in page and f'action="/schedules/{schedule}"' in page
-    assert 'value="06:00"' in page and '<option value="daily" selected>' in page
+    browser.post(f"/schedules/{schedule}", data={"every": "daily", "at": "04:45", "timezone": "UTC"})
+    page = browser.get(f"/jobs/{job}/settings/schedule").text
+    assert f'id="edit-schedule-{schedule}" popover>' in page and f'action="/schedules/{schedule}"' in page
+    # Its own choices, beside the blank form for a new one.
+    assert f'id="edit-{schedule}-at" name="at" type="time" value="04:45"' in page
+    assert 'id="new-at" name="at" type="time" value="06:00"' in page
 
     bad = browser.post(
         f"/schedules/{schedule}", data={"every": "cron", "cron": "0 25 * * *", "timezone": "UTC"}
     )
-    assert bad.status_code == 422 and "Bad hour" in bad.text and "Edit Schedule" in bad.text
+    assert bad.status_code == 422 and "Bad hour" in bad.text
+    # The form that came back opens again, and only that one.
+    assert f'id="edit-schedule-{schedule}" popover data-reopen' in bad.text
+    assert bad.text.count("data-reopen") == 1 and bad.text.count("0 25 * * *") == 1
+    unmade = browser.post(
+        f"/jobs/{job}/schedules", data={"every": "cron", "cron": "0 25 * * *", "timezone": "UTC"}
+    )
+    assert unmade.status_code == 422 and 'id="new-schedule" popover data-reopen' in unmade.text
+    assert unmade.text.count("data-reopen") == 1
 
     browser.post(
         f"/schedules/{schedule}",
@@ -387,9 +404,6 @@ def test_edit_a_schedule(app, admin, sql):
     browser.post(f"/schedules/{schedule}", data={"every": "daily", "at": "05:00", "timezone": "UTC"})
     row = sql.execute("select cron, enabled, next_run_at from job_schedules").fetchone()
     assert row == {"cron": "0 5 * * *", "enabled": False, "next_run_at": None}
-
-    # Another job's schedule can't be opened under this one.
-    assert browser.get(f"/jobs/{job + 1}/settings/schedule?edit={schedule}").status_code == 404
 
 
 def test_pause_all_of_a_jobs_schedules(app, admin, sql):
@@ -433,7 +447,7 @@ def test_a_stored_alias_stays_chosen(app, admin, sql):
     browser, _ = admin
     job, schedule = make_scheduled_job(browser, sql)
     sql.execute("update job_schedules set timezone = 'US/Eastern' where id = %s", (schedule,))
-    page = browser.get(f"/jobs/{job}/settings/schedule?edit={schedule}").text
+    page = browser.get(f"/jobs/{job}/settings/schedule").text
     assert '<option value="US/Eastern" selected>US/Eastern</option>' in page
     assert 'data-text="America/New York" data-short="E' in page
 

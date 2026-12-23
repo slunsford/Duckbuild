@@ -3,6 +3,31 @@
 {% from "_macros.html" import project_choice with context %}
 {% block title %}Local Development · Your Account{% endblock %}
 {% block content %}
+{#- The form for a MotherDuck token. The token itself is only given when it's added. #}
+{% macro motherduck_sheet(id, title, action, save, form, errors, new=False) %}
+<div class="sheet" id="{{ id }}" popover{% if errors %} data-reopen{% endif %}>
+  <h2>{{ title }}</h2>
+  <form method="post" action="{{ action }}#motherduck" autocomplete="off">
+    <div class="field {% if errors.name %}has-error{% endif %}">
+      <label for="{{ id }}-name">Name</label>
+      <input id="{{ id }}-name" name="name" maxlength="60" required value="{{ form.name or '' }}" placeholder="Work">
+      {% if errors.name %}<p class="field-error">{{ errors.name }}</p>{% endif %}
+    </div>
+    {% if new %}
+    <div class="field {% if errors.token %}has-error{% endif %}">
+      <label for="{{ id }}-token">Access Token</label>
+      <input id="{{ id }}-token" name="token" type="password" required autocomplete="off">
+      {% if errors.token %}<p class="field-error">{{ errors.token }}</p>{% endif %}
+    </div>
+    {% endif %}
+    {{ project_choice("Projects", form, errors) }}
+    <div class="form-actions">
+      <button class="button button-primary">{{ save }}</button>
+      <button class="button" type="button" popovertarget="{{ id }}" popovertargetaction="hide">Cancel</button>
+    </div>
+  </form>
+</div>
+{% endmacro %}
 {% include "account/_header.html" %}
 
 {#- Their own MotherDuck tokens. Someone who's since become a viewer can still remove theirs. #}
@@ -21,7 +46,7 @@
         {% if ctx.projects|length > 1 %}<td data-label="Projects">{% if not t.limited %}Every project{% elif t.project_names %}{{ t.project_names|join(", ") }}{% else %}<span class="muted">None</span>{% endif %}</td>{% endif %}
         <td data-label="Added">{{ datetime(t.created_at) }}</td>
         <td class="row-actions">
-          {% if ctx.can("operator") %}<a class="button button-small button-icon" href="/account/local?motherduck={{ t.id }}#motherduck" aria-label="Edit" title="Edit"><i class="fa-regular fa-pen-to-square" aria-hidden="true"></i></a>{% endif %}
+          {% if ctx.can("operator") %}<button class="button button-small button-icon" type="button" popovertarget="edit-motherduck-{{ t.id }}" aria-label="Edit" title="Edit"><i class="fa-regular fa-pen-to-square" aria-hidden="true"></i></button>{% endif %}
           {#- -#}{{ confirm_button("/account/motherduck/" ~ t.id ~ "/delete", "Remove") }}
         </td>
       </tr>
@@ -29,29 +54,17 @@
     </tbody>
   </table>
   {% endif %}
+  {#- Adding and editing open over the page, outside the table, which is replaced while a token is checked. One that
+  comes back with errors reopens (forms.js). #}
   {% if ctx.can("operator") %}
-  <details class="add-item"{% if motherduck_errors or motherduck_form.id %} open{% endif %}>
-    <summary class="button"><i class="fa-solid fa-plus" aria-hidden="true"></i>Add a Token</summary>
-    <form method="post" action="/account/motherduck{% if motherduck_form.id %}/{{ motherduck_form.id }}{% endif %}#motherduck" autocomplete="off">
-      <div class="field {% if motherduck_errors.name %}has-error{% endif %}">
-        <label for="motherduck-name">Name</label>
-        <input id="motherduck-name" name="name" maxlength="60" required value="{{ motherduck_form.name or '' }}" placeholder="Work">
-        {% if motherduck_errors.name %}<p class="field-error">{{ motherduck_errors.name }}</p>{% endif %}
-      </div>
-      {% if not motherduck_form.id %}
-      <div class="field {% if motherduck_errors.token %}has-error{% endif %}">
-        <label for="motherduck-token">Access Token</label>
-        <input id="motherduck-token" name="token" type="password" required autocomplete="off">
-        {% if motherduck_errors.token %}<p class="field-error">{{ motherduck_errors.token }}</p>{% endif %}
-      </div>
-      {% endif %}
-      {{ project_choice("Projects", motherduck_form, motherduck_errors) }}
-      <div class="form-actions">
-        {% if motherduck_form.id %}<button class="button button-primary">Save</button><a class="button" href="/account/local#motherduck">Cancel</a>
-        {% else %}<button class="button button-primary">Add Token</button><button type="button" class="button" data-close-details>Cancel</button>{% endif %}
-      </div>
-    </form>
-  </details>
+  {% for t in motherduck_tokens %}
+  {% set returned = motherduck_errors and motherduck_form.id == t.id %}
+  {% set form = motherduck_form if returned else {"name": t.name, "reach": "some" if t.limited else "all", "projects": t.projects} %}
+  {{ motherduck_sheet("edit-motherduck-" ~ t.id, "Edit MotherDuck Token", "/account/motherduck/" ~ t.id, "Save", form, motherduck_errors if returned else {}) }}
+  {% endfor %}
+  {% set returned = motherduck_errors and not motherduck_form.id %}
+  <button class="button add-item" type="button" popovertarget="new-motherduck-token"><i class="fa-solid fa-plus" aria-hidden="true"></i>Add a Token</button>
+  {{ motherduck_sheet("new-motherduck-token", "Add a MotherDuck Token", "/account/motherduck", "Add Token", motherduck_form if returned else {}, motherduck_errors if returned else {}, new=True) }}
   {% endif %}
 </section>
 {% endif %}

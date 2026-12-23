@@ -20,31 +20,15 @@
     <thead><tr><th>When</th><th>Next Run</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
     <tbody>
       {% for s in schedules %}
-      {% if s.id == editing %}
-      {#- The schedule being edited becomes its form, in its place in the list. #}
-      <tr class="editing-row">
-        <td colspan="3">
-          <form class="form schedule-form" id="schedule-form" method="post" action="/schedules/{{ s.id }}">
-            <h3>Edit Schedule</h3>
-            {% include "jobs/_schedule_fields.html" %}
-            {% if errors.schedule %}<p class="form-error" role="alert">{{ errors.schedule }}</p>{% endif %}
-            <div class="form-actions">
-              <button class="button button-primary">Save Schedule</button><a class="button" href="/jobs/{{ job.id }}/settings/schedule">Cancel</a>
-            </div>
-          </form>
-        </td>
-      </tr>
-      {% else %}
       <tr {% if not s.enabled or job.schedules_paused %}class="is-disabled"{% endif %}>
         <td>{{ s.description }} <span class="muted">({{ s.timezone|zone }})</span><br><code class="muted">{{ s.cron }}</code></td>
         <td data-label="Next Run">{% if s.next_at %}{{ datetime(s.next_at) }}{% else %}Paused{% endif %}</td>
         <td class="row-actions">
-          <a class="button button-small button-icon" href="/jobs/{{ job.id }}/settings/schedule?edit={{ s.id }}#schedule-form" aria-label="Edit" title="Edit"><i class="fa-regular fa-pen-to-square" aria-hidden="true"></i></a>
+          <button class="button button-small button-icon" type="button" popovertarget="edit-schedule-{{ s.id }}" aria-label="Edit" title="Edit"><i class="fa-regular fa-pen-to-square" aria-hidden="true"></i></button>
           {#- -#}<form method="post" action="/schedules/{{ s.id }}/toggle">{% if s.enabled %}<button class="button button-small button-icon" aria-label="Pause" title="Pause"><i class="fa-solid fa-pause" aria-hidden="true"></i></button>{% else %}<button class="button button-small button-icon" aria-label="Resume" title="Resume"><i class="fa-solid fa-play" aria-hidden="true"></i></button>{% endif %}</form>
           {#- -#}{{ confirm_button("/schedules/" ~ s.id ~ "/delete", "Delete") }}
         </td>
       </tr>
-      {% endif %}
       {% endfor %}
     </tbody>
   </table>
@@ -52,21 +36,34 @@
   <p class="muted">No schedules yet.</p>
   {% endif %}
 
-  {% if not editing %}
-  {#- Closed until asked for, so its fields aren't mistaken for a schedule that already exists. #}
-  <details class="add-item add-schedule"{% if errors.schedule %} open{% endif %}>
-    <summary class="button"><i class="fa-solid fa-plus" aria-hidden="true"></i>Add a Schedule</summary>
-    <form class="form schedule-form" id="schedule-form" method="post" action="/jobs/{{ job.id }}/schedules">
-      <h3>Add a Schedule</h3>
-      {% include "jobs/_schedule_fields.html" %}
-      {% if errors.schedule %}<p class="form-error" role="alert">{{ errors.schedule }}</p>{% endif %}
+  {#- Adding and editing open over the page. One that comes back with errors reopens (forms.js). #}
+  {% for s in schedules %}
+  {% set returned = errors.schedule and editing == s.id %}
+  <div class="sheet" id="edit-schedule-{{ s.id }}" popover{% if returned %} data-reopen{% endif %}>
+    <h2>Edit Schedule</h2>
+    <form class="form schedule-form" method="post" action="/schedules/{{ s.id }}">
+      {% with form = form if returned else s.form, field_prefix = "edit-" ~ s.id ~ "-" %}{% include "jobs/_schedule_fields.html" %}{% endwith %}
+      {% if returned %}<p class="form-error" role="alert">{{ errors.schedule }}</p>{% endif %}
       <div class="form-actions">
-        <button class="button button-primary">Add Schedule</button>
-        <button type="button" class="button" data-close-details>Cancel</button>
+        <button class="button button-primary">Save Schedule</button>
+        <button class="button" type="button" popovertarget="edit-schedule-{{ s.id }}" popovertargetaction="hide">Cancel</button>
       </div>
     </form>
-  </details>
-  {% endif %}
+  </div>
+  {% endfor %}
+  {% set returned = errors.schedule and not editing %}
+  <button class="button add-item add-schedule" type="button" popovertarget="new-schedule"><i class="fa-solid fa-plus" aria-hidden="true"></i>Add a Schedule</button>
+  <div class="sheet" id="new-schedule" popover{% if returned %} data-reopen{% endif %}>
+    <h2>Add a Schedule</h2>
+    <form class="form schedule-form" method="post" action="/jobs/{{ job.id }}/schedules">
+      {% with form = form if returned else {}, field_prefix = "new-" %}{% include "jobs/_schedule_fields.html" %}{% endwith %}
+      {% if returned %}<p class="form-error" role="alert">{{ errors.schedule }}</p>{% endif %}
+      <div class="form-actions">
+        <button class="button button-primary">Add Schedule</button>
+        <button class="button" type="button" popovertarget="new-schedule" popovertargetaction="hide">Cancel</button>
+      </div>
+    </form>
+  </div>
 </section>
 
 {% set blackouts_url = "/jobs/" ~ job.id ~ "/blackouts" %}

@@ -276,16 +276,8 @@ def delete_left_behind(project: str, slug: str, left_id: int, ctx: Admin) -> Res
 
 
 @scoped.get("/{slug}/flights/{name}")
-def show_flight(project: str, slug: str, name: str, ctx: Operator, edit: bool = False) -> Response:
-    """The flight's page. With edit, its schedule becomes its form, to change it in place."""
-    if not edit:
-        return _flight_page(ctx, project, slug, name)
-    schedule = flight_starts.schedule_of(ctx.conn, _flight(ctx.conn, project, slug, name)["id"])
-    if schedule is None:
-        raise NotFound()
-    return _flight_page(
-        ctx, project, slug, name, editing=True, form=schedules.form_for(schedule["cron"], "UTC")
-    )
+def show_flight(project: str, slug: str, name: str, ctx: Operator) -> Response:
+    return _flight_page(ctx, project, slug, name)
 
 
 def _flight_page(
@@ -294,7 +286,6 @@ def _flight_page(
     slug: str,
     name: str,
     *,
-    editing: bool = False,
     form=None,
     errors=None,
     cadence_form=None,
@@ -321,14 +312,14 @@ def _flight_page(
         recipients=recipients_for(ctx.conn, flight_id=flight["id"]),
         inherited_recipients=recipients_for(ctx.conn, environment_id=flight["environment_id"]),
         project_recipients=recipients_for(ctx.conn, project_id=flight["project_id"]),
-        editing=editing,
         # MotherDuck's cron is in UTC, the only zone it reads.
         utc_only=True,
         weekdays=schedules.WEEKDAYS,
         frequencies=schedules.FREQUENCIES,
         hour_steps=schedules.HOUR_STEPS,
         minute_steps=schedules.MINUTE_STEPS,
-        form=form or {},
+        # What was sent, if it came back with errors, or the schedule it has.
+        form=form or (schedules.form_for(flight["schedule"]["cron"], "UTC") if flight["schedule"] else {}),
         errors=errors or {},
         cadence_form=cadence_form or _cadence_form(ctx.conn, flight),
         cadence_labels=cadence.LABELS,
@@ -387,16 +378,8 @@ async def set_flight_schedule(project: str, slug: str, name: str, ctx: Operator)
             raise result
         operations.set_flight_schedule(ctx.conn, flight, result[0], ctx.user["id"])
     except ScheduleError as e:
-        has_one = flight_starts.schedule_of(ctx.conn, flight["id"]) is not None
         return _flight_page(
-            ctx,
-            project,
-            slug,
-            name,
-            editing=has_one,
-            form=form_state,
-            errors={"schedule": str(e)},
-            status=422,
+            ctx, project, slug, name, form=form_state, errors={"schedule": str(e)}, status=422
         )
     return _schedule_page(flight, ctx)
 

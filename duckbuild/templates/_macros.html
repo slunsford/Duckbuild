@@ -183,16 +183,16 @@ Import it with context, since it reads the projects from ctx. #}
 
 {# What a token or an OAuth grant may do: a control scope up to what the role allows, and whether it queries metrics.
    A viewer's can only query metrics, so there's nothing to choose. #}
-{% macro token_scope_field(form, errors, scopes) -%}
+{% macro token_scope_field(form, errors, scopes, id="token-scope") -%}
 {%- set scope_hints = {
   "read": "Sees settings, jobs, runs, logs and results",
   "operate": "Also sees data diffs, and starts, cancels and pauses runs, jobs and schedules",
   "admin": "Also changes jobs and environments",
 } %}
 <div class="field {% if errors.get('control_scope') %}has-error{% endif %}">
-  <label for="token-scope">Scope</label>
+  <label for="{{ id }}">Scope</label>
   {% if scopes %}
-  <select id="token-scope" name="control_scope">
+  <select id="{{ id }}" name="control_scope">
     {% for scope in scopes %}<option value="{{ scope }}" {% if form.get('control_scope') == scope %}selected{% endif %}>{{ scope|capitalize }}</option>{% endfor %}
     <option value="" {% if form.get('control_scope') == '' %}selected{% endif %}>None</option>
   </select>
@@ -201,7 +201,7 @@ Import it with context, since it reads the projects from ctx. #}
   {#- A viewer's token can only query metrics, so there's nothing to choose. #}
   <input type="hidden" name="control_scope" value="">
   <input type="hidden" name="query" value="on">
-  <input id="token-scope" value="Query Metrics" readonly>
+  <input id="{{ id }}" value="Query Metrics" readonly>
   {% endif %}
   {% if errors.get('control_scope') %}<p class="field-error">{{ errors.control_scope }}</p>
   {% elif scopes %}

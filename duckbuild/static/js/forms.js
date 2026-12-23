@@ -195,9 +195,16 @@ document.addEventListener("click", (event) => {
     else return;
     target.querySelector("input:not([type=hidden]), select, textarea")?.focus();
   };
+  // A popover's form that came back with errors (data-reopen) opens again, at the first field to fix.
+  const start = () => {
+    const returned = document.querySelector("[popover][data-reopen]");
+    if (!returned) return reveal();
+    returned.showPopover();
+    returned.querySelector(".has-error :is(input:not([type=hidden]), select, textarea)")?.focus();
+  };
   // After load, since focus given while the page is still loading doesn't stay.
-  if (document.readyState === "complete") reveal();
-  else window.addEventListener("load", reveal, { once: true });
+  if (document.readyState === "complete") start();
+  else window.addEventListener("load", start, { once: true });
   window.addEventListener("hashchange", reveal);
   document.addEventListener("click", (event) => {
     const link = event.target.closest("a[href*='#']");

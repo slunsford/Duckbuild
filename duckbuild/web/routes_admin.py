@@ -471,6 +471,7 @@ def _service_account_page(
     token_form: dict | None = None,
     token_errors: dict | None = None,
     new_token: dict | None = None,
+    token_edit: dict | None = None,
     status: int = 200,
 ) -> Response:
     return ctx.render(
@@ -486,6 +487,7 @@ def _service_account_page(
         token_form=token_form or tokens.blank_form(account["role"]),
         token_errors=token_errors or {},
         new_token=new_token,
+        token_edit=token_edit or {},
         status_code=status,
     )
 
@@ -547,6 +549,31 @@ async def create_service_account_token(account_id: int, ctx: Admin) -> Response:
     )
     # Rendered rather than redirected, so the token is never in a URL or a later page.
     return _service_account_page(ctx, account, new_token={"secret": secret, **row})
+
+
+@router.post("/service-accounts/{account_id}/tokens/{token_id}")
+async def update_service_account_token(account_id: int, token_id: int, ctx: Admin) -> Response:
+    account = _service_account(ctx, account_id)
+    form = {k: str(v) for k, v in (await ctx.request.form()).items()}
+    if not tokens.editable(ctx.conn, account["id"], token_id):
+        raise NotFound()
+    values, errs = tokens.validate(form, account["role"])
+    if errs:
+        return _service_account_page(
+            ctx, account, token_edit={"id": token_id, "form": values, "errors": errs}, status=422
+        )
+    assert ctx.user is not None
+    if not tokens.update(
+        ctx.conn,
+        account["id"],
+        token_id,
+        values["label"],
+        values["control_scope"],
+        values["query"],
+        actor_id=ctx.user["id"],
+    ):
+        raise NotFound()
+    return RedirectResponse(f"/admin/service-accounts/{account_id}#api-tokens", status_code=303)
 
 
 @router.post("/service-accounts/{account_id}/tokens/{token_id}/revoke")

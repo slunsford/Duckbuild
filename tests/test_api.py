@@ -77,6 +77,61 @@ def test_tokens_are_shown_once_kept_as_a_hash_and_can_be_revoked(admin, sql):
     assert actions == ["api_token.create", "api_token.revoke"]
 
 
+def test_a_token_can_be_renamed_and_its_scopes_changed(app, admin, sql):
+    browser, _ = admin
+    client = agent(app, make_token(browser, "Laptop"))
+    token_id = sql.execute("select id from api_tokens").fetchone()["id"]
+    path = f"/account/tokens/{token_id}"
+    page = browser.get("/account").text
+    assert 'data-label="Scope">Read<' in page
+    # It reaches every project, as tokens do unless they're limited, so that isn't said, however many there are.
+    sql.execute(
+        "insert into projects (slug, name, repo_url) values ('other', 'Other', 'https://example.com/o')"
+    )
+    assert 'data-label="Reaches"' not in browser.get("/account").text
+    assert f'popovertarget="edit-token-{token_id}"' in page and f'id="edit-token-{token_id}" popover' in page
+    assert f'action="{path}#api-tokens"' in page and "data-reopen" not in page
+
+    data = {"label": "Desktop", "control_scope": "operate", "query": "on"}
+    assert browser.post(path, data=data, follow_redirects=False).status_code == 303
+    # The same token, with its new scopes at once.
+    told = client.get("/api/v1").json()["token"]
+    assert told["label"] == "Desktop" and told["scopes"] == ["read", "operate", "query"]
+    row = sql.execute("select expires_at from api_tokens").fetchone()
+    assert row["expires_at"] is not None
+    # Saving it as it is records nothing more.
+    browser.post(path, data=data)
+    changes = sql.execute("select detail from audit_log where action = 'api_token.update'").fetchall()
+    assert [c["detail"] for c in changes] == [
+        {
+            "token": "Desktop",
+            "label": {"from": "Laptop", "to": "Desktop"},
+            "scope": {"from": "read", "to": "operate"},
+            "query": {"from": False, "to": True},
+        }
+    ]
+
+    refused = browser.post(path, data={"label": "", "control_scope": ""})
+    assert refused.status_code == 422 and "Name it, in up to" in refused.text
+    # The form that came back opens again, and only that one.
+    assert f'id="edit-token-{token_id}" popover data-reopen' in refused.text
+    assert refused.text.count("data-reopen") == 1
+    unnamed = browser.post("/account/tokens", data={"label": "", "control_scope": "read"})
+    assert 'id="new-api-token" popover data-reopen' in unnamed.text
+    assert unnamed.text.count("data-reopen") == 1
+    # Not someone else's, nor one that's expired or revoked.
+    operator = make_viewer(app, browser, "operator")
+    assert operator.post(path, data=data).status_code == 404
+    make_token(operator, "Theirs")
+    theirs = sql.execute("select id from api_tokens where label = 'Theirs'").fetchone()["id"]
+    capped = operator.post(f"/account/tokens/{theirs}", data={"label": "x", "control_scope": "admin"})
+    assert capped.status_code == 422 and "up to what the role allows" in capped.text
+    sql.execute("update api_tokens set expires_at = now() - interval '1 minute' where id = %s", (token_id,))
+    assert browser.post(path, data=data).status_code == 404
+    sql.execute("update api_tokens set expires_at = null, revoked_at = now() where id = %s", (token_id,))
+    assert browser.post(path, data=data).status_code == 404
+
+
 def test_a_role_caps_the_scopes_its_tokens_can_have(app, admin, sql):
     browser, _ = admin
     operator = make_viewer(app, browser, "operator")

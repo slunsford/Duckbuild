@@ -27,9 +27,6 @@
   --row-hover: color-mix(in oklab, var(--text), transparent 98%);
   tbody tr:hover td { background: var(--row-hover); }
   tr.is-disabled td { color: var(--text-muted); }
-  /* A row being edited is its form, across the whole row. */
-  tr.editing-row td { padding-block: 1.25rem; color: inherit; }
-  tbody tr.editing-row:hover td { background: none; }
   td > a:first-child:not(.button, .link-button) { font-weight: 550; }
   /* Times and short codes stay whole; a long code (a repository URL) still breaks rather than widen the table. */
   time { white-space: nowrap; }
@@ -58,7 +55,6 @@
     tbody tr:hover td:first-child { box-shadow: -0.75rem 0 var(--row-hover); }
     tbody tr:hover td:last-child { box-shadow: 0.75rem 0 var(--row-hover); }
     tbody tr:hover td:only-child { box-shadow: -0.75rem 0 var(--row-hover), 0.75rem 0 var(--row-hover); }
-    tbody tr.editing-row:hover td { box-shadow: none; }
   }
   th { border-bottom-color: var(--border); }
 }
@@ -77,7 +73,7 @@
 }
 
 /* Phones: each row becomes a card. Its first cell (or the cells marked .card-head) is the title line; the rest are
-   rows of label and value, the label coming from the cell's data-label; actions go along the bottom. */
+   rows of label and value, the label coming from the cell's data-label; actions go at the upper right or the bottom. */
 @media (width < 48rem) {
   .data-table {
     &, tbody, tr, td { display: block; }
@@ -157,10 +153,26 @@
     /* Buttons side by side sit as close as they do on wide screens: 0.5rem, against the row's 1.25rem gap. */
     .row-actions > :is(.button, .swap, form:has(> .button)) + :is(.button, .swap, form:has(> .button)) { margin-left: -0.75rem; }
     .row-actions > :is(.button-icon, .swap:has(> .button-icon), form:has(> .button-icon)) + :is(.button-icon, .swap:has(> .button-icon), form:has(> .button-icon)) { margin-left: -1rem; }
-    .row-actions > :is(.button-icon, .swap:has(> .button-icon), form:has(> .button-icon)) + form:has(> .button-danger.button-icon) { margin-left: auto; }
-    /* A red button keeps to the right edge, so it stays put when the button beside it changes (Rename to Cancel). */
-    .row-actions > :is(.button, .swap, form:has(> .button)) + form:has(> .button-danger),
-    .row-actions > form:has(> .button-danger) { margin-left: auto; }
+
+    /* A row's icon buttons (Edit, Pause, Delete) sit at the card's upper right, after its title and any badge.
+       Run Now stays along the bottom. */
+    tr:has(> .row-actions .button-icon):not(:has(> .row-actions [aria-label="Run Now"])) {
+      > td { order: 1; }
+      > :is(.card-head, .row-actions) { order: 0; }
+      > .card-head { flex: 0 0 auto; }
+      /* The title gives way, so a long one wraps beside the buttons rather than pushing them down. */
+      > td:first-child { order: 0; flex: 1 1 0; }
+      > .row-actions {
+        flex: none;
+        flex-wrap: nowrap;
+        align-self: flex-start;
+        margin-top: 0;
+        /* Buttons in a form line up with those outside one. */
+        > form { display: flex; }
+        /* In the title's line, without making it taller. */
+        .button-small { margin-block: -0.3rem; }
+      }
+    }
 
     /* A row that's just a message, like "No runs yet". */
     td[colspan] { padding: 0; color: var(--text-muted); }

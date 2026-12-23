@@ -185,6 +185,50 @@ def for_user(conn: Conn, user_id: int) -> list[dict[str, Any]]:
     ).fetchall()
 
 
+def editable(conn: Conn, user_id: int, token_id: int) -> bool:
+    """Whether it's one of `user_id`'s tokens that can be edited: an app's grant follows what the app was approved for,
+    and an expired token is over."""
+    return any(t["id"] == token_id and not t["expired"] for t in for_user(conn, user_id))
+
+
+def update(
+    conn: Conn,
+    user_id: int,
+    token_id: int,
+    label: str,
+    control_scope: str | None,
+    query: bool,
+    actor_id: int | None = None,
+) -> bool:
+    """Rename one of `user_id`'s tokens and set its scopes, from its next call. `actor_id` is who did, when that's an
+    admin changing a service account's. False if it isn't one that can be edited."""
+    before = conn.execute(
+        "select label, control_scope as scope, query from api_tokens where id = %s and user_id = %s"
+        " and revoked_at is null and (expires_at is null or expires_at > now())"
+        " and oauth_client_id is null and entra_app_id is null for update",
+        (token_id, user_id),
+    ).fetchone()
+    if before is None:
+        return False
+    after = {"label": label, "scope": control_scope or None, "query": query}
+    changed = {k: {"from": before[k], "to": v} for k, v in after.items() if before[k] != v}
+    if changed:
+        conn.execute(
+            "update api_tokens set label = %s, control_scope = %s, query = %s where id = %s",
+            (label, control_scope or None, query, token_id),
+        )
+        owner = {"owner": user_id} if actor_id and actor_id != user_id else {}
+        audit.record(
+            conn,
+            actor_id or user_id,
+            "api_token.update",
+            "api_token",
+            token_id,
+            {"token": label, **changed, **owner},
+        )
+    return True
+
+
 def revoke(conn: Conn, user_id: int, token_id: int, actor_id: int | None = None) -> dict[str, Any] | None:
     """Revoke one of `user_id`'s tokens. `actor_id` is who did, when that's an admin revoking a service account's."""
     row = conn.execute(

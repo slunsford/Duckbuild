@@ -85,13 +85,15 @@ def _schedule_tab(
     form=None,
     status: int = 200,
 ):
+    """The Schedule tab. `editing` is the schedule whose edit came back with errors; `form` is what was sent."""
     job = _job(ctx.conn, job_id)
     return ctx.render(
         "jobs/schedule.html",
         job=job,
         tab="schedule",
         editing=editing,
-        schedules=_schedules(ctx, job),
+        # Each with its own choices, for the form that edits it.
+        schedules=[{**s, "form": schedules.form_for(s["cron"], s["timezone"])} for s in _schedules(ctx, job)],
         blackouts=blackouts_for(ctx.conn, "job_blackouts", "job_id", job_id),
         day_sets=DAY_SETS,
         weekdays=schedules.WEEKDAYS,
@@ -106,14 +108,8 @@ def _schedule_tab(
 
 
 @router.get("/jobs/{job_id}/settings/schedule")
-def edit_schedule(job_id: int, ctx: Operator, edit: int | None = None) -> Response:
-    """The Schedule tab. With edit, its form holds that schedule's choices, to change it in place."""
-    if edit is None:
-        return _schedule_tab(ctx, job_id)
-    s = _schedule(ctx, edit)
-    if s["job_id"] != job_id:
-        raise NotFound()
-    return _schedule_tab(ctx, job_id, editing=edit, form=schedules.form_for(s["cron"], s["timezone"]))
+def edit_schedule(job_id: int, ctx: Operator) -> Response:
+    return _schedule_tab(ctx, job_id)
 
 
 @router.post("/jobs/{job_id}/schedules/toggle")

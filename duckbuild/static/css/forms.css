@@ -627,11 +627,13 @@ details.rotate {
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lg);
   overflow-y: auto;
+  /* An open list of time zones or suggestions hangs below the sheet rather than scrolling inside it. */
+  @media (height >= 40rem) { &:has([role="listbox"]:not([hidden])) { overflow: visible; } }
 
   &::backdrop { background: rgb(0 0 0 / 0.35); backdrop-filter: blur(2px); }
   h2 { margin-bottom: 1rem; font-size: 1.15rem; }
   .field { margin-bottom: 1rem; }
-  :is(input, select) { width: 100%; }
+  :is(input:not([type="checkbox"], [type="radio"]), select) { width: 100%; }
   .role-help { margin: 0 0 1.25rem; }
 }
 @media (width < 48rem) {
@@ -709,10 +711,13 @@ details.rotate {
   }
 }
 
-/* An "Add …" button that opens the form for adding one more of what's listed above it. Closed until pressed,
-   so empty fields aren't read as one that's already there. Cancel inside closes it (data-close-details). */
+/* An "Add …" button that opens the form for adding one more of what's listed above it, in a sheet over the page or,
+   as a <details>, in place. Closed until pressed, so empty fields aren't read as one that's already there. Cancel
+   inside closes it (data-close-details for a <details>). */
 .add-item {
   margin-top: 1rem;
+  /* On a line of its own, so its margin and the one above it are one gap. */
+  &.button { display: flex; width: fit-content; }
 
   > summary {
     list-style: none;

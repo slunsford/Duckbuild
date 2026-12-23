@@ -15,14 +15,15 @@
   <p class="panel-intro">Add this address as a connector in Claude, ChatGPT or another MCP client, then approve it when it asks.</p>
   {{ copy_field(ctx.settings.base_url ~ "/mcp", "MCP Server URL", "Copy URL") }}
   {% if connected_apps or entra_apps %}
+  {% set show_reach = connected_apps|selectattr("limited")|list %}
   <table class="data-table">
-    <thead><tr><th>App</th><th>Can</th><th>Reaches</th><th>Last Used</th><th>Approved</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+    <thead><tr><th>App</th><th>Scope</th>{% if show_reach %}<th>Reaches</th>{% endif %}<th>Last Used</th><th>Approved</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
     <tbody>
       {% for t in connected_apps %}
       <tr>
         <td class="card-head">{{ t.label }}</td>
-        <td data-label="Can">{% set can = ([t.control_scope|capitalize] if t.control_scope else []) + (["Query Metrics"] if t.query else []) %}{{ can|join(", ") }}{% if t.control_scope and t.control_scope not in token_scopes %} <span class="muted">({% if token_scopes %}acts as {{ token_scopes[-1] }}{% else %}sees nothing of {{ instance.name }}{% endif %}: your role caps it)</span>{% endif %}</td>
-        <td data-label="Reaches">{% if not t.limited %}Every project{% elif t.project_names %}{{ t.project_names|join(", ") }}{% else %}<span class="muted">No project: its projects were deleted</span>{% endif %}</td>
+        <td data-label="Scope">{% set can = ([t.control_scope|capitalize] if t.control_scope else []) + (["Query Metrics"] if t.query else []) %}{{ can|join(", ") }}{% if t.control_scope and t.control_scope not in token_scopes %} <span class="muted">({% if token_scopes %}acts as {{ token_scopes[-1] }}{% else %}sees nothing of {{ instance.name }}{% endif %}: your role caps it)</span>{% endif %}</td>
+        {% if show_reach %}<td data-label="Reaches">{% if not t.limited %}Every project{% elif t.project_names %}{{ t.project_names|join(", ") }}{% else %}<span class="muted">No project: its projects were deleted</span>{% endif %}</td>{% endif %}
         <td data-label="Last Used">{{ datetime(t.last_used_at) if t.last_used_at else "Never" }}</td>
         <td data-label="Approved">{{ datetime(t.created_at) }}</td>
         <td class="row-actions">
@@ -34,8 +35,8 @@
       {% for t in entra_apps %}
       <tr {% if t.revoked_at %}class="is-disabled"{% endif %}>
         <td class="card-head">{{ t.label }} <span class="status status-muted">{% if t.revoked_at %}Revoked{% else %}Entra ID{% endif %}</span></td>
-        <td data-label="Can">{% set can = ([t.control_scope|capitalize] if t.control_scope else []) + (["Query Metrics"] if t.query else []) %}{{ can|join(", ") }}{% if t.control_scope and t.control_scope not in token_scopes %} <span class="muted">({% if token_scopes %}acts as {{ token_scopes[-1] }}{% else %}sees nothing of {{ instance.name }}{% endif %}: your role caps it)</span>{% endif %}</td>
-        <td data-label="Reaches">Every project</td>
+        <td data-label="Scope">{% set can = ([t.control_scope|capitalize] if t.control_scope else []) + (["Query Metrics"] if t.query else []) %}{{ can|join(", ") }}{% if t.control_scope and t.control_scope not in token_scopes %} <span class="muted">({% if token_scopes %}acts as {{ token_scopes[-1] }}{% else %}sees nothing of {{ instance.name }}{% endif %}: your role caps it)</span>{% endif %}</td>
+        {% if show_reach %}<td data-label="Reaches">Every project</td>{% endif %}
         <td data-label="Last Used">{{ datetime(t.last_used_at) if t.last_used_at else "Never" }}</td>
         <td data-label="Approved">{{ datetime(t.created_at) }}</td>
         <td class="row-actions">

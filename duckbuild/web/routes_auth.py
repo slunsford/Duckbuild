@@ -383,7 +383,11 @@ def _notifications_tab(ctx: Ctx) -> dict:
 
 
 def _api_tab(
-    ctx: Ctx, token_form: dict | None = None, token_errors: dict | None = None, new_token: dict | None = None
+    ctx: Ctx,
+    token_form: dict | None = None,
+    token_errors: dict | None = None,
+    new_token: dict | None = None,
+    token_edit: dict | None = None,
 ) -> dict:
     assert ctx.user is not None
     return {
@@ -395,6 +399,8 @@ def _api_tab(
         "token_form": token_form or tokens.blank_form(ctx.user["role"]),
         "token_errors": token_errors or {},
         "new_token": new_token,
+        # An edit that came back with errors, by the token's id.
+        "token_edit": token_edit or {},
     }
 
 
@@ -433,14 +439,8 @@ def notifications_page(ctx: Viewer) -> Response:
 
 
 @router.get("/account/local")
-def local_page(ctx: Viewer, motherduck: int | None = None) -> Response:
-    assert ctx.user is not None
-    # One of their MotherDuck tokens, to edit.
-    editing = next(
-        (t for t in personal_tokens.for_user(ctx.conn, ctx.user["id"]) if t["id"] == motherduck), None
-    )
-    form = {**editing, "reach": "some" if editing["limited"] else "all"} if editing else None
-    return _account_page(ctx, "local", motherduck_form=form)
+def local_page(ctx: Viewer) -> Response:
+    return _account_page(ctx, "local")
 
 
 # API tokens, for agents and apps. A token is shown once, here, right after it's made.
@@ -470,6 +470,24 @@ async def create_token(ctx: Viewer) -> Response:
     )
     # Rendered rather than redirected, so the token is never in a URL or a later page.
     return _account_page(ctx, "api", new_token={"secret": secret, **row})
+
+
+@router.post("/account/tokens/{token_id}")
+async def update_token(token_id: int, ctx: Viewer) -> Response:
+    assert ctx.user is not None
+    form = {k: str(v) for k, v in (await ctx.request.form()).items()}
+    if not tokens.editable(ctx.conn, ctx.user["id"], token_id):
+        raise NotFound()
+    values, errs = tokens.validate(form, ctx.user["role"])
+    if errs:
+        return _account_page(
+            ctx, "api", token_edit={"id": token_id, "form": values, "errors": errs}, status=422
+        )
+    if not tokens.update(
+        ctx.conn, ctx.user["id"], token_id, values["label"], values["control_scope"], values["query"]
+    ):
+        raise NotFound()
+    return RedirectResponse("/account#api-tokens", status_code=303)
 
 
 @router.post("/account/tokens/{token_id}/revoke")

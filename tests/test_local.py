@@ -412,6 +412,7 @@ def test_people_create_their_databases_with_their_own_tokens(app, admin, worker,
     again = browser.post("/account/motherduck", data=token)
     assert again.status_code == 422 and "Another of your tokens" in again.text
     assert "md_personal_token" not in again.text
+    assert 'id="new-motherduck-token" popover data-reopen' in again.text
     assert 'hx-select="#motherduck-tokens"' in browser.get("/account/local").text
     # Adding one only signs in with it.
     assert check_work.answer_pending(worker) == 1 and ran == []
@@ -440,8 +441,10 @@ def test_people_create_their_databases_with_their_own_tokens(app, admin, worker,
         "insert into projects (slug, name, repo_url) values ('other', 'Other', 'https://example.com/o') returning id"
     ).fetchone()["id"]
     edit = f"/account/motherduck/{token_id}"
-    assert 'action="/account/motherduck/' in browser.get(f"/account/local?motherduck={token_id}").text
-    assert "at least one project" in browser.post(edit, data={"name": "Work", "reach": "some"}).text
+    assert f'action="{edit}#motherduck"' in browser.get("/account/local").text
+    refused = browser.post(edit, data={"name": "Work", "reach": "some"}).text
+    assert "at least one project" in refused and refused.count("data-reopen") == 1
+    assert f'id="edit-motherduck-{token_id}" popover data-reopen' in refused
     browser.post(edit, data={"name": "Job", "reach": "some", "projects": [other_id]})
     assert browser.post(create, data={"token": token_id}).status_code == 404
     assert "add a MotherDuck token" in browser.get(TAB).text

@@ -100,8 +100,21 @@ def test_its_tokens_act_as_it_capped_by_its_role(app, admin, sql):
     browser.post(f"/admin/service-accounts/{account}/enable")
     assert ci.get("/api/v1").status_code == 200
 
-    # Revoking one of its tokens ends that token only.
+    # An admin can rename a token and change its scope, up to the account's role.
     token_id = sql.execute("select id from api_tokens where user_id = %s", (account,)).fetchone()["id"]
+    path = f"/admin/service-accounts/{account}/tokens/{token_id}"
+    page = browser.get(f"/admin/service-accounts/{account}").text
+    assert f'action="{path}#api-tokens"' in page
+    assert browser.post(path, data={"label": "Deploys", "control_scope": "admin"}).status_code == 422
+    browser.post(path, data={"label": "Deploys", "control_scope": "read"})
+    told = ci.get("/api/v1").json()["token"]
+    assert told["label"] == "Deploys" and told["scopes"] == ["read"]
+    changed = sql.execute("select detail from audit_log where action = 'api_token.update'").fetchone()[
+        "detail"
+    ]
+    assert changed["owner"] == account
+
+    # Revoking one of its tokens ends that token only.
     browser.post(f"/admin/service-accounts/{account}/tokens/{token_id}/revoke")
     assert ci.get("/api/v1").status_code == 401
     # A person's token isn't revoked from a service account's page.
@@ -110,6 +123,10 @@ def test_its_tokens_act_as_it_capped_by_its_role(app, admin, sql):
         " select id, 'Mine', '\\x01', 'abcd', true from users where email = 'ada@example.com' returning id"
     ).fetchone()["id"]
     assert browser.post(f"/admin/service-accounts/{account}/tokens/{mine}/revoke").status_code == 404
+    assert (
+        browser.post(f"/admin/service-accounts/{account}/tokens/{mine}", data={"label": "x"}).status_code
+        == 404
+    )
 
 
 def test_a_viewer_service_account_only_queries_metrics(admin):

@@ -17,20 +17,22 @@ body:has(#environment_id option[data-reads-flights="no"]:checked) .landed-option
   .landed-other { margin-top: 0.6rem; }
 }
 
-.editing-row .schedule-form { margin: 0; padding: 0; border: 0; }
-
-.add-schedule {
-  margin-top: 1.5rem;
-  > .schedule-form { margin-top: 0; }
+/* Wide enough for the whole week of days on one line, where the screen is. */
+.sheet:has(.day-picker) { width: min(38rem, calc(100vw - 2rem)); }
+.sheet .schedule-form {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  > .field-hint { margin-bottom: 1rem; }
 }
+
+.add-schedule { margin-top: 1.5rem; }
 
 .schedule-form {
   max-width: none;
   margin-top: 1.5rem;
   padding-top: 1.25rem;
   border-top: 1px solid var(--border);
-
-  h3 { margin: 0 0 1rem; font-size: 1rem; }
 
   .schedule-row {
     display: flex;
@@ -41,9 +43,10 @@ body:has(#environment_id option[data-reads-flights="no"]:checked) .landed-option
 
     .field { margin: 0; flex: 0 1 auto; }
     .field-grow { flex: 1 1 14rem; }
-    #minute, #day_of_month { width: 5.5rem; }
+    .hour-range { gap: 0.75rem; }
+    [name="minute"], [name="day_of_month"] { width: 5.5rem; }
     /* Sized for their longest hour and the chevron: a select's own width leaves the chevron over the minutes. */
-    #from_hour, #to_hour { width: 6.5rem; }
+    [name="from_hour"], [name="to_hour"] { width: 6.5rem; }
   }
 
   .day-picker {
@@ -73,25 +76,25 @@ body:has(#environment_id option[data-reads-flights="no"]:checked) .landed-option
 
   /* Each frequency shows only its own options. Hidden fields still submit; the server reads only the ones that apply. */
   .when-minutes, .when-hourly, .when-daily, .when-weekdays, .when-weekends, .when-weekly, .when-monthly, .when-cron { display: none; }
-  &:has(#every option[value="minutes"]:checked) .when-minutes,
-  &:has(#every option[value="hourly"]:checked) .when-hourly,
-  &:has(#every option[value="daily"]:checked) .when-daily,
-  &:has(#every option[value="weekdays"]:checked) .when-weekdays,
-  &:has(#every option[value="weekends"]:checked) .when-weekends,
-  &:has(#every option[value="weekly"]:checked) .when-weekly,
-  &:has(#every option[value="monthly"]:checked) .when-monthly,
-  &:has(#every option[value="cron"]:checked) .when-cron { display: revert; }
-  &:has(#every option[value="minutes"]:checked) :is(.field, .day-picker).when-minutes,
-  &:has(#every option[value="hourly"]:checked) :is(.field, .day-picker).when-hourly,
-  &:has(#every option[value="daily"]:checked) .field.when-daily,
-  &:has(#every option[value="weekdays"]:checked) .field.when-weekdays,
-  &:has(#every option[value="weekends"]:checked) .field.when-weekends,
-  &:has(#every option[value="weekly"]:checked) :is(.field, .day-picker).when-weekly,
-  &:has(#every option[value="monthly"]:checked) .field.when-monthly,
-  &:has(#every option[value="cron"]:checked) .field.when-cron { display: grid; }
-  &:has(#every option[value="minutes"]:checked) .day-picker.when-minutes,
-  &:has(#every option[value="hourly"]:checked) .day-picker.when-hourly,
-  &:has(#every option[value="weekly"]:checked) .day-picker.when-weekly { display: flex; }
+  &:has([name="every"] option[value="minutes"]:checked) .when-minutes,
+  &:has([name="every"] option[value="hourly"]:checked) .when-hourly,
+  &:has([name="every"] option[value="daily"]:checked) .when-daily,
+  &:has([name="every"] option[value="weekdays"]:checked) .when-weekdays,
+  &:has([name="every"] option[value="weekends"]:checked) .when-weekends,
+  &:has([name="every"] option[value="weekly"]:checked) .when-weekly,
+  &:has([name="every"] option[value="monthly"]:checked) .when-monthly,
+  &:has([name="every"] option[value="cron"]:checked) .when-cron { display: revert; }
+  &:has([name="every"] option[value="minutes"]:checked) :is(.field, .day-picker).when-minutes,
+  &:has([name="every"] option[value="hourly"]:checked) :is(.field, .day-picker).when-hourly,
+  &:has([name="every"] option[value="daily"]:checked) .field.when-daily,
+  &:has([name="every"] option[value="weekdays"]:checked) .field.when-weekdays,
+  &:has([name="every"] option[value="weekends"]:checked) .field.when-weekends,
+  &:has([name="every"] option[value="weekly"]:checked) :is(.field, .day-picker).when-weekly,
+  &:has([name="every"] option[value="monthly"]:checked) .field.when-monthly,
+  &:has([name="every"] option[value="cron"]:checked) .field.when-cron { display: grid; }
+  &:has([name="every"] option[value="minutes"]:checked) :is(.day-picker, .hour-range).when-minutes,
+  &:has([name="every"] option[value="hourly"]:checked) :is(.day-picker, .hour-range).when-hourly,
+  &:has([name="every"] option[value="weekly"]:checked) .day-picker.when-weekly { display: flex; }
 }
 
 .check + .field:has([data-job-environment]) { margin-top: 1.1rem; }
