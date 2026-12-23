@@ -12,6 +12,8 @@
 {% macro build(version) %}{% set name, dot, sha = (version or "unknown").partition(" · ") %}{{ name }}{% if sha %} · <code>{{ sha }}</code>{% endif %}{% endmacro %}
 {% macro poll(id, busy, update=None) %}{% if busy %}hx-get="/admin/updates{% if update %}?installing={{ update.id }}{% endif %}" hx-trigger="every 3s" hx-select="#{{ id }}" hx-target="this" hx-swap="morph"{% endif %}{% endmacro %}
 
+{% set picked = alert_admins|selectattr("update_alerts")|list %}
+{# Alerts need someone to go to: the text under the choice, and what stops the form being saved, is kept up by forms.js. #}
 {% macro picker(name, label, choices) -%}
 <div class="field {% if errors.get(name) %}has-error{% endif %}">
   <label for="{{ name }}">{{ label }}</label>
@@ -19,6 +21,7 @@
     {% for value, text in choices.items() %}<option value="{{ value }}" {% if form.get(name) == value %}selected{% endif %}>{{ text }}</option>{% endfor %}
   </select>
   {% if errors.get(name) %}<p class="field-error">{{ errors[name] }}</p>{% endif %}
+  {% if "notify" in choices %}<p class="field-error" data-needs-recipients="notify" {% if picked or form.get(name) != "notify" %}hidden{% endif %}>Add a recipient under <a href="#notifications">Notifications</a> first.</p>{% endif %}
 </div>
 {%- endmacro %}
 
@@ -156,12 +159,12 @@
 <form method="post" action="/admin/updates/dbt/check" id="dbt-check"></form>
 <form method="post" action="/admin/updates/dbt/install" id="dbt-install"></form>
 
-{% set picked = alert_admins|selectattr("update_alerts")|list %}
 {% set others = alert_admins|rejectattr("update_alerts")|list %}
-<section class="panel" id="notifications">
+{# In place, so picking a recipient keeps the settings not saved yet. #}
+<section class="panel" id="notifications" data-in-place>
   <h2>Notifications</h2>
   {% if picked %}
-  <ul class="plain-list">
+  <ul class="plain-list" data-recipients>
     {% for a in picked %}
     <li>{{ a.display_name }} <span class="muted">{{ a.email }}</span> {{ confirm_button("/admin/updates/recipients/" ~ a.id ~ "/delete", "Remove", form_class="inline") }}</li>
     {% endfor %}

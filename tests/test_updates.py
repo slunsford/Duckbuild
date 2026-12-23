@@ -185,6 +185,22 @@ def test_alerts_go_to_the_admins_picked(app, admin, up, sql):
     assert updates.recipients(sql) == []
 
 
+def test_sending_alerts_cant_be_saved_without_recipients(admin, sql):
+    browser, _ = admin
+    sql.execute("update users set update_alerts = false")
+    auto = {"dbt_channel": "stable", "dbt_mode": "auto", "track": "main", "mode": "auto", "timezone": "UTC"}
+    for field in ("mode", "dbt_mode"):
+        refused = browser.post("/admin/updates", data={**auto, field: "notify"})
+        assert refused.status_code == 422
+        texts = re.findall(r'data-needs-recipients="notify" (hidden)?', refused.text)
+        assert texts == (["", "hidden"] if field == "mode" else ["hidden", ""])
+    assert updates.track(instance(sql)) == "stable"  # Nothing was saved.
+    assert browser.post("/admin/updates", data=auto).status_code == 200
+    ada = sql.execute("select id from users where email = 'ada@example.com'").fetchone()["id"]
+    browser.post("/admin/updates/recipients", data={"user_id": ada})
+    assert browser.post("/admin/updates", data={**auto, "mode": "notify"}).status_code == 200
+
+
 def test_no_alert_without_recipients(up, sql, admin):
     sql.execute("update users set update_alerts = false")
     up.tick(NOON)

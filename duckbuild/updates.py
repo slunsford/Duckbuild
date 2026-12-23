@@ -90,6 +90,8 @@ def save_settings(conn: Conn, instance: dict[str, Any], form: dict[str, str]) ->
         errors["dbt_channel"] = "Choose a release channel."
     if dbt_mode not in dbt_versions.MODES:
         errors["dbt_mode"] = "Choose how new dbt versions are installed."
+    if "notify" in (mode, dbt_mode) and not recipients(conn):
+        errors["recipients"] = "Add a recipient first."  # The page says so under the choice itself.
     times: list[time | None] = [instance["update_window_start"], instance["update_window_end"]]
     timezone = instance["update_timezone"]
     if "auto" in (mode, dbt_mode):
