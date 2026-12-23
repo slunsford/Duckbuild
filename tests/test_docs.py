@@ -15,6 +15,19 @@ from tests.conftest import git
 from tests.test_runs_web import make_viewer
 from tests.test_worker import TOKEN, log_text, make_env, make_job, run_row, task_log, task_row
 
+SOURCES = [
+    f"smartsheet.critical_dates.original_{name}"
+    for name in (
+        "final_entitlement_approval",
+        "plat_and_site_permits_obtained",
+        "close_on_ground",
+        "sales_opening",
+        "ld_start",
+        "vertical_start",
+        "first_settlement",
+        "sell_settle_out",
+    )
+]
 MANIFEST = {
     "metadata": {"project_name": "analytics"},
     "nodes": {
@@ -24,7 +37,15 @@ MANIFEST = {
             "package_name": "analytics",
             "original_file_path": "models/marts/orders.sql",
             "description": "One row per order. See [customers](model:customers).",
-            "columns": {"id": {"name": "id", "description": "The **order's** key", "data_type": "integer"}},
+            "columns": {
+                "id": {
+                    "name": "id",
+                    "description": "The **order's** key",
+                    "data_type": "integer",
+                    "config": {"meta": {"source": "Shop", "raw_html": "<b>bold</b>", "sources": SOURCES}},
+                }
+            },
+            "meta": {"owner": ["Ada", "Grace"], "internal": "not shown", "note": "Long. " * 60 + "The end."},
             "database": "analytics_prod",
             "schema": "main",
             "alias": "orders",
@@ -761,6 +782,88 @@ def test_the_pages_directory_is_a_project_setting(admin, sql):
     assert sql.execute("select pages_dir from projects").fetchone()["pages_dir"] == "docs/pages"
 
 
+def test_the_docs_show_the_meta_keys_the_project_chose(app, served, sql):
+    assert "Grace" not in served.get("/docs/prod/models/orders/").text
+    form = {"name": "Main", "slug": "main", "repo_url": "https://example.com/a.git", "dbt_project_dir": "."}
+    too_many = ",".join(f"k{i}" for i in range(21))
+    refused = served.post("/admin/projects/main", data={**form, "docs_meta_keys": too_many})
+    assert refused.status_code == 422 and "Up to 20 keys" in refused.text
+    served.post(
+        "/admin/projects/main", data={**form, "docs_meta_keys": "meta.source, owner,raw_html,sources,, owner, note, unset"}
+    )
+    kept = sql.execute("select docs_meta_keys from projects where slug = 'main'").fetchone()
+    assert kept["docs_meta_keys"] == "source, owner, raw_html, sources, note, unset"
+
+    # At once, with no new build: a column's in the table, the model's in its details.
+    page = served.get("/docs/prod/models/orders/").text
+    assert "<th>Source</th><th>Raw Html</th><th>Sources</th><th>Tests</th>" in page
+    assert '<td data-label="Source" class="docs-meta">Shop</td>' in page
+    assert "<li>Ada</li><li>Grace</li>" in page
+    # Long text is cut short until it's clicked.
+    assert page.count("The end.") == 1 and 'class="docs-meta-text"' in page
+    # A long list shows its first few, and folds the rest.
+    before, folded = page.split("<summary>5 more</summary>")
+    assert "close_<wbr>on_<wbr>ground" in before and "sales_<wbr>opening" not in before
+    assert "smartsheet.<wbr>critical_<wbr>dates.<wbr>original_<wbr>sell_<wbr>settle_<wbr>out" in folded
+    assert "Unset" not in page and "not shown" not in page
+    # It's text, whatever its key is called.
+    assert "&lt;b&gt;bold&lt;/b&gt;" in page and "<b>bold</b>" not in page
+
+
+def test_the_api_reads_the_docs(app, served, sql):
+    from jsonschema import Draft202012Validator
+
+    from duckbuild.api import registry
+    from tests.test_api import agent, call, make_token
+
+    sql.execute("update projects set docs_meta_keys = 'source, owner, sources'")
+    admin = agent(app, make_token(served))
+    viewer = agent(app, make_token(make_viewer(app, served)))
+
+    def checked(client, name, **args):
+        response = call(client, name, **args)
+        assert response.status_code == 200, response.text
+        Draft202012Validator(registry.REGISTRY[name].output_schema).validate(response.json())
+        return response.json()
+
+    listed = checked(viewer, "list_docs")
+    assert listed["environment"] == "prod" and listed["total"] == len(listed["docs"])
+    assert {d["type"] for d in listed["docs"]} >= {"model", "metric", "source"}
+    for doc in listed["docs"]:
+        checked(viewer, "get_docs_page", path=doc["path"], include_code="true")
+        assert served.get(doc["url"]).status_code == 200, doc
+    first = checked(viewer, "list_docs", limit=1)
+    assert first["next_offset"] == 1
+    assert checked(viewer, "list_docs", limit=1, offset=1)["docs"] == listed["docs"][1:2]
+    assert [d["name"] for d in checked(viewer, "list_docs", search="One row per", type="model")["docs"]] == [
+        "orders"
+    ]
+    assert call(viewer, "list_docs", type="table").status_code == 400
+
+    orders = checked(viewer, "get_docs_page", path="models/orders")
+    assert orders["meta"] == {"owner": ["Ada", "Grace"]}
+    (column,) = orders["columns"]
+    assert column["meta"] == {"source": "Shop", "sources": SOURCES} and column["tests"][0]["name"] == "not_null"
+    assert [p["path"] for p in orders["built_from"]] == ["models/customers/"]
+    assert "code" not in orders
+    with_code = checked(admin, "get_docs_page", path="models/orders", include_code="true")
+    assert "ref('customers')" in with_code["code"]
+    assert call(viewer, "get_docs_page", path="models/nope").status_code == 404
+
+    # Only the docs marked for viewers, and what isn't theirs reads as what isn't there.
+    hidden = call(viewer, "list_docs", environment="staging")
+    absent = call(viewer, "list_docs", environment="nowhere")
+    assert hidden.status_code == absent.status_code == 404
+    said = hidden.json()["error"]["message"]
+    assert said.replace("staging", "nowhere") == absent.json()["error"]["message"]
+    assert call(viewer, "list_docs", environment="staging", pull_request=3).status_code == 404
+    assert checked(admin, "list_docs", environment="staging")["environment"] == "staging"
+    preview = checked(admin, "list_docs", pull_request=3)
+    assert preview["pull_request"] == 3 and "/pr-3/" in preview["docs"][0]["url"]
+    sql.execute("update environments set for_viewers = false")
+    assert call(viewer, "list_docs").status_code == 404
+
+
 def test_the_token_never_reaches_the_rendered_site(worker, sql, keys, repo):
     run_with_manifest(worker, sql, keys, repo)
     for file in (worker.settings.artifacts_dir / "docs").rglob("*"):
@@ -782,20 +885,44 @@ def test_a_build_this_version_cannot_read_asks_for_a_rebuild(app, served, sql, w
     runs_before = sql.execute("select count(*) as n from runs").fetchone()["n"]
     rebuilt = served.post("/docs/prod/rebuild", follow_redirects=False)
     task = sql.execute("select * from tasks order by id desc limit 1").fetchone()
-    assert rebuilt.headers["location"] == f"/tasks/{task['id']}"
+    # It stays on the docs, whose button shows the refresh going.
+    assert rebuilt.headers["location"] == "/docs/prod/"
+    assert f'hx-get="/docs/prod/rebuild?task={task["id"]}"' in served.get("/docs/prod/").text
     assert (task["kind"], task["trigger"]) == ("docs", "manual")
     assert sql.execute("select count(*) as n from runs").fetchone()["n"] == runs_before
     # Asking again while that refresh waits doesn't queue another.
-    assert (
-        served.post("/docs/prod/rebuild", follow_redirects=False).headers["location"]
-        == f"/tasks/{task['id']}"
-    )
+    served.post("/docs/prod/rebuild")
+    assert sql.execute("select max(id) as id from tasks").fetchone()["id"] == task["id"]
     assert served.get(f"/tasks/{task['id']}").status_code == 200
     # Listed on its environment's page, under Maintenance, not with the runs.
     env_page = served.get("/main/prod").text
     assert "<h2>Maintenance</h2>" in env_page and f'href="/tasks/{task["id"]}"' in env_page
     assert "Refresh Docs" not in served.get("/runs").text
     assert make_viewer(app, served).post("/docs/prod/rebuild").status_code in (403, 404)
+
+
+def test_the_refresh_button_turns_until_the_docs_are_built(app, served, sql, worker):
+    assert "fa-spin" not in served.get("/docs/prod/").text
+    button = served.post("/docs/prod/rebuild", headers={"HX-Request": "true"}).text
+    task = sql.execute("select * from tasks order by id desc limit 1").fetchone()
+    poll = f"/docs/prod/rebuild?task={task['id']}"
+    assert button.lstrip().startswith("<form") and "fa-rotate fa-spin" in button and f'hx-get="{poll}"' in button
+    # Coming back to the docs, it's still turning.
+    assert "fa-rotate fa-spin" in served.get("/docs/prod/").text
+    # Nothing changes while it's going, so the arrows never jump; then the page reloads.
+    assert served.get(poll).status_code == 204
+    worker.run_once()
+    assert served.get(poll).headers["hx-refresh"] == "true"
+    assert "fa-spin" not in served.get("/docs/prod/").text
+
+    # One that fails says so, and can be tried again.
+    sql.execute("update tasks set status = 'error' where id = %s", (task["id"],))
+    failed = served.get(poll)
+    assert "hx-refresh" not in failed.headers and "fa-spin" not in failed.text
+    assert f'href="/tasks/{task["id"]}"' in failed.text and 'hx-post="/docs/prod/rebuild"' in failed.text
+    # Another environment's task isn't this site's, and viewers have no button to ask for.
+    assert served.get(f"/docs/staging/rebuild?task={task['id']}").status_code == 404
+    assert make_viewer(app, served).get(poll).status_code == 403
 
 
 def test_operators_refresh_docs_without_a_job(app, served, sql):
@@ -809,13 +936,13 @@ def test_operators_refresh_docs_without_a_job(app, served, sql):
     runs_before = sql.execute("select count(*) as n from runs").fetchone()["n"]
     queued = served.post("/main/prod/refresh-docs", follow_redirects=False)
     task = sql.execute("select * from tasks order by id desc limit 1").fetchone()
-    assert queued.headers["location"] == f"/tasks/{task['id']}"
+    assert queued.headers["location"] == "/prod#maintenance"
+    env_page = served.get("/prod").text
+    assert "fa-rotate fa-spin" in env_page and 'aria-busy="true"' in env_page
     assert (task["kind"], task["trigger"], task["status"]) == ("docs", "manual", "queued")
     assert sql.execute("select count(*) as n from runs").fetchone()["n"] == runs_before
-    assert (
-        served.post("/main/prod/refresh-docs", follow_redirects=False).headers["location"]
-        == queued.headers["location"]
-    )
+    served.post("/main/prod/refresh-docs")
+    assert sql.execute("select max(id) as id from tasks").fetchone()["id"] == task["id"]
     assert viewer.post("/main/prod/refresh-docs").status_code in (403, 404)
     served.post(f"/tasks/{task['id']}/cancel")
 

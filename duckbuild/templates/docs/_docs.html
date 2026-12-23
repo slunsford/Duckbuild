@@ -35,7 +35,7 @@
     </p>
   </div>
   {% if ctx.can("operator") and not docs_row.pr_number %}
-  <form class="header-actions" method="post" action="{{ link('rebuild') }}"><button class="button"><i class="fa-solid fa-rotate" aria-hidden="true"></i>Refresh Docs</button></form>
+  <div class="header-actions">{% include "docs/_refresh.html" %}</div>
   {% endif %}
 </header>
 {%- endmacro %}
@@ -136,4 +136,24 @@
   </li>
   {%- endfor %}
 </ul>
+{%- endmacro %}
+
+{# A meta key's value: text, cut short when it's long, or a list with its first few items showing. The rest is a
+   click away. #}
+{% macro meta_text(text) -%}
+{%- if text|length > 240 -%}
+<details class="docs-meta-text"><summary><span class="docs-meta-start">{{ text|truncate(160, end="…")|breakable_path }}</span><span class="docs-meta-less">Show less</span></summary>{{ text|breakable_path }}</details>
+{%- else %}{{ text|breakable_path }}{% endif %}
+{%- endmacro %}
+
+{% macro meta_value(value) -%}
+{%- set shown = 3 -%}
+{%- if value is string %}{{ meta_text(value) }}
+{%- elif value|length == 1 %}{{ meta_text(value[0]) }}
+{%- else %}
+{#- One more than fits is shown rather than hidden behind "1 more". #}
+{%- set first = value|length if value|length <= shown + 1 else shown %}
+<ul class="docs-meta-list">{% for v in value[:first] %}<li>{{ meta_text(v) }}</li>{% endfor %}</ul>
+{%- if value|length > first %}<details class="docs-meta-more"><summary>{{ value|length - first }} more</summary><ul class="docs-meta-list">{% for v in value[first:] %}<li>{{ meta_text(v) }}</li>{% endfor %}</ul></details>{% endif %}
+{%- endif %}
 {%- endmacro %}

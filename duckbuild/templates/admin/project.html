@@ -16,6 +16,7 @@
     <dt>Guides Directory</dt><dd><code>{{ project.guides_dir }}</code></dd>
     <dt>Dives Directory</dt><dd><code>{{ project.dives_dir }}</code></dd>
     <dt>Docs Pages Directory</dt><dd><code>{{ project.pages_dir }}</code></dd>
+    {% if project.docs_meta_keys %}<dt>Docs Meta Keys</dt><dd><code>{{ project.docs_meta_keys }}</code></dd>{% endif %}
     <dt>Environments</dt><dd>{% if counts.environments %}<a href="{{ ctx.environments_path(project.slug) }}">{{ counts.environments }} environment{{ "s" if counts.environments != 1 }}</a>{% else %}None yet. <a href="{{ ctx.environments_path(project.slug) }}/new">Create one</a>{% endif %}</dd>
   </dl>
 </section>

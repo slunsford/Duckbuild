@@ -264,14 +264,14 @@ def test_tokens_are_only_for_this_mcp_server(app, admin):
     assert parse_qs(urlsplit(response.headers["location"]).query)["error"] == ["invalid_target"]
 
 
-def test_a_viewers_grant_only_queries_metrics(app, admin):
+def test_a_viewers_grant_goes_no_further_than_read(app, admin):
     browser, _ = admin
     viewer = make_viewer(app, browser)
     client_id = register(app)
     verifier, challenge = pkce()
     page = authorize(viewer, client_id, challenge, scope="read operate admin query")
     shown = viewer.get(page).text
-    assert 'value="Query Metrics" readonly' in shown and "<select" not in shown
+    assert '<option value="read" selected>' in shown and 'value="operate"' not in shown
     # Posting an admin scope anyway gets the viewer nothing more.
     secret = parse_qs(urlsplit(page).query)["request"][0]
     refused = viewer.post(

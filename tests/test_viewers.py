@@ -172,3 +172,70 @@ def test_a_run_of_what_landed_says_what_landed_and_what_it_built(app, admin, sql
     sql.execute("update runs set landed_sources = %s where id = %s", ([f"shop.t{i}" for i in range(12)], run))
     page = viewer.get(f"/main/runs/{run}").text
     assert '<details class="landed-list"><summary>12 sources</summary>' in page
+
+
+def test_a_viewers_token_reads_only_what_a_viewer_sees(app, admin, sql):
+    from jsonschema import Draft202012Validator
+
+    from duckbuild.api import registry
+    from tests.test_api import agent, call, make_token
+
+    browser, _ = admin
+    jobs = setup(browser, sql)
+    ok = finished_run(sql, jobs["Nightly"])
+    failed = finished_run(sql, jobs["Nightly"], "failed", error="secret error")
+    staging = finished_run(sql, jobs["Staging build"])
+    sql.execute(
+        "insert into pull_requests (project_id, number, title, url, head_sha, state)"
+        " values (1, 7, 'Add orders', 'https://github.com/acme/a/pull/7', 'abc', 'open')"
+    )
+    pull_request = finished_run(sql, jobs["Nightly"], pr_number=7)
+    ci_job = sql.execute("select id from jobs where name = 'PR build'").fetchone()["id"]
+    ci = finished_run(sql, ci_job)
+    viewer = agent(app, make_token(make_viewer(app, browser), query=True))
+
+    # Every other tool is closed to them, whatever is added later.
+    open_to_viewers = {
+        *("list_projects", "list_environments", "list_jobs", "list_runs", "get_run"),
+        *("list_docs", "get_docs_page"),
+    }
+    metrics = {t.name for t in registry.REGISTRY.values() if t.scope == "query"}
+    assert {r["name"] for r in viewer.get("/api/v1").json()["routes"]} == open_to_viewers | metrics
+    for name in set(registry.REGISTRY) - open_to_viewers - metrics:
+        # Refused before its arguments are looked at, so what it takes doesn't matter.
+        path = {p: "1" for p in ("job_id", "schedule_id", "flight_run_id", "run", "pull_request")}
+        route_args = {k: path.get(k, "prod") for k in registry.REGISTRY[name].required if k in path}
+        refused = call(viewer, name, **route_args)
+        assert refused.status_code == 403, (name, refused.text)
+
+    def checked(name, **args):
+        response = call(viewer, name, **args)
+        assert response.status_code == 200, response.text
+        Draft202012Validator(registry.REGISTRY[name].output_schema).validate(response.json())
+        assert "secret" not in response.text and "4111" not in response.text
+        return response.json()
+
+    (project,) = checked("list_projects")["projects"]
+    assert project == {"name": "Main", "slug": "main", "environments": 1}
+    (env,) = checked("list_environments")["environments"]
+    assert set(env) == {"name", "slug", "last_built_at", "raw_data_landed_at"} and env["slug"] == "prod"
+    (job,) = checked("list_jobs")["jobs"]
+    assert job["name"] == "Nightly" and job["last_run"]["number"] == failed
+    assert job["last_success"]["number"] == ok
+    assert checked("list_jobs", environment="staging")["jobs"] == []
+
+    # Only the runs they can open, with nothing of how they were built.
+    listed = checked("list_runs")
+    assert [r["number"] for r in listed["runs"]] == [failed, ok] and listed["total"] == 2
+    assert not {"git_sha", "trigger", "pull_request"} & set(listed["runs"][0])
+    assert checked("list_runs", environment="staging")["runs"] == []
+    run = checked("get_run", run=failed)
+    assert run["built"] == [{"name": "orders", "type": "model", "status": "success"}]
+    assert run["tests"] == {"passed": 0, "warned": 0, "failed": 1}
+    assert not {"steps", "error", "git_sha", "git_ref", "triggered_by", "trigger"} & set(run)
+    for hidden in (staging, pull_request):
+        gone = call(viewer, "get_run", run=hidden)
+        assert gone.status_code == 404
+        absent = call(viewer, "get_run", run=999).json()["error"]["message"]
+        assert gone.json()["error"]["message"].replace(str(hidden), "999") == absent
+    assert ci not in [r["number"] for r in listed["runs"]]

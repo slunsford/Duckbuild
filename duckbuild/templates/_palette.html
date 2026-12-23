@@ -93,13 +93,20 @@
       {% for t in THEMES %}<li><button class="palette-item" type="button" data-set-theme="{{ t.name }}" data-palette-close data-terms="{{ t.label }} mode appearance"><i class="{{ t.icon }}" aria-hidden="true"></i><span class="palette-label">{{ t.label }}</span></button></li>{% endfor %}
     </ul>
   </section>
+  {%- if view_as %}
+  {#- For admins (and anyone on the dev server): see the app as a lower role, and go back. #}
+  <section class="palette-group" aria-label="View As">
+    <h2>View As</h2>
+    <ul>
+      {% for role in view_as %}<li><button class="palette-item" type="button" data-view-as="{{ role }}" data-palette-close data-terms="view as {{ role }} role switch"><i class="fa-solid fa-eye" aria-hidden="true"></i><span class="palette-label">View as {{ role|capitalize }}</span></button></li>{% endfor %}
+    </ul>
+  </section>
+  {%- endif %}
   {%- if ctx.settings.dev %}
-  {#- Only on the dev server: see the app as a lower role, or the other platform's keyboard hints. palette.js leaves out
-      the hints in use. #}
+  {#- Only on the dev server: the other platform's keyboard hints. palette.js leaves out the ones in use. #}
   <section class="palette-group" aria-label="Development">
     <h2>Development</h2>
     <ul>
-      {% for role in view_as %}<li><button class="palette-item" type="button" data-view-as="{{ role }}" data-palette-close data-terms="view as {{ role }} role switch dev"><i class="fa-solid fa-eye" aria-hidden="true"></i><span class="palette-label">View as {{ role|capitalize }}</span></button></li>{% endfor %}
       {% for name, label, glyph in [("mac", "Mac Keyboard Hints", "fa-brands fa-apple"), ("windows", "Windows Keyboard Hints", "fa-brands fa-windows")] %}<li><button class="palette-item" type="button" data-set-hints="{{ name }}" data-palette-close data-terms="{{ label }} switch shortcuts keys dev"><i class="{{ glyph }}" aria-hidden="true"></i><span class="palette-label">{{ label }}</span></button></li>{% endfor %}
     </ul>
   </section>

@@ -477,6 +477,26 @@ def status_class(status: str | None) -> str:
     return "muted"
 
 
+def meta_of(item: dict[str, Any]) -> list[list[Any]]:
+    """Everything a resource's or column's meta sets, as [key, value] pairs, for the site to show the keys its project
+    chose. A value is text, or a list of texts. Pairs and not a mapping, so a key's name never decides how site.py reads its value back."""
+    merged = {**(item.get("meta") or {}), **((item.get("config") or {}).get("meta") or {})}
+    out: list[list[Any]] = []
+    for key, value in merged.items():
+        shown = [t for v in value if (t := _meta_text(v))] if isinstance(value, list) else _meta_text(value)
+        if shown:
+            out.append([str(key), shown])
+    return out
+
+
+def _meta_text(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
+    return json.dumps(value) if isinstance(value, dict | list) else str(value).strip()
+
+
 def _result(result: dict[str, Any] | None) -> dict[str, Any] | None:
     if not result:
         return None
@@ -665,7 +685,7 @@ def build_site(inputs: Inputs, out_dir: Path) -> Built:
     for r in all_resources:
         node = r.node
         here = r.path
-        common = {"description_html": describe(node.get("description"), here)}
+        common = {"description_html": describe(node.get("description"), here), "meta": meta_of(node)}
         if r.kind in ("model", "seed", "snapshot", "source"):
             documented = node.get("columns") or {}
             cataloged = ((catalog_nodes.get(r.unique_id) or {}).get("columns")) or {}
@@ -689,6 +709,7 @@ def build_site(inputs: Inputs, out_dir: Path) -> Built:
                         (doc_by_lower.get(name.lower()) or {}).get("description"), here
                     ),
                     "tests": [t for t in node_tests if (t["column"] or "").lower() == name.lower()],
+                    "meta": meta_of(doc_by_lower.get(name.lower()) or {}),
                 }
                 for name in names
             ]

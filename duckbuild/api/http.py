@@ -62,6 +62,8 @@ ROUTES = (
     Route("GET", "/connections", "list_connections"),
     Route("GET", "/projects/{project}/jobs", "list_jobs"),
     Route("GET", "/jobs/{job_id}", "get_job"),
+    Route("GET", "/projects/{project}/docs", "list_docs"),
+    Route("GET", "/projects/{project}/docs/page", "get_docs_page"),
     Route("GET", "/projects/{project}/runs", "list_runs"),
     Route("GET", "/projects/{project}/runs/{run}", "get_run"),
     Route("GET", "/projects/{project}/runs/{run}/log", "get_run_log"),

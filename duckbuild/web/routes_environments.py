@@ -649,13 +649,13 @@ def show_environment(project: str, slug: str, ctx: Operator) -> Response:
 @scoped.post("/{slug}/refresh-docs")
 def refresh_docs(project: str, slug: str, ctx: Operator) -> Response:
     """Queue a docs refresh of an environment that builds; a refresh or a run already waiting there will do
-    instead."""
+    instead. Its page shows either going."""
     env = _load(ctx.conn, project, slug)
     if not env["target_database"]:
         raise NotFound()
     assert ctx.user is not None
-    what, id = tasks.refresh_docs(ctx.conn, env["id"], "manual", ctx.user["id"])
-    return RedirectResponse(tasks.page(ctx.conn, what, id), status_code=303)
+    tasks.refresh_docs(ctx.conn, env["id"], "manual", ctx.user["id"])
+    return RedirectResponse(f"{ctx.env_path(project, slug)}#maintenance", status_code=303)
 
 
 @scoped.get("/{slug}/settings")

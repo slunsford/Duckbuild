@@ -451,6 +451,12 @@ OUTPUTS: dict[str, dict[str, Any]] = {
                 reads_raw_data_from=items(
                     field("string"), "The other environments whose raw data it reads, by slug."
                 ),
+                last_built_at=field(
+                    "date-time?", "With a viewer's token only: when its data was last built. Null if never."
+                ),
+                raw_data_landed_at=field(
+                    "date-time?", "With a viewer's token only: when the raw data it reads last landed."
+                ),
                 url=URL,
             )
         ),
@@ -537,7 +543,18 @@ OUTPUTS: dict[str, dict[str, Any]] = {
                 enabled=field("boolean"),
                 failing=field("boolean", "Whether its last run failed, as alerts see it."),
                 next_run_at=field("date-time?"),
-                last_run=obj(null=True, number=field("integer"), status=RUN_STATUS),
+                last_run=obj(
+                    null=True,
+                    number=field("integer"),
+                    status=RUN_STATUS,
+                    finished_at=field("date-time?", "With a viewer's token only."),
+                ),
+                last_success=obj(
+                    "With a viewer's token only: its last run that succeeded.",
+                    null=True,
+                    number=field("integer"),
+                    finished_at=field("date-time?"),
+                ),
             )
         ),
         total=TOTAL,
@@ -588,6 +605,20 @@ OUTPUTS: dict[str, dict[str, Any]] = {
                 "The sources it built because they don't come from flights, as source_name.table.",
             ),
             no_rows=items(field("string"), "Tables left out because the flights said they got no rows."),
+        ),
+        built=items(
+            obj(
+                name=field("string"),
+                type=field("string", "model, seed or snapshot."),
+                status=field("string", "As dbt reports it."),
+            ),
+            "With a viewer's token only: what it built, anything that didn't succeed first.",
+        ),
+        tests=obj(
+            "With a viewer's token only: its tests, counted.",
+            passed=field("integer"),
+            warned=field("integer"),
+            failed=field("integer"),
         ),
         steps=items(
             obj(
@@ -961,6 +992,110 @@ SERVED_ENVIRONMENT = field(
 )
 LABEL = field("string?", "What people call it, from its label in the project.")
 QUERY_SQL = field("string", "The DuckDB SQL MetricFlow compiled the query to.")
+DOCS_REF = obj(
+    title=field("string"),
+    name=field("string?", "Its dbt name, when it has one of its own."),
+    type=field("string", "As in list_docs, or semantic model, exposure and the like."),
+    path=field("string?", "To pass to get_docs_page. Null for what has no page."),
+)
+DOCS_TEST = obj(name=field("string"), status=field("string?", "Its latest result. Null if it hasn't run."))
+DOCS_META = field(
+    "object", "The meta keys the project shows in its docs, those set here, each as text or a list of texts."
+)
+DOCS_PART = obj(
+    name=field("string?"),
+    label=field("string?"),
+    type=field("string?"),
+    aggregation=field("string?", "A measure's."),
+    description_html=field("string"),
+)
+DOCS_RESULT = obj(
+    "Its latest result in the environment. Null if it has none.",
+    null=True,
+    status=field("string?", "As dbt reports it."),
+    finished_at=field("date-time?"),
+    seconds=field("number?", "How long it took."),
+    run=field("integer?", "The run, by its number. Not with a viewer's token."),
+)
+DOCS_SITE = {
+    "project": field("string"),
+    "environment": field("string", "The environment whose docs these are."),
+    "pull_request": field("integer?", "The pull request, when it's a preview."),
+}
+OUTPUTS |= {
+    "list_docs": obj(
+        **DOCS_SITE,
+        built_at=field("date-time?", "When the docs were built."),
+        docs=items(
+            obj(
+                title=field("string", "Its label, or its name without one."),
+                name=field("string?", "Its dbt name. Null for a hand-written page."),
+                type=field("string", "model, metric, source, seed, snapshot, macro or page."),
+                layer=field("string?", "A model's: mart, intermediate or staging."),
+                domain=field("string?", "A metric's."),
+                description=field("string", "The start of it, as plain text."),
+                status=field("string?", "Its latest result, as dbt reports it."),
+                path=field("string", "To pass to get_docs_page."),
+                url=URL,
+            ),
+            "Marts and metrics first.",
+        ),
+        total=field("integer", "How many match, across every page."),
+        next_offset=field("integer?", "Pass as offset for the next page. Null on the last."),
+    ),
+    "get_docs_page": obj(
+        **DOCS_SITE,
+        title=field("string"),
+        name=field("string?", "Its dbt name. Null for a hand-written page."),
+        type=field("string", "model, metric, source, seed, snapshot, macro or page."),
+        path=field("string"),
+        layer=field("string?", "A model's: mart, intermediate or staging."),
+        description_html=field("string", "Its description, as HTML. Links in it are relative to url."),
+        body_html=field("string", "A hand-written page's content, as HTML. Links in it are relative to url."),
+        meta=DOCS_META,
+        last_result=DOCS_RESULT,
+        rows=field("integer?", "How many rows it had when last built or cataloged."),
+        relation=field("string?", "The table or view, as database.schema.name."),
+        materialized=field("string?"),
+        loader=field("string?", "A source's."),
+        tags=items(field("string")),
+        file=field("string?", "Its file in the repository."),
+        columns=items(
+            obj(
+                name=field("string"),
+                type=field("string?"),
+                description_html=field("string"),
+                meta=DOCS_META,
+                tests=items(DOCS_TEST),
+            )
+        ),
+        tests=items(DOCS_TEST, "Its tests that aren't on one column."),
+        semantic_models=items(
+            obj(
+                name=field("string?"),
+                description_html=field("string"),
+                entities=items(DOCS_PART),
+                dimensions=items(DOCS_PART),
+                measures=items(DOCS_PART),
+            )
+        ),
+        metrics=items(DOCS_REF, "The metrics built on it."),
+        built_from=items(DOCS_REF, "What's directly upstream, or a metric's input metrics."),
+        used_by=items(DOCS_REF, "What's directly downstream."),
+        metric_type=field("string?"),
+        domain=field("string?", "A metric's."),
+        measures=items(field("string"), "A metric's."),
+        filter=field("string?", "A metric's."),
+        model={**DOCS_REF, "type": ["object", "null"], "description": "The model a metric is built on."},
+        dimensions=items(DOCS_PART, "What a metric can be grouped by, from its model."),
+        arguments=items(
+            obj(name=field("string?"), type=field("string?"), description_html=field("string")), "A macro's."
+        ),
+        code=field("string", "With include_code: its SQL as written."),
+        compiled_code=field("string", "With include_code: a model's SQL as compiled."),
+        url=URL,
+    ),
+}
 OUTPUTS |= {
     "list_metrics": obj(
         project=SERVED_PROJECT,

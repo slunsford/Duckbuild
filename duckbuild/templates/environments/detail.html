@@ -103,7 +103,8 @@
 </section>
 {% endif %}
 {% if env_guides or "publish_guides" in ships %}
-<section class="panel" id="guides">
+{#- While one is being deleted, it asks for itself until the row is gone. #}
+<section class="panel" id="guides" {% if env_guides|selectattr("delete_requested_by")|list %}hx-get="{{ env_url(env.project_slug, env.slug) }}" hx-trigger="every 5s" hx-select="#guides" hx-target="this" hx-swap="morph"{% endif %}>
   <header class="panel-header">
     <h2>Guides</h2>
     {% if ctx.can("operator") %}<div class="header-actions">
@@ -137,7 +138,8 @@
 </section>
 {% endif %}
 {% if env_dives or "publish_dives" in ships %}
-<section class="panel" id="dives">
+{#- While one is being deleted, it asks for itself until the row is gone. #}
+<section class="panel" id="dives" {% if env_dives|selectattr("delete_requested_by")|list %}hx-get="{{ env_url(env.project_slug, env.slug) }}" hx-trigger="every 5s" hx-select="#dives" hx-target="this" hx-swap="morph"{% endif %}>
   <header class="panel-header">
     <h2>Dives</h2>
     {% if ctx.can("operator") %}<div class="header-actions">
@@ -199,11 +201,12 @@
 {% endif %}
 
 {% if recent_tasks or env.target_database %}
-<section class="panel">
+{%- set refreshing = recent_tasks|selectattr("kind", "equalto", "docs")|selectattr("status", "in", going)|list %}
+<section class="panel" id="maintenance">
   <header class="panel-header">
     <h2>Maintenance</h2>
     {% if env.target_database %}<div class="header-actions">
-      <form method="post" action="{{ env_url(env.project_slug, env.slug) }}/refresh-docs"><button class="button"><i class="fa-solid fa-rotate" aria-hidden="true"></i>Refresh Docs</button></form>
+      <form method="post" action="{{ env_url(env.project_slug, env.slug) }}/refresh-docs"><button class="button" {% if refreshing %}disabled aria-busy="true"{% endif %}><i class="fa-solid fa-rotate{{ ' fa-spin' if refreshing }}" aria-hidden="true"></i>Refresh Docs</button></form>
     </div>{% endif %}
   </header>
   {% if recent_tasks %}

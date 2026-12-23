@@ -553,7 +553,9 @@ def test_a_dropped_dive_is_deleted_only_when_a_person_asks(admin, sql, worker, r
     asked = browser.post(f"/dives/dives/{churn['id']}/delete", follow_redirects=False)
     assert asked.status_code == 303
     assert worker.run_once()
-    task_id = int(asked.headers["location"].rsplit("/", 1)[1])
+    # It stays on the environment's page, where the row says it's being deleted.
+    assert asked.headers["location"].endswith("#dives")
+    task_id = sql.execute("select max(id) as id from tasks").fetchone()["id"]
     assert "Deleted churn (Churn) from MotherDuck, as" in task_log(sql, task_id)
     assert account.deleted == [str(churn["dive_id"])]
     assert sql.execute(

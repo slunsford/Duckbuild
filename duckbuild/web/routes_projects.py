@@ -28,7 +28,10 @@ PROJECT_FIELDS = (
     "guides_dir",
     "dives_dir",
     "pages_dir",
+    "docs_meta_keys",
 )
+META_KEY = re.compile(r"^[^\s,][^,]{0,59}$")
+META_KEYS_MAX = 20
 # Pages under /admin/projects/ that a project's own page would hide.
 PROJECT_PAGES = frozenset({"new", "import"})
 # Pages the picker can return to: lists of the current project. A detail page belongs to one project.
@@ -75,7 +78,13 @@ def validate_project(form: dict[str, str]) -> tuple[dict[str, Any], dict[str, st
     values["dbt_project_dir"] = values["dbt_project_dir"].strip("/") or "."
     for key, usual in DIRECTORIES.items():
         values[key] = values[key].strip("/") or usual
+    # `meta.source` is how a key is often written, so it's taken as `source`.
+    keys = [k.strip().removeprefix("meta.") for k in values["docs_meta_keys"].split(",")]
+    keys = list(dict.fromkeys(k for k in keys if k))
+    values["docs_meta_keys"] = ", ".join(keys)
     errs: dict[str, str] = {}
+    if len(keys) > META_KEYS_MAX or not all(META_KEY.match(k) for k in keys):
+        errs["docs_meta_keys"] = f"Up to {META_KEYS_MAX} keys, separated by commas, such as source, owner."
     if not SLUG.match(values["slug"]):
         errs["slug"] = "Lowercase letters, digits, - and _, starting with a letter."
     elif values["slug"] in RESERVED_SLUGS or values["slug"] in PROJECT_PAGES:

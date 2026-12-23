@@ -172,13 +172,11 @@ def requested_form(role: str, scopes: list[str] | None) -> dict[str, Any]:
     form = tokens.blank_form(role)
     if not scopes or set(scopes) >= set(SCOPES):
         return form
-    allowed = tokens.scopes_for(role)
     asked = [s for s in tokens.CONTROL_SCOPES if s in scopes]
     control = tokens.cap(asked[-1], role) if asked else None
     return form | {
         "control_scope": control or "",
-        # A viewer's grant can only query, so it always does.
-        "query": "query" in scopes or not allowed or not control,
+        "query": "query" in scopes or not control,
     }
 
 

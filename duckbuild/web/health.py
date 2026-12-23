@@ -54,11 +54,15 @@ def environments(conn: Conn, project_id: int | None) -> list[dict[str, Any]]:
     return envs
 
 
+# Whether a viewer may open run `r` of environment `e`.
+VISIBLE_RUN_SQL = f"(r.kind = 'job' and {steps.HAS_DBT_SQL} and r.pr_number is null and e.for_viewers)"
+
+
 def can_see_run(conn: Conn, run_id: int) -> bool:
     """Whether a viewer may open a run: a run that builds, not for a pull request, in an environment marked for them."""
     row = conn.execute(
         "select 1 from runs r join environments e on e.id = r.environment_id"
-        f" where r.id = %s and r.kind = 'job' and {steps.HAS_DBT_SQL} and r.pr_number is null and e.for_viewers",
+        f" where r.id = %s and {VISIBLE_RUN_SQL}",
         (run_id,),
     ).fetchone()
     return row is not None

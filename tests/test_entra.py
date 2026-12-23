@@ -175,14 +175,15 @@ def test_who_an_entra_token_is_for(app, admin, sql, provider):
     assert call(agent(app, stranger), "list_metrics").status_code == 401
     sql.execute("update instance set oidc_new_accounts = 'viewer'")
     joined = agent(app, stranger)
-    # A viewer only queries: read is capped away, and a tool that needs it is refused.
-    assert call(joined, "list_projects").status_code == 403
+    # A viewer reads what viewers see, and a tool that shows more is refused.
+    assert call(joined, "list_projects").status_code == 200
+    assert call(joined, "list_connections").status_code == 403
     grace = sql.execute(
         "select role::text as role, display_name, oidc_object_id from users where email = 'grace@example.com'"
     ).fetchone()
     assert grace == {"role": "viewer", "display_name": "Grace", "oidc_object_id": "new-oid"}
-    # Nothing a viewer may do is nothing at all.
-    nothing = call(agent(app, entra_token(provider, oid="new-oid", scp="read")), "list_projects")
+    # A scope that isn't one of Duckbuild's gives nothing at all.
+    nothing = call(agent(app, entra_token(provider, oid="new-oid", scp="profile")), "list_projects")
     assert (
         nothing.status_code == 401 and "give nothing your role allows" in nothing.json()["error"]["message"]
     )

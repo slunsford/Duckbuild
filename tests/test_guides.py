@@ -516,7 +516,9 @@ def test_a_dropped_guide_is_deleted_only_when_a_person_asks(admin, sql, worker, 
     assert asked.status_code == 303
     assert "Deleting" in browser.get("/guides").text
     assert worker.run_once()
-    task_id = int(asked.headers["location"].rsplit("/", 1)[1])
+    # It stays on the environment's page, where the row says it's being deleted.
+    assert asked.headers["location"].endswith("#guides")
+    task_id = sql.execute("select max(id) as id from tasks").fetchone()["id"]
     log = task_log(sql, task_id)
     assert "Deleted joins.md (Joins) from MotherDuck, as" in log
     assert account.deleted == [str(joins["guide_id"])]

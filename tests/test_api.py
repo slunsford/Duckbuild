@@ -3,6 +3,7 @@
 import html
 import re
 import threading
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import httpx2
@@ -139,14 +140,13 @@ def test_a_role_caps_the_scopes_its_tokens_can_have(app, admin, sql):
     assert refused.status_code == 422 and "up to what the role allows" in refused.text
     assert 'value="admin"' not in operator.get("/account").text
     assert 'value="admin"' in browser.get("/account").text
-    # Viewers are for the data going into BI: their tokens only query metrics, never see Duckbuild itself.
+    # Viewers are for the data going into BI: their tokens read what they see, and query metrics.
     viewer = make_viewer(app, browser)
-    refused = viewer.post("/account/tokens", data={"label": "x", "control_scope": "read", "query": "on"})
+    refused = viewer.post("/account/tokens", data={"label": "x", "control_scope": "operate", "query": "on"})
     assert refused.status_code == 422 and "up to what the role allows" in refused.text
     page = viewer.get("/account").text
-    assert (
-        'id="api-tokens"' in page and 'name="control_scope" value=""' in page and 'value="read"' not in page
-    )
+    assert 'id="api-tokens"' in page and 'value="read"' in page and 'value="operate"' not in page
+    assert "the health of jobs" in page and "logs and results" not in page
     made = viewer.post("/account/tokens", data={"label": "BI agent", "control_scope": "", "query": "on"})
     assert made.status_code == 200 and "BI agent</strong> is ready" in made.text
     row = sql.execute("select control_scope, query from api_tokens where label = 'BI agent'").fetchone()
@@ -198,9 +198,11 @@ def test_a_token_sees_and_calls_only_what_its_scope_allows(app, admin, sql):
     # Demoting the owner narrows their tokens at once.
     sql.execute("update users set role = 'viewer' where email = 'ada@example.com'")
     assert call(operate, "run_job", job_id=job).status_code == 403
-    assert call(read, "list_projects").status_code == 403
+    assert call(read, "get_run_log", run=run_id).status_code == 403
+    assert call(read, "list_projects").status_code == 200
     assert (
-        browser.post("/account/tokens", data={"label": "Later", "control_scope": "read"}).status_code == 422
+        browser.post("/account/tokens", data={"label": "Later", "control_scope": "operate"}).status_code
+        == 422
     )
 
 
@@ -812,7 +814,7 @@ def answer_diff_queries(dsn: str, stop: threading.Event) -> None:
             )
 
 
-def test_every_result_matches_its_output_schema(app, admin, sql, monkeypatch):
+def test_every_result_matches_its_output_schema(app, admin, sql, monkeypatch, tmp_path):
     """Every tool, for each kind of environment, returns what its schema says, so MCP clients can rely on it."""
     from jsonschema import Draft202012Validator
 
@@ -903,6 +905,16 @@ def test_every_result_matches_its_output_schema(app, admin, sql, monkeypatch):
     browser.post("/admin/connections", data={"name": "Spare", "username": "spare_sa"})
     client = agent(app, make_token(browser, scope="admin", query=True))
     fake_semantic(monkeypatch)
+    # Docs for production, where the worker would put them.
+    from tests.test_docs import build
+
+    env_id = sql.execute("select id from environments where slug = 'prod'").fetchone()["id"]
+    built, _ = build(tmp_path)
+    (tmp_path / "docs" / str(env_id)).mkdir(parents=True)
+    built.rename(tmp_path / "docs" / str(env_id) / "one")
+    sql.execute("insert into docs_sites (environment_id, build) values (%s, 'one')", (env_id,))
+    state = app.client.app.state
+    state.settings = replace(state.settings, artifacts_dir=tmp_path)
     serve_semantic(sql, run)
     calls = [
         ("list_metrics", {}),
@@ -914,6 +926,9 @@ def test_every_result_matches_its_output_schema(app, admin, sql, monkeypatch):
         ("list_saved_queries", {}),
         ("query_saved_query", {"name": "revenue_by_region"}),
         ("list_projects", {}),
+        ("list_docs", {}),
+        ("get_docs_page", {"path": "models/orders/"}),
+        ("get_docs_page", {"path": "metrics/revenue/"}),
         ("get_pages_guide", {}),
         ("get_flights_guide", {}),
         ("get_guides_guide", {}),
@@ -1047,7 +1062,7 @@ def test_the_reference_page_lists_every_tool(app, admin):
     assert "(not for your role)" in page.text  # A viewer can't make operate or admin tokens.
     # Which scopes each role's tokens can have, a person's or a service account's.
     assert "Who Can Make Tokens" in page.text and 'Viewer <span class="muted">(your role)</span>' in page.text
-    assert '<td data-label="Scopes">Query Metrics</td>' in page.text
+    assert '<td data-label="Scopes">Query Metrics, Read</td>' in page.text
     assert "Query Metrics, Read, Operate, Admin" in page.text
     assert (
         'href="/admin/service-accounts"' not in page.text

@@ -18,7 +18,12 @@ SCOPES = (
         "List metrics, dimensions and entities through the semantic layer, run metric queries and see their SQL."
         " Nothing about {{app}} itself.",
     ),
-    ("read", "Read", "See settings, jobs, runs, logs and results."),
+    (
+        "read",
+        "Read",
+        "See docs, settings, jobs, runs, logs and results. A viewer's token sees only docs and the health of jobs, for"
+        " the environments visible to viewers, with the tools marked Viewers.",
+    ),
     (
         "operate",
         "Operate",
@@ -34,7 +39,7 @@ ERRORS = [
         "An argument is missing, unknown, the wrong type, or fails the same checks as the form.",
     ),
     (401, "unauthorized", "No token, or one that's revoked, expired, or whose owner is disabled."),
-    (403, "forbidden", "The token's scopes don't allow the tool."),
+    (403, "forbidden", "The token's scopes, or a viewer's role, don't allow the tool."),
     (404, "not_found", "No such path, or nothing by that id or slug that the token can see."),
     (405, "method", "The path is right but the method isn't. Allow names the one to use."),
     (409, "conflict", "It would clash with something that exists, such as a job of the same name."),
@@ -154,6 +159,8 @@ def hints(t: Tool) -> list[str]:
             out.append("Idempotent")
     if t.open_world:
         out.append("Reaches MotherDuck")
+    if t.viewer_handler or t.scope == "query":
+        out.append("Viewers")
     return out
 
 

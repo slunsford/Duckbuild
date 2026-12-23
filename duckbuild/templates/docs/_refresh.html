@@ -1,0 +1,8 @@
+{#- The Refresh Docs button, which stays where it is: the arrows turn while the refresh goes on, asking every couple of
+    seconds, and the page reloads with the new docs once it's done. `refresh_url` is where it posts and asks;
+    `refreshing` is what's doing it, as (task or run, id); `refresh_failed` is the page of one that didn't finish. #}
+<form class="docs-refresh" method="post" action="{{ refresh_url }}" hx-target="this" hx-swap="outerHTML"
+      {% if refreshing %}hx-get="{{ refresh_url }}?{{ refreshing[0] }}={{ refreshing[1] }}" hx-trigger="every 2s"{% else %}hx-post="{{ refresh_url }}"{% endif %}>
+  {% if refresh_failed %}<span class="muted" role="status">The refresh didn't finish. <a href="{{ refresh_failed }}">See why</a></span>{% endif %}
+  <button class="button" {% if refreshing %}disabled aria-busy="true"{% endif %}><i class="fa-solid fa-rotate{{ ' fa-spin' if refreshing }}" aria-hidden="true"></i>Refresh Docs</button>
+</form>

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "docs/_docs.html" import item_header, site_title with context %}
+{% from "docs/_docs.html" import item_header, site_title, meta_value with context %}
 {% from "docs/_docs.html" import filter_box, lineage_graph with context %}
 {% block title %}{{ r.title }} · {{ site_title() }}{% endblock %}
 {% block page_class %}docs-page{% endblock %}
@@ -14,6 +14,7 @@
     {% if v.measures %}<dt>Measure{{ "s" if v.measures|length > 1 }}</dt><dd>{% for m in v.measures %}<code>{{ m }}</code>{{ ", " if not loop.last }}{% endfor %}</dd>{% endif %}
     {% if v.inputs %}<dt>Built From</dt><dd>{% for i in v.inputs %}{% if i.path %}<a href="{{ link(i.path) }}">{{ i.title }}</a>{% else %}<code>{{ i.title }}</code>{% endif %}{{ ", " if not loop.last }}{% endfor %}</dd>{% endif %}
     {% if v.filter %}<dt>Filter</dt><dd><code>{{ v.filter }}</code></dd>{% endif %}
+    {% for label, text in meta %}<dt>{{ label }}</dt><dd>{{ meta_value(text) }}</dd>{% endfor %}
     {% if v.model %}<dt>Model</dt><dd><a href="{{ link(v.model.path) }}">{{ v.model.title }}</a></dd>{% endif %}
   </dl>
 </section>

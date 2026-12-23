@@ -565,6 +565,33 @@ td.docs-prose p:last-child { margin-bottom: 0; }
   overflow-wrap: break-word;
 }
 
+.docs-refresh { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+.empty-state .docs-refresh { justify-content: center; }
+
+/* A project's meta keys, which can hold long lists of long names. */
+.docs-meta { min-width: 9rem; max-width: 20rem; }
+/* Long names wrap, so each item's lines sit close and hang in from its first, with more room between items. */
+.docs-meta-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  line-height: 1.35;
+  li { padding-left: 1rem; text-indent: -1rem; }
+  /* Level with the row's other text, whose lines are taller. */
+  &:first-child { margin-top: 0.1em; }
+}
+.docs-meta-list li + li, .docs-meta-more[open] .docs-meta-list { margin-top: 0.6rem; }
+.docs-meta-more {
+  margin-top: 0.6rem;
+  summary { width: fit-content; color: var(--text-muted); cursor: pointer; }
+}
+.docs-meta-text {
+  summary { cursor: pointer; }
+  .docs-meta-less { display: none; color: var(--text-muted); }
+  &[open] .docs-meta-start { display: none; }
+  &[open] .docs-meta-less { display: inline; }
+}
+
 /* A panel ends at its content: a list's own bottom margin would leave a gap. */
 .panel > .plain-list:last-child, .panel > .docs-prose:last-child,
 .docs-lineage-columns > div > :last-child { margin-bottom: 0; }

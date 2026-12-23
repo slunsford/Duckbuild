@@ -27,8 +27,11 @@ from duckbuild.docs.site import (
     LAYER_PATHS,
     TITLES,
     Site,
+    chosen_meta,
     folders,
     layer_rank,
+    meta_label,
+    split_keys,
 )
 from duckbuild.web.context import Ctx, LoginRequired, NotFound, Operator, Public, Viewer
 
@@ -88,7 +91,7 @@ def readable_sites(conn: Conn, user: dict[str, Any], project_id: int | None = No
 def _find(ctx: Ctx, segments: list[str]) -> tuple[dict[str, Any], int] | None:
     """The environment a docs path names, and how many segments named it."""
     query = (
-        "select e.*, p.slug as project_slug, p.name as project_name from environments e"
+        "select e.*, p.slug as project_slug, p.name as project_name, p.docs_meta_keys from environments e"
         " join projects p on p.id = e.project_id where p.slug = %s and e.slug = %s"
     )
     if len(segments) >= 2 and any(p["slug"] == segments[0] for p in ctx.projects):
@@ -97,7 +100,7 @@ def _find(ctx: Ctx, segments: list[str]) -> tuple[dict[str, Any], int] | None:
             return env, 2
     if segments:
         rows = ctx.conn.execute(
-            "select e.*, p.slug as project_slug, p.name as project_name from environments e"
+            "select e.*, p.slug as project_slug, p.name as project_name, p.docs_meta_keys from environments e"
             " join projects p on p.id = e.project_id where e.slug = %s",
             (segments[0],),
         ).fetchall()
@@ -114,7 +117,7 @@ def _count_pages(items: list[dict[str, Any]]) -> int:
     return sum((1 if i["path"] else 0) + _count_pages(i["children"]) for i in items)
 
 
-def _may_read(user: dict[str, Any], env: dict[str, Any], pr_number: int | None) -> bool:
+def may_read(user: dict[str, Any], env: dict[str, Any], pr_number: int | None) -> bool:
     if user["role"] != "viewer":
         return True
     # An inactive environment's docs are only for those who can open the environment itself.
@@ -136,7 +139,7 @@ def _site(ctx: Ctx, path: str) -> tuple[dict[str, Any], dict[str, Any], str, str
     if len(segments) > used and (match := PREVIEW.match(segments[used])):
         pr_number = int(match.group(1))
         used += 1
-    if not _may_read(ctx.user, env, pr_number):
+    if not may_read(ctx.user, env, pr_number):
         raise NotFound()
     row = ctx.conn.execute(
         "select * from docs_sites where environment_id = %s and pr_number is not distinct from %s",
@@ -301,13 +304,46 @@ def palette_entries(ctx: Ctx, docs_path: str) -> dict[str, Any] | None:
 
 @router.post("/docs/{path:path}/rebuild")
 def rebuild(path: str, ctx: Operator) -> Response:
-    """Queue a docs refresh in the environment; a refresh or a run already waiting there will do instead."""
+    """Queue a docs refresh in the environment; a refresh or a run already waiting there will do instead. The reader
+    stays on the docs, where the button shows it going (docs/_refresh.html)."""
     assert ctx.user is not None
-    row, env, rest, _ = _site(ctx, path + "/")
+    env, base = _refreshable(ctx, path)
+    refreshing = tasks.refresh_docs(ctx.conn, env["id"], "manual", ctx.user["id"])
+    if ctx.request.headers.get("HX-Request"):
+        return ctx.render("docs/_refresh.html", refresh_url=base + "rebuild", refreshing=refreshing)
+    return RedirectResponse(base, status_code=303)
+
+
+@router.get("/docs/{path:path}/rebuild")
+def rebuild_status(path: str, ctx: Operator, task: int | None = None, run: int | None = None) -> Response:
+    """How the refresh a button is showing is going: nothing new while it's going, a reload once the docs are built,
+    or the button again with a way to see what went wrong."""
+    env, base = _refreshable(ctx, path)
+    what, id = ("task", task) if task is not None else ("run", run)
+    status = tasks.status(ctx.conn, env["id"], what, id) if id is not None else None
+    if id is None or status is None:
+        raise NotFound()
+    if status not in tasks.FINISHED:
+        return Response(status_code=204)
+    # A run that failed rebuilds the docs too, since its manifest is whole.
+    if status == "success" or (what == "run" and status == "failed"):
+        return Response(headers={"HX-Refresh": "true"})
+    return ctx.render(
+        "docs/_refresh.html", refresh_url=base + "rebuild", refresh_failed=tasks.page(ctx.conn, what, id)
+    )
+
+
+def _refresh(ctx: Ctx, env: dict[str, Any], base: str) -> dict[str, Any]:
+    """What the Refresh Docs button needs, turning already if a refresh is going."""
+    return {"refresh_url": base + "rebuild", "refreshing": tasks.docs_refreshing(ctx.conn, env["id"])}
+
+
+def _refreshable(ctx: Ctx, path: str) -> tuple[dict[str, Any], str]:
+    """The environment whose own site `path` is, and the site's URL. A preview is rebuilt by its pull request."""
+    row, env, rest, base = _site(ctx, path + "/")
     if rest or row["pr_number"] is not None:
         raise NotFound()
-    what, id = tasks.refresh_docs(ctx.conn, env["id"], "manual", ctx.user["id"])
-    return RedirectResponse(tasks.page(ctx.conn, what, id), status_code=303)
+    return env, base
 
 
 @router.get("/docs/{path:path}")
@@ -335,7 +371,7 @@ def docs_page(path: str, ctx: Public) -> Response:
             return RedirectResponse(base, status_code=308)
         if rest:
             return RedirectResponse(base, status_code=303)
-        return ctx.render("docs/stale.html", env=env, docs_row=row, rebuild_url=base + "rebuild")
+        return ctx.render("docs/stale.html", env=env, docs_row=row, **_refresh(ctx, env, base))
     if not ctx.request.url.path.endswith("/"):
         # A page's links inside its prose are relative to its own directory, so it needs its slash.
         if rest == "" or site.has(f"{rest}/"):
@@ -375,6 +411,7 @@ def docs_page(path: str, ctx: Public) -> Response:
         response = ctx.render(
             "docs/overview.html",
             **common,
+            **_refresh(ctx, env, base),
             pages=pages[:FEATURED],
             page_count=page_count,
             failing=[r for r in resources if r["status"] == "danger"],
@@ -400,7 +437,19 @@ def docs_page(path: str, ctx: Public) -> Response:
         view = site.views[rest]
         r = site.by_path.get(rest)
         trail = [(c["title"], base + c["path"]) for c in view.get("crumbs") or []]
-        response = ctx.render(f"docs/{view['view']}.html", **common, r=r, v=view, trail=trail)
+        shown = env["docs_meta_keys"]
+        # A column's keys are columns of the table, each there only when a column of this resource sets it.
+        by_column = [dict(chosen_meta(c, shown)) for c in view.get("columns") or []]
+        response = ctx.render(
+            f"docs/{view['view']}.html",
+            **common,
+            r=r,
+            v=view,
+            trail=trail,
+            meta=[(meta_label(k), text) for k, text in chosen_meta(view, shown)],
+            column_meta=by_column,
+            column_keys=[(k, meta_label(k)) for k in split_keys(shown) if any(k in m for m in by_column)],
+        )
     else:
         raise NotFound()
     response.headers["Content-Security-Policy"] = PAGE_POLICY

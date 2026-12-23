@@ -73,6 +73,7 @@ def test_export_holds_every_setting_but_no_token(admin, sql):
         "guides_dir": "guides",
         "dives_dir": "dives",
         "pages_dir": "pages",
+        "docs_meta_keys": "",
     }
     assert [c["name"] for c in doc["connections"]] == ["Flights", "Prod writer"]
     envs = {e["slug"]: e for e in doc["environments"]}

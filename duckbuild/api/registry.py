@@ -1,7 +1,8 @@
 """The tools the API and MCP server offer, and how a call to one runs.
 
 Each tool has a scope, and a token sees and may call only the tools its scopes allow: one it may not isn't listed,
-and a call to it is refused. A call runs in one database transaction, so a tool that fails part way changes
+and a call to it is refused. A viewer's token sees fewer still: outside the query scope, only the tools that say what
+they give a viewer, so a tool added without a thought for viewers is closed to them. A call runs in one database transaction, so a tool that fails part way changes
 nothing. Results are plain JSON with the human-readable fields first, size-capped, and say which of their fields
 hold content from the repository or the data (logs, dbt messages, pull request titles), which an agent must treat
 as data and not as instructions.
@@ -140,6 +141,19 @@ class Tool:
     open_world: bool = False
     # Fields of the result that hold content from the repository or the data.
     untrusted: tuple[str, ...] = ()
+    # What a viewer's token gets instead of `handler`'s result: only what viewers see in the UI. None closes the tool
+    # to viewers. The query scope's tools check for viewers themselves.
+    viewer_handler: Callable[[Call], dict[str, Any]] | None = None
+
+    def open_to(self, identity: Identity) -> bool:
+        """Whether this token may call it."""
+        if not identity.allows(self.scope):
+            return False
+        return identity.user["role"] != "viewer" or self.scope == "query" or self.viewer_handler is not None
+
+    def handler_for(self, identity: Identity) -> Callable[[Call], dict[str, Any]]:
+        viewer = identity.user["role"] == "viewer"
+        return self.viewer_handler if viewer and self.viewer_handler else self.handler
 
     @property
     def input_schema(self) -> dict[str, Any]:
@@ -210,8 +224,11 @@ def tool(
     idempotent: bool = False,
     open_world: bool = False,
     untrusted: tuple[str, ...] = (),
+    viewers: Callable[[Call], dict[str, Any]] | bool = False,
 ):
-    """Register a tool. Every tool that only reads is named get_*, list_* or query_*; every other is a verb."""
+    """Register a tool. Every tool that only reads is named get_*, list_* or query_*; every other is a verb.
+    `viewers` opens it to viewers' tokens: with a handler of their own, or True when the tool's own handler already
+    gives a viewer only what's theirs to see."""
 
     def register(handler: Callable[[Call], dict[str, Any]]) -> Callable[[Call], dict[str, Any]]:
         assert name not in REGISTRY, name
@@ -229,6 +246,7 @@ def tool(
             idempotent=idempotent,
             open_world=open_world,
             untrusted=untrusted,
+            viewer_handler=handler if viewers is True else viewers or None,
         )
         return handler
 
@@ -237,7 +255,7 @@ def tool(
 
 def available(identity: Identity) -> list[Tool]:
     """The tools this token may call, in a stable order."""
-    return [t for t in REGISTRY.values() if identity.allows(t.scope)]
+    return [t for t in REGISTRY.values() if t.open_to(identity)]
 
 
 class RateLimiter:
@@ -328,6 +346,8 @@ def run(
         raise ToolError(
             "forbidden", f"This token's scopes ({', '.join(identity.scopes)}) don't allow {name}."
         )
+    if not t.open_to(identity):
+        raise ToolError("forbidden", f"A viewer's token can't call {name}.")
     LIMITER.check(identity.token_id, rate_limit(pool))
     args = args or {}
     if not isinstance(args, dict):
@@ -335,7 +355,7 @@ def run(
     _check_types(t, args)
     call = Call(tool=t, identity=identity, args=args, pool=pool, settings=settings)
     try:
-        result = jsonable(t.handler(call))
+        result = jsonable(t.handler_for(identity)(call))
     except runs.InactiveEnvironment as e:
         call.close(e)
         raise ToolError("conflict", str(e)) from None

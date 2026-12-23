@@ -45,8 +45,8 @@ def delete_dive(project: str, slug: str, dive_id: int, ctx: Admin) -> Response:
     if dive is None:
         raise NotFound()
     assert ctx.user is not None
-    task_id = operations.delete_dive(ctx.conn, dive, ctx.user["id"])
-    return RedirectResponse(f"/tasks/{task_id}", status_code=303)
+    operations.delete_dive(ctx.conn, dive, ctx.user["id"])
+    return RedirectResponse(f"{ctx.env_path(project, slug)}#dives", status_code=303)
 
 
 # Sharing a database a dive reads. A dive shared beyond its owner that reads a database directly works only for the

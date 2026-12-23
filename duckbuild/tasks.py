@@ -54,6 +54,26 @@ def docs_waiting(conn: Conn, environment_id: int) -> tuple[str, int] | None:
     return ("run", run["id"]) if run else None
 
 
+def docs_refreshing(conn: Conn, environment_id: int) -> tuple[str, int] | None:
+    """The docs refresh waiting or running in the environment, if there is one, as refresh_docs returns it."""
+    row = conn.execute(
+        "select id from tasks where environment_id = %s and kind = 'docs' and status in ('queued', 'running')"
+        " order by id desc limit 1",
+        (environment_id,),
+    ).fetchone()
+    return ("task", row["id"]) if row else None
+
+
+def status(conn: Conn, environment_id: int, what: str, id: int) -> str | None:
+    """The status of what refresh_docs returned, or None if the environment has no such task or run."""
+    table = "tasks" if what == "task" else "runs"
+    row = conn.execute(
+        f"select status::text as status from {table} where id = %s and environment_id = %s",
+        (id, environment_id),
+    ).fetchone()
+    return row["status"] if row else None
+
+
 def page(conn: Conn, what: str, id: int) -> str:
     """Where to follow what docs_waiting or refresh_docs returned: a task's page, or a run's."""
     return f"/tasks/{id}" if what == "task" else runs.numbered(conn, id)["path"]

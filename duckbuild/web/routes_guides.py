@@ -54,5 +54,5 @@ def delete_guide(project: str, slug: str, guide_id: int, ctx: Admin) -> Response
     if guide is None:
         raise NotFound()
     assert ctx.user is not None
-    task_id = operations.delete_guide(ctx.conn, guide, ctx.user["id"])
-    return RedirectResponse(f"/tasks/{task_id}", status_code=303)
+    operations.delete_guide(ctx.conn, guide, ctx.user["id"])
+    return RedirectResponse(f"{ctx.env_path(project, slug)}#guides", status_code=303)

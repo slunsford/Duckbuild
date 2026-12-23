@@ -1,9 +1,10 @@
 """API tokens: what agents and apps use instead of signing in.
 
 A token is shown once when it's made and kept only as a hash. It acts as its owner: its control scope is capped by
-the owner's current role (an operator up to operate, an admin up to admin), so demoting a person narrows their tokens
-at once, and disabling them ends their tokens. A viewer holds no control scope at all: viewers are for the data going
-into BI, so their tokens hold only the semantic layer's query scope.
+the owner's current role (a viewer up to read, an operator up to operate, an admin up to admin), so demoting a person
+narrows their tokens at once, and disabling them ends their tokens. A viewer's read is a narrower one: only the tools
+that say what they give a viewer (registry.py), which show what a viewer sees in the UI, the docs and the health of
+the environments marked for them, and nothing of how the data is built.
 
 A service account's tokens work the same way: its role caps them, and disabling it ends them. Only an admin makes
 those, on the service account's page.
@@ -30,7 +31,7 @@ from duckbuild.db import Conn
 PREFIX = "duckbuild_"
 CONTROL_SCOPES = ("read", "operate", "admin")
 # The most a role's tokens may do to Duckbuild itself.
-ROLE_CAP: dict[str, str | None] = {"viewer": None, "operator": "operate", "admin": "admin"}
+ROLE_CAP: dict[str, str] = {"viewer": "read", "operator": "operate", "admin": "admin"}
 EXPIRY_DAYS = (30, 90, 365)
 LABEL_MAX = 80
 # last_used_at is written at most this often per token, so a busy agent doesn't write on every call.
@@ -70,22 +71,21 @@ class Identity:
 def cap(control: str | None, role: str) -> str | None:
     """A control scope, narrowed to what the owner's role allows."""
     allowed = ROLE_CAP[role]
-    if control is None or allowed is None:
+    if control is None:
         return None
     return control if CONTROL_SCOPES.index(control) <= CONTROL_SCOPES.index(allowed) else allowed
 
 
 def scopes_for(role: str) -> tuple[str, ...]:
-    """The control scopes a person in this role can give a token. None for a viewer."""
-    allowed = ROLE_CAP[role]
-    return CONTROL_SCOPES[: CONTROL_SCOPES.index(allowed) + 1] if allowed else ()
+    """The control scopes a person in this role can give a token."""
+    return CONTROL_SCOPES[: CONTROL_SCOPES.index(ROLE_CAP[role]) + 1]
 
 
 def blank_form(role: str) -> dict[str, Any]:
-    """The token form as it starts: a viewer's token can only query metrics; anyone else's starts as read."""
+    """The token form as it starts: read, and for a viewer, who is there for the data, querying metrics too."""
     return {
-        "control_scope": "read" if scopes_for(role) else "",
-        "query": not scopes_for(role),
+        "control_scope": "read",
+        "query": role == "viewer",
         "expires": "90",
         "reach": "all",
         "projects": [],

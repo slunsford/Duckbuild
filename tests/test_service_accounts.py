@@ -129,12 +129,12 @@ def test_its_tokens_act_as_it_capped_by_its_role(app, admin, sql):
     )
 
 
-def test_a_viewer_service_account_only_queries_metrics(admin):
+def test_a_viewer_service_account_reads_and_queries_metrics(admin):
     browser, _ = admin
     account = add(browser, "Dashboards", "viewer")
     page = browser.get(f"/admin/service-accounts/{account}").text
-    # There's nothing to choose: its tokens can only query metrics.
-    assert 'name="query" value="on"' in page and 'value="Query Metrics" readonly' in page
-    assert 'name="control_scope" value=""' in page and 'type="checkbox" name="query"' not in page
-    assert make_token(browser, account, scope="read").status_code == 422
+    assert 'type="checkbox" name="query" checked' in page
+    assert 'value="read"' in page and 'value="operate"' not in page
+    assert make_token(browser, account, scope="operate").status_code == 422
+    assert make_token(browser, account, scope="read").startswith("duckbuild_")
     assert make_token(browser, account, scope="", query=True).startswith("duckbuild_")

@@ -7,9 +7,7 @@
   <h2>These Docs Need Rebuilding</h2>
   <p>They were built by an earlier version of Duckbuild. The next run that builds or parses {{ "the pull request" if docs_row.pr_number else "this environment" }} rebuilds them.</p>
   {% if ctx.can("operator") and not docs_row.pr_number %}
-  <form method="post" action="{{ rebuild_url }}">
-    <button class="button button-primary" type="submit">Rebuild Now</button>
-  </form>
+  {% include "docs/_refresh.html" %}
   {% endif %}
 </section>
 {% endblock %}

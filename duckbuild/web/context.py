@@ -15,7 +15,7 @@ from duckbuild.db import Conn
 from duckbuild.settings import Settings
 
 PROJECT_COOKIE = "duckbuild_project"
-DEV_ROLE_COOKIE = "duckbuild_dev_role"
+VIEW_AS_COOKIE = "duckbuild_view_as"
 
 
 class LoginRequired(Exception):
@@ -185,9 +185,14 @@ def current_project(projects: list[dict[str, Any]], slug: str | None) -> dict[st
     return next((p for p in projects if p["slug"] == slug), projects[0] if projects else None)
 
 
+def can_view_as(user: dict[str, Any] | None, settings: Settings) -> bool:
+    """Who may see the app as a lower role: admins, and anyone on the dev server."""
+    return user is not None and (settings.dev or user.get("own_role", user["role"]) == "admin")
+
+
 def view_as(user: dict[str, Any] | None, role: str | None) -> dict[str, Any] | None:
-    """The dev server's "View as": the user with a lower role than their own, picked in the command palette. Never a
-    higher one. `own_role` keeps theirs, to switch back."""
+    """ "View as": the user with a lower role than their own, picked in the command palette. Never a higher one.
+    `own_role` keeps theirs, to switch back."""
     if user is None:
         return None
     lower = role in auth.ROLES and auth.has_role(user, role)
@@ -201,8 +206,8 @@ def get_ctx(request: Request, conn: Annotated[Conn, Depends(get_conn)]) -> Ctx:
     ).fetchone()
     assert instance is not None
     user = auth.user_for_session(conn, request.cookies.get(auth.SESSION_COOKIE))
-    if request.app.state.settings.dev:
-        user = view_as(user, request.cookies.get(DEV_ROLE_COOKIE))
+    if can_view_as(user, request.app.state.settings):
+        user = view_as(user, request.cookies.get(VIEW_AS_COOKIE))
     projects = conn.execute("select id, slug, name from projects order by lower(name), id").fetchall()
     return Ctx(
         request=request,

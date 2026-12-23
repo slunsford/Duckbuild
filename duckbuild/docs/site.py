@@ -151,9 +151,32 @@ def folders(rows: list[dict[str, Any]], key: str, last: str | None = None) -> di
     }
 
 
+def chosen_meta(item: dict[str, Any], keys: str) -> list[tuple[str, str | list[str]]]:
+    """What an item's meta sets of the keys its project shows (docs_meta_keys), in the project's order. A build from
+    before meta was kept has none."""
+    meta = dict(item.get("meta") or [])
+    return [(k, meta[k]) for k in split_keys(keys) if k in meta]
+
+
+def split_keys(keys: str) -> list[str]:
+    return [k.strip() for k in (keys or "").split(",") if k.strip()]
+
+
+def meta_label(key: str) -> str:
+    """A meta key as a label: data_source is Data Source, and one with capitals of its own keeps them."""
+    return " ".join(
+        w if any(c.isupper() for c in w) else w[:1].upper() + w[1:] for w in re.split(r"[_\s]+", key)
+    )
+
+
 def breakable(text: str) -> Markup:
     """A dbt name that may wrap after its underscores, not in the middle of a word."""
     return Markup("_<wbr>").join(str(text).split("_"))
+
+
+def breakable_path(text: str) -> Markup:
+    """The same for a dotted name, such as source.table.column, which may wrap after its dots too."""
+    return Markup(".<wbr>").join(breakable(part) for part in str(text).split("."))
 
 
 def _revive(value: Any, key: str = "") -> Any:

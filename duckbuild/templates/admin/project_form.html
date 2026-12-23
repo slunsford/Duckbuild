@@ -17,6 +17,7 @@
   {{ field("guides_dir", "Guides Directory", values, errors, required=True) }}
   {{ field("dives_dir", "Dives Directory", values, errors, required=True) }}
   {{ field("pages_dir", "Docs Pages Directory", values, errors, required=True) }}
+  {{ field("docs_meta_keys", "Docs Meta Keys", values, errors, hint="Keys under meta to show on models and columns, e.g. source, owner.") }}
   {% if project %}
   <fieldset>
     <legend>Semantic Layer</legend>

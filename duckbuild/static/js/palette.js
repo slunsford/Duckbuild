@@ -350,10 +350,10 @@
       input.focus();
       return;
     }
-    // The dev server's "View as": the server shows every page as that role until the browser closes.
+    // "View as", for admins: the server shows every page as that role until the browser closes.
     const role = e.target.closest("[data-view-as]")?.dataset.viewAs;
     if (role) {
-      document.cookie = `duckbuild_dev_role=${role}; path=/; samesite=lax`;
+      document.cookie = `duckbuild_view_as=${role}; path=/; samesite=lax`;
       window.location.reload();
       return;
     }

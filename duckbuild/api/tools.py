@@ -4,11 +4,13 @@ Each takes a project and an environment by slug, or just the environment while t
 JSON with the human-readable fields first. Writes go through the same code as the UI (`operations`, and the forms'
 own validation), and are recorded in the audit log with the token that made them.
 
-The semantic layer's query tools (list_metrics, query_metrics, …) are in semantic_tools, registered with these.
+The semantic layer's query tools (list_metrics, query_metrics, …) are in semantic_tools and the docs' in docs_tools,
+registered with these. A tool a viewer's token may call has a `_for_viewers` twin that returns only what viewers see.
 """
 
 import json
 import time
+from collections.abc import Callable
 from typing import Any
 
 from psycopg import errors
@@ -42,7 +44,7 @@ from duckbuild import flights as flights_module
 from duckbuild.api.registry import Call, ToolError, tool
 from duckbuild.docs import content as docs_content
 from duckbuild.schedules import ScheduleError
-from duckbuild.web import ansi, portable, results, routes_local, routes_projects
+from duckbuild.web import ansi, health, portable, results, routes_local, routes_projects
 from duckbuild.web import routes_environments as environments
 from duckbuild.web.routes_runs import check_job, check_schedules_allowed, kept, validate_job
 from duckbuild.web.routes_webhooks import job_webhook_names, webhooks_for
@@ -137,7 +139,7 @@ def _run(call: Call, number: int) -> dict[str, Any]:
     project = _project(call, call.text("project"))
     run = call.conn.execute(
         "select r.*, r.status::text as status, e.slug as environment_slug, e.name as environment_name,"
-        " p.slug as project_slug, j.name as job_name, u.display_name as triggered_by_name"
+        " p.slug as project_slug, p.name as project_name, j.name as job_name, u.display_name as triggered_by_name"
         " from runs r join environments e on e.id = r.environment_id join projects p on p.id = e.project_id"
         " left join jobs j on j.id = r.job_id left join users u on u.id = r.triggered_by"
         " where r.project_id = %s and r.number = %s",
@@ -324,12 +326,23 @@ def get_development_guide(call: Call) -> dict[str, Any]:
 # Projects, environments and connections
 
 
+def _projects_for_viewers(call: Call) -> dict[str, Any]:
+    rows = call.conn.execute(
+        "select p.id, p.name, p.slug, (select count(*) from environments e where e.project_id = p.id"
+        "   and e.for_viewers and e.active) as environments from projects p order by lower(p.name)"
+    ).fetchall()
+    out = [{k: v for k, v in r.items() if k != "id"} for r in rows if call.identity.sees(r["id"])]
+    return {"projects": out, "total": len(out)}
+
+
 @tool(
     "list_projects",
     "read",
     "List Projects",
-    "Every project on the instance: one dbt repository each, with its environments counted and its alert recipients.",
+    "Every project on the instance: one dbt repository each, with its environments counted and its alert recipients."
+    " A viewer's token gets each one's name, slug and how many environments are visible to viewers.",
     read_only=True,
+    viewers=_projects_for_viewers,
 )
 def list_projects(call: Call) -> dict[str, Any]:
     rows = [
@@ -346,15 +359,31 @@ def list_projects(call: Call) -> dict[str, Any]:
     return {"projects": rows, "total": len(rows)}
 
 
+def _environments_for_viewers(call: Call) -> dict[str, Any]:
+    project = _project(call, call.text("project"))
+    out = [
+        {
+            "name": e["name"],
+            "slug": e["slug"],
+            "last_built_at": e["last_built"],
+            "raw_data_landed_at": e["raw_landed"],
+        }
+        for e in health.environments(call.conn, project["id"])
+    ]
+    return {"project": project["slug"], "environments": out, "total": len(out)}
+
+
 @tool(
     "list_environments",
     "read",
     "List Environments",
     "A project's environments, whose jobs deploy flights that write to a raw database, build into a target database"
     " with dbt, and publish guides and dives to MotherDuck. Where developers build on their own machines is in"
-    " get_local_development.",
+    " get_local_development. A viewer's token gets the environments visible to viewers, each with when its data was"
+    " last built and its raw data last landed.",
     {"project": PROJECT},
     read_only=True,
+    viewers=_environments_for_viewers,
 )
 def list_environments(call: Call) -> dict[str, Any]:
     project = _project(call, call.text("project"))
@@ -592,14 +621,43 @@ def _schedules(call: Call, job: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
+def _jobs_for_viewers(call: Call) -> dict[str, Any]:
+    project = _project(call, call.text("project"))
+    slug = call.text("environment")
+    jobs = [
+        {
+            "id": j["id"],
+            "name": j["name"],
+            "environment": e["slug"],
+            "next_run_at": j["next_run_at"],
+            "last_run": {
+                "number": j["last_number"],
+                "status": j["last_status"],
+                "finished_at": j["last_finished"],
+            }
+            if j["last_id"]
+            else None,
+            "last_success": {"number": j["ok_number"], "finished_at": j["last_success"]}
+            if j["ok_id"]
+            else None,
+        }
+        for e in health.environments(call.conn, project["id"])
+        if slug in (None, e["slug"])
+        for j in e["jobs"]
+    ]
+    return {"project": project["slug"], "jobs": jobs, "total": len(jobs)}
+
+
 @tool(
     "list_jobs",
     "read",
     "List Jobs",
     "A project's jobs, optionally in one environment, with when each runs next and how it last went. An inactive"
-    " environment's jobs are listed only when it's named.",
+    " environment's jobs are listed only when it's named. A viewer's token gets the enabled jobs that build the"
+    " environments visible to viewers, each with its last run, last success and next run.",
     {"project": PROJECT, "environment": ENVIRONMENT},
     read_only=True,
+    viewers=_jobs_for_viewers,
 )
 def list_jobs(call: Call) -> dict[str, Any]:
     project = _project(call, call.text("project"))
@@ -741,13 +799,35 @@ def _run_summary(call: Call, r: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _run_for_viewers(call: Call, r: dict[str, Any]) -> dict[str, Any]:
+    """A run as its summary page shows it to a viewer: no trigger, commit, steps or error."""
+    return {
+        "number": r["number"],
+        "status": r["status"],
+        "job": r["job_name"],
+        "job_id": r["job_id"],
+        "environment": r["environment_slug"],
+        "queued_at": r["queued_at"],
+        "started_at": r["started_at"],
+        "finished_at": r["finished_at"],
+        "url": _run_url(call, r["project_slug"], r["number"]),
+    }
+
+
+def _runs_for_viewers(call: Call) -> dict[str, Any]:
+    # Jobs' own runs, not commands someone ran or checks of pull requests.
+    return _list_runs(
+        call, f" and e.active and {health.VISIBLE_RUN_SQL} and not j.on_pull_request", _run_for_viewers
+    )
+
+
 @tool(
     "list_runs",
     "read",
     "List Runs",
     "A project's runs, newest first, filtered by environment, job, status or pull request. An inactive"
     " environment's runs are listed only when it or its job is named. Pass the returned `next` as `before` for the"
-    " page after.",
+    " page after. A viewer's token gets only jobs' runs that built an environment visible to viewers.",
     {
         "project": PROJECT,
         "environment": ENVIRONMENT,
@@ -762,8 +842,16 @@ def _run_summary(call: Call, r: dict[str, Any]) -> dict[str, Any]:
     },
     read_only=True,
     untrusted=("runs[].job",),
+    viewers=_runs_for_viewers,
 )
 def list_runs(call: Call) -> dict[str, Any]:
+    return _list_runs(call, "", _run_summary)
+
+
+def _list_runs(
+    call: Call, only: str, summary: Callable[[Call, dict[str, Any]], dict[str, Any]]
+) -> dict[str, Any]:
+    """A page of runs, narrowed by `only`, a condition in SQL, each as `summary` gives it."""
     project = _project(call, call.text("project"))
     limit = _limit(call)
     status = call.text("status")
@@ -775,7 +863,7 @@ def list_runs(call: Call) -> dict[str, Any]:
         " where e.project_id = %(p)s and (%(env)s::text is null or e.slug = %(env)s)"
         " and (e.active or e.slug = %(env)s or r.job_id = %(job)s)"
         " and (%(job)s::bigint is null or r.job_id = %(job)s) and (%(status)s::text is null or r.status::text = %(status)s)"
-        " and (%(pr)s::int is null or r.pr_number = %(pr)s)"
+        " and (%(pr)s::int is null or r.pr_number = %(pr)s)" + only
     )
     params = {
         "p": project["id"],
@@ -800,7 +888,7 @@ def list_runs(call: Call) -> dict[str, Any]:
     ).fetchall()
     total = call.conn.execute("select count(*) as n" + base, params).fetchone()
     return {
-        "runs": [_run_summary(call, r) for r in rows],
+        "runs": [summary(call, r) for r in rows],
         "total": total["n"] if total else 0,
         "next": rows[-1]["number"] if len(rows) == limit else None,
     }
@@ -839,26 +927,8 @@ def _fingerprint(call: Call, run_id: int) -> tuple:
     return (rows["status"], rows["cancel_requested"], tuple(rows["steps"]))
 
 
-@tool(
-    "get_run",
-    "read",
-    "Get a Run",
-    "A run's status, trigger, git ref and commit, dbt and DuckDB versions, timings and each step's status; a running"
-    " run reports its current step, and a run that built what landed says which flights, how it chose what to"
-    " build, the sources and the tables that got no rows. With wait_seconds (up to 30), it waits for the run's status or a step's to change"
-    " before answering, so a run can be followed without polling in a tight loop.",
-    {
-        "project": PROJECT,
-        "run": RUN,
-        "wait_seconds": {"type": "integer", "description": "0 to 30. Default 0."},
-    },
-    ("run",),
-    read_only=True,
-    untrusted=("error", "job"),
-)
-def get_run(call: Call) -> dict[str, Any]:
-    number = call.required_number("run")
-    run_id = _run(call, number)["id"]
+def _wait_for_run(call: Call, number: int, run_id: int) -> dict[str, Any]:
+    """The run, once its status or a step's changes, or after wait_seconds."""
     wait = call.number("wait_seconds", 0, 0, 30) or 0
     if wait:
         # Polls with a short connection each time, so a waiting agent doesn't hold one for half a minute.
@@ -871,7 +941,53 @@ def get_run(call: Call) -> dict[str, Any]:
             time.sleep(1)
             if _fingerprint(call, run_id) != start:
                 break
+    return _run(call, number)
+
+
+def _run_summary_for_viewers(call: Call) -> dict[str, Any]:
+    number = call.required_number("run")
     run = _run(call, number)
+    if not health.can_see_run(call.conn, run["id"]):
+        # As if it isn't there, in the same words.
+        raise ToolError("not_found", f"{run['project_name']} has no run {number}. list_runs shows them.")
+    run = _wait_for_run(call, number, run["id"])
+    built = health.run_summary(call.conn, run["id"])
+    return _run_for_viewers(call, run) | {
+        "finished": run["status"] in runs.FINISHED,
+        "project": run["project_slug"],
+        "landed": _landed(call, run["id"]),
+        "built": built["built"],
+        "tests": {
+            "passed": built["tests_passed"],
+            "warned": built["tests_warned"],
+            "failed": built["tests_failed"],
+        },
+    }
+
+
+@tool(
+    "get_run",
+    "read",
+    "Get a Run",
+    "A run's status, trigger, git ref and commit, dbt and DuckDB versions, timings and each step's status; a running"
+    " run reports its current step, and a run that built what landed says which flights, how it chose what to"
+    " build, the sources and the tables that got no rows. With wait_seconds (up to 30), it waits for the run's status or a step's to change"
+    " before answering, so a run can be followed without polling in a tight loop. A viewer's token gets a summary:"
+    " its status, timings, what landed, the models it built and its tests counted.",
+    {
+        "project": PROJECT,
+        "run": RUN,
+        "wait_seconds": {"type": "integer", "description": "0 to 30. Default 0."},
+    },
+    ("run",),
+    read_only=True,
+    untrusted=("error", "job"),
+    viewers=_run_summary_for_viewers,
+)
+def get_run(call: Call) -> dict[str, Any]:
+    number = call.required_number("run")
+    run_id = _run(call, number)["id"]
+    run = _wait_for_run(call, number, run_id)
     steps = _steps(call, run_id)
     current = next((s for s in steps if s["status"] == "running"), None)
     return {
@@ -3231,5 +3347,6 @@ def delete_flight_schedule(call: Call) -> dict[str, Any]:
     return _flight_schedule_result(call, env, flight, f"Deleted {_when(gone['cron'])}.")
 
 
-# The query scope's tools register themselves alongside these.
+# The docs' and the query scope's tools register themselves alongside these.
+from duckbuild.api import docs_tools as _docs_tools  # noqa: E402, F401
 from duckbuild.api import semantic_tools as _semantic_tools  # noqa: E402, F401

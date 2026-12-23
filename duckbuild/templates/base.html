@@ -173,7 +173,7 @@
     <div class="account-menu">
       <a class="account-link" href="/account" data-tip="{{ user.display_name }}" {% if path.startswith('/account') %}aria-current="page"{% endif %}>
         {{ avatar(user) }}
-        <span class="account-name">{{ user.display_name }}<span class="account-role">{{ user.role|capitalize }}</span></span>
+        <span class="account-name">{{ user.display_name }}<span class="account-role">{% if user.own_role and user.own_role != user.role %}Viewing as {% endif %}{{ user.role|capitalize }}</span></span>
       </a>
     </div>
   </aside>
