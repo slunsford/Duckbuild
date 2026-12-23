@@ -10,7 +10,9 @@ import pytest
 
 from duckbuild import runs, tasks
 from duckbuild.docs import content, graph
+from duckbuild.docs import site as docs_site
 from duckbuild.docs.build import Inputs, Resource, build_site, layer_of
+from duckbuild.worker import docs as docs_work
 from tests.conftest import git
 from tests.test_runs_web import make_viewer
 from tests.test_worker import TOKEN, log_text, make_env, make_job, run_row, task_log, task_row
@@ -899,6 +901,28 @@ def test_a_build_this_version_cannot_read_asks_for_a_rebuild(app, served, sql, w
     assert "<h2>Maintenance</h2>" in env_page and f'href="/tasks/{task["id"]}"' in env_page
     assert "Refresh Docs" not in served.get("/runs").text
     assert make_viewer(app, served).post("/docs/prod/rebuild").status_code in (403, 404)
+
+
+def test_docs_an_update_cannot_read_are_refreshed(app, served, sql, worker):
+    artifacts = worker.settings.artifacts_dir
+    assert docs_work.refresh_unreadable(sql, artifacts) == 0
+    row = sql.execute("select * from docs_sites where pr_number is null order by id limit 1").fetchone()
+    file = artifacts / "docs" / str(row["environment_id"]) / row["build"] / "site.json"
+    file.write_text(json.dumps({**json.loads(file.read_text()), "format": 1}))
+    docs_site.load.cache_clear()
+
+    sql.execute("update environments set production = false, active = false where id = %s", (row["environment_id"],))
+    assert docs_work.refresh_unreadable(sql, artifacts) == 0
+    sql.execute("update environments set active = true where id = %s", (row["environment_id"],))
+    assert docs_work.refresh_unreadable(sql, artifacts) == 1
+    task = sql.execute("select * from tasks order by id desc limit 1").fetchone()
+    assert (task["kind"], task["trigger"], task["environment_id"]) == ("docs", "update", row["environment_id"])
+    assert "are being rebuilt now" in make_viewer(app, served).get("/docs/prod/").text
+    # Starting again while it waits doesn't queue another.
+    assert docs_work.refresh_unreadable(sql, artifacts) == 0
+    assert worker.run_once()
+    assert "Need Rebuilding" not in served.get("/docs/prod/").text
+    assert docs_work.refresh_unreadable(sql, artifacts) == 0
 
 
 def test_the_refresh_button_turns_until_the_docs_are_built(app, served, sql, worker):

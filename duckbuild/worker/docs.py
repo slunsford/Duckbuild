@@ -16,7 +16,9 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
+from duckbuild import tasks
 from duckbuild.db import Conn
+from duckbuild.docs import site as docs_site
 from duckbuild.docs.build import Inputs, build_site
 from duckbuild.steps import HAS_DBT_SQL
 from duckbuild.worker import artifacts
@@ -165,3 +167,21 @@ def remove_preview(conn: Conn, artifacts_dir: Path, environment_id: int, pr_numb
         if entry.name.startswith(f"pr{pr_number}-"):
             shutil.rmtree(entry, ignore_errors=True)
     return row is not None
+
+
+def refresh_unreadable(conn: Conn, artifacts_dir: Path) -> int:
+    """Queue a docs refresh in each active environment whose docs this version can't read, as when an update changes
+    their format. Previews are left to their pull request's next run. Returns how many were queued."""
+    sites = conn.execute(
+        "select d.environment_id, d.build from docs_sites d join environments e on e.id = d.environment_id"
+        " where d.pr_number is null and e.active and e.target_database is not null order by e.production desc, e.id"
+    ).fetchall()
+    queued = 0
+    for site in sites:
+        id = site["environment_id"]
+        if docs_site.load(site_dir(artifacts_dir, id) / site["build"]) is not None:
+            continue
+        if not tasks.docs_waiting(conn, id) and not tasks.docs_refreshing(conn, id):
+            tasks.enqueue(conn, environment_id=id, kind="docs", trigger="update")
+            queued += 1
+    return queued

@@ -612,6 +612,12 @@ class Worker:
         threading.Thread(target=check_work.serve, args=(self,), name="checks", daemon=True).start()
         # A flight run someone is watching updates as it goes.
         threading.Thread(target=flight_live.serve, args=(self,), name="flight-runs", daemon=True).start()
+        # An update restarts the worker, so this is when docs in an older format turn up.
+        try:
+            with self.connect() as conn:
+                docs_site.refresh_unreadable(conn, self.settings.artifacts_dir)
+        except Exception:
+            log.exception("Looking for docs that need rebuilding failed; they can be refreshed by hand")
         with self.connect() as listener:
             listener.execute(f"listen {runs.NOTIFY_CHANNEL}")
             while True:

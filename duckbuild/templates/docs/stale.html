@@ -5,7 +5,9 @@
 <header class="page-header"><h1>{{ site_title() }}</h1></header>
 <section class="empty-state">
   <h2>These Docs Need Rebuilding</h2>
-  <p>They were built by an earlier version of Duckbuild. The next run that builds or parses {{ "the pull request" if docs_row.pr_number else "this environment" }} rebuilds them.</p>
+  <p>They were built by an earlier version of Duckbuild{% if refreshing and not docs_row.pr_number %} and are being rebuilt now.</p>
+  {%- else %}. The next run that builds or parses {{ "the pull request" if docs_row.pr_number else "this environment" }} rebuilds them.</p>
+  {%- endif %}
   {% if ctx.can("operator") and not docs_row.pr_number %}
   {% include "docs/_refresh.html" %}
   {% endif %}
