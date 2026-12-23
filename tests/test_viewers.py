@@ -1,5 +1,7 @@
 """Viewers are for the data going into BI: the health and freshness of the environments marked for them."""
 
+import re
+
 from duckbuild import runs
 from tests.test_environments import ENV
 from tests.test_runs_web import make_viewer
@@ -75,7 +77,8 @@ def test_a_viewer_sees_a_run_as_a_summary(app, admin, sql):
 
     page = viewer.get(f"/main/runs/{run}").text
     assert "Nightly" in page and "<code>orders</code>" in page and "1 failed" in page
-    # Never the log, the messages or the SQL.
+    # Never the log, the messages or the SQL. An asset's version is a hash, which can hold any digits.
+    page = re.sub(r"\?v=\w+", "", page)
     assert "a log line" not in page and "4111" not in page and "secret" not in page and "run-log" not in page
     assert viewer.get(f"/main/runs/{run}/log").status_code == 403
 
