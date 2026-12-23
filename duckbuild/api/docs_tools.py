@@ -167,6 +167,14 @@ def _part(item: dict[str, Any]) -> dict[str, Any]:
     return out | {"aggregation": item.get("agg"), "description_html": item.get("description_html") or ""}
 
 
+def _meta(item: dict[str, Any], keys: str) -> dict[str, Any]:
+    """The chosen meta, each group in a list as it's written: {name: [items]}."""
+    return {
+        k: v if isinstance(v, str) else [i if isinstance(i, str) else {i[0]: i[1]} for i in v]
+        for k, v in chosen_meta(item, keys)
+    }
+
+
 def _test(test: dict[str, Any]) -> dict[str, Any]:
     return {"name": test["name"], "status": test["status"]}
 
@@ -229,7 +237,7 @@ def get_docs_page(call: Call) -> dict[str, Any]:
         "path": path,
         "layer": r["layer"],
         "description_html": view["description_html"],
-        "meta": dict(chosen_meta(view, env["meta_keys"])),
+        "meta": _meta(view, env["meta_keys"]),
     }
     if view["view"] == "macro":
         out |= {
@@ -264,7 +272,7 @@ def get_docs_page(call: Call) -> dict[str, Any]:
                 "name": c["name"],
                 "type": c["type"],
                 "description_html": c["description_html"],
-                "meta": dict(chosen_meta(c, env["meta_keys"])),
+                "meta": _meta(c, env["meta_keys"]),
                 "tests": [_test(t) for t in c["tests"]],
             }
             for c in view["columns"]

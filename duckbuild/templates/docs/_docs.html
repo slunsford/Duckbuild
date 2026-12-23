@@ -71,7 +71,7 @@
    cookie, so every graph opens the way the reader last left it. With `full_window`, a button opens the graph over the
    whole window to pan and zoom (docs.js moves this block into the page's dialog, where the other buttons show). #}
 {% macro lineage_graph(v, full_window=False) -%}
-{%- set GRAPH_GROUP_LABELS = {"mart": "Mart", "metric": "Metric", "intermediate": "Intermediate", "staging": "Staging", "source": "Source", "seed": "Seed", "snapshot": "Snapshot", "other": "Other"} %}
+{%- set GRAPH_GROUP_LABELS = {"mart": "Mart", "semantic_model": "Semantic Model", "metric": "Metric", "intermediate": "Intermediate", "staging": "Staging", "source": "Source", "seed": "Seed", "snapshot": "Snapshot", "other": "Other"} %}
 <div class="docs-graph-block">
   <div class="docs-graph-bar">
     <span class="docs-graph-color-label" id="graph-color-label">Color By</span>
@@ -139,21 +139,50 @@
 {%- endmacro %}
 
 {# A meta key's value: text, cut short when it's long, or a list with its first few items showing. The rest is a
-   click away. #}
-{% macro meta_text(text) -%}
+   click away. What reads as a table or column is in the code font; `beside` is whether it's listed with one that does. #}
+{% macro meta_text(text, beside=False) -%}
 {%- if text|length > 240 -%}
 <details class="docs-meta-text"><summary><span class="docs-meta-start">{{ text|truncate(160, end="…")|breakable_path }}</span><span class="docs-meta-less">Show less</span></summary>{{ text|breakable_path }}</details>
+{%- elif text|is_reference(beside) %}<code class="docs-meta-name">{{ text|breakable_path }}</code>
 {%- else %}{{ text|breakable_path }}{% endif %}
 {%- endmacro %}
 
-{% macro meta_value(value) -%}
+{# One item of a list: text, or a group's name with its own list under it. #}
+{% macro meta_item(item, beside=False) -%}
+{%- if item is string %}{{ meta_text(item, beside) }}
+{%- else %}<span class="docs-meta-group">{{ meta_text(item[0], beside) }}</span>{% if item[1] %}{{ meta_list(item[1], item[0]|is_reference) }}{% endif %}{% endif %}
+{%- endmacro %}
+
+{% macro meta_list(items, beside=False) -%}
 {%- set shown = 3 -%}
-{%- if value is string %}{{ meta_text(value) }}
-{%- elif value|length == 1 %}{{ meta_text(value[0]) }}
-{%- else %}
+{%- set beside = beside or items|has_reference -%}
 {#- One more than fits is shown rather than hidden behind "1 more". #}
-{%- set first = value|length if value|length <= shown + 1 else shown %}
-<ul class="docs-meta-list">{% for v in value[:first] %}<li>{{ meta_text(v) }}</li>{% endfor %}</ul>
-{%- if value|length > first %}<details class="docs-meta-more"><summary>{{ value|length - first }} more</summary><ul class="docs-meta-list">{% for v in value[first:] %}<li>{{ meta_text(v) }}</li>{% endfor %}</ul></details>{% endif %}
+{%- set first = items|length if items|length <= shown + 1 else shown %}
+<ul class="docs-meta-list">{% for v in items[:first] %}<li>{{ meta_item(v, beside) }}</li>{% endfor %}</ul>
+{%- if items|length > first %}<details class="docs-meta-more"><summary>{{ items|length - first }} more</summary><ul class="docs-meta-list">{% for v in items[first:] %}<li>{{ meta_item(v, beside) }}</li>{% endfor %}</ul></details>{% endif %}
+{%- endmacro %}
+
+{% macro meta_value(value) -%}
+{%- if value is string %}{{ meta_text(value) }}
+{%- elif value|length == 1 %}{{ meta_item(value[0]) }}
+{%- else %}{{ meta_list(value) }}
 {%- endif %}
+{%- endmacro %}
+
+{# A column, or a part of a semantic model, as a card: its name with its type and tests as badges, then its description
+   and meta the card's full width, each meta key under its label. Several go in a `docs-fields` list. #}
+{% macro field_card(item, badge=None, meta=[], heading="h3", code=False) -%}
+<li data-filter-row>
+  <{{ heading }}>{% if code %}<code>{{ item.name }}</code>{% else %}<span>{{ item.label or item.name }}</span>{% if item.label %} <code class="docs-name">{{ item.name }}</code>{% endif %}{% endif %}
+    {%- if badge %} <span class="status">{{ badge }}</span>{% endif %}
+    {%- for t in item.tests or [] %} <span class="status status-{{ t.status|docs_status }}" title="{{ t.status or 'Not Run Yet' }}">{{ t.name }}</span>{% endfor %}</{{ heading }}>
+  {%- if item.description_html %}
+  <div class="docs-field-text"><div class="docs-prose" data-fold>{{ item.description_html }}</div></div>
+  {%- endif %}
+  {%- if meta %}
+  <dl>
+    {% for label, value in meta %}<dt>{{ label }}</dt><dd>{{ meta_value(value) }}</dd>{% endfor %}
+  </dl>
+  {%- endif %}
+</li>
 {%- endmacro %}

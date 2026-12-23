@@ -14,7 +14,7 @@ from typing import Any
 
 from markupsafe import Markup
 
-from duckbuild.docs.build import FORMAT, LAYERS, status_class
+from duckbuild.docs.build import FORMAT, LAYERS, status_class, title_case
 
 CACHED_SITES = 8
 TITLES = {
@@ -151,7 +151,7 @@ def folders(rows: list[dict[str, Any]], key: str, last: str | None = None) -> di
     }
 
 
-def chosen_meta(item: dict[str, Any], keys: str) -> list[tuple[str, str | list[str]]]:
+def chosen_meta(item: dict[str, Any], keys: str) -> list[tuple[str, str | list[Any]]]:
     """What an item's meta sets of the keys its project shows (docs_meta_keys), in the project's order. A build from
     before meta was kept has none."""
     meta = dict(item.get("meta") or [])
@@ -162,11 +162,28 @@ def split_keys(keys: str) -> list[str]:
     return [k.strip() for k in (keys or "").split(",") if k.strip()]
 
 
-def meta_label(key: str) -> str:
-    """A meta key as a label: data_source is Data Source, and one with capitals of its own keeps them."""
-    return " ".join(
-        w if any(c.isupper() for c in w) else w[:1].upper() + w[1:] for w in re.split(r"[_\s]+", key)
+def meta_label(key: str, spelled: dict[str, str] | None = None) -> str:
+    """A meta key as a label: data_source is Data Source, and contains_pii is Contains PII. `spelled` is how the
+    project writes its own words, which a build from before it was kept doesn't say."""
+    return title_case([w for w in re.split(r"[_\-\s]+", key) if w], spelled) or key
+
+
+REFERENCE = re.compile(r"[A-Za-z_]\w*(\.[A-Za-z_]\w*)*", re.ASCII)
+
+
+def is_reference(text: Any, beside: bool = False) -> bool:
+    """Whether a meta value reads as the name of a table or column: dotted (shop.orders) or snake case (order_id). A
+    plain word could be anything, so it only counts `beside` one that does, such as quantity under shop.orders."""
+    return (
+        isinstance(text, str)
+        and REFERENCE.fullmatch(text) is not None
+        and (beside or "." in text or "_" in text.strip("_"))
     )
+
+
+def has_reference(items: list[Any]) -> bool:
+    """Whether any of a meta list's own items reads as a table or column."""
+    return any(is_reference(i) for i in items)
 
 
 def breakable(text: str) -> Markup:

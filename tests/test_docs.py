@@ -11,7 +11,8 @@ import pytest
 from duckbuild import runs, tasks
 from duckbuild.docs import content, graph
 from duckbuild.docs import site as docs_site
-from duckbuild.docs.build import Inputs, Resource, build_site, layer_of
+from duckbuild.docs.build import Inputs, Resource, build_site, layer_of, meta_of
+from duckbuild.docs.site import has_reference, is_reference, meta_label
 from duckbuild.worker import docs as docs_work
 from tests.conftest import git
 from tests.test_runs_web import make_viewer
@@ -47,7 +48,15 @@ MANIFEST = {
                     "config": {"meta": {"source": "Shop", "raw_html": "<b>bold</b>", "sources": SOURCES}},
                 }
             },
-            "meta": {"owner": ["Ada", "Grace"], "internal": "not shown", "note": "Long. " * 60 + "The end."},
+            "meta": {
+                "owner": ["Ada", "Grace"],
+                "built_from": {
+                    "shop.orders": ["order_id", "quantity"],
+                    "raw_html": ["<b>one</b>"],
+                },
+                "internal": "not shown",
+                "note": "Long. " * 60 + "The end.",
+            },
             "database": "analytics_prod",
             "schema": "main",
             "alias": "orders",
@@ -657,6 +666,7 @@ def test_folders_are_headed_and_anchored_by_name():
 
     assert folder_title("finance/job_cost") == "Finance / Job Cost" and folder_title("HubSpot") == "HubSpot"
     assert folder_title("ga4_export/dbt_id") == "GA4 Export / dbt ID"
+    assert folder_title("cost_of_sales") == "Cost of Sales"
     assert folder_title("acmesoft_orders", {"acmesoft": "AcmeSoft"}) == "AcmeSoft Orders"
     assert folder_id("finance/job_cost") == "folder-finance-job-cost"
     rows = [
@@ -796,10 +806,11 @@ def test_the_docs_show_the_meta_keys_the_project_chose(app, served, sql):
     kept = sql.execute("select docs_meta_keys from projects where slug = 'main'").fetchone()
     assert kept["docs_meta_keys"] == "source, owner, raw_html, sources, note, unset"
 
-    # At once, with no new build: a column's in the table, the model's in its details.
+    # At once, with no new build: a column's on its card, the model's in its details.
     page = served.get("/docs/prod/models/orders/").text
-    assert "<th>Source</th><th>Raw Html</th><th>Sources</th><th>Tests</th>" in page
-    assert '<td data-label="Source" class="docs-meta">Shop</td>' in page
+    card = page[page.index('<ul class="docs-fields">') :]
+    labels = [card.index(f"<dt>{label}</dt>") for label in ("Source", "Raw HTML", "Sources")]
+    assert labels == sorted(labels) and "<dt>Source</dt><dd>Shop</dd>" in card
     assert "<li>Ada</li><li>Grace</li>" in page
     # Long text is cut short until it's clicked.
     assert page.count("The end.") == 1 and 'class="docs-meta-text"' in page
@@ -812,13 +823,61 @@ def test_the_docs_show_the_meta_keys_the_project_chose(app, served, sql):
     assert "&lt;b&gt;bold&lt;/b&gt;" in page and "<b>bold</b>" not in page
 
 
+def test_meta_lists_by_name_are_groups():
+    def value(v):
+        return meta_of({"meta": {"sources": v}})[0][1]
+
+    groups = [["shop.orders", ["order_id", "quantity"]], ["shop.products", ["2"]]]
+    # As one mapping, or as items of a list, with plain items beside them.
+    assert value({"shop.orders": ["order_id", "quantity"], "shop.products": [2, None]}) == groups
+    assert value([{"shop.orders": ["order_id", "quantity"]}, {"shop.products": [2]}, "fx"]) == [*groups, "fx"]
+    # A name with nothing under it is still a source.
+    assert value({"shop.orders": []}) == [["shop.orders", []]]
+    # Nested any other way, it's JSON.
+    assert value({"team": "Finance"}) == '{"team": "Finance"}'
+    assert value([{"a": {"b": ["c"]}}, {"d": [["e"]]}]) == ['{"a": {"b": ["c"]}}', '{"d": [["e"]]}']
+
+
+def test_meta_keys_are_titled_like_a_person_would():
+    titles = {
+        "data_source": "Data Source",
+        "contains_pii": "Contains PII",
+        "source_of_truth": "Source of Truth",
+        "built_by": "Built By",
+        "dbt_owner_id": "dbt Owner ID",
+        "refresh-sla": "Refresh SLA",
+        "dataOwner": "dataOwner",
+        "_": "_",
+    }
+    assert {k: meta_label(k) for k in titles} == titles
+    assert meta_label("acmesoft_id", {"acmesoft": "AcmeSoft"}) == "AcmeSoft ID"
+
+
+def test_which_meta_values_read_as_a_table_or_column():
+    for name in ("shop.orders", "order_id", "a.b_c.d", "_loaded_at"):
+        assert is_reference(name), name
+    for text in ("Finance", "Sales Analytics", "1.5", "etc.", "See shop.orders", "half-even", "", "_x", ["a_b"]):
+        assert not is_reference(text), text
+    assert is_reference("quantity", beside=True) and not is_reference("Sales Analytics", beside=True)
+    assert has_reference(["quantity", "order_id"]) and not has_reference(["Ada", ["shop.orders", []]])
+
+
+def test_the_docs_show_meta_lists_by_name(app, served, sql):
+    sql.execute("update projects set docs_meta_keys = 'built_from'")
+    page = served.get("/docs/prod/models/orders/").text
+    assert '<span class="docs-meta-group"><code class="docs-meta-name">shop.<wbr>orders</code></span>' in page
+    # A plain word is a column's name under a source, and only text in a list of people.
+    assert '<li><code class="docs-meta-name">quantity</code></li>' in page
+    assert "&lt;b&gt;one&lt;/b&gt;" in page and "<b>one</b>" not in page
+
+
 def test_the_api_reads_the_docs(app, served, sql):
     from jsonschema import Draft202012Validator
 
     from duckbuild.api import registry
     from tests.test_api import agent, call, make_token
 
-    sql.execute("update projects set docs_meta_keys = 'source, owner, sources'")
+    sql.execute("update projects set docs_meta_keys = 'source, owner, sources, built_from'")
     admin = agent(app, make_token(served))
     viewer = agent(app, make_token(make_viewer(app, served)))
 
@@ -843,7 +902,10 @@ def test_the_api_reads_the_docs(app, served, sql):
     assert call(viewer, "list_docs", type="table").status_code == 400
 
     orders = checked(viewer, "get_docs_page", path="models/orders")
-    assert orders["meta"] == {"owner": ["Ada", "Grace"]}
+    assert orders["meta"] == {
+        "owner": ["Ada", "Grace"],
+        "built_from": [{"shop.orders": ["order_id", "quantity"]}, {"raw_html": ["<b>one</b>"]}],
+    }
     (column,) = orders["columns"]
     assert column["meta"] == {"source": "Shop", "sources": SOURCES} and column["tests"][0]["name"] == "not_null"
     assert [p["path"] for p in orders["built_from"]] == ["models/customers/"]
@@ -975,6 +1037,28 @@ def test_model_pages_have_a_filter_over_their_tables(served):
     page = served.get("/docs/prod/models/orders/").text
     assert 'data-docs-filter role="search" hidden' in page
     assert page.count("data-filter-row") >= 3 and "data-filter-group" in page
+
+
+def test_a_semantic_model_has_its_own_color_in_a_graph(tmp_path):
+    orders, semantic, exposure = "model.analytics.orders", "semantic_model.analytics.orders", "exposure.analytics.board"
+    manifest = {**MANIFEST, "child_map": {**MANIFEST["child_map"], orders: [semantic, exposure]}}
+    manifest["parent_map"] = {**MANIFEST["parent_map"], semantic: [orders], exposure: [orders]}
+    build_site(
+        Inputs(
+            manifest=manifest,
+            results={},
+            catalog=None,
+            pages_dir=None,
+            git_sha=None,
+            git_ref=None,
+            rendered_at=datetime.now(UTC),
+        ),
+        tmp_path / "site",
+    )
+    view = json.loads((tmp_path / "site" / "site.json").read_text())["views"]["models/orders/"]
+    # It has no page of its own, and neither has an exposure, which stays with the rest.
+    assert "graph-node layer-semantic_model" in view["graph_html"] and "layer-other" in view["graph_html"]
+    assert view["graph_groups"] == ["mart", "semantic_model", "other"]
 
 
 def test_graphs_are_colored_by_status_or_by_layer_as_the_reader_last_chose(app, served):

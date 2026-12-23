@@ -31,7 +31,6 @@ from duckbuild.docs.site import (
     folders,
     layer_rank,
     meta_label,
-    split_keys,
 )
 from duckbuild.web.context import Ctx, LoginRequired, NotFound, Operator, Public, Viewer
 
@@ -438,17 +437,18 @@ def docs_page(path: str, ctx: Public) -> Response:
         r = site.by_path.get(rest)
         trail = [(c["title"], base + c["path"]) for c in view.get("crumbs") or []]
         shown = env["docs_meta_keys"]
-        # A column's keys are columns of the table, each there only when a column of this resource sets it.
-        by_column = [dict(chosen_meta(c, shown)) for c in view.get("columns") or []]
+
+        def labeled(item: dict[str, Any]) -> list[tuple[str, Any]]:
+            return [(meta_label(k, site.data.get("spelled")), value) for k, value in chosen_meta(item, shown)]
+
         response = ctx.render(
             f"docs/{view['view']}.html",
             **common,
             r=r,
             v=view,
             trail=trail,
-            meta=[(meta_label(k), text) for k, text in chosen_meta(view, shown)],
-            column_meta=by_column,
-            column_keys=[(k, meta_label(k)) for k in split_keys(shown) if any(k in m for m in by_column)],
+            meta=labeled(view),
+            column_meta=[labeled(c) for c in view.get("columns") or []],
         )
     else:
         raise NotFound()

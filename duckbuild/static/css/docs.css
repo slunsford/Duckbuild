@@ -268,7 +268,6 @@ tr[data-filter-row]:not(:has(~ tr:not([hidden]))) > td { border-bottom: 0; }
   color: var(--text-faint);
 }
 .docs-name { font-size: 0.8em; color: var(--text-muted); }
-.docs-type { color: var(--text-muted); }
 .docs-summary { color: var(--text-muted); }
 
 
@@ -553,24 +552,46 @@ td.docs-prose p:last-child { margin-bottom: 0; }
   .docs-page .data-table { --label-column: 5.5rem; }
 }
 
-/* A test's name can be long (accepted_values lists every value), so its chip wraps inside the cell instead of
-   running past the card; a rounded box reads better than a pill once it's two lines. It wraps between words, and
-   breaks a word only when the word alone is wider than the cell: breaking anywhere would let the table size the
-   column to one letter. */
-.docs-columns td[data-label="Tests"] .status {
-  max-width: 100%;
-  margin: 0 0.25rem 0.25rem 0;
-  border-radius: 0.6rem;
-  white-space: normal;
-  overflow-wrap: break-word;
+/* A model's columns and its semantic model's parts, a card each: the name, type and tests, then the description and
+   meta the card's full width. */
+.docs-fields {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  > li {
+    min-width: 0;
+    padding: 0.85rem 1rem;
+    background: var(--surface-sunken);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+  :is(h3, h4) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+    margin: 0;
+    font-size: inherit;
+    code { overflow-wrap: anywhere; }
+    /* The badges stand a little apart from the name. */
+    > .status:nth-child(2), > .docs-name + .status { margin-left: 0.25rem; }
+  }
+  /* A test's name can be long (accepted_values lists every value), so its chip wraps instead of running past the
+     card; a rounded box reads better than a pill once it's two lines. */
+  .status { max-width: 100%; border-radius: 0.6rem; white-space: normal; overflow-wrap: anywhere; }
+  .docs-field-text { margin-top: 0.6rem; }
+  dl { margin: 0.75rem 0 0; }
+  dt { margin-bottom: 0.2rem; font-size: 0.8rem; font-weight: 550; color: var(--text-muted); }
+  dd { margin: 0; min-width: 0; + dt { margin-top: 0.75rem; } }
 }
 
 .docs-refresh { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
 .empty-state .docs-refresh { justify-content: center; }
 
-/* A project's meta keys, which can hold long lists of long names. */
-.docs-meta { min-width: 9rem; max-width: 20rem; }
-/* Long names wrap, so each item's lines sit close and hang in from its first, with more room between items. */
+/* A meta key's list. Long names wrap, so each item's lines sit close and hang in from its first, with more room between items. */
 .docs-meta-list {
   margin: 0;
   padding: 0;
@@ -580,11 +601,21 @@ td.docs-prose p:last-child { margin-bottom: 0; }
   /* Level with the row's other text, whose lines are taller. */
   &:first-child { margin-top: 0.1em; }
 }
-.docs-meta-list li + li, .docs-meta-more[open] .docs-meta-list { margin-top: 0.6rem; }
+.docs-meta-list > li + li, .docs-meta-more[open] > .docs-meta-list { margin-top: 0.6rem; }
 .docs-meta-more {
   margin-top: 0.6rem;
   summary { width: fit-content; color: var(--text-muted); cursor: pointer; }
 }
+/* A table or column: the code font alone, since a chip on every line of a list would be noise. */
+:is(dd, li, .docs-meta-group) > code.docs-meta-name { padding: 0; font-size: 0.9em; background: none; border: 0; }
+/* A source and its columns, say: the name, then its own list, closer together and set in under it. */
+.docs-meta-group { font-weight: 600; }
+.docs-meta-group ~ * { margin: 0.25rem 0 0 1rem; text-indent: 0; }
+/* An item in a list is set in already. */
+li > .docs-meta-group ~ * { margin-left: 0; }
+.docs-meta-group ~ .docs-meta-list > li + li,
+.docs-meta-group ~ .docs-meta-more[open] > .docs-meta-list { margin-top: 0.25rem; }
+.docs-meta-group ~ .docs-meta-more > .docs-meta-list > li + li { margin-top: 0.25rem; }
 .docs-meta-text {
   summary { cursor: pointer; }
   .docs-meta-less { display: none; color: var(--text-muted); }
@@ -596,13 +627,27 @@ td.docs-prose p:last-child { margin-bottom: 0; }
 .panel > .plain-list:last-child, .panel > .docs-prose:last-child,
 .docs-lineage-columns > div > :last-child { margin-bottom: 0; }
 
-/* The semantic model's entities, dimensions and measures line up as one table. */
+/* A very long description, folded by docs.js: its last lines fade out above the button. */
+.docs-folded {
+  max-height: 13rem;
+  overflow: hidden;
+  mask-image: linear-gradient(#000 calc(100% - 4rem), transparent);
+}
+.docs-unfold {
+  margin: 0.35rem 0 0;
+  padding: 0;
+  font: inherit;
+  color: var(--text-muted);
+  background: none;
+  border: 0;
+  cursor: pointer;
+  &:hover { color: var(--text); }
+  &:focus-visible { outline: 2px solid var(--accent-mark); outline-offset: 2px; border-radius: 3px; }
+}
+
 .docs-semantic {
-  h3 { margin: 1.5rem 0 0.25rem; }
-  h2 + h3, .docs-prose + h3 { margin-top: 0.75rem; }
-  .data-table { table-layout: fixed; }
-  th:nth-child(1) { width: 35%; }
-  th:nth-child(2) { width: 20%; }
+  div > h3 { margin: 1.5rem 0 0.6rem; }
+  h2 + div > h3 { margin-top: 0.75rem; }
 }
 
 /* Lineage graphs: drawn as SVG when the site is built, upstream on the left. A wide one scrolls inside its panel,
@@ -723,11 +768,13 @@ html:has(.docs-graph-full[open]) { overflow: hidden; }
 .status-ok { --swatch: var(--ok); }
 .status-warn { --swatch: var(--warn); }
 .status-danger { --swatch: var(--danger); }
-.layer-mart { --layer: var(--series-1); }
-.layer-metric { --layer: var(--series-7); }
-.layer-intermediate { --layer: var(--series-4); }
-.layer-staging { --layer: var(--series-3); }
+/* Along the flow of data the hues run in spectrum order, from orange to purple. */
 .layer-source { --layer: var(--series-2); }
+.layer-staging { --layer: var(--series-4); }
+.layer-intermediate { --layer: var(--series-3); }
+.layer-mart { --layer: light-dark(#12a5bf, #35c3db); }
+.layer-semantic_model { --layer: var(--series-1); }
+.layer-metric { --layer: var(--series-7); }
 .layer-seed { --layer: var(--series-5); }
 .layer-snapshot { --layer: var(--series-6); }
 .layer-other { --layer: var(--series-other); }

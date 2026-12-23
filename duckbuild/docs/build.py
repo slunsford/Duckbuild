@@ -30,8 +30,18 @@ KINDS = ("model", "source", "seed", "snapshot", "metric", "macro")
 LINEAGE_KINDS = ("model", "source", "seed", "snapshot")
 # A model's layer, from the top: what people should reach for first.
 LAYERS = ("mart", "intermediate", "staging")
-# What a graph colored by layer tells apart, in its legend's order: models by layer, everything else by kind.
-GRAPH_GROUPS = ("mart", "metric", "intermediate", "staging", "source", "seed", "snapshot", "other")
+# What a graph colored by layer tells apart, in its legend's order: first the way data flows, then the rest.
+GRAPH_GROUPS = (
+    "source",
+    "staging",
+    "intermediate",
+    "mart",
+    "semantic_model",
+    "metric",
+    "seed",
+    "snapshot",
+    "other",
+)
 LAYER_FOLDERS = {
     "marts": "mart",
     "mart": "mart",
@@ -165,8 +175,13 @@ def _safe_segment(name: str) -> str:
 
 # Words whose spelling the project's prose rarely settles: dbt is lowercase even at the start of a sentence, and
 # an acronym may only ever be written in a folder's name.
-KNOWN = "dbt ID IDs API URL SQL CSV JSON GA4 CRM ERP KPI KPIs ROI SKU UTM SEO PPC GL AR AP HR QA UI UX YTD MTD QTD B2B B2C"
+KNOWN = (
+    "dbt ID IDs UUID PK FK API URL URLs SQL CSV JSON XML HTML PDF ETL ELT PII PHI GDPR CCPA HIPAA SLA SLAs GA4 CRM ERP"
+    " KPI KPIs ROI SKU SKUs UTM SEO PPC GL AR AP HR QA UI UX YTD MTD QTD B2B B2C"
+)
 KNOWN_SPELLINGS = {w.lower(): w for w in KNOWN.split()}
+# Lowercase in a title, unless first or last.
+MINOR = {"a", "an", "and", "as", "at", "but", "by", "for", "in", "of", "on", "or", "the", "to", "vs"}
 WORD = re.compile(r"(?<![\w.])[A-Za-z][A-Za-z0-9]*(?![\w.])")
 
 
@@ -197,16 +212,26 @@ def spellings(manifest: dict[str, Any]) -> dict[str, str]:
     return found
 
 
+def title_case(words: list[str], spelled: dict[str, str] | None = None) -> str:
+    """Words from a name as a title. A word with capitals keeps them; an acronym, or a word the project spells its
+    own way (`spelled`, from `spellings`), is spelled that way."""
+    out = []
+    for i, w in enumerate(words):
+        lower = w.lower()
+        if w != lower:
+            out.append(w)
+        elif known := KNOWN_SPELLINGS.get(lower) or (spelled or {}).get(lower):
+            out.append(known)
+        else:
+            out.append(w if w in MINOR and 0 < i < len(words) - 1 else w.capitalize())
+    return " ".join(out)
+
+
 def folder_title(folder: str, spelled: dict[str, str] | None = None) -> str:
     """A folder's name as a heading: finance/job_cost is Finance / Job Cost, and a word the project spells its
     own way (`spelled`, from `spellings`) is spelled that way. A name with capitals is kept as it is."""
-
-    def word(w: str) -> str:
-        lower = w.lower()
-        return KNOWN_SPELLINGS.get(lower) or (spelled or {}).get(lower) or w.capitalize()
-
     return " / ".join(
-        part if part != part.lower() else " ".join(word(w) for w in re.split(r"[_\-\s]+", part) if w)
+        part if part != part.lower() else title_case([w for w in re.split(r"[_\-\s]+", part) if w], spelled)
         for part in folder.split("/")
     )
 
@@ -479,14 +504,40 @@ def status_class(status: str | None) -> str:
 
 def meta_of(item: dict[str, Any]) -> list[list[Any]]:
     """Everything a resource's or column's meta sets, as [key, value] pairs, for the site to show the keys its project
-    chose. A value is text, or a list of texts. Pairs and not a mapping, so a key's name never decides how site.py reads its value back."""
+    chose. A value is text, or a list whose items are texts or groups, each a [name, texts] pair. Pairs and not
+    mappings, so a key's name never decides how site.py reads its value back."""
     merged = {**(item.get("meta") or {}), **((item.get("config") or {}).get("meta") or {})}
     out: list[list[Any]] = []
     for key, value in merged.items():
-        shown = [t for v in value if (t := _meta_text(v))] if isinstance(value, list) else _meta_text(value)
+        shown = _meta_value(value)
         if shown:
             out.append([str(key), shown])
     return out
+
+
+def _meta_value(value: Any) -> str | list[Any]:
+    if _is_groups(value):
+        value = [value]
+    if not isinstance(value, list):
+        return _meta_text(value)
+    out: list[Any] = []
+    for v in value:
+        if _is_groups(v):
+            out += [[str(name), [t for i in items if (t := _meta_text(i))]] for name, items in v.items()]
+        elif text := _meta_text(v):
+            out.append(text)
+    return out
+
+
+def _is_groups(value: Any) -> bool:
+    """Whether a value is lists by name, such as the columns under each source: {shop.orders: [order_id, quantity]}."""
+    return (
+        isinstance(value, dict)
+        and bool(value)
+        and all(
+            isinstance(v, list) and not any(isinstance(i, dict | list) for i in v) for v in value.values()
+        )
+    )
 
 
 def _meta_text(value: Any) -> str:
@@ -636,7 +687,9 @@ def build_site(inputs: Inputs, out_dir: Path) -> Built:
         r = by_uid.get(uid)
         if not r:
             name = other_names.get(uid) or uid.split(".")[-1]
-            return graph.Box(uid, name, uid.split(".", 1)[0].replace("_", " "), column=column, group="other")
+            kind = uid.split(".", 1)[0]
+            group = kind if kind in GRAPH_GROUPS else "other"
+            return graph.Box(uid, name, kind.replace("_", " "), column=column, group=group)
         result = inputs.results.get(uid)
         return graph.Box(
             uid,
@@ -863,6 +916,7 @@ def build_site(inputs: Inputs, out_dir: Path) -> Built:
             for r in all_resources
         ],
         "tree": page_tree(pages, spelled),
+        "spelled": spelled,
         "views": views,
     }
     (out_dir / "site.json").write_text(json.dumps(data, separators=(",", ":"), default=str))

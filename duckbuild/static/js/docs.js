@@ -13,7 +13,13 @@
     const hint = filter.querySelector(".filter-box-hint");
     const rows = [...document.querySelectorAll("[data-filter-row]")];
     const groups = [...document.querySelectorAll("[data-filter-group]")].reverse(); // Inner groups first
-    const text = new Map(rows.map((row) => [row, row.textContent.toLowerCase().replace(/\s+/g, " ")]));
+    // What a row says, without the labels in it: "sources" would find every column with any.
+    const words = (row) => {
+      const copy = row.cloneNode(true);
+      for (const label of copy.querySelectorAll("dt")) label.remove();
+      return copy.textContent.toLowerCase().replace(/\s+/g, " ");
+    };
+    const text = new Map(rows.map((row) => [row, words(row)]));
     const apply = () => {
       const words = input.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
       let shown = 0;
@@ -53,6 +59,39 @@
       input.select();
     });
   }
+
+  // A very long description on a card folds to its first lines, with a button for the rest. One only a little longer
+  // than that is left whole, so there's always a good deal behind the button.
+  const FOLD_OVER = 1.5;
+  const fold = () => {
+    for (const text of document.querySelectorAll("[data-fold]")) {
+      text.classList.add("docs-folded");
+      if (text.scrollHeight <= text.clientHeight * FOLD_OVER) {
+        text.classList.remove("docs-folded");
+        continue;
+      }
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "docs-unfold";
+      const set = (folded) => {
+        text.classList.toggle("docs-folded", folded);
+        button.textContent = folded ? "Show more" : "Show less";
+        button.setAttribute("aria-expanded", String(!folded));
+      };
+      button.addEventListener("click", () => {
+        const folded = !text.classList.contains("docs-folded");
+        set(folded);
+        // Folding from the end of a long one would leave the reader somewhere further down the page.
+        if (folded) text.closest("li").scrollIntoView({ block: "nearest" });
+      });
+      // A link reached with Tab is never out of sight.
+      text.addEventListener("focusin", () => set(false));
+      set(true);
+      text.after(button);
+    }
+  };
+  if (document.readyState === "complete") fold();
+  else window.addEventListener("load", fold);
 
   // Coloring by status or layer: the checked button does the work in CSS; this remembers the choice for every graph.
   document.addEventListener("change", (event) => {

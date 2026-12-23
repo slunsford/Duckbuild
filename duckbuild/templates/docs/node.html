@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "docs/_docs.html" import item_header, site_title, result_chip, resource_link, meta_value with context %}
+{% from "docs/_docs.html" import item_header, site_title, result_chip, resource_link, field_card, meta_value with context %}
 {% from "_macros.html" import datetime %}
 {% from "docs/_docs.html" import filter_box, lineage_graph with context %}
 {% block title %}{{ r.title }} · {{ site_title() }}{% endblock %}
@@ -43,21 +43,11 @@
 <section class="panel" data-filter-group>
   <h2>Columns</h2>
   {% if v.columns %}
-  <table class="data-table docs-columns">
-    <thead><tr><th>Column</th><th>Type</th><th>Description</th>{% for _, label in column_keys %}<th>{{ label }}</th>{% endfor %}<th>Tests</th></tr></thead>
-    <tbody>
-      {%- for c in v.columns %}
-      {%- set own = column_meta[loop.index0] %}
-      <tr data-filter-row>
-        <td data-label="Column"><code>{{ c.name }}</code></td>
-        <td data-label="Type">{% if c.type %}<code class="docs-type">{{ c.type|lower }}</code>{% endif %}</td>
-        <td data-label="Description" class="docs-prose">{{ c.description_html }}</td>
-        {% for key, label in column_keys %}<td data-label="{{ label }}" class="docs-meta">{% if key in own %}{{ meta_value(own[key]) }}{% endif %}</td>{% endfor %}
-        <td data-label="Tests">{% for t in c.tests %}<span class="status status-{{ t.status|docs_status }}" title="{{ t.status or 'Not Run Yet' }}">{{ t.name }}</span> {% endfor %}</td>
-      </tr>
-      {%- endfor %}
-    </tbody>
-  </table>
+  <ul class="docs-fields">
+    {%- for c in v.columns %}
+    {{ field_card(c, c.type|lower if c.type, column_meta[loop.index0], code=True) }}
+    {%- endfor %}
+  </ul>
   {% else %}
   <p class="muted">No columns are documented, and no catalog has been generated yet.</p>
   {% endif %}
@@ -81,15 +71,11 @@
   {% for title, items in (("Entities", sm.entities), ("Dimensions", sm.dimensions), ("Measures", sm.measures)) if items %}
   <div data-filter-group>
   <h3>{{ title }}</h3>
-  {%- set second = "Aggregation" if title == "Measures" else "Type" %}
-  <table class="data-table">
-    <thead><tr><th>Name</th><th>{{ second }}</th><th>Description</th></tr></thead>
-    <tbody>
-      {%- for i in items %}
-      <tr data-filter-row><td data-label="Name">{{ i.label or i.name }}{% if i.label %} <code class="docs-name">{{ i.name }}</code>{% endif %}</td><td data-label="{{ second }}">{{ i.agg if title == "Measures" else i.type }}</td><td data-label="Description" class="docs-prose">{{ i.description_html }}</td></tr>
-      {%- endfor %}
-    </tbody>
-  </table>
+  <ul class="docs-fields">
+    {%- for i in items %}
+    {{ field_card(i, i.agg if title == "Measures" else i.type, heading="h4") }}
+    {%- endfor %}
+  </ul>
   </div>
   {% endfor %}
 </section>
