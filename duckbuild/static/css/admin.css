@@ -176,18 +176,20 @@
 }
 
 /* Settings › Updates */
-.update-version .details { margin-bottom: 1.25rem; }
+.update-section .details { margin-bottom: 1.25rem; }
+/* What a section's updates follow, under its status and buttons. */
 .update-settings {
-  h3 { margin: 2rem 0 0.35rem; font-size: 1rem; }
-  form > h3:first-child { margin-top: 1rem; }
-  h3 + .field-hint { margin-bottom: 0.25rem; }
-  /* Pickers side by side, each with its hint under it. */
+  margin-top: 1.5rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--border);
+}
+:is(.update-settings, .update-window) {
+  /* Fields side by side. */
   .inline-form { align-items: start; margin-top: 0.75rem; }
   .inline-form .field { flex-basis: 14rem; }
-  /* The time zone list is long; give it the room. */
-  .update-window .field:last-child { flex-basis: 16rem; }
-  .form-actions { margin-top: 1.75rem; }
 }
+/* The time zone list is long; give it the room. */
+.update-window .inline-form .field:last-child { flex-basis: 16rem; }
 .update-error { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* After the instance moves to a new host name: what's left to do, above each Settings page. */

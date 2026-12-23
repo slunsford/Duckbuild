@@ -142,7 +142,7 @@ def test_it_reports_what_it_runs_and_what_the_tag_points_to(up, sql, docker):
     assert updates.available(i)
 
 
-def test_notify_mode_tells_admins_once_per_image(up, sql, admin):
+def test_notify_mode_alerts_once_per_image(up, sql, admin):
     up.tick(NOON)
     up.tick(NOON + timedelta(minutes=10))
     alerts = sql.execute("select kind, subject from alerts").fetchall()
@@ -151,6 +151,79 @@ def test_notify_mode_tells_admins_once_per_image(up, sql, admin):
     ]
     assert sql.execute("select email from alert_deliveries").fetchone()["email"] == "ada@example.com"
     assert latest(sql) is None  # Told, not installed.
+
+
+def test_alerts_go_to_the_admins_picked(app, admin, up, sql):
+    from tests.test_runs_web import make_viewer
+
+    browser, _ = admin
+    make_viewer(app, browser, "admin")
+    operator = make_viewer(app, browser, "operator")
+    ids = {r["role"]: r["id"] for r in sql.execute("select id, role::text from users order by id desc")}
+    ada = sql.execute("select id from users where email = 'ada@example.com'").fetchone()["id"]
+    other = sql.execute("select id, email from users where role = 'admin' and id <> %s", (ada,)).fetchone()
+    # It starts with whoever set up the instance; another admin isn't added.
+    assert updates.recipients(sql) == ["ada@example.com"]
+    page = browser.get("/admin/updates").text
+    assert f'<option value="{other["id"]}">' in page
+    assert f'<option value="{ids["operator"]}">' not in page  # Only admins can be picked.
+
+    add = lambda who, user: who.post(  # noqa: E731
+        "/admin/updates/recipients", data={"user_id": user}, follow_redirects=False
+    )
+    assert add(browser, ids["operator"]).status_code == 404
+    assert add(operator, other["id"]).status_code == 403
+    assert add(browser, other["id"]).headers["location"] == "/admin/updates#notifications"
+    assert "Add a Recipient" not in browser.get("/admin/updates").text  # Everyone is on it.
+    assert operator.post(f"/admin/updates/recipients/{ada}/delete").status_code == 403
+    browser.post(f"/admin/updates/recipients/{ada}/delete")
+    up.tick(NOON)
+    assert [r["email"] for r in sql.execute("select email from alert_deliveries")] == [other["email"]]
+
+    # Someone who's no longer an active admin stops getting them.
+    sql.execute("update users set role = 'operator' where id = %s", (other["id"],))
+    assert updates.recipients(sql) == []
+
+
+def test_sending_alerts_cant_be_saved_without_recipients(admin, sql):
+    browser, _ = admin
+    sql.execute("update users set update_alerts = false")
+    auto = {"dbt_channel": "stable", "dbt_mode": "auto", "track": "main", "mode": "auto", "timezone": "UTC"}
+    for field in ("mode", "dbt_mode"):
+        refused = browser.post("/admin/updates", data={**auto, field: "notify"})
+        assert refused.status_code == 422
+        texts = re.findall(r'data-needs-recipients="notify" (hidden)?', refused.text)
+        assert texts == (["", "hidden"] if field == "mode" else ["hidden", ""])
+    assert updates.track(instance(sql)) == "stable"  # Nothing was saved.
+    assert browser.post("/admin/updates", data=auto).status_code == 200
+    ada = sql.execute("select id from users where email = 'ada@example.com'").fetchone()["id"]
+    browser.post("/admin/updates/recipients", data={"user_id": ada})
+    assert browser.post("/admin/updates", data={**auto, "mode": "notify"}).status_code == 200
+
+
+def test_no_alert_without_recipients(up, sql, admin):
+    sql.execute("update users set update_alerts = false")
+    up.tick(NOON)
+    assert updates.available(instance(sql))
+    assert sql.execute("select count(*) as n from alerts").fetchone()["n"] == 0
+
+
+def test_an_older_instance_starts_with_its_first_active_admin(sql):
+    """Migration 0114's own update, on a database that had people before it."""
+    migration = next(f for f in db._migration_files() if f.name.startswith("0114"))
+    for email, role, disabled in (
+        ("gone@example.com", "admin", True),
+        ("viewer@example.com", "viewer", False),
+        ("First@example.com", "admin", False),
+        ("second@example.com", "admin", False),
+    ):
+        sql.execute(
+            "insert into users (email, display_name, role, webauthn_id, disabled_at)"
+            " values (%s, 'X', %s, %s, case when %s then now() end)",
+            (email, role, os.urandom(16), disabled),
+        )
+    sql.execute("update users " + migration.read_text().split("update users ")[1])
+    assert updates.recipients(sql) == ["first@example.com"]
 
 
 def test_checks_wait_five_minutes_unless_asked(up, sql, docker):
@@ -528,15 +601,26 @@ def test_the_updates_page_shows_an_available_update_and_starts_it(admin, sql, up
 def test_the_page_follows_a_check_or_install_until_it_settles(admin, sql):
     browser, _ = admin
     sql.execute("update instance set dbt_version = '2.0.0'")
-    polls = lambda: re.findall(r'hx-select="#(\w+)"', browser.get("/admin/updates").text)  # noqa: E731
+    polls = lambda: re.findall(r'hx-select="#([\w-]+)"', browser.get("/admin/updates").text)  # noqa: E731
     assert polls() == []
     browser.post("/admin/updates/check")
     browser.post("/admin/updates/dbt/check")
-    assert polls() == ["version", "dbt", "history"]
+    assert polls() == ["version-status", "dbt-status", "history"]
     sql.execute("update instance set update_check_requested_at = null, dbt_check_requested_at = null")
     assert polls() == []
     sql.execute("update instance set dbt_install_requested_at = now()")
-    assert polls() == ["dbt"]
+    assert polls() == ["dbt-status"]
+
+
+def test_a_poll_leaves_the_settings_alone(admin, sql):
+    """Settings sit beside the status that polls, not in it, so a poll never undoes a change not saved yet."""
+    browser, _ = admin
+    browser.post("/admin/updates/check-all")
+    page = browser.get("/admin/updates").text
+    for status, setting in (("version-status", "track"), ("dbt-status", "dbt_channel")):
+        polled = page.split(f'<div id="{status}"')[1].split('<div class="update-settings">')[0]
+        assert polled.count("<div") + 1 == polled.count("</div>")
+        assert f'<select id="{setting}"' in page.split(f'<div id="{status}"')[1].split("</section>")[0]
 
 
 def test_the_page_reloads_once_an_update_it_follows_is_installed(admin, sql, up, docker):

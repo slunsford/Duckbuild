@@ -13,7 +13,7 @@ from duckbuild.db import Conn
 
 MODES = {
     "off": "Off",
-    "notify": "Tell Admins",
+    "notify": "Send an Alert",
     "auto": "Install Automatically",
 }
 TRACKS = {
@@ -90,6 +90,8 @@ def save_settings(conn: Conn, instance: dict[str, Any], form: dict[str, str]) ->
         errors["dbt_channel"] = "Choose a release channel."
     if dbt_mode not in dbt_versions.MODES:
         errors["dbt_mode"] = "Choose how new dbt versions are installed."
+    if "notify" in (mode, dbt_mode) and not recipients(conn):
+        errors["recipients"] = "Add a recipient first."  # The page says so under the choice itself.
     times: list[time | None] = [instance["update_window_start"], instance["update_window_end"]]
     timezone = instance["update_timezone"]
     if "auto" in (mode, dbt_mode):
@@ -186,15 +188,29 @@ def running_runs(conn: Conn) -> int:
     return row["n"]
 
 
-# Alerts, to every admin
+# Alerts, to the recipients chosen on the page
 
 
-def admin_emails(conn: Conn) -> list[str]:
-    rows = conn.execute(
-        "select lower(email) as email from users where kind = 'person' and role = 'admin' and disabled_at is null"
-        " order by 1"
+def alert_admins(conn: Conn) -> list[dict[str, Any]]:
+    """Every active admin, and whether they were picked to get update alerts."""
+    return conn.execute(
+        "select id, display_name, lower(email) as email, update_alerts from users"
+        " where kind = 'person' and role = 'admin' and disabled_at is null order by lower(display_name), id"
     ).fetchall()
-    return [r["email"] for r in rows]
+
+
+def recipients(conn: Conn) -> list[str]:
+    return [a["email"] for a in alert_admins(conn) if a["update_alerts"]]
+
+
+def set_recipient(conn: Conn, user_id: int, on: bool) -> str | None:
+    """Pick an admin to get update alerts, or stop them. Returns their email address, or None if they aren't one."""
+    row = conn.execute(
+        "update users set update_alerts = %s where id = %s and kind = 'person' and role = 'admin'"
+        " and disabled_at is null returning email",
+        (on, user_id),
+    ).fetchone()
+    return row["email"] if row else None
 
 
 def _message(
@@ -220,7 +236,7 @@ def _message(
 def alert_available(conn: Conn, base_url: str, instance: dict[str, Any]) -> int | None:
     from duckbuild import alerts
 
-    to = admin_emails(conn)
+    to = recipients(conn)
     if not to:
         return None
     version = instance["update_available_version"]
@@ -240,7 +256,7 @@ def alert_available(conn: Conn, base_url: str, instance: dict[str, Any]) -> int 
 def alert_failed(conn: Conn, base_url: str, update: dict[str, Any]) -> int | None:
     from duckbuild import alerts
 
-    to = admin_emails(conn)
+    to = recipients(conn)
     if not to:
         return None
     rolled_back = update["status"] == "rolled_back"

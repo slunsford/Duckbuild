@@ -1,7 +1,8 @@
 // A floating bar, "You have unsaved changes", for forms that edit saved settings: <form data-save-bar="(the address of
 // the form's page)">. It shows while the form's values differ from the saved ones, and goes when they're put back.
 // Save sends the form and Discard fetches the saved settings again, both in place: the page stays where it is. Without
-// script the forms have a plain Save button.
+// script the forms have a plain Save button. A form of its own inside [data-in-place], such as one that adds to a list
+// beside those settings, is sent in place too, so it keeps changes that aren't saved yet.
 (() => {
   const page = document.querySelector(".has-sidebar main.page");
   if (!page) return;
@@ -84,6 +85,7 @@
         .querySelector(refused ? ".has-error, .field-error, .form-error" : ".reconcile-prompt")
         ?.scrollIntoView({ block: "center" });
     } catch {
+      if (!saved.has(form)) return form.submit(); // The bar isn't about this one: send it as a plain form.
       message.textContent = options ? "Couldn't save. Try again." : "Couldn't load the saved settings. Try again.";
     } finally {
       form.inert = bar.inert = false;
@@ -92,7 +94,7 @@
 
   document.addEventListener("submit", (event) => {
     const form = event.target;
-    if (!saved.has(form) || event.defaultPrevented) return;
+    if (event.defaultPrevented || !(saved.has(form) || form.closest("[data-in-place]"))) return;
     event.preventDefault();
     load(form, form.action, { method: "POST", body: new URLSearchParams(new FormData(form)) });
   });

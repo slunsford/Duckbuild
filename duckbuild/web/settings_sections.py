@@ -39,7 +39,7 @@ SETTINGS_SECTIONS = [
         "/admin/updates",
         "Updates",
         "fa-solid fa-arrows-rotate",
-        "update upgrade version release install dbt automatic channel stable main",
+        "update upgrade version release install dbt automatic channel stable main notifications alerts recipients",
     ),
     ("/admin/audit", "Audit Log", "fa-solid fa-clock-rotate-left", "history changes who"),
 ]

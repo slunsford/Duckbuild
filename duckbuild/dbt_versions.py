@@ -13,14 +13,9 @@ CHANNELS = {
     "latest": "Latest",
     "extended": "Extended",
 }
-CHANNEL_HINTS = {
-    "stable": "Releases dbt Labs recommends.",
-    "latest": "Every release, as soon as it's out.",
-    "extended": "Releases supported for longer, which move less often.",
-}
 MODES = {
     "off": "Off",
-    "notify": "Tell Admins",
+    "notify": "Send an Alert",
     "auto": "Install Automatically",
 }
 VERSION = re.compile(r"^\d+\.\d+\.\d+[0-9A-Za-z.+-]*$")

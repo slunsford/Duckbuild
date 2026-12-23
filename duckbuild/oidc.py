@@ -34,7 +34,7 @@ from cryptography.x509.oid import NameOID
 from jwt.algorithms import RSAAlgorithm
 from nacl.exceptions import CryptoError
 
-from duckbuild import audit, branding, sealing
+from duckbuild import audit, branding, sealing, updates
 from duckbuild.db import Conn
 
 log = logging.getLogger(__name__)
@@ -692,6 +692,7 @@ def finish_setup(conn: Conn, login: dict[str, Any], identity: Identity) -> int:
     )
     conn.execute("delete from oidc_keys where id < %s", (login["key_id"],))
     conn.execute("update instance set setup_done_at = now(), setup_code_hash = null, sign_in_method = 'oidc'")
+    updates.set_recipient(conn, row["id"], True)
     audit.record(conn, row["id"], "user.setup", "user", row["id"], {"role": "admin", "sign_in": "oidc"})
     return row["id"]
 

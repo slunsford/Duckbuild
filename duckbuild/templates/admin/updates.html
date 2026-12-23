@@ -1,10 +1,10 @@
 {% extends "base.html" %}
-{% from "_macros.html" import datetime, timezone_select %}
+{% from "_macros.html" import confirm_button, datetime, timezone_select %}
 {% block title %}Updates{% endblock %}
 {% block content %}
 {% include "admin/_settings_header.html" %}
 {% set i = updates_instance %}
-{# While the updater or worker has a request to answer, a section polls itself, so its buttons and facts follow along without a reload. While Duckbuild restarts the polls fail, and they carry on until it's back. The version's polls name the update in progress, and the page reloads once it's installed, to pick up the new version's styles and scripts. #}
+{# While the updater or worker has a request to answer, a section's status polls itself, so its buttons and facts follow along without a reload. The settings under it are left out of that, so a poll never undoes a change that isn't saved yet. While Duckbuild restarts the polls fail, and they carry on until it's back. The version's polls name the update in progress, and the page reloads once it's installed, to pick up the new version's styles and scripts. #}
 {% set version_busy = i.update_check_requested_at or i.update_install_requested_at or active %}
 {% set dbt = namespace(busy=i.dbt_check_requested_at or i.dbt_install_requested_at or not i.dbt_version) %}
 {% for version in dbt_pinned %}{% set d = dbt_installs.get(version) %}{% if not d or d.status not in ("installed", "failed") %}{% set dbt.busy = True %}{% endif %}{% endfor %}
@@ -12,136 +12,180 @@
 {% macro build(version) %}{% set name, dot, sha = (version or "unknown").partition(" · ") %}{{ name }}{% if sha %} · <code>{{ sha }}</code>{% endif %}{% endmacro %}
 {% macro poll(id, busy, update=None) %}{% if busy %}hx-get="/admin/updates{% if update %}?installing={{ update.id }}{% endif %}" hx-trigger="every 3s" hx-select="#{{ id }}" hx-target="this" hx-swap="morph"{% endif %}{% endmacro %}
 
-<section class="panel update-version" id="version" {{ poll("version", version_busy, active) }}>
+{% set picked = alert_admins|selectattr("update_alerts")|list %}
+{# Alerts need someone to go to: the text under the choice, and what stops the form being saved, is kept up by forms.js. #}
+{% macro picker(name, label, choices) -%}
+<div class="field {% if errors.get(name) %}has-error{% endif %}">
+  <label for="{{ name }}">{{ label }}</label>
+  <select id="{{ name }}" name="{{ name }}">
+    {% for value, text in choices.items() %}<option value="{{ value }}" {% if form.get(name) == value %}selected{% endif %}>{{ text }}</option>{% endfor %}
+  </select>
+  {% if errors.get(name) %}<p class="field-error">{{ errors[name] }}</p>{% endif %}
+  {% if "notify" in choices %}<p class="field-error" data-needs-recipients="notify" {% if picked or form.get(name) != "notify" %}hidden{% endif %}>Add a recipient under <a href="#notifications">Notifications</a> first.</p>{% endif %}
+</div>
+{%- endmacro %}
+
+{# One form around the sections, since the update window applies to both Duckbuild's settings and dbt's. The buttons in
+   it belong to forms of their own, below it. #}
+<form method="post" action="/admin/updates" data-save-bar="/admin/updates" autocomplete="off">
+<section class="panel update-section" id="version">
   <h2>Version</h2>
-  <dl class="details">
-    <dt>Running</dt>
-    <dd>{% if running or i.update_running_version %}Duckbuild {{ build(running or i.update_running_version) }}{% else %}A development build of Duckbuild{% endif %}</dd>
-    {% if i.update_image %}
-    <dt>Image</dt>
-    <dd><code>{{ i.update_image }}</code></dd>
+  <div id="version-status" {{ poll("version-status", version_busy, active) }}>
+    <dl class="details">
+      <dt>Running</dt>
+      <dd>{% if running or i.update_running_version %}Duckbuild {{ build(running or i.update_running_version) }}{% else %}A development build of Duckbuild{% endif %}</dd>
+      {% if i.update_image %}
+      <dt>Image</dt>
+      <dd><code>{{ i.update_image }}</code></dd>
+      {% endif %}
+      <dt>Updater</dt>
+      <dd>
+        {% if updater_running %}<span class="status status-ok">Running</span>
+        {% elif i.updater_seen_at %}<span class="status status-warn">Stopped</span> <span class="muted">Last seen {{ datetime(i.updater_seen_at) }}</span>
+        {% else %}<span class="status status-warn">Not Running</span>{% endif %}
+      </dd>
+      {% if i.update_checked_at %}
+      <dt>Checked</dt>
+      <dd>{{ datetime(i.update_checked_at) }}</dd>
+      {% endif %}
+      {% if i.update_target %}
+      <dt>Following</dt>
+      <dd><code>{{ i.update_target }}</code>{% if i.update_stable_is_main %} <span class="muted">No release yet: following main</span>{% endif %}</dd>
+      {% endif %}
+      {% if available %}
+      <dt>Available</dt>
+      <dd><span class="status status-type"><span>Duckbuild {{ build(i.update_available_version) }}</span></span></dd>
+      {% elif i.update_checked_at and not i.update_check_error %}
+      <dt>Available</dt>
+      <dd>Up to date</dd>
+      {% endif %}
+    </dl>
+    {% if not updater_running %}
+    <p class="muted">The updater service in <code>compose.yaml</code> checks for and installs updates. Without it, update by running <code>docker compose pull</code> and <code>docker compose up -d</code> on the host.</p>
     {% endif %}
-    <dt>Updater</dt>
-    <dd>
-      {% if updater_running %}<span class="status status-ok">Running</span>
-      {% elif i.updater_seen_at %}<span class="status status-warn">Stopped</span> <span class="muted">Last seen {{ datetime(i.updater_seen_at) }}</span>
-      {% else %}<span class="status status-warn">Not Running</span>{% endif %}
-    </dd>
-    {% if i.update_checked_at %}
-    <dt>Checked</dt>
-    <dd>{{ datetime(i.update_checked_at) }}</dd>
-    {% endif %}
-    {% if i.update_target %}
-    <dt>Following</dt>
-    <dd><code>{{ i.update_target }}</code>{% if i.update_stable_is_main %} <span class="muted">No release yet: following main</span>{% endif %}</dd>
-    {% endif %}
-    {% if available %}
-    <dt>Available</dt>
-    <dd><span class="status status-type"><span>Duckbuild {{ build(i.update_available_version) }}</span></span></dd>
-    {% elif i.update_checked_at and not i.update_check_error %}
-    <dt>Available</dt>
-    <dd>Up to date</dd>
-    {% endif %}
-  </dl>
-  {% if not updater_running %}
-  <p class="muted">The updater service in <code>compose.yaml</code> checks for and installs updates. Without it, update by running <code>docker compose pull</code> and <code>docker compose up -d</code> on the host.</p>
-  {% endif %}
-  {% if i.update_check_error %}<p class="form-error" role="alert">{{ i.update_check_error }}</p>{% endif %}
-  {% if available and i.update_blocked %}<p class="form-error" role="alert">{{ i.update_blocked }}</p>{% endif %}
+    {% if i.update_check_error %}<p class="form-error" role="alert">{{ i.update_check_error }}</p>{% endif %}
+    {% if available and i.update_blocked %}<p class="form-error" role="alert">{{ i.update_blocked }}</p>{% endif %}
 
-  {% if active %}
-  <p class="flash" role="status"><span>
-    {% if active.status == "waiting" %}Updating to {{ build(active.to_version) }} once {{ waiting_on }} running run{{ "" if waiting_on == 1 else "s" }} finish{{ "es" if waiting_on == 1 else "" }}. New runs wait until then.
-    {% elif active.status == "installing" %}Installing {{ build(active.to_version) }}. The app restarts on its own, and may be unreachable for a minute.
-    {% else %}{{ build(active.to_version) }} didn't start properly, so {{ build(active.from_version) }} is going back on.{% endif %}
-  </span></p>
-  {% if active.status == "waiting" %}
-  <form method="post" action="/admin/updates/cancel"><button class="button">Cancel Update</button></form>
-  {% endif %}
-  {% elif updater_running %}
-  <div class="form-actions">
-    {% if available and not i.update_blocked %}
-    <form method="post" action="/admin/updates/install"><button class="button button-primary" {% if i.update_install_requested_at %}disabled{% endif %}>{% if i.update_install_requested_at %}Starting…{% else %}<span>Install {{ build(i.update_available_version) }}</span>{% endif %}</button></form>
+    {% if active %}
+    <p class="flash" role="status"><span>
+      {% if active.status == "waiting" %}Updating to {{ build(active.to_version) }} once {{ waiting_on }} running run{{ "" if waiting_on == 1 else "s" }} finish{{ "es" if waiting_on == 1 else "" }}. New runs wait until then.
+      {% elif active.status == "installing" %}Installing {{ build(active.to_version) }}. The app restarts on its own, and may be unreachable for a minute.
+      {% else %}{{ build(active.to_version) }} didn't start properly, so {{ build(active.from_version) }} is going back on.{% endif %}
+    </span></p>
+    {% if active.status == "waiting" %}
+    <button form="update-cancel" class="button">Cancel Update</button>
     {% endif %}
-    <form method="post" action="/admin/updates/check"><button class="button" {% if i.update_check_requested_at %}disabled{% endif %}><i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i>{% if i.update_check_requested_at %}Checking…{% else %}Check Now{% endif %}</button></form>
-  </div>
-  {% endif %}
-</section>
-
-<section class="panel update-version" id="dbt" {{ poll("dbt", dbt.busy) }}>
-  <h2>dbt</h2>
-  <dl class="details">
-    <dt>In Use</dt>
-    <dd>{% if i.dbt_version %}dbt {{ i.dbt_version }}{% set d = dbt_installs.get(i.dbt_version) %}{% if d and d.duckdb_version %} <span class="muted">· DuckDB {{ d.duckdb_version }}</span>{% endif %}{% else %}<span class="status status-warn">Not Installed Yet</span> <span class="muted">The worker installs it when it starts.</span>{% endif %}</dd>
-    {% if i.dbt_checked_at %}
-    <dt>{{ dbt_channels[i.dbt_channel] }} Channel</dt>
-    <dd>{% if dbt_available %}<span class="status status-type">dbt {{ i.dbt_available }}</span>{% elif i.dbt_available %}Up to date{% else %}—{% endif %} <span class="muted">· Checked {{ datetime(i.dbt_checked_at) }}</span></dd>
-    {% endif %}
-    {% if dbt_pinned %}
-    <dt>Pinned</dt>
-    <dd><ul class="plain-list">{% for version, envs in dbt_pinned.items() %}{% set d = dbt_installs.get(version) %}<li>dbt {{ version }} <span class="muted">· {{ envs|join(", ") }}</span>{% if d and d.status == "failed" %} <span class="status status-danger">Couldn't Install</span>{% elif not d or d.status != "installed" %} <span class="status status-warn">Installing</span>{% endif %}</li>{% endfor %}</ul></dd>
-    {% endif %}
-  </dl>
-  {% if i.dbt_check_error %}<p class="form-error" role="alert">{{ i.dbt_check_error }}</p>{% endif %}
-  {% if dbt_available and i.dbt_blocked %}<p class="form-error" role="alert">{{ i.dbt_blocked }}</p>{% endif %}
-  <div class="form-actions">
-    {% if dbt_available and not i.dbt_blocked and i.dbt_version %}
-    <form method="post" action="/admin/updates/dbt/install"><button class="button button-primary" {% if i.dbt_install_requested_at %}disabled{% endif %}>{% if i.dbt_install_requested_at %}Installing…{% else %}Install dbt {{ i.dbt_available }}{% endif %}</button></form>
-    {% endif %}
-    <form method="post" action="/admin/updates/dbt/check"><button class="button" {% if i.dbt_check_requested_at %}disabled{% endif %}><i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i>{% if i.dbt_check_requested_at %}Checking…{% else %}Check Now{% endif %}</button></form>
-  </div>
-</section>
-
-<section class="panel update-settings">
-  <h2>Settings</h2>
-  <form method="post" action="/admin/updates" data-save-bar="/admin/updates" autocomplete="off">
-    {% macro picker(name, label, choices, hint=None) -%}
-    <div class="field {% if errors.get(name) %}has-error{% endif %}">
-      <label for="{{ name }}">{{ label }}</label>
-      <select id="{{ name }}" name="{{ name }}">
-        {% for value, text in choices.items() %}<option value="{{ value }}" {% if form.get(name) == value %}selected{% endif %}>{{ text }}</option>{% endfor %}
-      </select>
-      {% if errors.get(name) %}<p class="field-error">{{ errors[name] }}</p>{% elif hint %}<p class="field-hint">{{ hint }}</p>{% endif %}
+    {% elif updater_running %}
+    <div class="form-actions">
+      {% if available and not i.update_blocked %}
+      <button form="update-install" class="button button-primary" {% if i.update_install_requested_at %}disabled{% endif %}>{% if i.update_install_requested_at %}Starting…{% else %}<span>Install {{ build(i.update_available_version) }}</span>{% endif %}</button>
+      {% endif %}
+      <button form="update-check" class="button" {% if i.update_check_requested_at %}disabled{% endif %}><i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i>{% if i.update_check_requested_at %}Checking…{% else %}Check Now{% endif %}</button>
     </div>
-    {%- endmacro %}
-    <h3>Duckbuild</h3>
+    {% endif %}
+  </div>
+  <div class="update-settings">
     <p class="field-hint">Waits for running runs, and backs up Postgres first.</p>
     <div class="inline-form">
-      {{ picker("track", "Track", tracks, "Releases follow main until the repository has one.") }}
-      {{ picker("mode", "New Versions", modes, "Tell Admins sends each new version as an alert.") }}
+      {{ picker("track", "Track", tracks) }}
+      {{ picker("mode", "New Versions", modes) }}
     </div>
-    <h3>dbt</h3>
+  </div>
+</section>
+
+<section class="panel update-section" id="dbt">
+  <h2>dbt</h2>
+  <div id="dbt-status" {{ poll("dbt-status", dbt.busy) }}>
+    <dl class="details">
+      <dt>In Use</dt>
+      <dd>{% if i.dbt_version %}dbt {{ i.dbt_version }}{% set d = dbt_installs.get(i.dbt_version) %}{% if d and d.duckdb_version %} <span class="muted">· DuckDB {{ d.duckdb_version }}</span>{% endif %}{% else %}<span class="status status-warn">Not Installed Yet</span> <span class="muted">The worker installs it when it starts.</span>{% endif %}</dd>
+      {% if i.dbt_checked_at %}
+      <dt>{{ dbt_channels[i.dbt_channel] }} Channel</dt>
+      <dd>{% if dbt_available %}<span class="status status-type">dbt {{ i.dbt_available }}</span>{% elif i.dbt_available %}Up to date{% else %}—{% endif %} <span class="muted">· Checked {{ datetime(i.dbt_checked_at) }}</span></dd>
+      {% endif %}
+      {% if dbt_pinned %}
+      <dt>Pinned</dt>
+      <dd><ul class="plain-list">{% for version, envs in dbt_pinned.items() %}{% set d = dbt_installs.get(version) %}<li>dbt {{ version }} <span class="muted">· {{ envs|join(", ") }}</span>{% if d and d.status == "failed" %} <span class="status status-danger">Couldn't Install</span>{% elif not d or d.status != "installed" %} <span class="status status-warn">Installing</span>{% endif %}</li>{% endfor %}</ul></dd>
+      {% endif %}
+    </dl>
+    {% if i.dbt_check_error %}<p class="form-error" role="alert">{{ i.dbt_check_error }}</p>{% endif %}
+    {% if dbt_available and i.dbt_blocked %}<p class="form-error" role="alert">{{ i.dbt_blocked }}</p>{% endif %}
+    <div class="form-actions">
+      {% if dbt_available and not i.dbt_blocked and i.dbt_version %}
+      <button form="dbt-install" class="button button-primary" {% if i.dbt_install_requested_at %}disabled{% endif %}>{% if i.dbt_install_requested_at %}Installing…{% else %}Install dbt {{ i.dbt_available }}{% endif %}</button>
+      {% endif %}
+      <button form="dbt-check" class="button" {% if i.dbt_check_requested_at %}disabled{% endif %}><i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i>{% if i.dbt_check_requested_at %}Checking…{% else %}Check Now{% endif %}</button>
+    </div>
+  </div>
+  <div class="update-settings">
     <p class="field-hint">For every environment that doesn't pin a version.</p>
     <div class="inline-form">
-      {{ picker("dbt_channel", "Release Channel", dbt_channels, "Stable is what dbt Labs recommends, Latest every release, and Extended releases supported for longer.") }}
-      {{ picker("dbt_mode", "New Versions", dbt_modes, "Off keeps every environment on the dbt it runs now.") }}
+      {{ picker("dbt_channel", "Release Channel", dbt_channels) }}
+      {{ picker("dbt_mode", "New Versions", dbt_modes) }}
     </div>
+  </div>
+</section>
 
-    {% set auto_off = form.mode != "auto" and form.dbt_mode != "auto" %}
-    {% set when_auto = 'data-enabled-when="mode:auto|dbt_mode:auto"' ~ (" disabled" if auto_off else "") %}
-    <h3 id="window-label">Update Window</h3>
-    <p class="field-hint">Leave empty for any time.</p>
-    <div class="update-window" role="group" aria-labelledby="window-label">
-      <div class="inline-form">
-        <div class="field {% if errors.window_start %}has-error{% endif %} {% if auto_off %}is-disabled{% endif %}">
-          <label for="window_start">From</label>
-          <input id="window_start" name="window_start" type="time" value="{{ form.window_start }}" {{ when_auto|safe }}>
-          {% if errors.window_start %}<p class="field-error">{{ errors.window_start }}</p>{% endif %}
-        </div>
-        <div class="field {% if errors.window_end %}has-error{% endif %} {% if auto_off %}is-disabled{% endif %}">
-          <label for="window_end">Until</label>
-          <input id="window_end" name="window_end" type="time" value="{{ form.window_end }}" {{ when_auto|safe }}>
-          {% if errors.window_end %}<p class="field-error">{{ errors.window_end }}</p>{% endif %}
-        </div>
-        <div class="field {% if errors.timezone %}has-error{% endif %} {% if auto_off %}is-disabled{% endif %}">
-          <label for="update-timezone">Time Zone</label>
-          {{ timezone_select("update-timezone", "timezone", timezones, form.timezone, when_auto) }}
-          {% if errors.timezone %}<p class="field-error">{{ errors.timezone }}</p>{% endif %}
-        </div>
+<section class="panel">
+  {% set auto_off = form.mode != "auto" and form.dbt_mode != "auto" %}
+  {% set when_auto = 'data-enabled-when="mode:auto|dbt_mode:auto"' ~ (" disabled" if auto_off else "") %}
+  <h2 id="window-label">Update Window</h2>
+  <p class="field-hint">Leave empty for any time.</p>
+  <div class="update-window" role="group" aria-labelledby="window-label">
+    <div class="inline-form">
+      <div class="field {% if errors.window_start %}has-error{% endif %} {% if auto_off %}is-disabled{% endif %}">
+        <label for="window_start">From</label>
+        <input id="window_start" name="window_start" type="time" value="{{ form.window_start }}" {{ when_auto|safe }}>
+        {% if errors.window_start %}<p class="field-error">{{ errors.window_start }}</p>{% endif %}
+      </div>
+      <div class="field {% if errors.window_end %}has-error{% endif %} {% if auto_off %}is-disabled{% endif %}">
+        <label for="window_end">Until</label>
+        <input id="window_end" name="window_end" type="time" value="{{ form.window_end }}" {{ when_auto|safe }}>
+        {% if errors.window_end %}<p class="field-error">{{ errors.window_end }}</p>{% endif %}
+      </div>
+      <div class="field {% if errors.timezone %}has-error{% endif %} {% if auto_off %}is-disabled{% endif %}">
+        <label for="update-timezone">Time Zone</label>
+        {{ timezone_select("update-timezone", "timezone", timezones, form.timezone, when_auto) }}
+        {% if errors.timezone %}<p class="field-error">{{ errors.timezone }}</p>{% endif %}
       </div>
     </div>
-    <noscript><div class="form-actions"><button class="button button-primary">Save</button></div></noscript>
-  </form>
+  </div>
+</section>
+<noscript><div class="form-actions"><button class="button button-primary">Save</button></div></noscript>
+</form>
+<form method="post" action="/admin/updates/check" id="update-check"></form>
+<form method="post" action="/admin/updates/install" id="update-install"></form>
+<form method="post" action="/admin/updates/cancel" id="update-cancel"></form>
+<form method="post" action="/admin/updates/dbt/check" id="dbt-check"></form>
+<form method="post" action="/admin/updates/dbt/install" id="dbt-install"></form>
+
+{% set others = alert_admins|rejectattr("update_alerts")|list %}
+{# In place, so picking a recipient keeps the settings not saved yet. #}
+<section class="panel" id="notifications" data-in-place>
+  <h2>Notifications</h2>
+  {% if picked %}
+  <ul class="plain-list" data-recipients>
+    {% for a in picked %}
+    <li>{{ a.display_name }} <span class="muted">{{ a.email }}</span> {{ confirm_button("/admin/updates/recipients/" ~ a.id ~ "/delete", "Remove", form_class="inline") }}</li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">No recipients.</p>
+  {% endif %}
+  {% if others %}
+  <details class="add-item">
+    <summary class="button"><i class="fa-solid fa-plus" aria-hidden="true"></i>Add a Recipient</summary>
+    <form class="inline-form" method="post" action="/admin/updates/recipients">
+      <div class="field field-wide">
+        <label for="recipient">Admin</label>
+        <select id="recipient" name="user_id">
+          {% for a in others %}<option value="{{ a.id }}">{{ a.display_name }} ({{ a.email }})</option>{% endfor %}
+        </select>
+      </div>
+      <div class="form-actions"><button class="button button-primary">Add Recipient</button><button type="button" class="button" data-close-details>Cancel</button></div>
+    </form>
+  </details>
+  {% endif %}
 </section>
 
 <section class="panel" id="history" {{ poll("history", version_busy) }}>

@@ -8,7 +8,19 @@ from typing import Annotated
 from fastapi import APIRouter, Form, Request, UploadFile
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
-from duckbuild import audit, auth, branding, entra, oauth, oidc, passkeys, personal_tokens, push, tokens
+from duckbuild import (
+    audit,
+    auth,
+    branding,
+    entra,
+    oauth,
+    oidc,
+    passkeys,
+    personal_tokens,
+    push,
+    tokens,
+    updates,
+)
 from duckbuild.passkeys import CEREMONY_COOKIE, PasskeyError
 from duckbuild.web import routes_local
 from duckbuild.web.context import Ctx, NotFound, Operator, Public, Viewer
@@ -244,6 +256,8 @@ async def register_passkey(request: Request, ctx: Public) -> Response:
         (email, context["display_name"], role, webauthn_id),
     ).fetchone()
     assert user is not None
+    if invite is None:
+        updates.set_recipient(ctx.conn, user["id"], True)
     passkeys.save_passkey(ctx.conn, ctx.settings, user["id"], verified, transports)
     audit.record(ctx.conn, user["id"], f"user.{ceremony['purpose']}", "user", user["id"], {"role": role})
 

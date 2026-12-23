@@ -382,6 +382,7 @@ def test_a_new_instance_set_up_with_single_sign_on_only(app, sql, provider):
         "select u.role::text as role, u.oidc_subject, i.sign_in_method, i.setup_code_hash is null as used"
         " from users u, instance i"
     ).fetchone() == {"role": "admin", "oidc_subject": "ada-sub", "sign_in_method": "oidc", "used": True}
+    assert sql.execute("select update_alerts from users").fetchone()["update_alerts"]
     assert sql.execute("select verified_at is not null as ok from oidc_keys").fetchone()["ok"]
     assert sql.execute("select count(*) as n from passkeys").fetchone()["n"] == 0
     assert "You sign in with Example" in browser.get("/account/passkeys").text

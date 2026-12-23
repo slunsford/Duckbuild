@@ -282,3 +282,20 @@ document.addEventListener("click", (event) => {
     else input.removeAttribute("list");
   });
 })();
+
+// A choice that needs someone to tell: <p data-needs-recipients="notify"> under a select shows while that's what is
+// chosen and the page's list of recipients, [data-recipients], isn't there. The form can't be saved meanwhile.
+(() => {
+  const sync = () => {
+    const none = !document.querySelector("[data-recipients]");
+    for (const text of document.querySelectorAll("[data-needs-recipients]")) {
+      const select = text.closest(".field").querySelector("select");
+      const needed = none && select.value === text.dataset.needsRecipients;
+      text.hidden = !needed;
+      select.setCustomValidity(needed ? text.textContent : "");
+    }
+  };
+  sync();
+  document.addEventListener("change", sync);
+  document.addEventListener("htmx:load", sync);
+})();

@@ -933,7 +933,7 @@ OUTPUTS: dict[str, dict[str, Any]] = {
         waiting_on_runs=field("integer", "Runs and tasks an update is waiting for."),
         track=field("string", "The builds it follows: stable (releases) or main (every push)."),
         mode=field(
-            "string", "What happens to a new version: off, notify (tell admins) or auto (install it)."
+            "string", "What happens to a new version: off, notify (send an alert) or auto (install it)."
         ),
         updater_running=field("boolean", "Whether the updater has reported in the last two minutes."),
         checked_at=field("date-time?", "When it last looked for a new version."),
