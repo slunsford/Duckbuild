@@ -176,7 +176,9 @@ def dashboard(ctx: Viewer, range: int = 30, environment: str | None = None) -> R
             days,
             environment or None,
             ctx.project_id,
-            docs_prefix="/docs/" if len(ctx.projects) == 1 else f"/docs/{ctx.project['slug']}/",
+            docs_prefix=f"/docs/{ctx.project['slug']}/"
+            if ctx.project and len(ctx.projects) > 1
+            else "/docs/",
         ),
         trend_ranges=trends.RANGES,
         trend_environment=environment or "",

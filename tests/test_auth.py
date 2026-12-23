@@ -34,6 +34,19 @@ def test_setup_creates_the_first_admin_once(app, admin, sql):
     assert app.browser().get("/setup", follow_redirects=False).status_code == 303
 
 
+def test_setup_leads_to_a_dashboard_without_a_project(app):
+    browser = app.browser()
+    response = app.register(
+        browser,
+        "/setup/options",
+        {"code": app.setup_code, "email": "ada@example.com", "display_name": "Ada"},
+        Authenticator(ORIGIN),
+    )
+    page = browser.get(response.json()["redirect"])
+    assert page.status_code == 200
+    assert "Add a Project" in page.text
+
+
 def test_sign_in_with_passkey(app, admin, sql):
     browser, authenticator = admin
     browser.post("/logout")
